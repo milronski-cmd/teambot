@@ -74,7 +74,7 @@ test('Google: every tool belongs to a service, and reading tools never write', (
   const ids = new Set(GOOGLE_SERVICES.map((s) => s.id));
   for (const t of GOOGLE_TOOLS) assert.ok(ids.has(t.service), t.name);
   for (const s of GOOGLE_SERVICES) assert.ok(GOOGLE_TOOLS.some((t) => t.service === s.id), `${s.id} has tools`);
-  assert.deepEqual(GOOGLE_TOOLS.filter((t) => t.kind !== 'read').map((t) => t.name).sort(), ['ads_budget_set', 'ads_campaign_status', 'ads_mutate', 'ads_negatives_add', 'calendar_create_event', 'ga_custom_dimension_create', 'ga_key_event_create', 'gmail_draft', 'gmail_draft_delete', 'gmail_mark', 'gmail_send', 'gmail_trash', 'gsc_site_add', 'gsc_site_delete', 'gsc_sitemap_delete', 'gsc_sitemap_submit']);
+  assert.deepEqual(GOOGLE_TOOLS.filter((t) => t.kind !== 'read').map((t) => t.name).sort(), ['ads_budget_set', 'ads_campaign_status', 'ads_mutate', 'ads_negatives_add', 'calendar_create_event', 'ga_custom_dimension_create', 'ga_key_event_create', 'gmail_draft', 'gmail_draft_delete', 'gmail_mark', 'gmail_send', 'gmail_trash', 'gsc_site_add', 'gsc_site_delete', 'gsc_sitemap_delete', 'gsc_sitemap_submit', 'gtm_request', 'merchant_request']);
 });
 
 test('Google: one login connects it, the test proves each service, and disconnecting revokes', async () => {

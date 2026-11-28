@@ -37,9 +37,10 @@ import chatFolders from './chat-folders/index.js';
 import workflows from './workflows/index.js';
 import images from './images/index.js';
 import botrules from './botrules/index.js';
+import selfcheck from './selfcheck/index.js';
 
 /**
  * Feature modules, in load order. Each module owns its folder, migrations, routes and tools. `backups` stays last: after
  * a restore it rebuilds the search indexes once memory and history have re-applied what was forgotten or wiped.
  */
-export const modules: Module[] = [network, cliAgents, memory, skills, mcp, routines, teams, rooms, voice, channels, browser, mobile, sso, folders, teamdata, openbotImport, usage, notifications, search, sites, seen, power, history, modelCatalog, freeModels, engineChain, localModels, quality, templates, specialists, scriptKeys, health, remoteDesktop, chatFolders, botrules, backups, workflows, images];
+export const modules: Module[] = [network, cliAgents, memory, skills, mcp, routines, teams, rooms, voice, channels, browser, mobile, sso, folders, teamdata, openbotImport, usage, notifications, search, sites, seen, power, history, modelCatalog, freeModels, engineChain, localModels, quality, templates, specialists, scriptKeys, health, remoteDesktop, chatFolders, botrules, backups, workflows, images, selfcheck];

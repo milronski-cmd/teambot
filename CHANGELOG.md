@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.22.0] — 2026-11-28
+
+### Nieuw
+- **Wekelijkse zelfcheck.** Eén keer per week kijkt TeamBot zelf, zonder AI en zonder kosten, of het team nog zelfstandig kan werken. Hij kijkt naar apps met een fout, routines die misgingen of op pauze staan, engines die na een update niet goed werken, bots zonder AI, bots die willen leren maar niets hebben om van te leren, een telefoon zonder meldingen, en skills en vragen die al dagen op jou wachten. Je krijgt alleen een melding als er iets is.
+- **Merchant Center aanpassen.** Bots kunnen problemen van het account, verzend- en retourinstellingen, de website en productgegevens aanpassen. Productgegevens uit de feed van je winkelsysteem passen ze bij voorkeur daar aan.
+- **Tag Manager aanpassen.** Bots kunnen tags, triggers en variabelen in een werkruimte maken, er een versie van maken en die live zetten. Live zetten en verwijderen tellen als actie naar buiten. Log hiervoor één keer opnieuw in bij Apps › Google.
+- **Antigravity-versie bijgehouden.** TeamBot ziet een update van Google Antigravity, test die gratis en waarschuwt als hij niet goed werkt, net als bij Claude Code.
+
 ## [4.21.1] — 2026-11-28
 
 ### Hersteld

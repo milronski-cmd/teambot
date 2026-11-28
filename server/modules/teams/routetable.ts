@@ -477,6 +477,8 @@ export const RULES: Record<string, Rule> = {
   'POST /folders/trash/empty': r('totals', { before: allTeamsOnly('de prullenbak van alle mappen legen') }),
   'GET /health': r('totals', { before: allTeamsOnly('hoe het met TeamBot gaat') }),
   'GET /health/history': r('totals', { before: allTeamsOnly('hoe het met TeamBot ging') }),
+  'GET /selfcheck': r('totals', { before: allTeamsOnly('de zelfcheck van TeamBot') }),
+  'POST /selfcheck/run': r('totals', { before: allTeamsOnly('de zelfcheck van TeamBot') }),
 
   // --- no team named: the bot's own team, not the default team.
   'GET /teamdata/tables': r('home', { before: teamdata }),

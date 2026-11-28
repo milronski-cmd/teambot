@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isContextOverflow, plainEngineError } from '../server/agent/fallback.js';
-import { compactJson, httpProxyTool } from '../server/modules/mcp/tools.js';
+import { compactJson, httpProxyTool, proxyCallRisk } from '../server/modules/mcp/tools.js';
 import { findAccounts } from '../server/modules/mcp/bank.js';
 import { ownerFirst } from '../server/modules/skills/tools.js';
 import { Broker, sendsMessage } from '../server/tools/broker.js';
@@ -136,4 +136,9 @@ test('one app tool for any API call ({method, path}): a DELETE through it is "da
   assert.equal(httpProxyTool({ type: 'object', properties: { method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }, path: { type: 'string' } } }), true);
   assert.equal(httpProxyTool({ type: 'object', properties: { method: { type: 'string', enum: ['GET', 'POST'] }, path: { type: 'string' } } }), false);
   assert.equal(httpProxyTool({ type: 'object', properties: { query: { type: 'string' } } }), false);
+  // Putting a Tag Manager version live is a step outward too; reading and changing a workspace stay the tool's own risk.
+  assert.equal(proxyCallRisk({ method: 'POST', path: 'accounts/1/containers/2/versions/4:publish' }, 'write'), 'danger');
+  assert.equal(proxyCallRisk({ method: 'DELETE', path: '/products/abc' }, 'write'), 'danger');
+  assert.equal(proxyCallRisk({ method: 'POST', path: 'accounts/1/containers/2/workspaces/3/tags' }, 'write'), 'write');
+  assert.equal(proxyCallRisk({ method: 'GET', path: '/orders' }, 'write'), 'write');
 });

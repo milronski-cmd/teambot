@@ -243,6 +243,11 @@ export function httpProxyTool(schema: any): boolean {
   return !!m && Array.isArray(m.enum) && m.enum.map((x: unknown) => String(x).toUpperCase()).includes('DELETE') && !!(p.path || p.url || p.endpoint);
 }
 
+/** The risk of one call through such a tool: removing (DELETE) or putting live (":publish") is "danger". */
+export function proxyCallRisk(args: any, risk: ToolRisk): ToolRisk {
+  return String(args?.method || '').toUpperCase() === 'DELETE' || /:publish\b/i.test(String(args?.path || '')) ? 'danger' : risk;
+}
+
 function mcpTool(ctx: Ctx, mgr: McpManager, c: ConnectionRow, t: ToolRow, name: string): ToolDef {
   // Money stays "danger" even when the risk was lowered by hand: a payment always asks the owner (broker.ts).
   const risk: ToolRisk = movesMoney(t.name) ? 'danger' : effectiveRisk(t);
@@ -270,8 +275,9 @@ function mcpTool(ctx: Ctx, mgr: McpManager, c: ConnectionRow, t: ToolRow, name: 
     // An ordinary reply, with the owner's switch on, is a step the bot takes itself (google.ts plainReply).
     ...(c.catalog_id === GOOGLE_ID && t.name === 'gmail_send' ? { riskFor: (a: any, tc: any) => (ctx.store.getSetting<boolean>(tc.userId, MAIL_RULE, false) === true && plainReply(a) ? 'write' : risk) } : {}),
     // One tool that does any call on an app's own API ({method, path}, like the shop system's cms_request): a DELETE
-    // removes something there, so that call is "danger" whatever the tool's own risk.
-    ...(risk !== 'danger' && httpProxyTool(t.input_schema) ? { riskFor: (a: any) => (String(a?.method || '').toUpperCase() === 'DELETE' ? 'danger' : risk) } : {}),
+    // removes something there and a ":publish" puts something live (Tag Manager), so such a call is "danger" whatever
+    // the tool's own risk.
+    ...(risk !== 'danger' && httpProxyTool(t.input_schema) ? { riskFor: (a: any) => proxyCallRisk(a, risk) } : {}),
     async run(args: any, tc: ToolContext): Promise<ToolOutput> {
       const fresh = ctx.store.get<ConnectionRow>('mcp_connections', c.id);
       const row = ctx.store.one<any>('SELECT * FROM mcp_tools WHERE connection_id = ? AND name = ?', c.id, t.name);

@@ -73,7 +73,7 @@ export function EngineVersionsCard() {
         }
       />
       <p className="max-w-2xl text-sm text-muted">
-        Claude Code, Codex en OpenCode werken zichzelf soms bij. TeamBot ziet dat, test een nieuwe versie kort zelf (zonder prompt, kost geen tegoed) en zegt hoe je terug kunt. Je eigen CLI verandert TeamBot nooit.
+        Claude Code, Codex, OpenCode en Antigravity werken zichzelf soms bij. TeamBot ziet dat, test een nieuwe versie kort zelf (zonder prompt, kost geen tegoed) en zegt hoe je terug kunt. Je eigen CLI verandert TeamBot nooit.
       </p>
       <ul className="divide-y divide-line">
         {shown.map((e) => (

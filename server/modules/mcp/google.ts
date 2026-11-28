@@ -43,7 +43,7 @@ export const GOOGLE_SERVICES: GoogleService[] = [
   { id: 'merchant', name: 'Merchant Center', line: 'Producten, afkeuringen en prestaties', scopes: [S + 'content'], apis: ['merchantapi.googleapis.com'] },
   { id: 'ads', name: 'Google Ads', line: 'Campagnes, zoekwoorden en kosten', scopes: [S + 'adwords'], apis: ['googleads.googleapis.com'] },
   { id: 'analytics', name: 'Analytics', line: 'Bezoekers en conversies', scopes: [S + 'analytics.readonly', S + 'analytics.edit'], apis: ['analyticsdata.googleapis.com', 'analyticsadmin.googleapis.com'] },
-  { id: 'tagmanager', name: 'Tag Manager', line: 'Tags, triggers en variabelen van je containers', scopes: [S + 'tagmanager.readonly'], apis: ['tagmanager.googleapis.com'] },
+  { id: 'tagmanager', name: 'Tag Manager', line: 'Tags, triggers en variabelen van je containers bekijken en aanpassen', scopes: [S + 'tagmanager.readonly', S + 'tagmanager.edit.containers', S + 'tagmanager.edit.containerversions', S + 'tagmanager.publish'], apis: ['tagmanager.googleapis.com'] },
   { id: 'gmail', name: 'Gmail', line: 'Mail lezen, ordenen, concepten maken en versturen', scopes: [S + 'gmail.readonly', S + 'gmail.compose', S + 'gmail.modify'], apis: ['gmail.googleapis.com'] },
   { id: 'calendar', name: 'Agenda', line: 'Afspraken lezen en maken', scopes: [S + 'calendar.events'], apis: ['calendar-json.googleapis.com'] },
   { id: 'drive', name: 'Drive', line: 'Bestanden zoeken en lezen', scopes: [S + 'drive.readonly'], apis: ['drive.googleapis.com'] },
@@ -521,6 +521,27 @@ export const GOOGLE_TOOLS: GTool[] = [
     input: { account, query: z.string().min(10), limit: z.number().int().min(1).max(1000).optional() },
     run: (a, g, x) => merchant(g, x, a.account, () => g('POST', `${MERCHANT}/reports/v1/accounts/${a.account}/reports:search`, { body: { query: merchantQuery(a.query), pageSize: a.limit || 200 } })),
   },
+  // Writing in Merchant Center (28 Nov 2026: the ads bot could see afkeuringen and feedfouten but fix none of them).
+  // One call on the Merchant API, like the shop system's cms_request: the API is large and the model knows it.
+  {
+    name: 'merchant_request',
+    service: 'merchant',
+    title: 'Merchant Center aanpassen',
+    kind: 'write',
+    description:
+      'Eén aanroep op de Merchant API (merchantapi.googleapis.com), ook om iets te veranderen. path zonder het domein, bijv. "accounts/v1/accounts/123/issues" (problemen van het account), "accounts/v1/accounts/123/homepage" (website), "accounts/v1/accounts/123/shippingSettings", "accounts/v1/accounts/123/onlineReturnPolicies", "products/v1/accounts/123/productInputs:insert" (met query dataSource), "datasources/v1/accounts/123/dataSources". Productgegevens uit de feed van het eigen winkelsysteem pas je bij voorkeur daar aan (de feed overschrijft ze). Verwijderen (DELETE) telt als actie naar buiten.',
+    input: {
+      method: z.enum(['GET', 'POST', 'PATCH', 'PUT', 'DELETE']),
+      path: z.string().regex(/^[a-z]+\/v\d+(beta)?\/[\w./:~@=-]+$/, 'Een pad als accounts/v1/accounts/123/issues').describe('Pad zonder domein, bijv. accounts/v1/accounts/123/issues'),
+      query: z.record(z.string(), z.any()).optional().describe('Queryparameters, bijv. {"dataSource": "accounts/123/dataSources/456"}'),
+      body: z.record(z.string(), z.any()).optional().describe('JSON-body voor POST, PATCH en PUT'),
+    },
+    run: (a, g, x) => {
+      const acc = /accounts\/(\d+)/.exec(a.path)?.[1];
+      const call = () => g(a.method, `${MERCHANT}/${a.path}`, { query: a.query, ...(a.body && a.method !== 'GET' && a.method !== 'DELETE' ? { body: a.body } : {}) });
+      return acc ? merchant(g, x, acc, call) : call();
+    },
+  },
   // ---- Google Ads
   { name: 'ads_customers', service: 'ads', title: 'Google Ads-accounts', kind: 'read', description: 'Toon de Google Ads-accounts (klant-ID’s) waar dit Google-account direct bij kan.', input: {}, run: (_a, g, x) => g('GET', `${ADS_URL}/customers:listAccessibleCustomers`, { headers: adsHeaders(x) }) },
   {
@@ -710,6 +731,24 @@ export const GOOGLE_TOOLS: GTool[] = [
         variables: ((v.variable || []) as any[]).map((x) => ({ name: x.name, type: x.type })),
       };
     },
+  },
+  // Changing Tag Manager (28 Nov 2026: conversion measurement could only be looked at). Work happens in a workspace;
+  // a version that is published goes live on the sites, so publishing (":publish") counts as a step outward.
+  {
+    name: 'gtm_request',
+    service: 'tagmanager',
+    title: 'Tag Manager aanpassen',
+    kind: 'write',
+    scope: S + 'tagmanager.edit.containers',
+    description:
+      'Eén aanroep op de Tag Manager API v2 (tagmanager.googleapis.com/tagmanager/v2), ook om iets te veranderen. path zonder domein, bijv. "accounts/1/containers/2/workspaces" (werkruimtes), "accounts/1/containers/2/workspaces/3/tags" (tags lezen of met POST maken), "accounts/1/containers/2/workspaces/3/triggers", "accounts/1/containers/2/workspaces/3:create_version" (versie maken) en "accounts/1/containers/2/versions/4:publish" (live zetten). Werk in een werkruimte, maak een versie, controleer die, en zet hem pas dan live. Live zetten en verwijderen tellen als actie naar buiten.',
+    input: {
+      method: z.enum(['GET', 'POST', 'PUT', 'DELETE']),
+      path: z.string().regex(/^accounts\/[\w./:~@=-]+$/, 'Een pad als accounts/1/containers/2/workspaces').describe('Pad zonder domein, beginnend met accounts/'),
+      query: z.record(z.string(), z.any()).optional().describe('Queryparameters'),
+      body: z.record(z.string(), z.any()).optional().describe('JSON-body voor POST en PUT'),
+    },
+    run: (a, g) => g(a.method, `${GTM}/${a.path}`, { query: a.query, ...(a.body && (a.method === 'POST' || a.method === 'PUT') ? { body: a.body } : {}) }),
   },
   // ---- Gmail
   {

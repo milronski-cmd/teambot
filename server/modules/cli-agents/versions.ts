@@ -27,8 +27,18 @@ import { RUNTIMES, newer } from './runtimes.js';
  */
 
 export const PINNED_ENGINES = ['claude-code', 'codex-cli', 'opencode'] as const;
-export type EngineId = (typeof PINNED_ENGINES)[number];
-export const isPinnedEngine = (id: string): id is EngineId => (PINNED_ENGINES as readonly string[]).includes(id);
+/**
+ * Engines TeamBot has no copy of its own for, but follows the same way: a new version is noticed, told and checked for
+ * free (28 Nov 2026: Google Antigravity updates itself, and nobody would notice an update that broke it). There is no
+ * one-click way back for these; the bots that use them have a reserve engine.
+ */
+export const WATCHED_ENGINES = ['antigravity'] as const;
+/** The version of a watched engine that TeamBot was checked with (usage, models and chats over ACP, 28 Nov 2026). */
+const KNOWN_GOOD: Record<(typeof WATCHED_ENGINES)[number], string> = { antigravity: '1.5.19' };
+export const TRACKED_ENGINES = [...PINNED_ENGINES, ...WATCHED_ENGINES] as const;
+export type EngineId = (typeof TRACKED_ENGINES)[number];
+export const isPinnedEngine = (id: string): id is (typeof PINNED_ENGINES)[number] => (PINNED_ENGINES as readonly string[]).includes(id);
+export const isTrackedEngine = (id: string): id is EngineId => (TRACKED_ENGINES as readonly string[]).includes(id);
 
 export interface CheckStep {
   id: string;
@@ -119,7 +129,7 @@ export class EngineVersions {
 
   /** The version TeamBot was tested with (the pinned version of its own copy). */
   tested(id: EngineId): string {
-    return this.o.tested[id] || RUNTIMES[id].pinned;
+    return this.o.tested[id] || (isPinnedEngine(id) ? RUNTIMES[id].pinned : KNOWN_GOOD[id]);
   }
 
   read(): Partial<Record<EngineId, EngineRecord>> {
@@ -151,7 +161,7 @@ export class EngineVersions {
    * sighting is only recorded; a different version than last time is a change: told to the owner, and checked.
    */
   observe(def: CliDef, st: StatusLike) {
-    if (!isPinnedEngine(def.id) || !st.installed || !st.version) return;
+    if (!isTrackedEngine(def.id) || !st.installed || !st.version) return;
     const id = def.id;
     const v = st.version;
     const prev = this.read()[id];
@@ -281,6 +291,9 @@ export class EngineVersions {
     if (rec.source === 'andere-app')
       return { target: tested, oneClick: 'runtime', note: `Deze kopie hoort bij een andere app; TeamBot wijzigt die niet. Installeer TeamBot's eigen kopie (getest: ${tested}); bots gebruiken die dan.` };
     const target = good || tested;
+    // A watched engine (Antigravity) updates itself and has no install command for an older version.
+    if (!isPinnedEngine(id))
+      return { target, note: `${def.label} werkt zichzelf bij; een oudere versie terugzetten kan niet vanuit TeamBot. Werkt deze versie niet goed, kies dan tijdelijk een reserve-engine voor de bots die ${def.label} gebruiken (getest: ${tested}).` };
     const p = (rec.path || '').replace(/\\/g, '/').toLowerCase();
     const npm = /node_modules|\/npm\/|\.cmd$|\/\.npm-global\//.test(p);
     let command: string;
@@ -303,7 +316,7 @@ export class EngineVersions {
   async view(fresh = false) {
     const all = this.read();
     const out = [];
-    for (const id of PINNED_ENGINES) {
+    for (const id of TRACKED_ENGINES) {
       const def = defById(id)!;
       const st = await this.cli.status(def, null, fresh).catch(() => ({ installed: false }) as StatusLike);
       const r = this.read()[id] || all[id];
@@ -334,7 +347,7 @@ export class EngineVersions {
   start() {
     this.stop();
     const scan = async () => {
-      for (const id of PINNED_ENGINES) {
+      for (const id of TRACKED_ENGINES) {
         const def = defById(id);
         if (def) await this.cli.status(def, null, true).catch(() => null);
       }
@@ -452,7 +465,7 @@ export function versionRoutes(ctx: Ctx, versions: EngineVersions, ownerOnly: (re
     ah(async (req) => {
       ownerOnly(req);
       const id = String(req.params.id);
-      if (!isPinnedEngine(id)) throw bad('TeamBot test alleen Claude Code, Codex en OpenCode');
+      if (!isTrackedEngine(id)) throw bad('TeamBot test alleen Claude Code, Codex, OpenCode en Antigravity');
       const r = await versions.check(id, { why: 'manual' });
       if (!r) throw bad('Deze CLI is niet gevonden op deze computer.');
       return { check: r, items: await versions.view() };
@@ -463,7 +476,7 @@ export function versionRoutes(ctx: Ctx, versions: EngineVersions, ownerOnly: (re
     ah(async (req) => {
       ownerOnly(req);
       const id = String(req.params.id);
-      if (!isPinnedEngine(id)) throw bad('Onbekende CLI');
+      if (!isTrackedEngine(id)) throw bad('Onbekende CLI');
       versions.accept(id);
       return { items: await versions.view() };
     }),
