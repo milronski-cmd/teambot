@@ -5,7 +5,7 @@ import { redact } from '../../core/secrets.js';
 import { estimateTokens } from '../../core/tokens.js';
 import { executeTool, stepSummary } from '../../tools/execute.js';
 import { mapOwnWords, words } from '../../../shared/i18n-core.js';
-import { CALL_NAME, FIND_NAME, mentions, onDemand, specTokens, type OnDemand } from '../../tools/selection.js';
+import { CALL_NAME, FIND_NAME, mentions, onDemand, specTokens, usualAppTools, type OnDemand } from '../../tools/selection.js';
 import { cutMiddle, saverSettings } from '../../agent/context-budget.js';
 import { attachmentRows } from '../../agent/history.js';
 import type { McpCallResult, McpToolSpec, ToolHandler } from './bridge.js';
@@ -174,7 +174,9 @@ export function teambotTools(s: RunScope, d: ToolHostDeps): ToolHost {
   let made: { of: ToolDef[]; demand: OnDemand } | null = null;
   // The message this run answers: a tool it names is in the list for this run (selection.ts `wanted`).
   const asked = ctx.store.message(s.run?.input_message_id)?.content || '';
-  const demandOf = (tools: ToolDef[]): OnDemand => onDemand({ tools, groups: ctx.tools.groups, guides: ctx.tools.guides, who: { agent, thread: s.thread!, userId: s.thread!.user_id }, on: saver.on && saver.selectTools, told, asked });
+  // The app tools this bot uses regularly are in its list (selection.ts usualAppTools): read once per run.
+  const usual = usualAppTools(ctx.store, agent.id);
+  const demandOf = (tools: ToolDef[]): OnDemand => onDemand({ tools, usual, groups: ctx.tools.groups, guides: ctx.tools.guides, who: { agent, thread: s.thread!, userId: s.thread!.user_id }, on: saver.on && saver.selectTools, told, asked });
   const demandFor = (all: ToolDef[]): OnDemand => {
     if (made?.of === all) return made.demand;
     const demand = demandOf(all);

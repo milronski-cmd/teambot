@@ -284,6 +284,7 @@ export const EVENT_STATUS: Record<string, { label: string; tone: Tone }> = {
   accepted: { label: 'Uitgevoerd', tone: 'ok' },
   filtered: { label: 'Gefilterd', tone: 'neutral' },
   duplicate: { label: 'Dubbel', tone: 'neutral' },
+  merged: { label: 'Samengenomen', tone: 'neutral' },
   rejected: { label: 'Geweigerd', tone: 'danger' },
   limited: { label: 'Limiet', tone: 'warn' },
   paused: { label: 'Niet actief', tone: 'warn' },

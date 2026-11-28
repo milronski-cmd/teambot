@@ -4,6 +4,7 @@ import { MarketPage } from './Market';
 import { MySkillsPage } from './MySkills';
 import { AgentSkillsSection, AgentTemplateSection, SkillDraftRenderer } from './AgentSkills';
 import { PublishersSettings } from './Publishers';
+import { DraftInbox, useDraftCount } from './inbox';
 
 /**
  * Skills & marketplace UI:
@@ -25,6 +26,8 @@ const mod: UIModule = {
   settingsTabs: [{ id: 'uitgevers', title: 'Vertrouwde makers', component: PublishersSettings }],
   // skill_draft: the tool's name before 0.4.4 (conversations from then still show their line).
   toolRenderers: { skill_save: SkillDraftRenderer, skill_draft: SkillDraftRenderer },
+  // A skill a bot wrote that waits for the owner is in "Wacht op jou" too (inbox.tsx).
+  inbox: { useCount: useDraftCount, component: DraftInbox },
 };
 
 export default mod;

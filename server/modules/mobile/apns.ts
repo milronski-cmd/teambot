@@ -5,6 +5,7 @@ import type { Ctx } from '../../core/types.js';
 import { now } from '../../core/db.js';
 import { redact } from '../../core/secrets.js';
 import type { PushMessage, SendResult } from './push.js';
+import { PLACE } from '../../../shared/places.js';
 
 /**
  * Apple Push Notification service for the native iOS companion (token-based auth, HTTP/2).
@@ -13,6 +14,9 @@ import type { PushMessage, SendResult } from './push.js';
  * Without them this stays off and the UI says so, without asking the user for anything. Not verified against Apple
  * from this repo.
  */
+const OWN_SETTING = 'mobile.apns.own';
+const OWN_SECRET = 'mobile:apns-key';
+
 export class Apns {
   private key: crypto.KeyObject | null = null;
   private reason = '';
@@ -26,6 +30,9 @@ export class Apns {
   constructor(private ctx: Ctx) {
     const file = process.env.TEAMBOT_APNS_KEY_FILE;
     if (!file || !this.keyId || !this.teamId) {
+      // Whoever builds the iPhone app himself (28 Nov 2026: the owner ships his own build through TestFlight) gives
+      // TeamBot that app's Apple key once (PUT /mobile/push/apns): kept encrypted, used from then on.
+      if (this.loadOwn()) return;
       // The key belongs with the app (whoever ships it), never with the user: say what is true and ask nothing.
       this.reason = 'nog niet actief. De sleutel van Apple hiervoor hoort bij de app, niet bij jou: je hoeft niets te doen.';
       return;
@@ -35,6 +42,52 @@ export class Apns {
     } catch {
       this.reason = 'APNs-sleutelbestand kon niet worden gelezen';
     }
+  }
+
+  /** The Apple key the owner gave TeamBot himself (setOwn), if any. */
+  private loadOwn(): boolean {
+    try {
+      const o = this.ctx.store.getSetting<{ keyId: string; teamId: string; topic?: string } | null>('', OWN_SETTING, null);
+      const pem = o ? this.ctx.secrets.getByName('', OWN_SECRET) : null;
+      if (!o || !pem) return false;
+      this.configure({ keyPem: pem, keyId: o.keyId, teamId: o.teamId, topic: o.topic });
+      return true;
+    } catch {
+      this.reason = `De Apple-sleutel die in TeamBot staat kon niet worden gelezen. Kies hem opnieuw bij ${PLACE.phone}.`;
+      return false;
+    }
+  }
+
+  /**
+   * The owner's own Apple push key (a .p8 from developer.apple.com › Keys, with "Apple Push Notifications service"),
+   * its Key ID, his Team ID and the app's bundle id. Checked by signing one token before it is kept; the key goes into
+   * TeamBot's encrypted store, never into a file.
+   */
+  setOwn(o: { keyPem: string; keyId: string; teamId: string; topic?: string }) {
+    const keyPem = String(o.keyPem || '').trim();
+    const keyId = String(o.keyId || '').trim().toUpperCase();
+    const teamId = String(o.teamId || '').trim().toUpperCase();
+    const topic = String(o.topic || '').trim() || this.topic;
+    if (!/-----BEGIN PRIVATE KEY-----/.test(keyPem)) throw new Error('Dit is geen Apple-sleutel: kies het .p8-bestand dat je bij Apple downloadde.');
+    if (!/^[A-Z0-9]{10}$/.test(keyId)) throw new Error('De Key ID is 10 letters en cijfers (staat bij de sleutel op developer.apple.com).');
+    if (!/^[A-Z0-9]{10}$/.test(teamId)) throw new Error('De Team ID is 10 letters en cijfers (developer.apple.com › Membership).');
+    if (!/^[A-Za-z0-9.-]{3,155}$/.test(topic)) throw new Error('Ongeldige bundle-id van de app.');
+    let key: crypto.KeyObject;
+    try {
+      key = crypto.createPrivateKey(keyPem);
+      crypto.sign('sha256', Buffer.from('test'), { key, dsaEncoding: 'ieee-p1363' });
+    } catch {
+      throw new Error('Deze sleutel kan TeamBot niet gebruiken: kies het .p8-bestand van een sleutel voor pushmeldingen.');
+    }
+    this.ctx.secrets.set('', OWN_SECRET, keyPem);
+    this.ctx.store.setSetting('', OWN_SETTING, { keyId, teamId, topic });
+    this.configure({ keyPem, keyId, teamId, topic });
+  }
+
+  /** Whether the key came from the owner (setOwn) and which ids it has: for the settings page. */
+  own() {
+    const o = this.ctx.store.getSetting<{ keyId: string; teamId: string; topic?: string } | null>('', OWN_SETTING, null);
+    return o ? { keyId: o.keyId, teamId: o.teamId, topic: o.topic || this.topic } : null;
   }
 
   /** For tests: configure in-process. */

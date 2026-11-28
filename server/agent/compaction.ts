@@ -45,6 +45,18 @@ export const AUTO_AT = 0.75;
  * dossiers, summaries with their source), not in a long engine session.
  */
 export const CLI_CONTEXT_CAP = 100_000;
+/**
+ * The window Claude Code compacts in within one turn (CLAUDE_CODE_AUTO_COMPACT_WINDOW, cli-agents/claude.ts). It compacts
+ * at about this number minus 33,000 (room for its answer and a margin). 28 Nov 2026, at CLI_CONTEXT_CAP: the customer
+ * service routine failed every run with "Autocompact is thrashing". Claude Code starts that bot at ~49,000 tokens (its
+ * own prompt, TeamBot's tools, the instructions), compacted near 67,000, was back at ~57,000 after each compaction, and
+ * three mail or Stripe results later full again: three compactions within three turns, three times in a row, then it
+ * stops. No result, 2.2 million tokens, and after every compaction it read the same mails again. 200,000 (the standard
+ * window of the Claude models) leaves ~110,000 tokens of room after a compaction; a 1M-token model is still compacted
+ * near 167,000 instead of 967,000, so the 22 Nov problem (650,000 tokens per step) stays solved. Between turns a chat
+ * session is still compacted from CLI_CONTEXT_CAP (cliCompactionDue).
+ */
+export const CLI_TURN_WINDOW = 200_000;
 
 function tokens(m: Message): number {
   let chars = (m.content || '').length;

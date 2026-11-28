@@ -1,6 +1,6 @@
 import type { Agent, ChatMsg, ContentPart, Ctx, Message, Run, Thread, ToolDef, ToolSpec, Usage } from '../core/types.js';
 import { CHARS_PER_TOKEN, estimateTokens } from '../core/tokens.js';
-import { CALL_NAME, FIND_NAME, onDemand, shortKey, specOf, specTokens, type OnDemand } from '../tools/selection.js';
+import { CALL_NAME, FIND_NAME, onDemand, shortKey, specOf, specTokens, usualAppTools, type OnDemand } from '../tools/selection.js';
 
 /**
  * Context budget (TeamBot 0.4, package Y: "efficiënter"). Every model call resends the whole context: system prompt,
@@ -484,7 +484,8 @@ export class ContextSaver {
     this.settings = saverSettings(ctx, agent);
     // A tool the message of this run names is in its list (tools/selection.ts `wanted`).
     const asked = ctx.store.message(run?.input_message_id)?.content || '';
-    this.demand = onDemand({ tools: all, groups: ctx.tools.groups, guides: ctx.tools.guides, who: { agent, thread, userId: thread.user_id }, on: this.settings.on && this.settings.selectTools, told: new Set<string>(), asked });
+    // The app tools this bot uses regularly are in its list too (tools/selection.ts usualAppTools).
+    this.demand = onDemand({ tools: all, usual: usualAppTools(ctx.store, agent.id), groups: ctx.tools.groups, guides: ctx.tools.guides, who: { agent, thread, userId: thread.user_id }, on: this.settings.on && this.settings.selectTools, told: new Set<string>(), asked });
     this.tools = this.demand.callable;
   }
 

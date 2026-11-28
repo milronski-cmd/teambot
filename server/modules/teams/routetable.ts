@@ -827,6 +827,7 @@ POST   /mcp/connections/:id/stop                               team
 POST   /mcp/connections/:id/test                               team
 POST   /mcp/health                                             team
 POST   /mcp/connections/:id/actions                            team
+POST   /mcp/connections/:id/upgrade                            team
 PATCH  /mcp/connections/:id/tools/:name                        team
 POST   /mcp/connections/:id/tools/approve                      team
 GET    /mcp/connections/:id/calls                              team

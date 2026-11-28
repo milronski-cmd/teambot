@@ -516,6 +516,31 @@ export class Mobile {
       }),
     );
     api.put('/mobile/push/prefs', ah(async (req) => this.push.setPrefs(user(req).id, req.body)));
+    /**
+     * The Apple key of the iPhone app, for whoever builds that app himself (28 Nov 2026: the owner ships his own build
+     * through TestFlight, so nobody else has its key). Only on the computer, only an admin; kept encrypted.
+     */
+    api.get(
+      '/mobile/push/apns',
+      ah(async (req) => {
+        requireRole(req, 'admin');
+        return { ...this.apns.status(), own: this.apns.own() };
+      }),
+    );
+    api.put(
+      '/mobile/push/apns',
+      ah(async (req) => {
+        if (session(req)?.kind === 'device') throw forbidden('Dit doe je op je computer.');
+        const me = requireRole(req, 'admin');
+        try {
+          this.apns.setOwn({ keyPem: String(req.body?.keyPem || ''), keyId: String(req.body?.keyId || ''), teamId: String(req.body?.teamId || ''), topic: req.body?.topic ? String(req.body.topic) : undefined });
+        } catch (e: any) {
+          throw bad(String(e?.message || e));
+        }
+        ctx.audit(me.id, 'mobile.apns.key_set', { keyId: this.apns.keyId, teamId: this.apns.teamId, topic: this.apns.topic });
+        return { ...this.apns.status(), own: this.apns.own() };
+      }),
+    );
     api.post(
       '/mobile/push/test',
       ah(async (req) => {

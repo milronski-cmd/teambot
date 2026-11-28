@@ -150,7 +150,8 @@ test('bank: set up, give permission at the bank, and the bots read balances and 
     assert.match(tx, /TransIP B\.V\./);
     assert.match(tx, /-59/);
     assert.match(tx, /Klant B\.V\./, 'the second page too');
-    assert.match(tx, /\\"bij\\": 250/);
+    // (App answers reach the bot without indentation: mcp/tools.ts compactJson.)
+    assert.match(tx, /\\"bij\\": ?250/);
     assert.match(await call('bank_transactions', { account: 'bestaat-niet' }).catch((e) => String(e)), /Geen gekoppelde rekening/);
 
     // What the bank refuses is said in plain words.

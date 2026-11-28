@@ -494,6 +494,15 @@ export class SpecialistService {
     return p.cadence === 'weekly' ? 6.5 * 864e5 : p.cadence === 'hourly' ? 55 * 60e3 : 20 * 3600e3;
   }
 
+  /**
+   * Can a round of this specialist learn anything: a source that is on, the owner's own material, or the internet open to
+   * find its own sources. 28 Nov 2026: six bots had learning on with none of these; their rounds never ran, while the
+   * planning showed them as "te laat" every day.
+   */
+  canLearn(p: ProfileRow): boolean {
+    return this.sources(p.agent_id).some((x) => x.enabled) || ownMaterial(p) || webModeOf(p.settings) === 'open';
+  }
+
   /** When the next round is due (null: learning is off). A round that found no free model is tried again after six hours. */
   nextRoundAt(p: ProfileRow): string | null {
     if (!p.enabled || !p.field || !p.learn_on) return null;

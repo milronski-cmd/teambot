@@ -147,7 +147,8 @@ const mod: Module = {
         planned: (userId) =>
           i.svc.store.find<any>('specialist_profiles', { user_id: userId, enabled: true, learn_on: true }).flatMap((p): Planned[] => {
             const agent = i.svc.store.agent(p.agent_id);
-            const at = agent && !agent.archived ? i.svc.nextRoundAt(p) : null;
+            // Only a round that can run (a source, own material or the open internet) is planned.
+            const at = agent && !agent.archived && i.svc.canLearn(p) ? i.svc.nextRoundAt(p) : null;
             return at ? [{ kind: 'learning', id: `learn:${p.agent_id}`, userId, agentId: p.agent_id, title: `Leerronde van ${agent!.name}`, at, model: true, link: `#/m/specialists/${p.agent_id}` }] : [];
           }),
       }),

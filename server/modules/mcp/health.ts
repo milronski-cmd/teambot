@@ -16,7 +16,24 @@ import { cleanError } from './util.js';
 export const CHECK_EVERY_MS = 24 * 3600_000;
 /** First check this long after start: the app is up and logins are refreshed before anything is called. */
 export const FIRST_CHECK_MS = 10 * 60_000;
+/** No internet during a check: the apps are checked again this much later, at most OFFLINE_TRIES times. */
+export const OFFLINE_RETRY_MS = 10 * 60_000;
+export const OFFLINE_TRIES = 6;
 const CALL_TIMEOUT_MS = 60_000;
+
+/**
+ * The computer had no internet, not the app a problem: a name that does not resolve, a connection that is refused or
+ * times out. 28 Nov 2026: the internet was gone for a few minutes during the check, and five apps got a lasting
+ * "werkt niet meer … log opnieuw in" although nothing was wrong with any of them.
+ */
+const OFFLINE = /ENOTFOUND|EAI_AGAIN|getaddrinfo|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENETDOWN|fetch failed|socket hang up|network (?:error|is unreachable)|could not resolve host|unable to connect|timed? ?out/i;
+export const looksOffline = (error: string | undefined) => !!error && OFFLINE.test(error);
+
+/** The warning about one app (coalesced per app), and the event that marks it read once the app works again. */
+export const healthRef = (connId: string) => `mcp-health:${connId}`;
+export function resolveHealthWarning(ctx: Ctx, userId: string, connId: string) {
+  ctx.events.emit(userId, 'notification.resolved', { ref: healthRef(connId) });
+}
 
 export interface HealthResult {
   id: string;
@@ -25,6 +42,8 @@ export interface HealthResult {
   ok: boolean;
   skipped?: string;
   error?: string;
+  /** The check could not reach the internet: no warning, checked again soon (startDailyCheck). */
+  offline?: boolean;
   ms: number;
 }
 
@@ -57,11 +76,18 @@ export async function checkConnection(ctx: Ctx, mgr: McpManager, c: ConnectionRo
   }
 }
 
-/** Check every enabled app (of one user, or of everyone) once; failures are written on the app and notified. */
-export async function checkAll(ctx: Ctx, mgr: McpManager, userId?: string): Promise<HealthResult[]> {
+/**
+ * Check every enabled app (of one user, or of everyone) once; failures are written on the app and notified. An app
+ * that works again gets its error and its warning cleared. `o.offlineFinal`: the last of the quick re-checks after a
+ * check without internet, so an app that still cannot be reached is warned about after all.
+ */
+export async function checkAll(ctx: Ctx, mgr: McpManager, userId?: string, o: { only?: string[]; offlineFinal?: boolean } = {}): Promise<HealthResult[]> {
   const out: HealthResult[] = [];
   const rows = userId ? ctx.store.all<any>('SELECT id FROM mcp_connections WHERE enabled = 1 AND user_id = ?', userId) : ctx.store.all<any>('SELECT id FROM mcp_connections WHERE enabled = 1');
-  const conns = rows.map((r) => ctx.store.get<ConnectionRow>('mcp_connections', r.id)).filter(Boolean) as ConnectionRow[];
+  const conns = rows
+    .filter((r) => !o.only || o.only.includes(r.id))
+    .map((r) => ctx.store.get<ConnectionRow>('mcp_connections', r.id))
+    .filter(Boolean) as ConnectionRow[];
   for (const c of conns) {
     const r = await checkConnection(ctx, mgr, c);
     out.push(r);
@@ -70,42 +96,64 @@ export async function checkAll(ctx: Ctx, mgr: McpManager, userId?: string): Prom
     if (!fresh) continue;
     if (r.ok) {
       if (fresh.last_error) ctx.store.update('mcp_connections', c.id, { last_error: null, updated_at: now() });
+      resolveHealthWarning(ctx, c.user_id, c.id);
+      continue;
+    }
+    if (looksOffline(r.error) && !o.offlineFinal) {
+      // No internet (or the app's server out of reach for a moment): no warning now; startDailyCheck checks again soon.
+      r.offline = true;
       continue;
     }
     ctx.store.update('mcp_connections', c.id, { last_error: r.error, updated_at: now() });
+    const offline = looksOffline(r.error);
     ctx.events.emit(c.user_id, 'notification', {
       title: `${r.name} werkt niet meer`,
-      body: `De dagelijkse controle kreeg een fout: ${r.error}. Open Apps › ${r.name} en log zo nodig opnieuw in.`,
+      body: offline
+        ? `${r.name} is al een uur niet te bereiken: ${r.error}. Controleer de internetverbinding van deze computer; werkt die, open dan Apps › ${r.name}.`
+        : `De dagelijkse controle kreeg een fout: ${r.error}. Open Apps › ${r.name} en log zo nodig opnieuw in.`,
       link: '#/m/mcp/',
       kind: 'warning',
       important: true,
-      ref: `mcp-health:${c.id}`,
+      ref: healthRef(c.id),
     });
   }
-  ctx.log.info?.(`[mcp] daily check: ${out.filter((r) => r.ok && !r.skipped).length} ok, ${out.filter((r) => !r.ok).length} failing, ${out.filter((r) => r.skipped).length} skipped`);
+  ctx.log.info?.(`[mcp] daily check: ${out.filter((r) => r.ok && !r.skipped).length} ok, ${out.filter((r) => !r.ok && !r.offline).length} failing, ${out.filter((r) => r.offline).length} unreachable (checked again), ${out.filter((r) => r.skipped).length} skipped`);
   return out;
 }
 
 /** Starts the daily check; returns the stop function. */
-export function startDailyCheck(ctx: Ctx, mgr: McpManager, o: { firstMs?: number; everyMs?: number } = {}): () => void {
+export function startDailyCheck(ctx: Ctx, mgr: McpManager, o: { firstMs?: number; everyMs?: number; offlineMs?: number } = {}): () => void {
   let busy = false;
-  const run = async () => {
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  // Apps that could not be reached in the last check, and how many quick re-checks they have had.
+  let offline: { ids: string[]; tries: number } = { ids: [], tries: 0 };
+  const run = async (only?: string[]) => {
     if (busy) return;
     busy = true;
     try {
-      await checkAll(ctx, mgr);
+      const final = !!only && offline.tries + 1 >= OFFLINE_TRIES;
+      const results = await checkAll(ctx, mgr, undefined, { only, offlineFinal: final });
+      const ids = results.filter((r) => r.offline).map((r) => r.id);
+      offline = ids.length ? { ids, tries: only ? offline.tries + 1 : 0 } : { ids: [], tries: 0 };
+      if (retry) clearTimeout(retry);
+      retry = null;
+      if (ids.length) {
+        retry = setTimeout(() => void run(offline.ids), o.offlineMs ?? OFFLINE_RETRY_MS);
+        retry.unref?.();
+      }
     } catch (e) {
       ctx.log.error('[mcp] daily check failed', e);
     } finally {
       busy = false;
     }
   };
-  const first = setTimeout(run, o.firstMs ?? FIRST_CHECK_MS);
-  const every = setInterval(run, o.everyMs ?? CHECK_EVERY_MS);
+  const first = setTimeout(() => void run(), o.firstMs ?? FIRST_CHECK_MS);
+  const every = setInterval(() => void run(), o.everyMs ?? CHECK_EVERY_MS);
   first.unref?.();
   every.unref?.();
   return () => {
     clearTimeout(first);
     clearInterval(every);
+    if (retry) clearTimeout(retry);
   };
 }

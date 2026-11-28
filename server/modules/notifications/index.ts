@@ -249,6 +249,8 @@ export class NotificationService {
     if (!e.userId || e.userId === '*') return;
     try {
       if (e.type === 'notification') this.record(e.userId, e.data);
+      // A module saw that what it warned about is over (an app works again): its warning is read, not left standing.
+      else if (e.type === 'notification.resolved' && typeof e.data?.ref === 'string' && e.data.ref) this.markRead(e.userId, { ref: e.data.ref });
       else if (e.type === 'run.updated') this.onRun(e.userId, e.data);
       else if (e.type === 'approval.updated' && e.data?.id && e.data.status && e.data.status !== 'pending') this.markRead(e.userId, { ref: `apr:${e.data.id}` });
     } catch (err: any) {

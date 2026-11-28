@@ -215,14 +215,33 @@ export function clearBankCache() {
   cache.clear();
 }
 
-function findAccounts(all: BankLink[], wanted?: string): (BankAccount & { bank: string })[] {
+/**
+ * The accounts that fit what a bot asked for: an account id (bank_accounts `id`), an IBAN or its last digits, or a name;
+ * `currency` picks among accounts with one IBAN. 28 Nov 2026: Revolut gives its EUR and USD account the same IBAN, so
+ * "geef het IBAN" could never pick one and the bot could not read Revolut at all. A currency in the text works too
+ * ("LT12… USD").
+ */
+export function findAccounts(all: BankLink[], wanted?: string, currency?: string): (BankAccount & { bank: string })[] {
   const flat = all.flatMap((l) => l.accounts.map((a) => ({ ...a, bank: l.bank })));
-  const w = String(wanted || '').replace(/\s+/g, '').toLowerCase();
-  if (!w) return flat;
-  const hit = flat.filter((a) => a.uid.toLowerCase() === w || a.iban.toLowerCase() === w || a.iban.toLowerCase().endsWith(w) || a.name.replace(/\s+/g, '').toLowerCase().includes(w));
-  if (!hit.length) throw new Error(`Geen gekoppelde rekening gevonden voor “${wanted}”. Gebruik bank_accounts voor de lijst.`);
+  let w = String(wanted || '').replace(/\s+/g, '').toLowerCase();
+  let cur = String(currency || '').trim().toUpperCase();
+  const inText = w.match(/^(.*?)[-/(]?([a-z]{3})\)?$/);
+  if (!cur && inText && inText[1] && /\d/.test(inText[1]) && flat.some((a) => (a.currency || '').toLowerCase() === inText[2])) {
+    w = inText[1];
+    cur = inText[2].toUpperCase();
+  }
+  let hit = w ? flat.filter((a) => a.uid.toLowerCase() === w || a.iban.toLowerCase() === w || a.iban.toLowerCase().endsWith(w) || a.name.replace(/\s+/g, '').toLowerCase().includes(w)) : flat;
+  if (w && !hit.length) throw new Error(`Geen gekoppelde rekening gevonden voor “${wanted}”. Gebruik bank_accounts voor de lijst.`);
+  if (cur) {
+    const own = hit.filter((a) => (a.currency || '').toUpperCase() === cur);
+    if (!own.length) throw new Error(`Geen gekoppelde rekening in ${cur}${w ? ` voor “${wanted}”` : ''}. Gebruik bank_accounts voor de lijst.`);
+    hit = own;
+  }
   return hit;
 }
+
+/** "LT12 3456 (EUR), LT12 3456 (USD)": the accounts a question fits, with what tells them apart. */
+const which = (hits: (BankAccount & { bank: string })[]) => hits.map((h) => `${h.iban}${h.currency ? ` (${h.currency})` : ''} id ${h.uid}`).join(', ');
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const stamp = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
@@ -239,20 +258,23 @@ export const BANK_TOOLS: BTool[] = [
   {
     name: 'bank_accounts',
     title: 'Bankrekeningen',
-    description: 'De gekoppelde bankrekeningen van de eigenaar: bank, naam, IBAN en tot wanneer de toestemming bij de bank geldt.',
+    description: 'De gekoppelde bankrekeningen van de eigenaar: id, bank, naam, IBAN, valuta en tot wanneer de toestemming bij de bank geldt. Hebben twee rekeningen hetzelfde IBAN (Revolut: één per valuta), kies er dan een met de valuta of het id.',
     input: {},
     run: async (_a, x) => ({
-      accounts: x.links.flatMap((l) => l.accounts.map((a) => ({ bank: l.bank, name: a.name, iban: a.iban, currency: a.currency, toestemming_tot: l.validUntil.slice(0, 10) }))),
+      accounts: x.links.flatMap((l) => l.accounts.map((a) => ({ id: a.uid, bank: l.bank, name: a.name, iban: a.iban, currency: a.currency, toestemming_tot: l.validUntil.slice(0, 10) }))),
     }),
   },
   {
     name: 'bank_balances',
     title: 'Saldo',
     description: 'Het saldo van de gekoppelde bankrekeningen (alle, of één: geef het IBAN, de laatste cijfers ervan of de naam). Antwoorden worden een kwartier bewaard; banken staan maar een paar opvragingen per dag toe.',
-    input: { account: z.string().optional().describe('IBAN, de laatste cijfers of de naam van één rekening; leeg = alle rekeningen') },
+    input: {
+      account: z.string().optional().describe('Id (uit bank_accounts), IBAN, de laatste cijfers of de naam van één rekening; leeg = alle rekeningen'),
+      currency: z.string().optional().describe('Valuta (EUR, USD …) als één IBAN meer rekeningen heeft, zoals bij Revolut'),
+    },
     run: async (a, x) => {
       const out = [];
-      for (const acc of findAccounts(x.links, a.account)) {
+      for (const acc of findAccounts(x.links, a.account, a.currency)) {
         try {
           const r = await cached(`bal:${acc.uid}`, () => x.call('GET', `/accounts/${encodeURIComponent(acc.uid)}/balances`));
           out.push({ bank: acc.bank, name: acc.name, iban: acc.iban, balances: tidyBalances(r.value), stand_van: stamp(r.at) });
@@ -268,14 +290,18 @@ export const BANK_TOOLS: BTool[] = [
     title: 'Mutaties',
     description: 'De af- en bijschrijvingen van één bankrekening over een periode (standaard de laatste 30 dagen; banken geven vaak hooguit 90 dagen terug). Bij is positief, af is negatief. Antwoorden worden een kwartier bewaard.',
     input: {
-      account: z.string().describe('IBAN, de laatste cijfers of de naam van de rekening (zie bank_accounts)'),
+      account: z.string().describe('Id (uit bank_accounts), IBAN, de laatste cijfers of de naam van de rekening'),
+      currency: z.string().optional().describe('Valuta (EUR, USD …) als één IBAN meer rekeningen heeft, zoals bij Revolut'),
       from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Vanaf deze dag (JJJJ-MM-DD)'),
       to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Tot en met deze dag (JJJJ-MM-DD)'),
       limit: z.number().int().min(1).max(1000).optional().describe('Hoogstens zoveel mutaties, de nieuwste eerst (standaard 200)'),
     },
     run: async (a, x) => {
-      const hits = findAccounts(x.links, a.account);
-      if (hits.length > 1) throw new Error(`“${a.account}” past bij meer rekeningen (${hits.map((h) => h.iban).join(', ')}). Geef het IBAN.`);
+      const hits = findAccounts(x.links, a.account, a.currency);
+      if (hits.length > 1) {
+        const oneIban = new Set(hits.map((h) => h.iban)).size === 1;
+        throw new Error(`“${a.account}” past bij meer rekeningen: ${which(hits)}. ${oneIban ? 'Geef ook de valuta (currency) of het id.' : 'Geef het volledige IBAN, of het id.'}`);
+      }
       const acc = hits[0];
       const to = a.to || day(new Date());
       const from = a.from || day(new Date(Date.parse(to) - 30 * 86400_000));

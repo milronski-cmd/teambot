@@ -65,6 +65,38 @@ function truncate(s: string, max = MAX_TEXT) {
   return `${s.slice(0, half)}\n… (${s.length - 2 * half} tekens weggelaten — vraag gerichter of gebruik paginering) …\n${s.slice(-half)}`;
 }
 
+/**
+ * An app's JSON answer without what carries nothing: indentation, and fields that are null, empty text, an empty list or
+ * an empty object. 28 Nov 2026: one Stripe answer was 24,000 characters and cut off, most of it `"veld": null`; mail
+ * searches came indented. The same data in often half the characters: less is cut off, and a bot's context fills slower
+ * (the customer service bot's ran full on such answers). Anything that is not JSON stays exactly as it is; 0, false and
+ * the order of list items always stay.
+ */
+export function compactJson(text: string): string {
+  const t = text.trim();
+  if (t.length < 300 || (t[0] !== '{' && t[0] !== '[')) return text;
+  let v: unknown;
+  try {
+    v = JSON.parse(t);
+  } catch {
+    return text;
+  }
+  const strip = (x: any, depth: number): any => {
+    if (Array.isArray(x)) return x.map((y) => strip(y, depth + 1));
+    if (!x || typeof x !== 'object' || depth > 60) return x;
+    const out: Record<string, any> = {};
+    for (const [k, y] of Object.entries(x)) {
+      if (y === null || y === undefined || y === '') continue;
+      const s = strip(y, depth + 1);
+      if (Array.isArray(s) ? !s.length : s && typeof s === 'object' && !Object.keys(s).length) continue;
+      out[k] = s;
+    }
+    return out;
+  };
+  const out = JSON.stringify(strip(v, 0));
+  return out.length < t.length ? out : text;
+}
+
 const EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'audio/wav': '.wav', 'audio/mpeg': '.mp3', 'application/pdf': '.pdf', 'text/plain': '.txt' };
 
 function saveAttachment(ctx: Ctx, userId: string, threadId: string | null, base: string, mime: string, b64: string): AttachmentRef | string {
@@ -102,7 +134,7 @@ export function formatContent(ctx: Ctx, userId: string, threadId: string | null,
   };
   for (const b of Array.isArray(content) ? content.slice(0, 200) : []) {
     if (!b || typeof b !== 'object') continue;
-    if (b.type === 'text') parts.push(String(b.text ?? ''));
+    if (b.type === 'text') parts.push(compactJson(String(b.text ?? '')));
     else if (b.type === 'image') addBlob(String(b.mimeType || 'image/png'), b.data, 'afbeelding');
     else if (b.type === 'audio') addBlob(String(b.mimeType || 'audio/wav'), b.data, 'audio');
     else if (b.type === 'resource' && b.resource) {
@@ -112,7 +144,7 @@ export function formatContent(ctx: Ctx, userId: string, threadId: string | null,
     } else if (b.type === 'resource_link') parts.push(`[link naar resource: ${String(b.uri || '')}${b.name ? ` (${String(b.name)})` : ''}${b.mimeType ? `, ${b.mimeType}` : ''}] — lees met mcp_read_resource`);
     else parts.push(`[onbekend inhoudstype: ${String(b.type).slice(0, 40)}]`);
   }
-  if (structured !== undefined && structured !== null && !parts.some((p) => p.trim())) parts.push(JSON.stringify(structured, null, 2));
+  if (structured !== undefined && structured !== null && !parts.some((p) => p.trim())) parts.push(compactJson(JSON.stringify(structured, null, 2)));
   return { text: truncate(parts.join('\n\n')), attachments };
 }
 
@@ -162,6 +194,12 @@ export function logCall(ctx: Ctx, row: { userId: string; connId: string; agentId
   });
   // Keep the log bounded per connection.
   ctx.store.exec('DELETE FROM mcp_calls WHERE connection_id = ? AND id <= (SELECT id FROM mcp_calls WHERE connection_id = ? ORDER BY id DESC LIMIT 1 OFFSET 2000)', row.connId, row.connId);
+  // The app works (again): an error from an earlier check is no longer true, and its warning is not left standing
+  // (28 Nov 2026: five "werkt niet meer" warnings stayed after a few minutes without internet).
+  if (row.ok && row.kind !== 'health' && ctx.store.one<any>('SELECT 1 FROM mcp_connections WHERE id = ? AND last_error IS NOT NULL', row.connId)) {
+    ctx.store.update('mcp_connections', row.connId, { last_error: null, updated_at: now() });
+    ctx.events.emit(row.userId, 'notification.resolved', { ref: `mcp-health:${row.connId}` });
+  }
 }
 
 function normalizeSchema(s: any) {
@@ -198,6 +236,13 @@ export function toolProvider(ctx: Ctx, mgr: McpManager) {
   };
 }
 
+/** A tool whose input is an HTTP call: a `method` field that may be DELETE, next to a `path` or `url`. */
+export function httpProxyTool(schema: any): boolean {
+  const p = schema?.properties;
+  const m = p?.method;
+  return !!m && Array.isArray(m.enum) && m.enum.map((x: unknown) => String(x).toUpperCase()).includes('DELETE') && !!(p.path || p.url || p.endpoint);
+}
+
 function mcpTool(ctx: Ctx, mgr: McpManager, c: ConnectionRow, t: ToolRow, name: string): ToolDef {
   // Money stays "danger" even when the risk was lowered by hand: a payment always asks the owner (broker.ts).
   const risk: ToolRisk = movesMoney(t.name) ? 'danger' : effectiveRisk(t);
@@ -224,6 +269,9 @@ function mcpTool(ctx: Ctx, mgr: McpManager, c: ConnectionRow, t: ToolRow, name: 
     ...(c.catalog_id === TRANSIP_ID && t.name === 'transip_domain_register' ? { impact: 'payment' as const } : {}),
     // An ordinary reply, with the owner's switch on, is a step the bot takes itself (google.ts plainReply).
     ...(c.catalog_id === GOOGLE_ID && t.name === 'gmail_send' ? { riskFor: (a: any, tc: any) => (ctx.store.getSetting<boolean>(tc.userId, MAIL_RULE, false) === true && plainReply(a) ? 'write' : risk) } : {}),
+    // One tool that does any call on an app's own API ({method, path}, like the shop system's cms_request): a DELETE
+    // removes something there, so that call is "danger" whatever the tool's own risk.
+    ...(risk !== 'danger' && httpProxyTool(t.input_schema) ? { riskFor: (a: any) => (String(a?.method || '').toUpperCase() === 'DELETE' ? 'danger' : risk) } : {}),
     async run(args: any, tc: ToolContext): Promise<ToolOutput> {
       const fresh = ctx.store.get<ConnectionRow>('mcp_connections', c.id);
       const row = ctx.store.one<any>('SELECT * FROM mcp_tools WHERE connection_id = ? AND name = ?', c.id, t.name);

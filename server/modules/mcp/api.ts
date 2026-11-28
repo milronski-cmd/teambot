@@ -1184,6 +1184,38 @@ export function registerRoutes(ctx: Ctx, mgr: McpManager, registry?: Registry) {
     }),
   );
 
+  /**
+   * "GitHub (alleen lezen)" becomes "GitHub" (lezen en schrijven) with the same login: TeamBot's GitHub app always asks
+   * for "repo" (an OAuth App has no read-only scope for private repositories, GITHUB_SCOPES), so only the address and
+   * the list of tools change, on the same host of GitHub. 28 Nov 2026, the owner: bots must be able to change his
+   * websites, which go live from their GitHub repositories. Then the read test again (it approves the new tools, with
+   * the stricter risks of the "GitHub" entry) and, unless `actions: false`, actions on.
+   */
+  api.post(
+    '/mcp/connections/:id/upgrade',
+    ah(async (req) => {
+      const u = user(req);
+      const c = ownConn(ctx, req);
+      const to = c.catalog_id === 'github-readonly' ? catalogEntry('github') : undefined;
+      if (!to?.url) throw bad('Deze koppeling heeft geen versie die ook kan schrijven.');
+      if (c.auth !== 'oauth' || safeHost(to.url) !== safeHost(c.url)) throw bad('Deze koppeling kan alleen met opnieuw inloggen worden uitgebreid: koppel “GitHub” opnieuw.');
+      const toolsets = String(req.body?.toolsets || 'repos,issues,pull_requests,actions').toLowerCase().replace(/[^a-z_,]/g, '').slice(0, 200);
+      const { securityChanged: _changed, ...p } = applyBody(ctx, mgr, u.id, { url: to.url, headers: [{ name: 'X-MCP-Toolsets', value: toolsets }] }, c, c.id);
+      Object.assign(p, { catalog_id: to.id, name: to.name, label: c.label, slug: uniqueSlug(ctx, u.id, to.name + (c.label ? '_' + c.label : ''), c.id), verified_at: null, allow_actions: false, verify_result: null });
+      await mgr.stop(c.id, 'uitgebreid met schrijven');
+      ctx.store.update('mcp_connections', c.id, { ...p, updated_at: now() });
+      ctx.audit(u.id, 'mcp.connection.upgraded', { id: c.id, from: c.catalog_id, to: to.id, toolsets });
+      const r = await verify(u.id, getConn(ctx, c.id)!, { tool: 'get_me' });
+      if (r.ok && req.body?.actions !== false) {
+        ctx.store.update('mcp_connections', c.id, { allow_actions: true, updated_at: now() });
+        ctx.audit(u.id, 'mcp.actions.enabled', { id: c.id, name: to.name });
+      }
+      const fresh = getConn(ctx, c.id)!;
+      emit(u.id, fresh);
+      return { ok: r.ok, error: r.ok ? undefined : (r as any).error, connection: connView(ctx, mgr, fresh, true) };
+    }),
+  );
+
   // ---- tools: risk override, enable, approve ----
   api.patch(
     '/mcp/connections/:id/tools/:name',

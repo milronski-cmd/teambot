@@ -60,10 +60,11 @@ test('every run of a routine in its own conversation starts a new Claude Code se
   }
 });
 
-test('Claude Code compacts within a long turn at the same number as TeamBot between turns; not when the owner switched compaction off', async () => {
+test('Claude Code compacts within a long turn at 200,000 (not near 967,000 on a 1M model, not at 100,000 where it thrashed); not when the owner switched compaction off', async () => {
   // Seen 22 nov 2026: one long task grew to 650,000 tokens per step; on its own Claude Code compacts a 1M-token model
-  // only near 967,000. Tried on the real Claude Code with this setting: 67% less input, the same answers.
-  const { CLI_CONTEXT_CAP } = await import('../server/agent/compaction.js');
+  // only near 967,000. 28 nov 2026: at 100,000 a bot that starts at ~49,000 tokens compacted every few steps and Claude
+  // Code stopped with "Autocompact is thrashing" (compaction.ts CLI_TURN_WINDOW).
+  const { CLI_TURN_WINDOW } = await import('../server/agent/compaction.js');
   const t = await startTestApp();
   process.env.FAKE_CLI_LOG = path.join(t.dir, 'fake-cli.log');
   try {
@@ -72,8 +73,8 @@ test('Claude Code compacts within a long turn at the same number as TeamBot betw
     const th = await t.api('POST', '/threads', { agentId: bot.id });
     await t.say(th.id, 'Lees alles na.');
     const first = fs.readFileSync(process.env.FAKE_CLI_LOG!, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.argv?.includes('-p')).at(-1);
-    assert.equal(CLI_CONTEXT_CAP, 100_000);
-    assert.equal(first.autoCompactWindow, String(CLI_CONTEXT_CAP));
+    assert.equal(CLI_TURN_WINDOW, 200_000);
+    assert.equal(first.autoCompactWindow, String(CLI_TURN_WINDOW));
     // The owner switched compaction off for this bot: Claude Code keeps its own setting.
     const a = t.app.ctx.store.agent(bot.id)!;
     t.app.ctx.store.updateAgent(bot.id, { settings: { ...a.settings, compaction: false } });

@@ -44,7 +44,7 @@ export const GOOGLE_SERVICES: GoogleService[] = [
   { id: 'ads', name: 'Google Ads', line: 'Campagnes, zoekwoorden en kosten', scopes: [S + 'adwords'], apis: ['googleads.googleapis.com'] },
   { id: 'analytics', name: 'Analytics', line: 'Bezoekers en conversies', scopes: [S + 'analytics.readonly', S + 'analytics.edit'], apis: ['analyticsdata.googleapis.com', 'analyticsadmin.googleapis.com'] },
   { id: 'tagmanager', name: 'Tag Manager', line: 'Tags, triggers en variabelen van je containers', scopes: [S + 'tagmanager.readonly'], apis: ['tagmanager.googleapis.com'] },
-  { id: 'gmail', name: 'Gmail', line: 'Mail lezen, concepten maken en versturen', scopes: [S + 'gmail.readonly', S + 'gmail.compose'], apis: ['gmail.googleapis.com'] },
+  { id: 'gmail', name: 'Gmail', line: 'Mail lezen, ordenen, concepten maken en versturen', scopes: [S + 'gmail.readonly', S + 'gmail.compose', S + 'gmail.modify'], apis: ['gmail.googleapis.com'] },
   { id: 'calendar', name: 'Agenda', line: 'Afspraken lezen en maken', scopes: [S + 'calendar.events'], apis: ['calendar-json.googleapis.com'] },
   { id: 'drive', name: 'Drive', line: 'Bestanden zoeken en lezen', scopes: [S + 'drive.readonly'], apis: ['drive.googleapis.com'] },
 ];
@@ -779,6 +779,83 @@ export const GOOGLE_TOOLS: GTool[] = [
     run: async (a, g) => {
       await g('DELETE', `${GMAIL}/drafts/${a.draft}`);
       return { deleted: a.draft };
+    },
+  },
+  // Ordering the mailbox (28 Nov 2026: the bots could read but not mark anything, so every run read all mail again, and
+  // a full mailbox could not be cleaned up). Needs the right "gmail.modify" (a new login asks for it).
+  {
+    name: 'gmail_labels',
+    service: 'gmail',
+    title: 'Labels bekijken',
+    kind: 'read',
+    description: 'De labels van deze mailbox (eigen labels en die van Gmail zelf), met het aantal berichten en ongelezen berichten per label.',
+    input: {},
+    run: async (_a, g) => {
+      const r = await g('GET', `${GMAIL}/labels`);
+      // The counts are only in each label's own answer: the owner's labels and the main ones of Gmail, at most 40 calls.
+      const main = new Set(['INBOX', 'UNREAD', 'SPAM', 'TRASH', 'SENT', 'DRAFT', 'STARRED', 'IMPORTANT']);
+      const wanted = ((r.labels || []) as any[]).filter((l) => l.type !== 'system' || main.has(l.id)).slice(0, 40);
+      const rows = await Promise.all(wanted.map((l) => g('GET', `${GMAIL}/labels/${encodeURIComponent(l.id)}`).catch(() => l)));
+      return rows.map((l: any) => ({ name: l.name, type: l.type === 'system' ? 'gmail' : 'eigen', messages: l.messagesTotal, unread: l.messagesUnread }));
+    },
+  },
+  {
+    name: 'gmail_mark',
+    service: 'gmail',
+    title: 'Mail ordenen',
+    kind: 'write',
+    scope: S + 'gmail.modify',
+    description:
+      'Orden mail in Gmail, tot 50 berichten tegelijk (id’s uit gmail_search): als gelezen of ongelezen markeren (read), archiveren (archive: uit de inbox, blijft bewaard en vindbaar), terug naar de inbox (inbox), en labels erbij of eraf (een nieuw label wordt gemaakt). Geef afgehandelde mail bijvoorbeeld het label "TeamBot/verwerkt"; zoek de volgende keer met -label:teambot-verwerkt, dan lees je die niet opnieuw.',
+    input: {
+      ids: z.array(z.string().regex(/^[A-Za-z0-9_-]{4,64}$/)).min(1).max(50).describe('Bericht-id’s uit gmail_search'),
+      read: z.boolean().optional().describe('true = gelezen, false = ongelezen'),
+      archive: z.boolean().optional().describe('true = uit de inbox (archiveren)'),
+      inbox: z.boolean().optional().describe('true = terug naar de inbox'),
+      addLabels: z.array(z.string().min(1).max(100)).max(10).optional().describe('Labelnamen om toe te voegen'),
+      removeLabels: z.array(z.string().min(1).max(100)).max(10).optional().describe('Labelnamen om weg te halen'),
+    },
+    run: async (a, g) => {
+      const all = (((await g('GET', `${GMAIL}/labels`)).labels || []) as any[]).map((l) => ({ id: String(l.id), name: String(l.name) }));
+      const find = (n: string) => all.find((l) => l.name.toLowerCase() === n.trim().toLowerCase() || l.id === n.trim().toUpperCase());
+      const add = new Set<string>();
+      const remove = new Set<string>();
+      for (const n of a.addLabels || []) {
+        let l = find(n);
+        if (!l) {
+          const made = await g('POST', `${GMAIL}/labels`, { body: { name: n.trim(), labelListVisibility: 'labelShow', messageListVisibility: 'show' } });
+          l = { id: String(made.id), name: String(made.name) };
+          all.push(l);
+        }
+        add.add(l.id);
+      }
+      for (const n of a.removeLabels || []) {
+        const l = find(n);
+        if (l) remove.add(l.id);
+      }
+      if (a.read === true) remove.add('UNREAD');
+      if (a.read === false) add.add('UNREAD');
+      if (a.archive === true) remove.add('INBOX');
+      if (a.inbox === true) add.add('INBOX');
+      for (const id of add) remove.delete(id);
+      if (!add.size && !remove.size) throw new Error('Geef aan wat er moet gebeuren: read, archive, inbox, addLabels of removeLabels.');
+      await g('POST', `${GMAIL}/messages/batchModify`, { body: { ids: a.ids, ...(add.size ? { addLabelIds: [...add] } : {}), ...(remove.size ? { removeLabelIds: [...remove] } : {}) } });
+      const name = (id: string) => all.find((l) => l.id === id)?.name || id;
+      return { berichten: a.ids.length, erbij: [...add].map(name), eraf: [...remove].map(name) };
+    },
+  },
+  {
+    name: 'gmail_trash',
+    service: 'gmail',
+    title: 'Naar de prullenbak',
+    // Removing mail from sight is a step outward like sending: "danger" (asks, unless the bot may act on its own).
+    kind: 'send',
+    scope: S + 'gmail.modify',
+    description: 'Verplaats mail naar de prullenbak, tot 50 berichten tegelijk (id’s uit gmail_search). Gmail bewaart hem daar 30 dagen; tot dan kan hij terug. Alleen voor reclame, nieuwsbrieven, spam en dubbele mail; nooit mail van klanten, de bank, de overheid of over geld.',
+    input: { ids: z.array(z.string().regex(/^[A-Za-z0-9_-]{4,64}$/)).min(1).max(50).describe('Bericht-id’s uit gmail_search') },
+    run: async (a, g) => {
+      for (const id of a.ids) await g('POST', `${GMAIL}/messages/${encodeURIComponent(id)}/trash`);
+      return { naar_prullenbak: a.ids.length, terug_te_halen_tot: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10) };
     },
   },
   {

@@ -1130,6 +1130,13 @@ function BotPage({ id }: { id: string }) {
                     setting="agent.fullAccessExternal"
                   />
                 )}
+                {d.access_mode === 'full' && !!d.settings?.fullAccessExternal && (
+                  <SwitchRow
+                    checked={!!d.settings?.askBeforeSending}
+                    onChange={(v) => set({ settings: { ...(d.settings || {}), askBeforeSending: v } })}
+                    setting="agent.askBeforeSending"
+                  />
+                )}
                 {d.access_mode === 'auto' && (
                   <SwitchRow
                     checked={!!d.settings?.autoReview}

@@ -85,7 +85,8 @@ test('forwardemail: set up with the API token, the bots read domains and make an
 
     const r = await t.api('POST', `/mcp/connections/${conn.id}/test`, { tool: 'forwardemail_domains', args: {} });
     assert.match(r.sample.text, /nieuw\.nl/);
-    assert.match(r.sample.text, /"dns_compleet": false/);
+    // (App answers reach the bot without indentation: mcp/tools.ts compactJson.)
+    assert.match(r.sample.text, /"dns_compleet": ?false/);
     assert.match(r.sample.text, /"MX"/);
     // What is missing comes back as an answer the bot can act on (with transip_dns_add), not as a failure.
     const v = await t.api('POST', `/mcp/connections/${conn.id}/test`, { tool: 'forwardemail_domain_verify', args: { domain: 'nieuw.nl' } });
@@ -93,7 +94,7 @@ test('forwardemail: set up with the API token, the bots read domains and make an
     assert.match(v.sample.text, /MX records missing/);
     assert.ok(f.seen.some((x) => x.path === '/v1/domains/nieuw.nl/verify-records'));
     const ok = await t.api('POST', `/mcp/connections/${conn.id}/test`, { tool: 'forwardemail_domain_verify', args: { domain: 'voorbeeld.nl' } });
-    assert.match(ok.sample.text, /"ok": true/);
+    assert.match(ok.sample.text, /"ok": ?true/);
 
     const client = new Client({ name: 'test', version: '1' });
     const [mine, theirs] = InMemoryTransport.createLinkedPair();

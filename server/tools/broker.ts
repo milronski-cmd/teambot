@@ -141,6 +141,10 @@ export class Broker {
       const impact = impactOf(tool, args, agent);
       if (impact === 'payment') return 'ask';
       if (impact === 'local') return 'allow';
+      // "Maar berichten aan mensen eerst vragen" (settings.askBeforeSending): a mail or chat message to someone else asks,
+      // while the bot's other outside work (its websites, the shop system, ads) still runs by itself. 28 Nov 2026, the
+      // owner: "versturen zonder vragen nu nog niet" — and "niet elke bevoegdheid vraagt mij, dan is het niet automatisch".
+      if (agent.settings?.askBeforeSending === true && sendsMessage(tool.name)) return 'ask';
       return agent.settings?.fullAccessExternal === true ? 'allow' : 'ask';
     }
     if (mode === 'readonly') return tool.risk === 'read' || override === 'allow' ? (tool.risk === 'read' ? 'allow' : 'deny') : 'deny';
@@ -492,6 +496,14 @@ export class Broker {
 }
 
 /** Impact of a danger tool call (fail-safe: anything unknown counts as external). */
+/**
+ * A tool that sends a message to a person: mail (gmail_send, outlook_send), a channel message (channel_send), chat apps.
+ * Not a draft, not a forwarding address of a mail domain (forwardemail_*), not an app action.
+ */
+export function sendsMessage(name: string): boolean {
+  return /(?:^|_)(?:send|reply)(?:_|$)|_forward$|^channel_send$|(?:^|_)(?:sms|whatsapp|telegram)_(?:send|message)|post_?message/i.test(String(name || ''));
+}
+
 export function impactOf(tool: { impact?: ToolDef['impact'] }, args: any, agent: Agent): ToolImpact {
   try {
     const v = typeof tool.impact === 'function' ? tool.impact(args ?? {}, agent) : tool.impact;

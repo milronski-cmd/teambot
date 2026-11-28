@@ -25,6 +25,7 @@ const SETTING: Record<string, string> = {
   autoReview: 'Automatische controle',
   autoReviewModel: 'Model voor de automatische controle',
   fullAccessExternal: 'Volledige toegang: ook versturen naar anderen',
+  askBeforeSending: 'Berichten aan mensen eerst vragen',
   allowPrivateNetwork: 'Interne netwerkadressen openen',
   maxTurns: 'Maximaal aantal stappen',
   vision: 'Afbeeldingen bekijken',

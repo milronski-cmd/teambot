@@ -12,7 +12,7 @@ import { canonicalJson } from '../../tools/broker.js';
 import * as S from './schedule.js';
 import * as T from './triggers.js';
 import { fallbackLimitWait, isQuotaWindow, isUsageLimit, parseLimitReset } from './limits.js';
-import { fallbackList, plainEngineError } from '../../agent/fallback.js';
+import { fallbackList, isContextOverflow, plainEngineError } from '../../agent/fallback.js';
 import { gatherProof, type Proof } from './proof.js';
 import { blockedError, preflight } from './preflight.js';
 import { RoutineWatch, timeAndDay } from './watch.js';
@@ -1471,7 +1471,15 @@ export class RoutineEngine {
     } else if (rr.meta?.limitWait) {
       ctx.chat.addEvent(thread, `De limiet is voorbij: routine “${r.name}” probeert het opnieuw.`, { kind: 'routine_retry', routineRunId: rr.id });
     } else {
-      ctx.chat.addEvent(thread, `Nieuwe poging ${rr.attempt} van ${rr.max_attempts} voor routine “${r.name}”.`, { kind: 'routine_retry', routineRunId: rr.id });
+      ctx.chat.addEvent(thread, rr.meta?.freshSession ? `Nieuwe poging ${rr.attempt} van ${rr.max_attempts} voor routine “${r.name}”, in een frisse sessie.` : `Nieuwe poging ${rr.attempt} van ${rr.max_attempts} voor routine “${r.name}”.`, { kind: 'routine_retry', routineRunId: rr.id });
+      // The last try outgrew the engine's working memory (finalize): the same session would read all of it again, so this
+      // one starts fresh from the routine's message. What the bot saved on the way (team database, dossiers) is still there.
+      if (rr.meta?.freshSession) {
+        const m = ctx.store.message(messageId);
+        const own = r.options.runIn !== 'main' && !(r.options.waitpoint && thread.id === r.options.waitpoint.threadId);
+        ctx.store.forgetEngineSessions(thread.id, own && m ? { meta: { routineId: r.id, contextFromSeq: m.seq } } : { agentId: agent.id });
+        rr = this.updateRun(rr.id, { meta: { ...(this.getRun(rr.id)?.meta || rr.meta || {}), freshSession: false } });
+      }
     }
     // A vaste taak runs on the cheapest engine and never moves on to a paid one (meta.duty, set by duties.before).
     const dm = rr.meta?.duty;
@@ -1581,11 +1589,14 @@ export class RoutineEngine {
         err = `${err} (na ${r.options.maxLimitWaitHours} uur wachten op de limiet nog steeds niet gelukt)`;
       }
     }
-    if (kind === 'retryable' && mayRetry && rr.attempt < rr.max_attempts) {
-      const at = now + backoffMs(rr.attempt);
-      this.updateRun(rr.id, { ...base, finished_at: null, status: 'retrying', attempt: rr.attempt + 1, next_retry_at: iso(at), error: err });
+    // The conversation outgrew the engine's working memory ("Autocompact is thrashing", "prompt is too long"): not a
+    // provider fault and not the owner's to fix, so one more try soon, in a fresh session (the start of the next attempt).
+    const overflow = isContextOverflow(err);
+    if ((kind === 'retryable' || overflow) && mayRetry && rr.attempt < rr.max_attempts) {
+      const at = now + (overflow ? 30_000 : backoffMs(rr.attempt));
+      this.updateRun(rr.id, { ...base, finished_at: null, status: 'retrying', attempt: rr.attempt + 1, next_retry_at: iso(at), error: err, ...(overflow ? { meta: { ...(this.getRun(rr.id)?.meta || rr.meta || {}), freshSession: true } } : {}) });
       const t = rr.thread_id ? ctx.store.thread(rr.thread_id) : null;
-      if (t && r) ctx.chat.addEvent(t, `Providerfout bij routine “${r.name}”. Nieuwe poging ${rr.attempt + 1} van ${rr.max_attempts} om ${S.formatLocal(at, r.timezone)}.`, { kind: 'routine_retry', routineRunId: rr.id });
+      if (t && r) ctx.chat.addEvent(t, overflow ? `Het werkgeheugen van routine “${r.name}” raakte vol. Nieuwe poging ${rr.attempt + 1} van ${rr.max_attempts} om ${S.formatLocal(at, r.timezone)}, in een frisse sessie.` : `Providerfout bij routine “${r.name}”. Nieuwe poging ${rr.attempt + 1} van ${rr.max_attempts} om ${S.formatLocal(at, r.timezone)}.`, { kind: 'routine_retry', routineRunId: rr.id });
       // Never wait for the last attempt before saying something went wrong: one notification at the first failure.
       if (r && rr.attempt === 1 && r.options.notify !== 'never') this.notify(r, `Routine “${r.name}” mislukt`, `${plainEngineError(err).slice(0, 200)} Nieuwe poging ${rr.attempt + 1} van ${rr.max_attempts} om ${S.formatLocal(at, r.timezone)}.`, link, { routineRunId: rr.id, level: 'error' });
       if (r) this.emitRoutine(this.routine(r.id)!);
@@ -1595,7 +1606,9 @@ export class RoutineEngine {
     this.updateRun(rr.id, { ...base, status: 'error', error: err });
     if (!r) return;
     const fails = counted ? r.fail_count + 1 : r.fail_count;
-    setRoutine({ last_status: 'error', last_summary: err.slice(0, 500), fail_count: fails });
+    // What the owner reads: a known engine error in plain Dutch (the raw text stays in the run for diagnosis).
+    const shown = plainEngineError(err) || err;
+    setRoutine({ last_status: 'error', last_summary: shown.slice(0, 500), fail_count: fails });
     const pauseReason =
       counted && kind === 'entitlement'
         ? `Automatisch gepauzeerd: de AI-provider weigerde de opdracht (sleutel, tegoed of abonnement). ${err.slice(0, 200)}`
@@ -1611,7 +1624,7 @@ export class RoutineEngine {
           : `Gepauzeerd na ${fails} mislukte runs op rij, zodat hij niet blijft mislukken. Zet hem weer aan met Aanzetten zodra het probleem is opgelost. Laatste fout: ${err}`;
       this.notify(r, `Routine “${r.name}” gepauzeerd`, told, `#/m/routines/r/${r.id}`, { routineRunId: rr.id, level: 'error' });
     } else {
-      if (r.options.notify !== 'never') this.notify(r, `Routine “${r.name}” mislukt`, err, link, { routineRunId: rr.id, level: 'error' });
+      if (r.options.notify !== 'never') this.notify(r, `Routine “${r.name}” mislukt`, shown, link, { routineRunId: rr.id, level: 'error' });
       this.emitRoutine(this.routine(r.id)!);
     }
     if (r) this.deliverFailure(r, rr.id, err);
@@ -1909,6 +1922,13 @@ ${redact(err).slice(0, 1500)}`, files: [], senderName: agent?.name, agentId: r.a
       return { status: 200, body: { accepted: false, paused: true } };
     }
     const dedupeKey = e.test ? `test:${newId()}` : e.dedupeKey;
+    // "Samennemen" (trigger config.together): a run of this routine is already waiting to start, and that run reads
+    // everything new itself (a customer service round over the whole inbox). Another run per mail would only do the same
+    // work again (28 Nov 2026: ten mails would have meant ten full rounds). A run that is busy still gets one after it.
+    if (t.config?.together && !e.test && this.ctx.store.one("SELECT 1 AS x FROM routine_runs WHERE routine_id = ? AND status IN ('pending','retrying') LIMIT 1", r.id)) {
+      this.recordEvent(t, dedupeKey, 'merged', e.event, `${e.label}: samengenomen met de run die al klaarstaat`, data);
+      return { status: 200, body: { accepted: false, merged: true } };
+    }
     let out: { status: number; body: any } = { status: 200, body: { accepted: false, duplicate: true } };
     let claimed: RoutineRun | null = null;
     this.ctx.store.tx(() => {
@@ -2076,6 +2096,8 @@ ${redact(err).slice(0, 1500)}`, files: [], senderName: agent?.name, agentId: r.a
       config.intervalMinutes = Math.round(clamp(c.intervalMinutes, POLL_MIN.folder, 1440, 1));
     } else if (kind === 'email') {
       config.accountId = c.accountId ? String(c.accountId).slice(0, 200) : '';
+      // New mail while a run already waits to start: no extra run (acceptEvent).
+      if (c.together !== undefined) config.together = !!c.together;
       // Package B4: a mailbox of the routine's own team (empty = every mailbox of that team).
       const box = config.accountId && typeof this.ctx.services.channels?.emailBindings === 'function' ? this.ctx.services.channels.emailBindings(r.user_id).find((x: any) => x.id === config.accountId) : null;
       const wall = box && agent ? this.wallFor(agent, box.teamId, `Mailbox “${box.name}”`) : null;

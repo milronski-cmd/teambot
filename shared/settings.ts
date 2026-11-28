@@ -351,6 +351,15 @@ export const SETTINGS = settings({
     choices: ON_OFF,
     note: `Alleen bij volledige toegang. ${BOT_NOTE}`,
   },
+  'agent.askBeforeSending': {
+    title: 'Maar berichten aan mensen eerst vragen',
+    hint: 'Mails en chatberichten aan klanten en andere mensen legt de bot eerst aan jou voor. Zijn andere werk buiten (website, winkelsysteem, advertenties) doet hij wel zelf.',
+    on: 'bot',
+    call: 'PATCH /agents/:id',
+    field: 'settings.askBeforeSending',
+    choices: ON_OFF,
+    note: `Alleen bij volledige toegang met versturen naar anderen aan. ${BOT_NOTE}`,
+  },
   'agent.autoReview': {
     title: 'Automatische controle (aanbevolen bij automatisch)',
     hint: 'Een tweede controle kijkt of elke wijziging past bij wat jij vroeg.',

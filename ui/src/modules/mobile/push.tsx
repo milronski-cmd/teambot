@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bell, Send } from 'lucide-react';
 import { api, on } from '../../lib/api';
 import { t } from '../../lib/i18n';
-import { Badge, Button, Spinner, Toggle, timeAgo, toast, useAsync } from '../../components/ui';
+import { Badge, Button, Input, Spinner, Toggle, timeAgo, toast, useAsync } from '../../components/ui';
 import { MoreInfo } from '../../components/MoreInfo';
 import { SavedNote, SwitchRow, useSavedFlag } from '../../components/SettingControls';
 import * as pwa from './pwa';
@@ -125,6 +125,70 @@ export function usePushActions(push: PushState) {
 }
 export type PushActions = ReturnType<typeof usePushActions>;
 
+/**
+ * The Apple key of the iPhone app, for whoever builds that app himself (TestFlight): without it the app gets no
+ * notifications while it is closed. The .p8 file is read here and sent once to TeamBot, which keeps it encrypted.
+ */
+function AppleKey({ info, reload }: { info: PushInfo; reload(): void }) {
+  const [own, setOwn] = useState<{ keyId: string; teamId: string; topic: string } | null>(null);
+  const [pem, setPem] = useState('');
+  const [file, setFile] = useState('');
+  const [keyId, setKeyId] = useState('');
+  const [teamId, setTeamId] = useState('');
+  const [topic, setTopic] = useState('app.teambot.companion');
+  const { busy, run } = useAsync();
+  useEffect(() => {
+    api
+      .get<{ own: { keyId: string; teamId: string; topic: string } | null }>('/mobile/push/apns')
+      .then((r) => {
+        setOwn(r.own);
+        if (r.own) {
+          setKeyId(r.own.keyId);
+          setTeamId(r.own.teamId);
+          setTopic(r.own.topic);
+        }
+      })
+      .catch(() => {});
+  }, []);
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    setFile(f.name);
+    setPem(await f.text());
+    const m = f.name.match(/AuthKey_([A-Z0-9]{10})\.p8$/i);
+    if (m && !keyId) setKeyId(m[1].toUpperCase());
+  };
+  const save = () =>
+    run(async () => {
+      const r = await api.put<{ own: { keyId: string; teamId: string; topic: string } | null }>('/mobile/push/apns', { keyPem: pem, keyId, teamId, topic });
+      setOwn(r.own);
+      setPem('');
+      reload();
+    }, 'Apple-sleutel opgeslagen: de iPhone-app krijgt nu meldingen');
+  return (
+    <MoreInfo label={info.apns.configured ? 'iPhone-app: pushmeldingen via Apple staan aan' : 'iPhone-app: pushmeldingen via Apple instellen'}>
+      <div className="space-y-2 text-sm">
+        <p className="text-muted">
+          Bouw je de iPhone-app zelf (TestFlight)? Maak dan op developer.apple.com › Keys een sleutel met “Apple Push Notifications service” en kies hier het .p8-bestand. TeamBot bewaart hem versleuteld.
+        </p>
+        {own && <p>{t('Nu ingesteld: Key ID {0}, Team ID {1}, app {2}.', own.keyId, own.teamId, own.topic)}</p>}
+        <label className="block">
+          <span className="text-muted">Sleutelbestand (.p8)</span>
+          <input type="file" accept=".p8" className="mt-1 block w-full text-sm" onChange={(e) => void pick(e.target.files?.[0])} />
+          {file && <span className="text-muted">{file}</span>}
+        </label>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Input aria-label="Key ID" placeholder="Key ID" value={keyId} onChange={(e) => setKeyId(e.target.value)} />
+          <Input aria-label="Team ID" placeholder="Team ID" value={teamId} onChange={(e) => setTeamId(e.target.value)} />
+          <Input aria-label="Bundle-id van de app" placeholder="app.teambot.companion" value={topic} onChange={(e) => setTopic(e.target.value)} />
+        </div>
+        <Button size="sm" variant="primary" loading={busy} disabled={!pem || !keyId || !teamId} onClick={save}>
+          Opslaan
+        </Button>
+      </div>
+    </MoreInfo>
+  );
+}
+
 /** Web Push on this device, what alerts are for, a test, and the devices that get them. */
 export function PushDetails({ push, act, isDevice }: { push: PushState; act: PushActions; isDevice: boolean }) {
   const info = push.info!;
@@ -153,6 +217,7 @@ export function PushDetails({ push, act, isDevice }: { push: PushState; act: Pus
           </Button>
         </div>
       )}
+      {!isDevice && !native && <AppleKey info={info} reload={push.load} />}
       {act.results && (
         <ul className="space-y-1 text-sm">
           {act.results.map((r, i) => (

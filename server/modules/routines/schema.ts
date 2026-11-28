@@ -311,7 +311,7 @@ export interface Trigger {
   updated_at: string;
 }
 
-export type EventStatus = 'accepted' | 'filtered' | 'duplicate' | 'rejected' | 'limited' | 'paused' | 'baseline' | 'error';
+export type EventStatus = 'accepted' | 'filtered' | 'duplicate' | 'merged' | 'rejected' | 'limited' | 'paused' | 'baseline' | 'error';
 
 /**
  * Standaarden voor routines (Instellingen › Meer mogelijkheden, and Limieten on the Routines page). No built-in brake:

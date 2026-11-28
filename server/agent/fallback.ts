@@ -355,7 +355,20 @@ export function reasonText(kind: EngineErrorKind, resetAt?: number | null, tz?: 
 // ------------------------------------------------------------------ plain error text (Q-03)
 
 /** What an engine's own (mostly English) error text is about. */
-export type PlainErrorKind = 'missing' | 'auth' | 'limit' | 'model' | 'outage' | 'network' | 'cut' | 'cancelled' | 'crash';
+export type PlainErrorKind = 'missing' | 'auth' | 'limit' | 'model' | 'outage' | 'network' | 'cut' | 'cancelled' | 'crash' | 'context';
+
+/**
+ * The conversation no longer fits the engine's working memory: Claude Code's "Autocompact is thrashing: the context
+ * refilled to the limit within 3 turns of the previous compact, 3 times in a row …" (28 Nov 2026, the customer service
+ * routine, shown in English and cut off), or an API's "prompt is too long". Another try in the same session reads it
+ * all again; a fresh session works (routines/engine.ts starts one).
+ */
+const P_CONTEXT = /autocompact is thrashing|autocompact_thrashing|prompt is too long|input is too long|context[_ ]length[_ ]exceeded|maximum context length|exceeds? (?:the )?(?:model'?s? )?(?:maximum )?context (?:window|length)|too large for the context window|context window (?:is )?(?:full|exceeded)/i;
+
+/** Did the engine stop because the conversation outgrew its context (see P_CONTEXT)? */
+export function isContextOverflow(raw: string | null | undefined): boolean {
+  return P_CONTEXT.test(String(raw || ''));
+}
 
 const P_MISSING = /\bspawn\s+\S+\s+ENOENT\b|command not found|is not recognized as an internal or external command|executable (file )?not found|not installed\b/i;
 const P_AUTH =
@@ -380,6 +393,7 @@ export function plainErrorKind(raw: string): PlainErrorKind | null {
   if (P_CANCELLED.test(t)) return 'cancelled';
   if (P_MISSING.test(t)) return 'missing';
   if (P_AUTH.test(t)) return 'auth';
+  if (P_CONTEXT.test(t)) return 'context';
   if (P_FREE.test(t) || P_LIMIT.test(t)) return 'limit';
   if (P_MODEL.test(t)) return 'model';
   if (P_OUTAGE.test(t)) return 'outage';
@@ -429,6 +443,8 @@ export function plainEngineError(raw: string, o: { engine?: string; tz?: string;
       return `De verbinding met ${e} brak halverwege het antwoord af. Probeer het opnieuw.`;
     case 'crash':
       return `${e} stopte onverwacht. Probeer het opnieuw. Gebeurt het weer, kijk dan bij ${PLACE.aiPrograms} of ${e} nog werkt, of kies een andere engine voor deze bot.`;
+    case 'context':
+      return `${e} liep vast: het werkgeheugen van dit gesprek raakte steeds opnieuw vol, meestal door een te groot antwoord van een app of een te groot bestand. Een routine probeert het vanzelf opnieuw in een frisse sessie; in een chat helpt “Gesprek samenvatten” of een nieuw gesprek.`;
   }
 }
 

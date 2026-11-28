@@ -1,6 +1,7 @@
 import type { Agent, PartGuide, Thread, ToolDef, ToolGroup, ToolOutput, ToolSpec } from '../core/types.js';
 import { estimateTokens } from '../core/tokens.js';
 import { checkArgs } from './schema.js';
+import { toolName } from './registry.js';
 import { words } from '../../shared/i18n-core.js';
 
 /**
@@ -102,8 +103,12 @@ const PARTS: Record<string, { hint: string; words?: string; label?: string }> = 
 
 /** The description of tools_find stays under this (a tool description is cut at 2,000 characters for a CLI engine). */
 const FIND_DESCRIPTION_CHARS = 1990;
-/** Full definitions in one answer of tools_find up to about this many characters; further matches by name. */
-const FIND_CHARS = 12_000;
+/**
+ * Full definitions in one answer of tools_find up to about this many characters; further matches by name (a search on
+ * that name gives its fields). 28 Nov 2026: a search for "gmail outlook stripe" gave 20,000 characters of definitions
+ * the bot mostly did not use, in every run; the first match always comes in full.
+ */
+const FIND_CHARS = 7000;
 /** The same for the rest of a part that comes with its first use. */
 const PART_CHARS = 9000;
 
@@ -282,11 +287,38 @@ const firstSentence = (s: string) => {
 };
 
 /** The fields of a tool as one line of JSON (what the model fills `args` with). */
-const fields = (t: ToolDef) => JSON.stringify(t.parameters && typeof t.parameters === 'object' ? t.parameters : { type: 'object', properties: {} });
+const fields = (t: ToolDef) =>
+  JSON.stringify(t.parameters && typeof t.parameters === 'object' ? t.parameters : { type: 'object', properties: {} }, (k, v) => (k === '$schema' || (k === 'additionalProperties' && v === false) ? undefined : v));
+
+/**
+ * The app tools a bot used in at least two conversations of the last 14 days (the app call log, mcp_calls): they are
+ * in its list from then on (`wanted`), so it does not look them up again in every run. 28 Nov 2026: the customer
+ * service bot looked up Gmail, Outlook and Stripe with tools_find in every run, 20,000 characters each time, before it
+ * could start. At most 12, the most used first; the list only changes when what the bot uses changes (prompt caching).
+ */
+export function usualAppTools(store: { all<T = any>(sql: string, ...params: any[]): T[] }, agentId: string, nowMs = Date.now()): string[] {
+  const since = new Date(nowMs - 14 * 86_400_000).toISOString();
+  try {
+    return store
+      .all<{ slug: string; tool: string }>(
+        `SELECT c.slug AS slug, l.tool AS tool, COUNT(DISTINCT l.thread_id) AS n FROM mcp_calls l JOIN mcp_connections c ON c.id = l.connection_id
+         WHERE l.agent_id = ? AND l.kind = 'tool' AND l.ok = 1 AND l.created_at >= ? AND c.enabled = 1
+         GROUP BY c.slug, l.tool HAVING COUNT(DISTINCT l.thread_id) >= 2 ORDER BY n DESC, l.tool LIMIT 12`,
+        agentId,
+        since,
+      )
+      .map((r) => toolName(`mcp_${r.slug}_${r.tool}`));
+  } catch {
+    // No apps module (a minimal install, a test without it): nothing extra.
+    return [];
+  }
+}
 
 interface OnDemandInput {
   /** Every tool the bot may use in this run (ToolRegistry.forAgent, after what the engine leaves out). */
   tools: ToolDef[];
+  /** App tools the bot uses regularly (`usualAppTools`): listed with the core. */
+  usual?: Iterable<string>;
   groups: Map<string, ToolGroup>;
   guides: PartGuide[];
   who: { agent: Agent; thread: Thread; userId: string };
@@ -329,6 +361,7 @@ export interface OnDemand {
 export function onDemand(i: OnDemandInput): OnDemand {
   const all = i.tools.filter((t) => t.name !== FIND_NAME && t.name !== CALL_NAME);
   const want = i.on ? wanted(all.filter((t) => !isCore(t)), i.groups, i.who.agent, i.asked || '') : new Set<string>();
+  if (i.on) for (const n of i.usual || []) if (all.some((t) => t.name === n)) want.add(n);
   const rest = i.on ? all.filter((t) => !isCore(t) && !want.has(t.name)) : [];
   // The parts whose guide is not in the prompt: it comes with the first use of one of their tools (also of a tool the
   // message named, which is listed for this run only).

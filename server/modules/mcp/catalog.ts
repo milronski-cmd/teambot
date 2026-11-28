@@ -285,7 +285,8 @@ export const CATALOG: CatalogEntry[] = [
     verifiedAt: VERIFIED,
     testStatus: 'Live gecontroleerd op 2026-11-06: server bereikbaar en weigert verzoeken zonder token (zoals verwacht). Met token niet getest.',
     revokeHelp: 'Ontkoppelen trekt het inloggen ook bij GitHub in. Zelf kan het via github.com › Settings › Applications › Authorized OAuth Apps; een token trek je in via Settings › Developer settings › Personal access tokens.',
-    riskOverrides: { create_pull_request: 'danger', create_issue: 'danger', add_issue_comment: 'danger', create_repository: 'danger', fork_repository: 'danger' },
+    // Merging puts a change live (a site that deploys from its main branch), deleting a file removes it: both "danger".
+    riskOverrides: { create_pull_request: 'danger', create_issue: 'danger', add_issue_comment: 'danger', create_repository: 'danger', fork_repository: 'danger', merge_pull_request: 'danger', delete_file: 'danger' },
     alternatives: 'Lokaal: docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server',
   },
   {

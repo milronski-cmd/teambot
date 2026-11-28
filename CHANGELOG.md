@@ -1,5 +1,25 @@
 # Changelog
 
+## [4.21.0] — 2026-11-28
+
+### Hersteld
+- **Klantenservice loopt niet meer vast.** Claude Code vatte het gesprek steeds opnieuw samen ("Autocompact is thrashing") en begon elke run opnieuw. Claude Code heeft nu twee keer zoveel werkruimte. Loopt het werkgeheugen toch vol, dan probeert een routine het na een halve minuut opnieuw in een frisse sessie, en zie je een gewone Nederlandse uitleg.
+- **Antwoorden van apps zijn tot de helft kleiner** (lege velden en inspringing weg, alle gegevens blijven), dus er wordt minder afgekapt.
+- **Bots zoeken hun vaste tools niet meer elke keer op.** Wat een bot vaak gebruikt (Gmail, Stripe …) staat meteen klaar, en "tools zoeken" geeft kortere antwoorden.
+- **Revolut werkt bij de bank.** EUR en USD hebben hetzelfde IBAN; een bot kiest nu op valuta of op id.
+- **Geen blijvende "werkt niet meer" meer na een korte internetstoring.** TeamBot controleert dan na 10 minuten opnieuw, en een melding verdwijnt vanzelf zodra de app weer werkt.
+- **Skills die betalingen alleen controleren zijn meteen actief.** Alleen zelf betalen, terugbetalen, kopen of budget verhogen wacht op jou. Wachtende skills staan nu ook in **Wacht op jou**, met Publiceren.
+- **Tijden en deadlines** noemen bots in jouw tijdzone, niet in UTC.
+- **De leerplanning** toont alleen nog rondes die echt kunnen draaien.
+
+### Nieuw
+- **"Maar berichten aan mensen eerst vragen"** per bot (bij Volledige toegang). Mails en chatberichten aan klanten en anderen legt de bot eerst aan jou voor. Zijn eigen werk (websites, winkelsysteem, advertenties) doet hij zelf.
+- **Gmail ordenen.** Bots kunnen mail als gelezen markeren, archiveren, labelen en naar de prullenbak verplaatsen (30 dagen terug te halen). Log hiervoor één keer opnieuw in bij Apps › Google.
+- **GitHub: lezen én schrijven** met dezelfde login, zodat bots je sites kunnen aanpassen. Samenvoegen en verwijderen tellen als actie naar buiten.
+- **Mail-triggers samennemen.** Komt er nieuwe mail binnen terwijl er al een run klaarstaat, dan start er geen extra run.
+- **Pushmeldingen voor je eigen iPhone-app.** Kies bij Instellingen › Telefoon de Apple-sleutel (.p8); TeamBot bewaart hem versleuteld.
+- Bij een app-tool die elke API-aanroep doet (zoals die van een eigen winkelsysteem) telt verwijderen (DELETE) als actie naar buiten.
+
 ## [4.20.3] — 2026-11-28
 
 ### Hersteld
