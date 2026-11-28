@@ -391,7 +391,8 @@ export function BankCard() {
             <li key={`${l.bank}-${l.country}`} className="flex flex-wrap items-start justify-between gap-2 rounded-lg bg-surface-2 p-3">
               <div className="min-w-0">
                 <div className="font-medium">{l.bank}</div>
-                {l.accounts.map((a) => (
+                {/* One IBAN can hold several currencies (Revolut): named once. */}
+                {l.accounts.filter((a, i, all) => all.findIndex((x) => x.iban === a.iban) === i).map((a) => (
                   <div key={a.iban} className="text-xs text-muted">
                     {a.name} · <span className="font-mono">{a.iban}</span>
                   </div>

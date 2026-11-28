@@ -119,7 +119,7 @@ CREATE TABLE usage_context (thread_id TEXT NOT NULL, agent_id TEXT NOT NULL, dat
       '/usage/bar',
       ah(async (req) => {
         const u = user(req);
-        if (req.query.refresh === '1') for (const c of ctx.providers.list(u.id).filter((p) => p.user_id === u.id && p.enabled && (p.kind === 'claude-code' || p.kind === 'codex-cli'))) void s.refresh(c).catch(() => {});
+        if (req.query.refresh === '1') for (const c of ctx.providers.list(u.id).filter((p) => p.user_id === u.id && p.enabled && (p.kind === 'claude-code' || p.kind === 'codex-cli' || p.kind === 'antigravity'))) void s.refresh(c).catch(() => {});
         return s.bar(u.id);
       }),
     );

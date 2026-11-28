@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { APP_VERSION } from '../../core/config.js';
 import { runQuick, startProc } from './proc.js';
 import { RpcPeer } from './rpc.js';
-import { parseClaudeUsageText, parseCodexRateLimits, parseOpencodeStats, type LimitReport, claudeUsage } from '../usage/parse.js';
+import { parseAntigravityUsage, parseClaudeUsageText, parseCodexRateLimits, parseOpencodeStats, type LimitReport, claudeUsage } from '../usage/parse.js';
 
 /**
  * Read usage limits from the user's own CLI logins, without a prompt and without reading private files:
@@ -91,6 +91,28 @@ export async function readCodexLimits(bin: string, cwd: string, timeoutMs = 30_0
     ctl.abort();
     await proc.done;
   }
+}
+
+/**
+ * Google Antigravity CLI: `agy -p "/usage" --output-format json` answers from the account's quota without a model
+ * call (agy 1.1.11+). With a Gemini API key there is no account quota: agy then exits with code 2.
+ */
+export async function readAntigravityUsage(bin: string, cwd: string, timeoutMs = 45_000): Promise<{ report: LimitReport | null; error?: string; unsupported?: string }> {
+  fs.mkdirSync(cwd, { recursive: true });
+  const r = await runQuick(bin, ['-p', '/usage', '--output-format', 'json'], { timeoutMs, cwd, env: { NO_COLOR: '1' } });
+  const out = r.stdout || '';
+  const at = out.indexOf('{');
+  let j: any = null;
+  try {
+    j = at >= 0 ? JSON.parse(out.slice(at)) : null;
+  } catch {
+    j = null;
+  }
+  const report = j ? parseAntigravityUsage(j) : null;
+  if (report) return { report };
+  if (r.code === 2) return { report: null, unsupported: 'Antigravity werkt hier met een Gemini API-sleutel: die heeft geen abonnementslimiet (zie het verbruik in AI Studio).' };
+  const why = String(j?.response || j?.error || r.stderr || out || `agy stopte (exitcode ${r.code})`).trim();
+  return { report: null, error: why.slice(0, 300) };
 }
 
 export async function readOpencodeStats(bin: string, cwd: string) {

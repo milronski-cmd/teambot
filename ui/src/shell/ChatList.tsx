@@ -726,6 +726,69 @@ export function PinnedRows({ route, onNavigate, q = '', className }: { route: st
   );
 }
 
+/** One bot in the folded menu: its face alone, with the one signal on it and the name as a tip beside it. */
+function RailFace({ agent, thread, active }: { agent: Agent; thread?: Thread; active: boolean }) {
+  const mood = useAgentMood(agent);
+  const limitUntil = useLimitUntil(agent.id);
+  const approvals = useApp((s) => s.approvals.filter((a) => a.agent_id === agent.id).length);
+  const unread = !!thread && isUnread(thread);
+  const tip = mood === 'idle' ? agent.name : mood === 'limit' ? `${agent.name}: ${limitLine(limitUntil)}` : `${agent.name}: ${MOOD_LABELS[mood]}`;
+  return (
+    <a
+      href={thread ? `#/t/${thread.id}` : `#/a/${agent.id}`}
+      aria-current={active ? 'page' : undefined}
+      aria-label={tip}
+      data-tip={tip}
+      data-status={dotState(mood)}
+      className={cx('tb-tip tb-tip-start relative mx-auto flex size-12 items-center justify-center rounded-2xl transition-colors', active ? 'bg-surface-2' : 'hover:bg-surface-2/70')}
+    >
+      {active && <span className="absolute -start-2.5 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-e-full bg-brand" aria-hidden />}
+      <span className="relative">
+        <LiveBotAvatar bot={agent} size={38} />
+        {approvals > 0 ? <CountBadge n={approvals} tone="warn" size="desk" label={approvals === 1 ? '1 wacht op jou' : `${approvals} wachten op jou`} /> : unread ? <CountBadge n={1} tone="neutral" size="desk" label="ongelezen" /> : mood !== 'idle' ? <StatusDot state={dotState(mood)} size="desk" /> : null}
+      </span>
+    </a>
+  );
+}
+
+/**
+ * The bots and groups of the folded menu (4.20.1): the same list as the open menu (the main bot and the pinned bots
+ * first), each as its face alone. The owner: folding must not bring back the old menu, only make it narrow.
+ */
+export function RailBots({ route }: { route: string[] }) {
+  const { tiles, rest, tileThread } = useSplit('', useOrderMode());
+  const threads = useApp((s) => s.threads);
+  const shared = useApp((s) => s.shared);
+  const latest = (id: string) => threads.filter((x) => x.agent_id === id && !x.room_id && !x.archived && x.kind === 'chat').sort((x, y) => y.updated_at.localeCompare(x.updated_at))[0];
+  return (
+    <div className="flex flex-col gap-0.5" role="group" aria-label="Bots en groepen">
+      {tiles.map((a) => (
+        <RailFace key={a.id} agent={a} thread={tileThread(a.id)} active={isActiveBot(route, a.id, threads)} />
+      ))}
+      {!!tiles.length && !!rest.length && <div className="mx-auto my-1 h-px w-6 bg-line-strong/70" aria-hidden />}
+      {rest.map((e) =>
+        e.type === 'bot' ? (
+          <RailFace key={e.agent.id} agent={e.agent} thread={e.thread} active={isActiveBot(route, e.agent.id, threads)} />
+        ) : (
+          <a
+            key={e.room.id}
+            href={`#/t/${e.room.thread_id}`}
+            aria-current={route[0] === 't' && route[1] === e.room.thread_id ? 'page' : undefined}
+            aria-label={e.room.name}
+            data-tip={e.room.name}
+            className={cx('tb-tip tb-tip-start mx-auto flex size-12 items-center justify-center rounded-2xl transition-colors', route[0] === 't' && route[1] === e.room.thread_id ? 'bg-surface-2' : 'hover:bg-surface-2/70')}
+          >
+            <StackedFaces bots={e.room.bots.map((b) => ({ id: b.agentId, name: b.name, avatar: b.avatar }))} size={38} />
+          </a>
+        ),
+      )}
+      {shared.map((a) => (
+        <RailFace key={a.id} agent={a} thread={latest(a.id)} active={isActiveBot(route, a.id, threads)} />
+      ))}
+    </div>
+  );
+}
+
 /** `pinned="apart"`: the pinned bots are shown elsewhere (PinnedRows) and left out here. */
 export function ChatList({ route, onNavigate, q = '', size = 'desk', pinned = 'inline', order = true }: { route: string[]; onNavigate?(): void; q?: string; size?: 'desk' | 'phone'; pinned?: 'inline' | 'apart'; /** false: no order button (the open menu keeps it simple). */ order?: boolean }) {
   const mode = useOrderMode();

@@ -13,7 +13,7 @@ import { isRuntimeId, Runtimes } from './runtimes.js';
 import { DEVICE_LOGIN, DeviceLogins, loginCommand, openTerminal, PASTE_LOGIN } from './login.js';
 import { PermissionBridge } from './bridge.js';
 import { assertMayRun, cliOptions, makeScope, parseContextState, resumeNote, stoppedTaskNote, workdir, type ContextState, type SessionContext } from './context.js';
-import { compactClaudeSession, readClaudeUsage, readCodexLimits, readOpencodeStats, type CompactResult } from './usage.js';
+import { compactClaudeSession, readAntigravityUsage, readClaudeUsage, readCodexLimits, readOpencodeStats, type CompactResult } from './usage.js';
 import type { LimitReport } from '../usage/parse.js';
 import { runClaude } from './claude.js';
 import { claudeModels } from './claude-models.js';
@@ -506,6 +506,7 @@ export class CliAgents {
       return { report: r.report, error: r.error, unsupported: r.supported ? undefined : 'Deze versie van Claude Code geeft zijn limieten niet buiten de terminal door.' };
     }
     if (def.engine === 'codex') return readCodexLimits(bin, dir);
+    if (def.id === 'antigravity') return readAntigravityUsage(bin, dir);
     if (def.id === 'opencode') return { report: null, stats: await readOpencodeStats(bin, dir), unsupported: 'OpenCode geeft geen limieten door.' };
     return { report: null, unsupported: `${def.label} geeft geen limieten door.` };
   }

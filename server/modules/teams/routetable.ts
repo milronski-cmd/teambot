@@ -810,6 +810,9 @@ GET    /mcp/microsoft/mail                                      shared
 GET    /mcp/microsoft/mail/:id                                  shared
 POST   /mcp/microsoft/mail/send                                 shared
 GET    /dashboard/business                                      shared
+GET    /dashboard/search24                                      shared
+GET    /dashboard/ads                                           shared
+GET    /dashboard/site                                          shared
 GET    /mcp/transip                                             shared
 PUT    /mcp/transip                                             shared
 GET    /mcp/forwardemail                                        shared

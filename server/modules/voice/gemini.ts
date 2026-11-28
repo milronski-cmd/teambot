@@ -95,9 +95,14 @@ export async function createGeminiSession(
   };
   const url = await endpointUrl(ctx, user, { cfg: ep.cfg, kind: 'google', label: ep.label, baseUrl: ep.origin, key: ep.key }, '/v1beta/auth_tokens');
   const at = Date.now();
-  let res: Response;
-  try {
-    res = await fetch(url, {
+  // The setup goes INTO the single-use token. Google (AuthToken.fieldMask): "If field_mask is empty, and
+  // bidiGenerateContentSetup is present, then the effective setup is taken entirely from bidiGenerateContentSetup; the
+  // setup message from the Live API connection is ignored." With only the model in it (25-28 Nov 2026) every call ran
+  // without its instructions, tools, voice and language: a bare assistant that answered in Spanish and could not reach
+  // a single bot. Locked here, the browser cannot change the instructions either. Should Google refuse a field of the
+  // setup in the token, only the model is locked (fieldMask) and the browser's setup counts, as before 25 Nov.
+  const mint = (lock: 'setup' | 'model') =>
+    fetch(url, {
       method: 'POST',
       headers: { 'x-goog-api-key': ep.key, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -105,11 +110,19 @@ export async function createGeminiSession(
         expireTime: new Date(at + 35 * 60_000).toISOString(),
         newSessionExpireTime: new Date(at + 60_000).toISOString(),
         // Google renamed this field (25 Nov 2026: "Unknown name liveConnectConstraints at auth_token").
-        bidiGenerateContentSetup: { model: `models/${model}` },
+        bidiGenerateContentSetup: lock === 'setup' ? setup : { model: `models/${model}` },
+        ...(lock === 'model' ? { fieldMask: 'model' } : {}),
       }),
       redirect: 'error',
       signal: AbortSignal.timeout(20_000),
     });
+  let res: Response;
+  try {
+    res = await mint('setup');
+    if (res.status === 400) {
+      ctx.log.warn('[voice] Gemini Live: Google nam de instellingen niet in het sleutelbewijs aan; alleen het model vastgezet', (await res.text().catch(() => '')).slice(0, 300));
+      res = await mint('model');
+    }
   } catch (e: any) {
     throw new HttpError(502, `Google is niet bereikbaar (${String(e?.cause?.code || e?.message || e).slice(0, 120)})`, 'voice_unreachable');
   }

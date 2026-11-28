@@ -29,6 +29,8 @@ export interface LimitWindow {
   at: number;
   /** TeamBot derived the number itself (no exact figure from the provider): shown as "schatting". */
   estimated?: boolean;
+  /** Covers only some models of the account (Antigravity's Claude/GPT quota): full, it does not stop the engine. */
+  partial?: boolean;
 }
 
 export interface LimitReport {
@@ -183,6 +185,43 @@ export function parseCodexRateLimits(r: any, now = Date.now()): LimitReport | nu
   }
   if (r.ordinaryUsageAllowed === false) reached = true;
   return { windows, plan, billing: plan ? 'subscription' : undefined, blocked: reached || undefined, note, source: 'app-server', at: now };
+}
+
+/**
+ * Google Antigravity CLI `agy -p "/usage" --output-format json` (verified with agy 1.5.18, 28 nov 2026; no model call,
+ * no quota used): { status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [
+ *   { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.98, reset_time: "2026-12-03T12:40:16Z" },
+ *   { id: "gemini-5h", window: "5h", … }] }, { name: "Claude and GPT models", buckets: [{ id: "3p-weekly" … }] }] } } }
+ * A bucket nobody used has reset_time 1970-01-01 (no reset known). Window ids follow Codex: "gemini:300",
+ * "gemini:10080", "claude-gpt:300" …, so the bar sorts them like the other subscriptions.
+ */
+export function parseAntigravityUsage(j: any, now = Date.now()): LimitReport | null {
+  const groups: any[] = Array.isArray(j?.command?.data?.groups) ? j.command.data.groups : Array.isArray(j?.groups) ? j.groups : [];
+  if (!groups.length) return null;
+  const windows: LimitWindow[] = [];
+  for (const g of groups) {
+    const gname = String(g?.name || '');
+    const family = /gemini/i.test(gname) ? 'gemini' : /claude|gpt/i.test(gname) ? 'claude-gpt' : gname.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'agy';
+    const label = family === 'gemini' ? 'Gemini' : family === 'claude-gpt' ? 'Claude en GPT' : gname.slice(0, 30);
+    for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
+      if (!b || typeof b !== 'object' || b.disabled === true) continue;
+      const win = String(b.window || b.id || '');
+      const mins = /week/i.test(win) ? 10080 : /5h|five/i.test(win) ? 300 : /day|24h/i.test(win) ? 1440 : null;
+      if (!mins) continue;
+      const id = `${family}:${mins}`;
+      if (windows.some((w) => w.id === id)) continue;
+      const rem = typeof b.remaining_fraction === 'number' && Number.isFinite(b.remaining_fraction) ? b.remaining_fraction : null;
+      const usedPercent = rem === null ? null : Math.max(0, Math.min(100, Math.round((1 - rem) * 1000) / 10));
+      const reset = Date.parse(String(b.reset_time || ''));
+      // 1970 = this bucket was never used (nothing to reset); a reset in the past is not a reset either.
+      const resetsAt = Number.isFinite(reset) && reset > Date.UTC(2000, 0, 1) && reset > now ? reset : null;
+      // Only the Gemini quota stops the bots on this engine (they run on Gemini); a full Claude/GPT quota is shown but
+      // does not block the whole engine.
+      windows.push({ id, label: `${label} · ${mins === 10080 ? 'week' : durationLabel(mins)}`, usedPercent, resetsAt, level: levelOf(usedPercent), at: now, ...(family === 'gemini' ? {} : { partial: true }) });
+    }
+  }
+  if (!windows.length) return null;
+  return { windows, billing: 'subscription', blocked: windows.some((w) => w.level === 'limit' && !w.partial) || undefined, source: 'usage-command', at: now };
 }
 
 /** OpenCode `stats --json` (today): tokens and cost of everything OpenCode did on this computer. */

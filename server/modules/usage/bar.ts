@@ -108,7 +108,8 @@ export function windowMinutes(w: Pick<LimitWindow, 'id'>): number {
   if (w.id.startsWith('seven_day_')) return 10080.5;
   const m = w.id.match(/^([\w.-]+):(\d+)$/);
   // Codex: "codex:300", "codex:10080"; another limit of the same account ("gpt-5-codex-spark:300") after the main one.
-  if (m) return Number(m[2]) + (m[1] === 'codex' ? 0 : 1e6);
+  // Antigravity: "gemini:300", "gemini:10080" first, its Claude/GPT quota ("claude-gpt:300") after.
+  if (m) return Number(m[2]) + (m[1] === 'codex' || m[1] === 'gemini' ? 0 : 1e6);
   if (w.id === 'overage') return 1e9;
   return 1e8;
 }

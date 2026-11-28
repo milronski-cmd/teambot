@@ -1,5 +1,31 @@
 # Changelog
 
+## [4.20.3] — 2026-11-28
+
+### Hersteld
+- **Live praten noemt ook de beslissingen** die je bots onder Wacht op jou klaarzetten, niet alleen de goedkeuringen.
+- **Advertenties**: geen lege tabel meer bij een account waar alles op pauze staat, en de kolomkoppen staan op één regel.
+- **Bellen** begint standaard met Gemini live (bot bedienen).
+## [4.20.2] — 2026-11-28
+
+### Hersteld
+- **Live praten met Gemini werkt weer echt**: sinds 25 november kreeg Gemini zijn instructies, tools, stem en taal niet meer mee (Google negeerde ze), en praatte hij als een kale assistent zonder toegang tot je bots. Nu zit alles vast in het gesprek zelf.
+- **De stem weet vanaf het eerste woord hoe het ervoor staat**: wie waaraan werkt, wat op je wacht, je cijfers en je verbruik. "Hoi, hoe gaat het?" gaat over je bedrijf en wordt nooit meer met "alles draait prima" beantwoord zonder te kijken.
+- **Advertenties**: accounts zonder kosten en zonder actieve campagnes staan samen in één rustige lijst onderaan.
+## [4.20.1] — 2026-11-28
+
+### Nieuw
+- **Sites in Google** (Dashboard › Sites): de laatste 24 uur per uur over al je sites, en elke site apart met klikken, keer getoond, doorklik en positie. Klik op een site voor de zoekwoorden en de pagina's die mensen vonden.
+- **Advertenties** (Dashboard › Advertenties): per Google Ads-account wat het vandaag en in de gekozen periode kostte, en per campagne de status, het dagbudget, klikken, conversies, kosten per conversie en de opbrengst.
+- **Verse cijfers uit Google**: niet meer drie dagen achter, maar tot en met gisteren.
+- **Verbruik van Google Antigravity**: je Gemini-limieten (5 uur en week) en die van Claude en GPT, net als /usage in Antigravity, bij Verbruik.
+- **Live praten weet hoe het gaat**: vraag "wat is de status?" en de stem vertelt meteen wie waaraan werkt, wat op je wacht, je cijfers en je verbruik. Ander werk geeft hij door aan de bot die erover gaat.
+
+### Hersteld
+- **Menu inklappen** brengt niet meer het oude menu terug: het menu wordt smal, met je bots als gezichtjes.
+- **Live praten blijft Nederlands**, ook als één zin verkeerd verstaan wordt (hij ging ineens Spaans praten).
+- **AI-programma's**: een programma dat niet (meer) op de pc staat heet niet meer "gekoppeld", maar krijgt een knop Installeren.
+- **Bank**: een rekening met twee munten (Revolut) staat er nog maar één keer.
 ## [4.20.0] — 2026-11-28
 
 ### Het nieuwe TeamBot

@@ -138,6 +138,15 @@ const appsBefore = await api('POST', '/mcp/health').catch(() => null);
 const brokenBefore = new Set((appsBefore?.results || []).filter((r) => !r.ok).map((r) => r.id));
 if (brokenBefore.size) log(`let op, werkten al niet: ${appsBefore.results.filter((r) => !r.ok).map((r) => r.name).join(', ')}`);
 
+// Closing TeamBot stops what the bots are doing ("Server gestopt"): wait until they are done (at most 10 minutes).
+for (let i = 0; i < 60; i++) {
+  const runs = await api('GET', '/runs').catch(() => []);
+  const busy = (Array.isArray(runs) ? runs : []).filter((r) => r.status === 'running' || r.status === 'queued');
+  if (!busy.length) break;
+  if (i === 0) log(`wachten tot ${busy.length === 1 ? 'een bot klaar is' : `${busy.length} bots klaar zijn`} (hoogstens 10 minuten)…`);
+  await sleep(10_000);
+}
+
 // 4. Backup.
 const backup = path.join(APPDATA, `TeamBot-backup-voor-${version}`);
 log(`TeamBot sluiten en back-up naar ${backup}…`);

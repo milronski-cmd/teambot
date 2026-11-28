@@ -418,20 +418,33 @@ export const GOOGLE_TOOLS: GTool[] = [
     service: 'searchconsole',
     title: 'Zoekprestaties',
     kind: 'read',
-    description: 'Klikken, vertoningen, CTR en positie uit Google Search Console, per zoekwoord, pagina, land, apparaat of datum. Standaard de laatste 28 dagen.',
+    description:
+      'Klikken, vertoningen, CTR en positie uit Google Search Console, per zoekwoord, pagina, land, apparaat, datum of uur. Standaard de laatste 28 dagen tot eergisteren (definitief). Met dataState "all" ook de verse cijfers van gisteren en vandaag (voorlopig); met "hourly_all" en dimensie "hour" per uur (de laatste dagen, voor "de laatste 24 uur").',
     input: {
       site,
       start: z.string().optional().describe('Begindatum JJJJ-MM-DD (standaard 28 dagen terug)'),
-      end: z.string().optional().describe('Einddatum JJJJ-MM-DD (standaard eergisteren)'),
-      dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date', 'searchAppearance'])).optional().describe('Standaard ["query"]'),
+      end: z.string().optional().describe('Einddatum JJJJ-MM-DD (standaard eergisteren; met dataState all of hourly_all: vandaag)'),
+      dimensions: z.array(z.enum(['query', 'page', 'country', 'device', 'date', 'hour', 'searchAppearance'])).optional().describe('Standaard ["query"]; "hour" alleen met dataState "hourly_all"'),
       filters: z.array(z.object({ dimension: z.enum(['query', 'page', 'country', 'device']), operator: z.enum(['contains', 'equals', 'notContains', 'notEquals', 'includingRegex', 'excludingRegex']), expression: z.string() })).optional(),
       type: z.enum(['web', 'image', 'video', 'news', 'discover', 'googleNews']).optional(),
+      dataState: z.enum(['final', 'all', 'hourly_all']).optional().describe('final (standaard): alleen definitieve cijfers; all: ook verse cijfers van de laatste dagen; hourly_all: per uur'),
       limit: z.number().int().min(1).max(5000).optional().describe('Aantal rijen (standaard 100)'),
     },
-    run: (a, g) =>
-      g('POST', `${GSC}/sites/${encodeURIComponent(a.site)}/searchAnalytics/query`, {
-        body: { startDate: a.start || day(-30), endDate: a.end || day(-2), dimensions: a.dimensions || ['query'], type: a.type, rowLimit: a.limit || 100, ...(a.filters?.length ? { dimensionFilterGroups: [{ filters: a.filters }] } : {}) },
-      }),
+    run: (a, g) => {
+      // "hour" needs hourly data; hourly data is only grouped by hour.
+      const state = a.dimensions?.includes('hour') ? 'hourly_all' : a.dataState;
+      return g('POST', `${GSC}/sites/${encodeURIComponent(a.site)}/searchAnalytics/query`, {
+        body: {
+          startDate: a.start || day(-30),
+          endDate: a.end || (state && state !== 'final' ? day(0) : day(-2)),
+          dimensions: a.dimensions || ['query'],
+          type: a.type,
+          rowLimit: a.limit || 100,
+          ...(state ? { dataState: state } : {}),
+          ...(a.filters?.length ? { dimensionFilterGroups: [{ filters: a.filters }] } : {}),
+        },
+      });
+    },
   },
   { name: 'gsc_inspect_url', service: 'searchconsole', title: 'URL inspecteren', kind: 'read', description: 'Hoe Google één pagina ziet: geïndexeerd of niet, laatste crawl, canonieke URL, mobiel en rich results.', input: { site, url: z.string().url() }, run: (a, g) => g('POST', 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', { body: { inspectionUrl: a.url, siteUrl: a.site, languageCode: 'nl-NL' }, timeoutMs: 120_000 }) },
   { name: 'gsc_sitemaps', service: 'searchconsole', title: 'Sitemaps', kind: 'read', description: 'De ingediende sitemaps van een site, met fouten en waarschuwingen.', input: { site }, run: (a, g) => g('GET', `${GSC}/sites/${encodeURIComponent(a.site)}/sitemaps`) },

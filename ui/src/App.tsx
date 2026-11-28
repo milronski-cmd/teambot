@@ -9,7 +9,6 @@ import { uiModules, useInboxExtraCount } from './modules';
 import { Button, EmptyState, Spinner, Toaster, cx } from './components/ui';
 import { AuthScreen } from './shell/Auth';
 import { NavRail, useNavOpen } from './shell/NavRail';
-import { Sidebar, useSidebarFolded } from './shell/Sidebar';
 import { AgentChatRoute, ChatView } from './shell/ChatView';
 import { applyTheme } from './shell/theme';
 import { useDesktopBadge } from './shell/badge';
@@ -150,18 +149,14 @@ function Shell() {
   const parts = useRoute();
   const approvals = useApp((s) => s.approvals.length) + useInboxExtraCount();
   const desktop = useIsDesktop();
-  // The very first screen (no bot yet) is the welcome over the whole width: the list of agents comes with the first bot.
-  const firstRun = useApp((s) => !s.agents.some((a) => !a.archived) && s.shared.length === 0) && !parts[0];
-  // The agents are a column next to the chats (and a bot's own settings); every other page has the whole width.
-  const folded = useSidebarFolded();
+  // The bots are in the menu itself, open (names) or folded (faces): there is no second column with the old list
+  // (4.20.1, the owner: folding brought the old menu back).
   const navOpen = useNavOpen();
-  // Open menu: the bots are in it (NavRail); folded: the bot list is a column of its own on the chat pages.
-  const listShown = desktop && !firstRun && DESTINATIONS.chats.active(parts) && !folded && !navOpen;
-  // --tb-side: what lies left of the page (rail + agents), for what is centred over the page.
+  // --tb-side: what lies left of the page (the menu), for what is centred over the page.
   useEffect(() => {
-    const railW = navOpen ? 284 : 66;
-    document.documentElement.style.setProperty('--tb-side', desktop ? `${railW + (listShown ? 288 : 12)}px` : '12px');
-  }, [desktop, listShown, navOpen]);
+    const railW = navOpen ? 284 : 72;
+    document.documentElement.style.setProperty('--tb-side', desktop ? `${railW + 12}px` : '12px');
+  }, [desktop, navOpen]);
   useVisualViewportHeight();
 
   useEffect(() => {
@@ -218,14 +213,9 @@ function Shell() {
   return (
     <div className="tb-desk safe-x flex h-full overflow-hidden">
       <SkipLink />
-      <NavRail route={parts} listShown={listShown} />
+      <NavRail route={parts} />
       <div className="flex min-w-0 flex-1 overflow-hidden">
         <div className="tb-sheet flex min-w-0 flex-1 overflow-hidden">
-          {listShown && (
-            <aside className="tb-sidebar-sheet w-[288px] shrink-0 overflow-hidden">
-              <Sidebar route={parts} />
-            </aside>
-          )}
           <main id="inhoud" tabIndex={-1} className={cx('relative flex min-w-0 flex-1 flex-col overflow-hidden outline-none', onDesk ? 'tb-desk-page' : 'tb-pane')}>
             <OfflineBar />
             <div className="min-h-0 flex-1">

@@ -216,8 +216,9 @@ export function MoneySection({ compact, quiet, onOff }: { compact?: boolean; qui
                   <div className="text-xl font-bold tracking-tight tabular-nums">{money(total, o.accounts[0].balances?.[0]?.currency)}</div>
                 </div>
               )}
-              {o.accounts.map((a) => (
-                <div key={a.iban} className="rounded-lg bg-surface-2 p-3" data-testid="dashboard-account">
+              {/* One IBAN can hold several currencies (Revolut: EUR and USD on NL92 … 5270): the key is IBAN and currency. */}
+              {o.accounts.map((a, i) => (
+                <div key={`${a.iban}:${a.balances?.[0]?.currency || ''}:${i}`} className="rounded-lg bg-surface-2 p-3" data-testid="dashboard-account">
                   <div className="truncate text-[13px] font-medium text-muted" translate="no">
                     {a.name} · {a.bank}
                   </div>

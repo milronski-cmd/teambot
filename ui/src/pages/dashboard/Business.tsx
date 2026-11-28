@@ -32,6 +32,7 @@ interface Part {
   href?: string;
   series: Series[];
   rows?: { label: string; value: number; before?: number; unit: Unit }[];
+  sites?: { site: string; label: string }[];
   extra?: Record<string, number | string>;
 }
 interface Business {
@@ -119,7 +120,7 @@ function Missing({ part }: { part: Part }) {
 }
 
 /** The biggest few rows of a part (sites, ad accounts, accounts) with their number. */
-function Rows({ rows, color, max = 5 }: { rows: NonNullable<Part['rows']>; color: string; max?: number }) {
+function Rows({ rows, color, max = 5, link }: { rows: NonNullable<Part['rows']>; color: string; max?: number; /** Where a row leads (a site to its own page). */ link?: (label: string) => string | undefined }) {
   const top = rows.slice(0, max);
   const big = Math.max(1e-9, ...top.map((r) => Math.abs(r.value)));
   if (!top.length) return null;
@@ -127,7 +128,13 @@ function Rows({ rows, color, max = 5 }: { rows: NonNullable<Part['rows']>; color
     <ul className="mt-4 space-y-2 border-t border-line pt-3">
       {top.map((r) => (
         <li key={r.label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-[13px]">
-          <span className="truncate">{r.label}</span>
+          {link?.(r.label) ? (
+            <a href={link(r.label)} className="truncate hover:underline">
+              {r.label}
+            </a>
+          ) : (
+            <span className="truncate">{r.label}</span>
+          )}
           <span className="font-semibold tabular-nums">{fmt(r.value, r.unit)}</span>
           <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
             <span className="block h-full rounded-full" style={{ width: `${(Math.abs(r.value) / big) * 100}%`, background: color }} />
@@ -276,6 +283,9 @@ export function BusinessSection() {
                     {s.klikAds?.total ? ` · ${fmt(s.kosten.total / s.klikAds.total, 'eur')} per klik` : ''}
                   </p>
                   <Rows rows={ads.rows || []} color={COLOR.ads} />
+                  <a href="#/dashboard/ads" className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-fg/85 underline-offset-2 hover:text-fg hover:underline" data-testid="ads-more">
+                    Per campagne, met vandaag <ArrowUpRight className="size-3.5" aria-hidden />
+                  </a>
                 </>
               ) : (
                 ads && <Missing part={ads} />
@@ -298,9 +308,15 @@ export function BusinessSection() {
                 <>
                   <LineChart series={line(s.vert, COLOR.zoeken)} unit="count" label={`Vertoningen in Google per dag, ${dagen(days)}`} />
                   <p className="mt-2 text-[13px] text-muted">
-                    {fmt(s.klik?.total || 0, 'count')} klikken naar je sites. Google loopt 3 dagen achter: dit is tot en met {zoek.extra?.tot ? new Date(String(zoek.extra.tot) + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : 'eergisteren'}.
+                    {fmt(s.klik?.total || 0, 'count')} klikken naar je sites,{' '}
+                    {zoek.extra?.vers
+                      ? 'tot en met gisteren (de laatste dagen zijn nog voorlopig).'
+                      : `tot en met ${zoek.extra?.tot ? new Date(String(zoek.extra.tot) + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : 'eergisteren'} (Google gaf alleen de definitieve cijfers).`}
                   </p>
-                  <Rows rows={zoek.rows || []} color={COLOR.zoeken} />
+                  <Rows rows={zoek.rows || []} color={COLOR.zoeken} link={(label) => { const x = zoek.sites?.find((y) => y.label === label); return x ? `#/dashboard/sites/${encodeURIComponent(x.site)}` : undefined; }} />
+                  <a href="#/dashboard/sites" className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-fg/85 underline-offset-2 hover:text-fg hover:underline" data-testid="zoeken-more">
+                    Laatste 24 uur en elke site apart <ArrowUpRight className="size-3.5" aria-hidden />
+                  </a>
                 </>
               ) : (
                 zoek && <Missing part={zoek} />

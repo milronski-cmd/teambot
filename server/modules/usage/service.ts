@@ -65,7 +65,9 @@ export interface AlertSettings {
 const QUIET_BLOCK_MS = 10 * 60_000;
 const rank = (l: LimitLevel | undefined) => (l === 'limit' ? 3 : l === 'warn' ? 2 : l === 'ok' ? 1 : 0);
 const LOCAL = new Set(['ollama', 'lmstudio']);
-const READERS = new Set(['claude-code', 'codex-cli', 'opencode']);
+const READERS = new Set(['claude-code', 'codex-cli', 'opencode', 'antigravity']);
+/** Engines whose subscription limits move with every run (read again after a run and while bots work). */
+const LIVE_READERS = new Set(['claude-code', 'codex-cli', 'antigravity']);
 /** How often the reachability of a local model server (Ollama …) is checked while the bar is shown. */
 const LOCAL_CHECK_MS = 60_000;
 
@@ -139,7 +141,7 @@ export class UsageService {
     // Every window that is at its limit now, also one this report does not mention (Claude's stream tells one window
     // per request: a week report must not lift a full 5-hour window). A remembered window counts only while its reset
     // is still ahead, so a stale one never blocks for ever.
-    const limitW = st.windows.filter((w) => w.level === 'limit' && (r.windows.some((x) => x.id === w.id) || (!!w.resetsAt && w.resetsAt > t)));
+    const limitW = st.windows.filter((w) => w.level === 'limit' && !w.partial && (r.windows.some((x) => x.id === w.id) || (!!w.resetsAt && w.resetsAt > t)));
     if (r.blocked || limitW.length) {
       const b = blockedUntil(limitW);
       this.block(st, c, b.until ?? st.blocked?.until ?? null, b.label);
@@ -448,7 +450,7 @@ export class UsageService {
         const now = Date.now();
         for (const id of this.workingOn(userId)) {
           const c = this.ctx.providers.config(id);
-          if (!c?.enabled || (c.kind !== 'claude-code' && c.kind !== 'codex-cli') || !this.canRead(c)) continue;
+          if (!c?.enabled || !LIVE_READERS.has(c.kind) || !this.canRead(c)) continue;
           const st = this.state(c.id, c.user_id);
           // Read a moment ago (a run that ended, the page): this round is not needed.
           if (st.checkedAt && now - st.checkedAt < this.workReadMs / 2) continue;
@@ -484,7 +486,7 @@ export class UsageService {
     for (const r of this.ctx.store.all<{ provider_id: string }>('SELECT DISTINCT provider_id FROM usage_log WHERE agent_id = ? AND user_id = ? AND created_at >= ? AND provider_id IS NOT NULL', run.agent_id, run.user_id, new Date(since).toISOString())) ids.add(r.provider_id);
     for (const id of ids) {
       const c = this.ctx.providers.config(id);
-      if (c?.enabled && (c.kind === 'claude-code' || c.kind === 'codex-cli') && this.canRead(c)) this.readSoon(c, since);
+      if (c?.enabled && LIVE_READERS.has(c.kind) && this.canRead(c)) this.readSoon(c, since);
     }
     // The per-bot numbers on the usage page changed.
     this.ctx.events.emit(run.user_id, 'usage.spend', { agentId: run.agent_id });

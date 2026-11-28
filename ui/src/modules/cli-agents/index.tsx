@@ -213,7 +213,7 @@ function CliCard({ it, provider, desktop, onChanged }: { it: CliItem; provider?:
   } else if (waiting) {
     state = 'busy';
     stateLabel = 'wacht op inloggen';
-  } else if (provider && !loggedOut && result?.ok !== false) {
+  } else if (provider && it.installed && !loggedOut && result?.ok !== false) {
     state = 'on';
     action = (
       <Button size="sm" onClick={test}>
@@ -221,7 +221,10 @@ function CliCard({ it, provider, desktop, onChanged }: { it: CliItem; provider?:
       </Button>
     );
   } else if (!it.installed) {
-    stateLabel = undefined;
+    // Connected but not (or no longer) on this pc is not "gekoppeld" (28 nov 2026: OpenCode stood as gekoppeld while
+    // AI-diensten said it was not found): it says so, and "Installeren" puts it back.
+    if (provider) state = 'error';
+    stateLabel = provider ? 'niet geïnstalleerd' : undefined;
     // Installs TeamBot's own copy and goes on by itself: the login (Claude Code, Codex), then connect and test.
     if (canOwnCopy)
       action = (

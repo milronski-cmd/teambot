@@ -14,6 +14,8 @@ import { AppsSection, appState, useApps, type AppRow } from './dashboard/Apps';
 import { RatioBar, TrendLine, courseOf, ratioOf, trendNote } from './dashboard/Trend';
 import { MailSection } from './dashboard/Mail';
 import { BusinessSection } from './dashboard/Business';
+import { SitesSection } from './dashboard/Sites';
+import { AdsSection } from './dashboard/Ads';
 import { MoneySection } from './dashboard/Money';
 import { OpenApp, TasksBlock } from './dashboard/parts';
 import { TeamSection } from './dashboard/Team';
@@ -26,10 +28,12 @@ type Tile = { id: number; sleutel: string; groep?: string | null; titel: string;
  * the home screen of an "OS" (wallpaper, dock with coloured app icons, widgets of glass) was "onoverzichtelijk en druk";
  * now plain tabs at the top, one row of numbers, and only cards that show something.
  */
-type AppId = '' | 'cijfers' | 'geld' | 'post' | 'verbruik' | 'team' | 'apps';
+type AppId = '' | 'cijfers' | 'sites' | 'ads' | 'geld' | 'post' | 'verbruik' | 'team' | 'apps';
 const APPS: { id: AppId; label: string }[] = [
   { id: '', label: 'Overzicht' },
   { id: 'cijfers', label: 'Cijfers' },
+  { id: 'sites', label: 'Sites' },
+  { id: 'ads', label: 'Advertenties' },
   { id: 'geld', label: 'Geld' },
   { id: 'post', label: 'Post' },
   { id: 'verbruik', label: 'Verbruik' },
@@ -166,6 +170,9 @@ export function DashboardPage() {
         <NumbersApp rows={rows} numbers={numbers} err={err} several={several} />
       </div>
     );
+  // 28 nov 2026: Google search per site (the last 24 hours too) and Google Ads per campaign.
+  else if (app === 'sites') one = <SitesSection site={route[2] ? decodeURIComponent(route[2]) : undefined} />;
+  else if (app === 'ads') one = <AdsSection />;
   else if (app === 'geld') one = <MoneySection />;
   else if (app === 'post') one = <MailSection />;
   else if (app === 'verbruik') one = <UsageSection meters={meters} costs={costs} />;

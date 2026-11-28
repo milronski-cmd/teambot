@@ -116,8 +116,10 @@ test('realtime client secret: login + own bot required, fixed key never leaves t
     assert.equal(session.model, 'gpt-realtime-2.1-mini');
     assert.match(session.instructions, /je stem is door AI gegenereerd/);
     assert.match(session.instructions, /Je bent behulpzaam/);
-    // The same language rule as in the chat, for speech: the language the user speaks; never a fixed Dutch default.
-    assert.match(session.instructions, /## Taal\n- Antwoord in de taal waarin de gebruiker spreekt/);
+    // For speech: the user's own language first, then the language the user clearly speaks; one sentence heard as
+    // another language is a misheard one (28 nov 2026: "Oké, maar, en jij?" heard as Spanish). Never a fixed Dutch default.
+    assert.match(session.instructions, /## Taal\n- Spreek [^\n]*de taal van de gebruiker\. Antwoord in de taal waarin de gebruiker spreekt als hij duidelijk een andere taal spreekt/);
+    assert.match(session.instructions, /Een losse zin in een andere taal is dus meestal verkeerd verstaan/);
     assert.doesNotMatch(session.instructions, /standaard Nederlands/);
     assert.deepEqual(session.tools, []);
     assert.equal(JSON.parse(sent.body.toString('utf8')).expires_after.seconds, 120);
@@ -130,7 +132,8 @@ test('realtime client secret: login + own bot required, fixed key never leaves t
     assert.equal(agentMode.status, 200);
     const s2 = JSON.parse(s.fake.seen.filter((x) => x.path === '/v1/realtime/client_secrets').at(-1)!.body.toString('utf8')).session;
     assert.equal(s2.model, 'gpt-realtime-2.1');
-    assert.equal(s2.tools[0].name, 'ask_agent');
+    // 28 Nov 2026: the overview (status, what waits, figures) comes first, then the delegation to the bot.
+    assert.deepEqual(s2.tools.slice(0, 2).map((x: any) => x.name), ['overview', 'ask_agent']);
     // 25 Nov 2026, the owner: the voice "herkent het gesprek niet en de situatie". It knows who it is and what is going on.
     assert.match(s2.instructions, /Je bent behulpzaam/, 'agent mode knows the bot instructions');
     assert.match(s2.instructions, /De situatie nu/, 'agent mode knows the date, time and what the bot remembers');

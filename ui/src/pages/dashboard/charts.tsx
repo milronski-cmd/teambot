@@ -62,7 +62,7 @@ export interface ChartSeries {
 
 const PAD = { top: 12, right: 12, bottom: 26, left: 52 };
 
-function Axis({ w, h, max, unit, days }: { w: number; h: number; max: number; unit: Unit; days: string[] }) {
+function Axis({ w, h, max, unit, days, xFormat = dayLabel }: { w: number; h: number; max: number; unit: Unit; days: string[]; xFormat?: (d: string, long?: boolean) => string }) {
   const ticks = [0, 0.5, 1].map((f) => f * max);
   const iw = w - PAD.left - PAD.right;
   const ih = h - PAD.top - PAD.bottom;
@@ -80,13 +80,12 @@ function Axis({ w, h, max, unit, days }: { w: number; h: number; max: number; un
           </g>
         );
       })}
+      {/* The first and the last day always; between them every so many, but none that would touch the last label. */}
       {days.map((d, i) =>
-        i % every === 0 || i === days.length - 1 ? (
-          i === days.length - 1 && i % every !== 0 && (days.length - 1) % every < every / 2 ? null : (
-            <text key={d} x={PAD.left + (days.length === 1 ? iw / 2 : (i / (days.length - 1)) * iw)} y={h - 6} textAnchor={i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'} className="fill-current text-[11px]">
-              {dayLabel(d)}
-            </text>
-          )
+        i === days.length - 1 || (i % every === 0 && days.length - 1 - i >= every * 0.8) ? (
+          <text key={d} x={PAD.left + (days.length === 1 ? iw / 2 : (i / (days.length - 1)) * iw)} y={h - 6} textAnchor={i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'} className="fill-current text-[11px]">
+            {xFormat(d)}
+          </text>
         ) : null,
       )}
     </g>
@@ -103,7 +102,8 @@ function Tooltip({ x, y, w, children }: { x: number; y: number; w: number; child
 }
 
 /** A line chart, one or more series on one axis, with the earlier period as a dashed line behind it. */
-export function LineChart({ series, unit, height = 200, label }: { series: ChartSeries[]; unit: Unit; height?: number; label: string }) {
+/** xFormat: how a point's d reads on the axis and in the tooltip (days by default; hours for the last 24 hours). */
+export function LineChart({ series, unit, height = 200, label, xFormat = dayLabel }: { series: ChartSeries[]; unit: Unit; height?: number; label: string; xFormat?: (d: string, long?: boolean) => string }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const days = series[0]?.points.map((p) => p.d) || [];
@@ -123,7 +123,7 @@ export function LineChart({ series, unit, height = 200, label }: { series: Chart
     <div ref={ref} className="relative" style={{ height }}>
       {w > 0 && (
         <svg width={w} height={height} role="img" aria-label={label} onPointerMove={onMove} onPointerLeave={() => setHover(null)} className="block touch-none">
-          <Axis w={w} h={height} max={max} unit={unit} days={days} />
+          <Axis w={w} h={height} max={max} unit={unit} days={days} xFormat={xFormat} />
           {series.map((s) => s.ghost && <path key={s.key + 'g'} d={path(s.ghost.slice(-days.length))} fill="none" stroke="currentColor" className="text-muted" strokeOpacity={0.55} strokeWidth={1.5} strokeDasharray="3 4" />)}
           {series.length === 1 && <path d={area(series[0].points)} fill={series[0].color} fillOpacity={0.1} />}
           {series.map((s) => (
@@ -141,7 +141,7 @@ export function LineChart({ series, unit, height = 200, label }: { series: Chart
       )}
       {hover !== null && (
         <Tooltip x={x(hover)} y={PAD.top} w={w}>
-          <div className="mb-1 font-semibold">{dayLabel(days[hover], true)}</div>
+          <div className="mb-1 font-semibold">{xFormat(days[hover], true)}</div>
           {series.map((s) => (
             <div key={s.key} className="flex items-center gap-2">
               <span className="size-2.5 shrink-0 rounded-full" style={{ background: s.color }} aria-hidden />
@@ -163,7 +163,7 @@ export function LineChart({ series, unit, height = 200, label }: { series: Chart
 }
 
 /** Bars per day; with two series they stand side by side (never stacked when they mean opposite things). */
-export function BarChart({ series, unit, height = 200, label }: { series: ChartSeries[]; unit: Unit; height?: number; label: string }) {
+export function BarChart({ series, unit, height = 200, label, xFormat = dayLabel }: { series: ChartSeries[]; unit: Unit; height?: number; label: string; xFormat?: (d: string, long?: boolean) => string }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const days = series[0]?.points.map((p) => p.d) || [];
@@ -186,7 +186,7 @@ export function BarChart({ series, unit, height = 200, label }: { series: ChartS
             const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor(iw / 70))));
             return i % every === 0 ? (
               <text key={d} x={cx0(i)} y={height - 6} textAnchor="middle" className="fill-current text-[11px] text-muted" aria-hidden>
-                {dayLabel(d)}
+                {xFormat(d)}
               </text>
             ) : null;
           })}
@@ -210,7 +210,7 @@ export function BarChart({ series, unit, height = 200, label }: { series: ChartS
       )}
       {hover !== null && (
         <Tooltip x={cx0(hover)} y={PAD.top} w={w}>
-          <div className="mb-1 font-semibold">{dayLabel(days[hover], true)}</div>
+          <div className="mb-1 font-semibold">{xFormat(days[hover], true)}</div>
           {series.map((s) => (
             <div key={s.key} className="flex items-center gap-2">
               <span className="size-2.5 shrink-0 rounded-sm" style={{ background: s.color }} aria-hidden />

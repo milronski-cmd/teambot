@@ -267,7 +267,7 @@ export function BackupsSettings({ simple }: { simple?: boolean } = {}) {
           </ul>
           <div className="space-y-1 text-sm">
             <div className="font-semibold">Niet in een back-up</div>
-            <p className="text-xs text-muted">
+            <div className="text-xs text-muted">
               Browserprofielen, logbestanden en installatiebestanden.{' '}
               <MoreInfo block>
                 <ul className="list-disc space-y-1 ps-5">
@@ -281,7 +281,7 @@ export function BackupsSettings({ simple }: { simple?: boolean } = {}) {
                   <li>Mappen buiten TeamBot die je een bot hebt gegeven (bijvoorbeeld een eigen projectmap): maak daar zelf een back-up van.</li>
                 </ul>
               </MoreInfo>
-            </p>
+            </div>
           </div>
           <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm">{d.keys.text}</p>
         </Card>

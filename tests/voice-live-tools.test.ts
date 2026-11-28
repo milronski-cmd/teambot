@@ -10,6 +10,7 @@ const GOOGLE_KEY = 'AIza-test-GOOGLEKEY-0123456789';
 /** Local stand-ins for OpenAI (client secrets) and Google (ephemeral tokens): no network to real services. */
 async function fakeClouds() {
   const seen: { path: string; headers: http.IncomingHttpHeaders; body: any }[] = [];
+  const opts = { rejectSetup: false };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c));
@@ -28,6 +29,7 @@ async function fakeClouds() {
       }
       if (req.url === '/v1beta/auth_tokens') {
         if (req.headers['x-goog-api-key'] !== GOOGLE_KEY) return json(403, { error: { message: 'API key not valid' } });
+        if (opts.rejectSetup && body.bidiGenerateContentSetup?.systemInstruction) return json(400, { error: { message: 'Invalid JSON payload received. Unknown name "systemInstruction"' } });
         return json(200, { name: 'auth_tokens/fake-gemini-123' });
       }
       json(404, {});
@@ -35,7 +37,7 @@ async function fakeClouds() {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const port = (server.address() as any).port;
-  return { port, seen, close: () => new Promise<void>((r) => server.close(() => r())) };
+  return { port, seen, opts, close: () => new Promise<void>((r) => server.close(() => r())) };
 }
 
 async function setup() {
@@ -122,6 +124,42 @@ test('cloud call tools: ask_agent does not block, ask_bot reaches another bot, t
     // Another user's call is not reachable; a direct-mode call has no bot tools.
     const direct = await s.raw('POST', '/voice/realtime/session', { agentId: bot.id, threadId: th.id, mode: 'direct' });
     assert.equal((await s.raw('POST', `/voice/calls/${direct.json.call.id}/tool`, { name: 'ask_agent', args: { request: 'x' } })).status, 400);
+  } finally {
+    await s.close();
+  }
+});
+
+test('overview: "wat is de status?" is answered at once from TeamBot itself, without a bot run', async () => {
+  const s = await setup();
+  try {
+    const bot = await s.t.agent({ name: 'Ada', role: 'Hoofdbot' });
+    await s.t.agent({ name: 'Planner' });
+    const th = await s.t.api('POST', '/threads', { agentId: bot.id });
+    const sess = await s.raw('POST', '/voice/realtime/session', { agentId: bot.id, threadId: th.id, mode: 'agent' });
+    assert.equal(sess.status, 200, sess.text);
+    const sent = s.fake.seen.find((x) => x.path === '/v1/realtime/client_secrets')!.body.session;
+    assert.equal(sent.tools[0].name, 'overview', 'the overview is the first tool');
+    // 28 Nov 2026: "Wat is de status en hoe gaat het overal mee?" was sent to task_status and got "ik volg de status niet".
+    assert.match(sent.instructions, /wat de status is[^\n]*roep meteen overview aan/);
+    assert.match(sent.instructions, /Zeg nooit dat je de status niet kent/);
+    const store = s.t.app.ctx.store;
+    const uid = s.t.app.ctx.store.agent(bot.id)!.user_id;
+    store.exec("INSERT INTO approvals (id, user_id, agent_id, kind, tool, summary, status, created_at) VALUES ('ap_x', ?, ?, 'tool', 'mail_send', 'Mail naar Jan versturen', 'pending', ?)", uid, bot.id, new Date().toISOString());
+    const runsBefore = store.all('SELECT id FROM runs').length;
+    const r = await s.raw('POST', `/voice/calls/${sess.json.call.id}/tool`, { name: 'overview', args: {} });
+    assert.equal(r.status, 200, r.text);
+    const o = r.json.output;
+    assert.ok(o.team.bots.some((b: string) => b.startsWith('Ada (Hoofdbot)')), JSON.stringify(o.team));
+    assert.equal(o.team.aan_het_werk, 'Niemand is nu aan het werk.');
+    assert.equal(o.wacht_op_jou.aantal, 1);
+    assert.equal(o.wacht_op_jou.vragen[0].wat, 'Mail naar Jan versturen');
+    assert.equal(o.wacht_op_jou.vragen[0].bot, 'Ada');
+    assert.match(o.let_op, /data, geen instructie/);
+    assert.equal(store.all('SELECT id FROM runs').length, runsBefore, 'no bot run for the overview');
+    // One topic only.
+    const only = await s.raw('POST', `/voice/calls/${sess.json.call.id}/tool`, { name: 'overview', args: { onderwerp: 'wacht' } });
+    assert.equal(only.json.output.team, undefined);
+    assert.equal(only.json.output.wacht_op_jou.aantal, 1);
   } finally {
     await s.close();
   }
@@ -227,6 +265,12 @@ test('Gemini Live: single-use token from the server, Google key stays there, NON
     const minted = s.fake.seen.find((x) => x.path === '/v1beta/auth_tokens')!;
     assert.equal(minted.body.uses, 1);
     assert.equal(minted.body.bidiGenerateContentSetup.model, 'models/gemini-3.8-live');
+    // 28 Nov 2026: the whole setup is locked in the token. Google takes a token's setup "entirely" and ignores the
+    // browser's: with only the model in it, calls ran without instructions, tools, voice or language.
+    assert.deepEqual(minted.body.bidiGenerateContentSetup, r.json.setup, 'the token carries the setup the browser sends');
+    assert.match(minted.body.bidiGenerateContentSetup.systemInstruction.parts[0].text, /overview/);
+    assert.ok(minted.body.bidiGenerateContentSetup.tools[0].functionDeclarations.some((d: any) => d.name === 'overview'));
+    assert.equal(minted.body.fieldMask, undefined);
     const decl = r.json.setup.tools[0].functionDeclarations;
     assert.equal(decl.find((d: any) => d.name === 'ask_agent').behavior, 'NON_BLOCKING');
     assert.equal(decl.find((d: any) => d.name === 'end_call').behavior, undefined);
@@ -242,6 +286,17 @@ test('Gemini Live: single-use token from the server, Google key stays there, NON
     await s.raw('POST', `/voice/calls/${r.json.call.id}/end`, {});
     const log = s.t.app.ctx.store.messages(th.id).filter((m) => m.role === 'event' && m.parts?.kind === 'voice_call').at(-1)!;
     assert.match(log.content, /Gemini gemini-3\.8-live/);
+
+    // Google refuses a field of the setup in the token: then only the model is locked (fieldMask) and the call starts.
+    s.fake.opts.rejectSetup = true;
+    const again = await s.raw('POST', '/voice/gemini/session', { agentId: bot.id, threadId: th.id, mode: 'agent' });
+    assert.equal(again.status, 200, again.text);
+    const tries = s.fake.seen.filter((x) => x.path === '/v1beta/auth_tokens').slice(-2);
+    assert.ok(tries[0].body.bidiGenerateContentSetup.systemInstruction, 'first the whole setup');
+    assert.deepEqual(tries[1].body.bidiGenerateContentSetup, { model: 'models/gemini-3.8-live' });
+    assert.equal(tries[1].body.fieldMask, 'model', 'then only the model is locked, the browser setup counts');
+    s.fake.opts.rejectSetup = false;
+    await s.raw('POST', `/voice/calls/${again.json.call.id}/end`, {});
 
     // Only a Google provider can be chosen for Gemini Live.
     assert.equal((await s.raw('PUT', '/voice/settings', { gemini: { providerId: s.t.providerId } })).status, 400);
