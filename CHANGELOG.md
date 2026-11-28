@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.21.1] — 2026-11-28
+
+### Hersteld
+- **De dagelijkse appcontrole** gebruikt geen tool meer die eerst iets moet weten (zoals één bestand in GitHub). GitHub stond daardoor onterecht als "werkt niet meer".
+- **GitHub uitbreiden naar schrijven** neemt het onderdeel mee waarmee TeamBot de koppeling test.
+- **Claude Code 2.1.332** staat niet meer als "extra optie ontbreekt". De optie heet in de hulp nu anders, en TeamBot gebruikte hem al.
+
 ## [4.21.0] — 2026-11-28
 
 ### Hersteld

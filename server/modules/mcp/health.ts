@@ -47,13 +47,23 @@ export interface HealthResult {
   ms: number;
 }
 
-/** The read tool an app was last tested with, if it is still there and still read-only. */
+/** A tool the check can call with nothing: no field it must fill in. */
+const needsNothing = (t: ToolRow) => !(Array.isArray((t as any).input_schema?.required) && (t as any).input_schema.required.length);
+
+/**
+ * The read tool an app was last tested with, if it is still there, still read-only, and can be called without input.
+ * The check calls it with nothing: a test of one file (GitHub get_file_contents, owner and repo) made the check fail
+ * every day (28 Nov 2026). Then another read tool of the app that needs nothing, the one tested before if possible.
+ */
 export function sampleTool(ctx: Ctx, c: ConnectionRow): ToolRow | null {
   const name = (c as any).verify_result?.sample?.tool;
   if (!name) return null;
-  const t = ctx.store.one<any>('SELECT * FROM mcp_tools WHERE connection_id = ? AND name = ? AND present = 1', c.id, String(name));
-  const row = t ? ctx.store.decode<ToolRow>('mcp_tools', t) : null;
-  return row && effectiveRisk(row) === 'read' ? row : null;
+  const rows = ctx.store.find<ToolRow>('mcp_tools', { connection_id: c.id }).filter((t) => t.present && effectiveRisk(t) === 'read');
+  const tested = rows.find((t) => t.name === String(name));
+  if (tested && needsNothing(tested)) return tested;
+  if (!tested) return null;
+  const free = rows.filter(needsNothing);
+  return free.find((t) => /^(get_me|whoami|list_accounts|.*_accounts|.*_sites|.*_domains|list_available_accounts_or_orgs)$/.test(t.name)) || free[0] || null;
 }
 
 export async function checkConnection(ctx: Ctx, mgr: McpManager, c: ConnectionRow): Promise<HealthResult> {

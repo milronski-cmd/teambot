@@ -6,7 +6,7 @@ import { findAccounts } from '../server/modules/mcp/bank.js';
 import { ownerFirst } from '../server/modules/skills/tools.js';
 import { Broker, sendsMessage } from '../server/tools/broker.js';
 import { usualAppTools } from '../server/tools/selection.js';
-import { looksOffline } from '../server/modules/mcp/health.js';
+import { looksOffline, sampleTool } from '../server/modules/mcp/health.js';
 
 // 28 Nov 2026: the checks of a real team (customer service routine, bank, skills, warnings) and what came of them.
 
@@ -97,7 +97,7 @@ test('"Maar berichten aan mensen eerst vragen": mail and chat ask, the bot’s o
   for (const n of ['mcp_google_gmail_draft', 'mcp_forward_email_forwardemail_alias_delete', 'mcp_google_gmail_trash', 'mcp_github_merge_pull_request']) assert.equal(sendsMessage(n), false, n);
 });
 
-test('the app tools a bot used in two conversations of the last two weeks are in its list from then on', () => {
+test('the app tools a bot used on two days or three times in the last two weeks are in its list from then on', () => {
   const now = Date.parse('2026-11-28T12:00:00Z');
   const rows = [
     { slug: 'google', tool: 'gmail_search', n: 5 },
@@ -108,7 +108,7 @@ test('the app tools a bot used in two conversations of the last two weeks are in
   assert.deepEqual(usualAppTools(store, 'ag_1', now), ['mcp_google_gmail_search', 'mcp_stripe_betalingen_stripe_api_read']);
   assert.equal(seen[0].args[0], 'ag_1');
   assert.equal(seen[0].args[1], '2026-11-14T12:00:00.000Z');
-  assert.match(seen[0].sql, /COUNT\(DISTINCT l\.thread_id\) >= 2/);
+  assert.match(seen[0].sql, /COUNT\(DISTINCT substr\(l\.created_at, 1, 10\)\) >= 2 OR COUNT\(\*\) >= 3/);
   // No apps module: nothing extra, no error.
   assert.deepEqual(usualAppTools({ all: () => { throw new Error('no such table: mcp_calls'); } } as any, 'ag_1'), []);
 });
@@ -116,6 +116,20 @@ test('the app tools a bot used in two conversations of the last two weeks are in
 test('an app check without internet is no "werkt niet meer"; a refused login is', () => {
   for (const e of ['getaddrinfo ENOTFOUND gmail.googleapis.com', 'fetch failed', 'connect ECONNREFUSED 1.2.3.4:443', 'Request timed out']) assert.equal(looksOffline(e), true, e);
   for (const e of ['invalid_grant: Token has been expired or revoked', 'HTTP 401 Unauthorized', 'De app gaf een fout terug.']) assert.equal(looksOffline(e), false, e);
+});
+
+test('the daily app check never calls a tool that needs input (a test of one GitHub file made it fail every day)', () => {
+  const tool = (name: string, required: string[] = [], risk = 'read') => ({ name, present: 1, server_risk: risk, user_risk: null, input_schema: { type: 'object', properties: {}, required } });
+  const rows = [tool('get_file_contents', ['owner', 'repo']), tool('search_code', ['query']), tool('get_me'), tool('create_branch', [], 'write')];
+  const ctx = (list: any[]) => ({ store: { find: () => list } }) as any;
+  const conn = (sample: string) => ({ id: 'mcp_1', verify_result: { sample: { tool: sample } } }) as any;
+  assert.equal(sampleTool(ctx(rows), conn('get_file_contents'))?.name, 'get_me');
+  assert.equal(sampleTool(ctx(rows), conn('get_me'))?.name, 'get_me');
+  // Nothing tested yet, or the tested tool is gone: no check (as before).
+  assert.equal(sampleTool(ctx(rows), { id: 'mcp_1', verify_result: null } as any), null);
+  assert.equal(sampleTool(ctx(rows), conn('weg')), null);
+  // Only tools that need input: none to call.
+  assert.equal(sampleTool(ctx([tool('get_file_contents', ['owner'])]), conn('get_file_contents')), null);
 });
 
 test('one app tool for any API call ({method, path}): a DELETE through it is "danger"', () => {

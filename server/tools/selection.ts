@@ -291,19 +291,20 @@ const fields = (t: ToolDef) =>
   JSON.stringify(t.parameters && typeof t.parameters === 'object' ? t.parameters : { type: 'object', properties: {} }, (k, v) => (k === '$schema' || (k === 'additionalProperties' && v === false) ? undefined : v));
 
 /**
- * The app tools a bot used in at least two conversations of the last 14 days (the app call log, mcp_calls): they are
- * in its list from then on (`wanted`), so it does not look them up again in every run. 28 Nov 2026: the customer
- * service bot looked up Gmail, Outlook and Stripe with tools_find in every run, 20,000 characters each time, before it
- * could start. At most 12, the most used first; the list only changes when what the bot uses changes (prompt caching).
+ * The app tools a bot used on at least two days, or at least three times, in the last 14 days (the app call log,
+ * mcp_calls): they are in its list from then on (`wanted`), so it does not look them up again in every run. 28 Nov
+ * 2026: the customer service bot looked up Gmail, Outlook and Stripe with tools_find in every run, 20,000 characters
+ * each time, before it could start. (Not "two conversations": a routine runs in one conversation every time.) At most
+ * 12, the most used first; the list only changes when what the bot uses changes (prompt caching).
  */
 export function usualAppTools(store: { all<T = any>(sql: string, ...params: any[]): T[] }, agentId: string, nowMs = Date.now()): string[] {
   const since = new Date(nowMs - 14 * 86_400_000).toISOString();
   try {
     return store
       .all<{ slug: string; tool: string }>(
-        `SELECT c.slug AS slug, l.tool AS tool, COUNT(DISTINCT l.thread_id) AS n FROM mcp_calls l JOIN mcp_connections c ON c.id = l.connection_id
+        `SELECT c.slug AS slug, l.tool AS tool, COUNT(*) AS n FROM mcp_calls l JOIN mcp_connections c ON c.id = l.connection_id
          WHERE l.agent_id = ? AND l.kind = 'tool' AND l.ok = 1 AND l.created_at >= ? AND c.enabled = 1
-         GROUP BY c.slug, l.tool HAVING COUNT(DISTINCT l.thread_id) >= 2 ORDER BY n DESC, l.tool LIMIT 12`,
+         GROUP BY c.slug, l.tool HAVING COUNT(DISTINCT substr(l.created_at, 1, 10)) >= 2 OR COUNT(*) >= 3 ORDER BY n DESC, l.tool LIMIT 12`,
         agentId,
         since,
       )

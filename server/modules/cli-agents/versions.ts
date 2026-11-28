@@ -372,7 +372,9 @@ export async function selfCheck(def: CliDef, bin: string, o: { handshakeMs?: num
     const help = h.stdout + h.stderr;
     const miss = missing(help, CLAUDE_REQUIRED);
     steps.push({ id: 'flags', label: 'Opties die TeamBot gebruikt', ok: !miss.length, detail: miss.length ? `ontbreekt: ${miss.join(', ')}` : `${CLAUDE_REQUIRED.length} opties aanwezig` });
-    const extras = missing(help, CLAUDE_EXTRAS);
+    // Claude Code 2.1.332 writes the option as "--append-system-prompt[-file]" (the start-up check in claude.ts reads
+    // both forms); it was reported missing while TeamBot used it all the time (28 Nov 2026).
+    const extras = missing(help.replace(/--append-system-prompt\[-file\]/g, '--append-system-prompt-file'), CLAUDE_EXTRAS);
     if (extras.length) steps.push({ id: 'extras', label: 'Extra opties', ok: false, optional: true, detail: `ontbreekt: ${extras.join(', ')} (TeamBot werkt eromheen)` });
     const a = await runQuick(bin, ['auth', 'status', '--json'], { timeoutMs: 20_000 });
     let json = false;

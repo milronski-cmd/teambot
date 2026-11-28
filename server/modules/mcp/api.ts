@@ -1199,7 +1199,8 @@ export function registerRoutes(ctx: Ctx, mgr: McpManager, registry?: Registry) {
       const to = c.catalog_id === 'github-readonly' ? catalogEntry('github') : undefined;
       if (!to?.url) throw bad('Deze koppeling heeft geen versie die ook kan schrijven.');
       if (c.auth !== 'oauth' || safeHost(to.url) !== safeHost(c.url)) throw bad('Deze koppeling kan alleen met opnieuw inloggen worden uitgebreid: koppel “GitHub” opnieuw.');
-      const toolsets = String(req.body?.toolsets || 'repos,issues,pull_requests,actions').toLowerCase().replace(/[^a-z_,]/g, '').slice(0, 200);
+      // "context" has get_me, the read test (and the daily check) that needs no input.
+      const toolsets = String(req.body?.toolsets || 'repos,issues,pull_requests,actions,context').toLowerCase().replace(/[^a-z_,]/g, '').slice(0, 200);
       const { securityChanged: _changed, ...p } = applyBody(ctx, mgr, u.id, { url: to.url, headers: [{ name: 'X-MCP-Toolsets', value: toolsets }] }, c, c.id);
       Object.assign(p, { catalog_id: to.id, name: to.name, label: c.label, slug: uniqueSlug(ctx, u.id, to.name + (c.label ? '_' + c.label : ''), c.id), verified_at: null, allow_actions: false, verify_result: null });
       await mgr.stop(c.id, 'uitgebreid met schrijven');
