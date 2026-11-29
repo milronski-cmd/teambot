@@ -12,6 +12,9 @@ import { fatalStderrError } from './acp.js';
  * "maak een profiel" from a description. Runs in an empty temp folder; the CLI's own login decides billing.
  * Supported: Claude Code, Codex and OpenCode. Other CLIs return null (the caller says which engines work).
  */
+/** The CLIs (provider kinds) that cliComplete can answer with; the others return null. */
+export const SHORT_CALL_CLIS: ReadonlySet<string> = new Set(['claude-code', 'codex-cli', 'opencode']);
+
 export async function cliComplete(def: CliDef, bin: string, req: { model?: string; system: string; prompt: string; timeoutMs?: number }): Promise<string | null> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-cli-complete-'));
   const model = req.model && req.model !== 'default' ? req.model : '';

@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.22.1] — 2026-11-29
+
+### Hersteld
+- **Bots op Google Antigravity starten weer.** Twee apps (Forward Email en TransIP) controleerden domeinnamen op een manier die Antigravity niet accepteert, waardoor Milronski bij elke opdracht meteen stopte met "agent executor error". Een test bewaakt dit nu voor alle apps.
+- **Werk wordt weer zelf nagekeken.** Bij bots op Antigravity, en bij bots die Antigravity als tweede blik kregen, kwam elke taak bij jou terecht als "Te controleren", omdat Antigravity geen losse vraag kan beantwoorden. De controle loopt nu via een engine die dat wel kan, zoals Gemini of Claude Code.
+- **Minder skills onterecht op jou wachten.** Een skill die zegt "doe geen terugbetalingen", "verstuur niets naar klanten" of "controleer de checkout" geldt niet meer als geld uitgeven of klanten mailen.
+- **Tekst uit afbeeldingen lezen (OCR) werkt weer** in de geïnstalleerde app.
+
 ## [4.22.0] — 2026-11-28
 
 ### Nieuw

@@ -1,5 +1,6 @@
 import type { Agent, Ctx } from '../../core/types.js';
 import { isBudgetError } from '../../agent/budget.js';
+import { SHORT_CALL_CLIS } from '../cli-agents/complete.js';
 import { judgeEngine, ownEngineRef, runShortCall, ShortCallError, type EngineProblem, type EngineRef } from '../../agent/short-call.js';
 
 /**
@@ -46,7 +47,10 @@ export function checkEngineOf(ctx: Ctx, agent: Agent): { providerId: string; mod
   // itself, and another family sees other mistakes. So when the owner has such a model connected at no extra cost
   // (a subscription, a free or a local engine), the check runs there. A paid engine is only used when he picked it.
   const other = own ? otherFamily(ctx, agent, own.providerId) : null;
-  return other || (own && { providerId: own.providerId, model: own.model || '' });
+  if (other) return other;
+  // The bot's own engine cannot answer a short question (Antigravity): any free engine that can, even of its own family.
+  if (own && !canShortCall(ctx, own.providerId)) return otherFamily(ctx, agent, own.providerId, true) || { providerId: own.providerId, model: own.model || '' };
+  return own && { providerId: own.providerId, model: own.model || '' };
 }
 
 /** The maker a kind of engine belongs to: "claude-code" and "anthropic" are one family, "codex" and "openai" another. */
@@ -54,17 +58,24 @@ export function familyOf(kind: string | undefined): string {
   const k = String(kind || '').toLowerCase();
   if (/claude|anthropic/.test(k)) return 'anthropic';
   if (/openai|codex|gpt/.test(k)) return 'openai';
-  if (/gemini|google|vertex/.test(k)) return 'google';
+  if (/gemini|google|vertex|antigravity/.test(k)) return 'google';
   return k.replace(/[-_](?:cli|code|api)$/, '');
 }
 
+/** Whether an engine can answer one short question at all (Antigravity, Gemini CLI and most other CLIs cannot). */
+export function canShortCall(ctx: Ctx, providerId: string): boolean {
+  const cfg = ctx.providers.config(providerId);
+  if (!cfg) return false;
+  return ctx.providers.kind(cfg.kind)?.type !== 'cli' || SHORT_CALL_CLIS.has(cfg.kind);
+}
+
 /** An engine of another family than the bot's own that costs nothing extra and can do a short call (or null). */
-export function otherFamily(ctx: Ctx, agent: Agent, ownProviderId: string): { providerId: string; model: string } | null {
+export function otherFamily(ctx: Ctx, agent: Agent, ownProviderId: string, sameFamilyToo = false): { providerId: string; model: string } | null {
   try {
     const own = ctx.providers.config(ownProviderId);
     if (!own) return null;
     for (const cfg of ctx.providers.list(agent.user_id)) {
-      if (cfg.id === own.id || !cfg.enabled || familyOf(cfg.kind) === familyOf(own.kind)) continue;
+      if (cfg.id === own.id || !cfg.enabled || !canShortCall(ctx, cfg.id) || (!sameFamilyToo && familyOf(cfg.kind) === familyOf(own.kind))) continue;
       const v = judgeEngine(ctx, { userId: agent.user_id, agent, allowPaid: false } as any, { providerId: cfg.id, model: '' }, 'other');
       if (v.engine && v.engine.billing !== 'paid') return { providerId: cfg.id, model: '' };
     }

@@ -4,6 +4,26 @@ import assert from 'node:assert/strict';
 import { startTestApp } from './helpers.js';
 import { checkEngineOf, familyOf, setCheckEngineForAll } from '../server/modules/quality/engine.js';
 
+test('a bot on Antigravity (no short questions) gets its check on an engine that can answer', async () => {
+  assert.equal(familyOf('antigravity'), familyOf('google'));
+  const t = await startTestApp();
+  try {
+    const ctx = t.app.ctx;
+    const agy = await t.api('POST', '/providers', { kind: 'antigravity', name: 'Google Antigravity CLI' });
+    const a = await t.agent({ name: 'Gem' });
+    ctx.store.updateAgent(a.id, { provider_id: agy.id, model: 'gemini-4-neon-high' } as any);
+    const local = await t.api('POST', '/providers', { kind: 'ollama', name: 'Lokaal', config: { baseUrl: 'http://127.0.0.1:11434', defaultModel: 'qwen3' } });
+    const pick = checkEngineOf(ctx, ctx.store.agent(a.id)!)?.providerId;
+    assert.ok(pick && pick !== agy.id, `check engine ${pick}`);
+    // And a bot on another engine never gets Antigravity as its "other family" check.
+    const b = ctx.store.agent((await t.agent({ name: 'Cla' })).id)!;
+    assert.notEqual(checkEngineOf(ctx, b)?.providerId, agy.id);
+    void local;
+  } finally {
+    await t.close();
+  }
+});
+
 test('families of engines; the check stays on the own engine without another one, and the owner sets one for all bots', async () => {
   assert.equal(familyOf('claude-code'), familyOf('anthropic'));
   assert.equal(familyOf('codex'), familyOf('openai'));

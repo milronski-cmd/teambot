@@ -148,7 +148,10 @@ export function transipCaller(a: TransipAccount): TransipCall {
 
 const domainName = z
   .string()
-  .regex(/^(?=.{3,253}$)([a-z0-9](-*[a-z0-9])*\.)+[a-z]{2,63}$/i, 'Geef een domeinnaam zoals voorbeeld.nl')
+  .min(3)
+  .max(253)
+  // No lookahead/flags: the pattern goes into the JSON schema, and Go-based clients (Antigravity) reject non-RE2 patterns.
+  .regex(/^([a-zA-Z0-9](-*[a-zA-Z0-9])*\.)+[a-zA-Z]{2,63}$/, 'Geef een domeinnaam zoals voorbeeld.nl')
   .describe('De domeinnaam, bijv. "voorbeeld.nl"');
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SRV', 'SSHFP', 'TLSA', 'CAA', 'NAPTR'] as const;
 const dnsEntry = z.object({

@@ -71,7 +71,25 @@ test('a skill that reads or checks payments is active at once; one that pays, re
     'Bereid geschilbewijs voor. Indienen, terugbetalen en versturen gebeurt pas na akkoord van de eigenaar.',
     // "verzending" is the parcel, not a message.
     'Terugbetaling mag wachten tot de goederen binnen zijn of de klant verzending aantoont.',
+    // 29 Nov 2026: checking skills that only forbid, advise or check (seven waited for the owner).
+    'Plaats geen echte bestelling en doe geen terugbetalingen tijdens de controle.',
+    'Niets terugbetalen, geen orderstatus wijzigen, niets naar klanten sturen.',
+    'Toets of terugbetalen kan vóór de deadline.',
+    'Controleer na een wijziging de productpagina en de checkout op de live site.',
+    'Retarget people who didn’t buy last time.',
+    'Zoek in de mail van de klant naar het ordernummer.',
+    'Een overboeking van de klant staat nog niet op de rekening.',
   ];
+  const sendsNot = [
+    'Plaats geen echte bestelling en verstuur niets naar klanten tijdens de controle.',
+    'Zoek aanvragen van leads die niet zijn doorgestuurd of beantwoord.',
+    'Gebruik dit als klanten ons mailen over een ander bedrijf.',
+    'Ga na of er klanten op antwoord wachten, ook klanten wier mail in spam staat.',
+  ];
+  for (const s of sendsNot) assert.equal(ownerFirst(s, 'ok'), null, s);
+  // A negation in another clause does not cancel the send.
+  assert.match(String(ownerFirst('Als de klant niet heeft betaald, stuur de klant een herinnering.', 'ok')), /stuurt zelf berichten/);
+  assert.match(String(ownerFirst('Betaal de klant het bedrag terug.', 'ok')), /geeft geld uit/);
   for (const s of waits) assert.match(String(ownerFirst(s, 'ok')), /geeft geld uit/, s);
   for (const s of active) assert.equal(ownerFirst(s, 'ok'), null, s);
   assert.match(String(ownerFirst('Verstuur elke klant met een open offerte een e-mail.', 'ok')), /stuurt zelf berichten aan klanten/);

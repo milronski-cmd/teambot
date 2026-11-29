@@ -225,7 +225,7 @@ export function ownerFirst(text: string, scanLevel: string): string | null {
   // checks (28 Nov 2026: three customer service skills that check payment disputes waited for the owner because of
   // "betaling" and "betaalgeschillen"). Paying itself still asks for the owner on every access level (Broker).
   const moneyRe =
-    /\b(betaal (?:zelf |direct |meteen |nu )?(?:de |het |een |die |deze |alle )?(?:factuur|facturen|rekening(?:en)?|bedrag(?:en)?|leverancier(?:s)?|order(?:s)?|bestelling(?:en)?|abonnement(?:en)?|kosten|aanbetaling\w*)|betaling(?:en)? (?:doen|doet|uitvoer\w*|uit te voeren|verstuur\w*|verzend\w*|klaarzet\w*|plaats\w*|goedkeur\w*|start\w*|aanma\w*)|(?:doe|voer|verstuur|start|maak) (?:\w+ )?(?:een |de )?betaling\w*|zelf (?:\w+ )?betalen|ga (?:\w+ )?betalen|afreken\w*|aankoop|aankopen|aanschaf\w*|inkooporder\w*|bestelling(?:en)? (?:plaats|doen|doet)\w*|plaats\w* (?:een |de )?bestelling\w*|koop(?:t)? |kopen\b|geld uit(?:geven|geeft)|overboek\w*|overmak\w*|terugbetal(?:en|t)\b|(?:geef|doe|voer|start|maak|verwerk|stort)\w* (?:\w+ )?(?:terugbetaling|refund)\w*|(?:dag|advertentie|campagne)budget\w* (?:verhog|aanpass|instel|wijzig)\w*|verhoog\w* (?:het |de )?(?:\w+)?budget|bod(?:en)? (?:verhog|aanpass)\w*|biedingen (?:verhog|aanpass)\w*|(?:make|place|create) (?:a |the )?purchase\w*|purchase orders?\b|checkout|pay (?:the |an |this |that )?(?:invoice|bill|supplier|vendor|amount|order|fee)s?\b|(?:make|send|issue|initiate) (?:a |the )?payments?\b|payouts?\b|(?:issue|process|create|make|initiate|give) (?:a |the )?refunds?\b|refund (?:the |a |this )?(?:customer|order|payment|amount|money)\b|buy(?:s|ing)?\b|spend(?:s|ing)? (?:money|budget|cash|funds|€|\$|eur|usd|\d)|place (?:an |the )?order\w*|(?:increase|raise|set|change) (?:the |your )?(?:daily |ad |campaign )?(?:budget|bid)s?)/;
+    /\b(betaal (?:zelf |direct |meteen |nu )?(?:de |het |een |die |deze |alle )?(?:factuur|facturen|rekening(?:en)?|bedrag(?:en)?|leverancier(?:s)?|order(?:s)?|bestelling(?:en)?|abonnement(?:en)?|kosten|aanbetaling\w*)|betaling(?:en)? (?:doen|doet|uitvoer\w*|uit te voeren|verstuur\w*|verzend\w*|klaarzet\w*|plaats\w*|goedkeur\w*|start\w*|aanma\w*)|(?:doe|voer|verstuur|start|maak) (?:\w+ )?(?:een |de )?betaling\w*|zelf (?:\w+ )?betalen|ga (?:\w+ )?betalen|afreken(?:en|t)\b|aankoop|aankopen|aanschaf\w*|inkooporder\w*|bestelling(?:en)? (?:plaats|doen|doet)\w*|plaats\w* (?:een |de )?bestelling\w*|koop(?:t)? |kopen\b|geld uit(?:geven|geeft)|overboek(?:en|t)\b|overmak(?:en|t)\b|(?:\b(?:zelf|direct|meteen|dan|ga|gaat|moet|mag|wil)\s+)(?:\w+\s+){0,3}?terugbetal(?:en|t)\b|^[\s\-*\d.)]*terugbetalen\b|betaal (?:\w+ ){0,4}terug\b|(?:geef|doe|voer|start|maak|verwerk|stort)\w* (?:\w+ )?(?:terugbetaling|refund)\w*|(?:dag|advertentie|campagne)budget\w* (?:verhog|aanpass|instel|wijzig)\w*|verhoog\w* (?:het |de )?(?:\w+)?budget|bod(?:en)? (?:verhog|aanpass)\w*|biedingen (?:verhog|aanpass)\w*|(?:make|place|create) (?:a |the )?purchase\w*|purchase orders?\b|(?:complete|go to|proceed to|finish|doorloop|rond) (?:the |de )?checkout\w*|pay (?:the |an |this |that )?(?:invoice|bill|supplier|vendor|amount|order|fee)s?\b|(?:make|send|issue|initiate) (?:a |the )?payments?\b|payouts?\b|(?:issue|process|create|make|initiate|give) (?:a |the )?refunds?\b|refund (?:the |a |this )?(?:customer|order|payment|amount|money)\b|\bbuy (?:the |a |an |some |more |new )?(?:products?|stock|inventory|domains?|items?|licen[cs]es?|subscriptions?|ads?|traffic|links?|backlinks?|tickets?|credits?)\b|spend(?:s|ing)? (?:money|budget|cash|funds|€|\$|eur|usd|\d)|place (?:an |the )?order\w*|(?:increase|raise|set|change) (?:the |your )?(?:daily |ad |campaign )?(?:budget|bid)s?)/;
   // A skill that says itself that money only moves after the owner's yes ("Niets versturen, indienen of terugbetalen
   // zonder akkoord", "terugbetalen gebeurt pas na akkoord") does not make a bot spend anything on its own; nor does a
   // sentence that forbids it or only advises it.
@@ -236,21 +236,39 @@ export function ownerFirst(text: string, scanLevel: string): string | null {
   if (!ownerRule)
     for (const part of t.split(/[.!?\n;]+/)) {
       const money = moneyRe.exec(part);
-      if (money && !qualified.test(part)) return `de skill geeft geld uit (“${money[0].trim()}”)`;
+      if (money && !qualified.test(part) && !negated(part, money)) return `de skill geeft geld uit (“${money[0].trim()}”)`;
     }
   // "verzending" (the parcel), "verzendbewijs": shipping, not a message; "verzenden"/"verzendt" stay a send.
-  const send = /\b(verstuur\w*|verzend(?:t|en)?\b|stuur\w*|mail(?:t|en)?\b|e-mail(?:t|en)\b|bel(?:t|len)?\b|sms\w*|whatsapp\w*|send(?:s|ing)?\b|reply|replies|respond\w*|beantwoord\w*|reageer\w*|antwoord(?:t|en)\b|post(?:s|en|ing)? (?:een |de |a |the )?(?:reactie|reply|review))/;
+  const send = /\b(verstuur\w*|verzend(?:t|en)?\b|stuur\w*|mail(?:t|en)\b|^[\s\-*\d.)]*mail\b|e-mail(?:t|en)\b|bel(?:t|len)?\b|sms\w*|whatsapp\w*|send(?:s|ing)?\b|reply|replies|respond\w*|beantwoord\w*|reageer\w*|antwoord(?:t|en)\b|post(?:s|en|ing)? (?:een |de |a |the )?(?:reactie|reply|review))/;
   const who = /\b(klant(?:en)?|customer(?:s)?|lead(?:s)?|prospect(?:s|en)?|koper(?:s)?|afnemer(?:s)?|reviewer(?:s)?|abonnee(?:s)?|subscriber(?:s)?)\b/;
   // A skill that says itself that nothing goes out without the owner's yes ("Niets versturen … zonder akkoord").
   if (/(?:niets|niet|nooit|geen)\b[^.\n]{0,60}\b(?:verstur|verzend|sturen|mailen|beantwoord)\w*[^.\n]{0,60}\b(?:zonder|pas na|na) (?:akkoord|toestemming|goedkeuring)|(?:verstur|verzend)\w*[^.\n]{0,60}\bgebeurt (?:pas |alleen )?na (?:akkoord|toestemming|goedkeuring)|(?:never|do not|don't) send\w*[^.\n]{0,60}without (?:approval|permission)/.test(t)) return null;
   // In one sentence: "stuur de klant een mail" (not: a skill that only mentions customers somewhere).
   for (const part of t.split(/[.!?\n;]+/)) {
-    if (!send.test(part) || !who.test(part)) continue;
+    const sent = send.exec(part);
+    if (!sent || !who.test(part) || negated(part, sent)) continue;
+    // Customers writing to us ("als klanten ons mailen") is mail coming in, not a bot writing to them.
+    if (/\b(?:klant\w*|koper\w*|lead\w*|customers?)\b[^,]{0,30}\b(?:ons|naar ons|us)\b[^,]{0,10}(?:mail|stur|schrijv|bell|appen|e-mail|write|email)/.test(part)) continue;
     // A draft for the owner ("zet een antwoord klaar", "concept") writes to nobody.
     if (/\b(concept\w*|klaarzet\w*|zet\w* .{0,30}klaar|voorstel\w*|draft\w*|niet (?:zelf )?verstur\w*|nooit (?:zelf )?verstur\w*|do not send|never send)\b/.test(part)) continue;
     return `de skill stuurt zelf berichten aan klanten (“${part.trim().slice(0, 80)}”)`;
   }
   return null;
+}
+
+/**
+ * Whether the action word found in a sentence is forbidden or denied there rather than asked for: "verstuur niets naar
+ * klanten", "doe geen terugbetalingen", "niets terugbetalen", "aanvragen die niet zijn doorgestuurd of beantwoord",
+ * "people who didn't buy" (29 Nov 2026: seven checking skills of Juridisch and Klantenservice waited for the owner on
+ * such sentences). A negation only counts close by and in the same clause: "als de klant niet betaalde, stuur hem een
+ * herinnering" is still a send.
+ */
+function negated(part: string, m: RegExpExecArray): boolean {
+  const NEG = /\b(?:niet|niets|nooit|geen|never|not|no|don't|didn't|doesn't|won't|do not)\b/;
+  if (NEG.test(m[0])) return true;
+  const before = part.slice(Math.max(0, m.index - 45), m.index);
+  if (new RegExp(`${NEG.source}[^,:;()]*$`).test(before)) return true;
+  return /^\s*(?:\w+\s+)?(?:niets|niet|nooit|geen)\b/.test(part.slice(m.index + m[0].length));
 }
 
 /** Sources a bot may not overwrite with its own text: they have an origin with updates of their own. */
