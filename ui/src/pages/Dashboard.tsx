@@ -13,6 +13,7 @@ import { useBusy, useClock, useWaiting, useWorstUsage } from '../shell/status';
 import { AppsSection, appState, useApps, type AppRow } from './dashboard/Apps';
 import { RatioBar, TrendLine, courseOf, ratioOf, trendNote } from './dashboard/Trend';
 import { MailSection } from './dashboard/Mail';
+import { CustomersSection } from './dashboard/Customers';
 import { BusinessSection } from './dashboard/Business';
 import { SitesSection } from './dashboard/Sites';
 import { AdsSection } from './dashboard/Ads';
@@ -28,7 +29,7 @@ type Tile = { id: number; sleutel: string; groep?: string | null; titel: string;
  * the home screen of an "OS" (wallpaper, dock with coloured app icons, widgets of glass) was "onoverzichtelijk en druk";
  * now plain tabs at the top, one row of numbers, and only cards that show something.
  */
-type AppId = '' | 'cijfers' | 'sites' | 'ads' | 'geld' | 'post' | 'verbruik' | 'team' | 'apps';
+type AppId = '' | 'cijfers' | 'sites' | 'ads' | 'geld' | 'post' | 'klanten' | 'verbruik' | 'team' | 'apps';
 const APPS: { id: AppId; label: string }[] = [
   { id: '', label: 'Overzicht' },
   { id: 'cijfers', label: 'Cijfers' },
@@ -36,6 +37,8 @@ const APPS: { id: AppId; label: string }[] = [
   { id: 'ads', label: 'Advertenties' },
   { id: 'geld', label: 'Geld' },
   { id: 'post', label: 'Post' },
+  // 30 nov 2026: every customer who writes in through a channel, per customer across WhatsApp and mail.
+  { id: 'klanten', label: 'Klanten' },
   { id: 'verbruik', label: 'Verbruik' },
   { id: 'team', label: 'Team' },
   { id: 'apps', label: 'Apps' },
@@ -198,13 +201,17 @@ export function DashboardPage() {
   else if (app === 'ads') one = <AdsSection />;
   else if (app === 'geld') one = <MoneySection />;
   else if (app === 'post') one = <MailSection />;
+  else if (app === 'klanten') one = <CustomersSection open={route[2] ? decodeURIComponent(route[2]) : undefined} />;
   else if (app === 'verbruik') one = <UsageSection meters={meters} costs={costs} />;
   else if (app === 'apps') one = <AppsSection apps={apps} />;
+  // 30 nov 2026: per bot what it did today or this week, who it worked with, and what waits for the owner.
   else if (app === 'team')
     one = (
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div className="space-y-6">
         <TeamSection />
-        <TasksBlock />
+        <div className="lg:w-1/2">
+          <TasksBlock />
+        </div>
       </div>
     );
   return (
@@ -229,11 +236,12 @@ export function DashboardPage() {
               </Widget>
               {hasBots && (
                 <Widget>
-                  <TeamSection />
+                  <TeamSection compact />
                 </Widget>
               )}
               <MoneySection compact quiet onOff={mark('bank')} />
               <MailSection compact quiet onOff={mark('mail')} />
+              <CustomersSection compact quiet />
             </div>
             <NotConnected items={missing} />
           </div>

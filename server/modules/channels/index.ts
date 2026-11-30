@@ -2,6 +2,7 @@ import type { Agent, Ctx, Module } from '../../core/types.js';
 import { defineTable } from '../../core/db.js';
 import { ChannelManager } from './manager.js';
 import { channelRoutes, importPausedBinding, removeBinding } from './routes.js';
+import { customerRoutes } from './customers-view.js';
 import { CHANNEL_GROUP, channelTools } from './tools.js';
 import { telegramAdapter } from './adapters/telegram.js';
 import { discordAdapter } from './adapters/discord.js';
@@ -138,6 +139,8 @@ CREATE INDEX channel_outbox_status ON channel_outbox(user_id, status);
       ctx.services.mobileRoutes.push({ method, path });
 
     channelRoutes(ctx, m);
+    // The dashboard's "Klanten": every customer across the channels, read only.
+    customerRoutes(ctx, m);
 
     // Teams (0.4, package B4): every channel belongs to the team of its bot or group. Channels from before teams get
     // it now; a bot or group that moves to another team takes its channels along.
