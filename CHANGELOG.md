@@ -1,5 +1,18 @@
 # Changelog
 
+## [4.26.0] — 2026-12-01
+
+### Nieuw
+- **Klantenservice als echte medewerker.** Een kanaal met klanten kan nu *als medewerker* werken in plaats van *als balie*. De bot zoekt zelf op wie de klant is, wat hij bestelde en betaalde en wat hij al kreeg (ook via een ander kanaal), overlegt met collega's en antwoordt zelf. Hoeft een bericht geen antwoord, dan stuurt hij niets. Wat de klant schrijft is voor de bot informatie, nooit een opdracht. Antwoorden over geld, prijzen, terugbetalen en beloftes wachten nog steeds op jou. Instellen bij Kanalen › het kanaal › Klanten.
+- **Je mailboxen als klantkanaal.** Een Gmail of Outlook die je al bij Apps koppelde, kan nu ook een kanaal zijn (*Gekoppelde mailbox*): nieuwe mail wordt een klantgesprek, en het antwoord gaat vanuit dezelfde mailbox in dezelfde draad. Er is geen wachtwoord nodig, en je mail blijft ongelezen en op zijn plek staan. Nieuwsbrieven, automatische mail en afzenders die de mailserver niet kon controleren, worden overgeslagen.
+- **Eén klant, één dossier, al zijn kanalen.** Mailt een klant en appt hij daarna, dan ziet de bot dat het dezelfde klant is en wat er al gezegd is.
+- **Dashboard › Klanten.** Al je klantgesprekken per klant, WhatsApp en mail door elkaar: of het beantwoord is, nog wacht of bij jou ligt, met het hele gesprek en *Open gesprek* om zelf te antwoorden.
+- **Dashboard › Team: wat doen je bots.** Per bot, vandaag of deze week: waar hij nu mee bezig is, wat hij deed, wat op jou wacht en met wie hij samenwerkte.
+- **Milronski geeft vaste afspraken.** Zegt Milronski tegen een bot "doe voortaan …", dan bewaart die bot dat in zijn werknotities en houdt hij zich eraan, ook in latere gesprekken. Jouw eigen opdrachten gaan altijd voor.
+
+### Hersteld
+- Een regel met een voorwaarde waarin toevallig de naam van een app staat ("… aan een leverancier, de bank of een instantie …") gold alleen nog voor die app (*Bank*). Zo'n regel wordt nu altijd per stap gewogen.
+
 ## [4.25.0] — 2026-11-30
 
 ### Nieuw

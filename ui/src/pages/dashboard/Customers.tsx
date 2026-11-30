@@ -50,7 +50,7 @@ const REFRESH_MS = 60_000;
 
 /** The channel's mark: a speech bubble for chat apps, an envelope for mail. */
 export function channelIcon(adapter: string): LucideIcon {
-  if (adapter === 'email') return MailIcon;
+  if (adapter === 'email' || adapter === 'mailbox') return MailIcon;
   if (/whatsapp|telegram|sms|signal/.test(adapter)) return MessageCircle;
   return MessageSquare;
 }
