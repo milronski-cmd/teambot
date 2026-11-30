@@ -2403,7 +2403,7 @@ ${redact(err).slice(0, 1500)}`, files: [], senderName: agent?.name, agentId: r.a
       const list: any[] = typeof this.ctx.services.channels?.bindings === 'function' ? this.ctx.services.channels.bindings(userId) : [];
       const b = list.find((x) => x.id === bindingId);
       if (!b) throw bad('Kies een van je eigen kanalen');
-      if (b.adapter === 'email') throw bad('Voor e-mail is er een aparte trigger “E-mail”');
+      if (b.adapter === 'email' || b.adapter === 'mailbox') throw bad('Voor e-mail is er een aparte trigger “E-mail”');
       const wall = agent ? this.wallFor(agent, b.team_id, `Kanaal “${b.name}”`) : null;
       if (wall) throw bad(wall);
     }
@@ -2428,7 +2428,7 @@ ${redact(err).slice(0, 1500)}`, files: [], senderName: agent?.name, agentId: r.a
     const userId = String(e?.userId || '');
     const bindingId = String(e?.bindingId || '');
     const messageId = String(e?.messageId || '');
-    if (!userId || !bindingId || !messageId || e?.adapter === 'email') return out;
+    if (!userId || !bindingId || !messageId || e?.adapter === 'email' || e?.adapter === 'mailbox') return out;
     const rows = this.ctx.store.all("SELECT * FROM routine_triggers WHERE user_id = ? AND kind = 'chat' AND enabled = 1 ORDER BY created_at", userId).map((x) => this.ctx.store.decode<Trigger>('routine_triggers', x));
     const status: 'owner' | 'allowlist' | 'unknown' = e.isOwner ? 'owner' : e.known ? 'allowlist' : 'unknown';
     for (const t of rows) {

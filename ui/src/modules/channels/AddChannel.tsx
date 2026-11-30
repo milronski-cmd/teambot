@@ -356,6 +356,7 @@ export function AddChannel({ open, onClose, info, initialAgentId, onCreated }: {
       if (!target) throw new Error(active.length ? 'Kies welke bot (of groep) via dit kanaal antwoordt' : 'Maak eerst een bot; die antwoordt via dit kanaal.');
       const missing = guide.fields.filter((f) => (f.show ? f.show(config) : true) && ((f.kind === 'secret' && !secrets[f.key]?.trim()) || (f.required?.(config) && !String(config[f.key] ?? '').trim())));
       if (missing.length) throw new Error(t('Nog invullen: {0}', missing.map((f) => f.label).join(', ')));
+      if (adapter === 'mailbox' && !config.connectionId) throw new Error('Kies welke mailbox');
       const conf: Record<string, any> = { ...config, ...(needsRiskAck(adapter) ? { riskAccepted: true } : {}) };
       for (const f of guide.fields) if (f.kind === 'secret') delete conf[f.key];
       setBusy(true);
@@ -490,6 +491,7 @@ export function AddChannel({ open, onClose, info, initialAgentId, onCreated }: {
         <div className="space-y-4">
           <p className="text-sm">{quick!.line}</p>
           {adapter === 'slack' && <SlackManifest mode={config.mode} name={name} />}
+          {adapter === 'mailbox' && <MailboxPick config={config} onConfig={setConfig} />}
           <ConfigForm guide={quickGuide} config={config} onConfig={setConfig} secrets={secrets} onSecrets={setSecrets} advanced />
           {hint && (
             <p className={cx('text-sm', hint.tone === 'warn' ? 'text-warn' : 'text-muted')} data-testid="mail-hint">
@@ -547,5 +549,35 @@ export function AddChannel({ open, onClose, info, initialAgentId, onCreated }: {
         </div>
       )}
     </Modal>
+  );
+}
+
+/** The mailboxes connected under Apps (Google and Outlook), to pick one as a channel. */
+function MailboxPick({ config, onConfig }: { config: Record<string, any>; onConfig(c: Record<string, any>): void }) {
+  const [list, setList] = useState<{ provider: 'google' | 'microsoft'; id: string; email: string }[] | null>(null);
+  useEffect(() => {
+    void Promise.all([
+      api.get<{ accounts?: { id: string; email: string }[] }>('/mcp/google').catch(() => ({ accounts: [] })),
+      api.get<{ accounts?: { id: string; email: string }[] }>('/mcp/microsoft').catch(() => ({ accounts: [] })),
+    ]).then(([g, m]) =>
+      setList([...(g.accounts || []).map((a) => ({ provider: 'google' as const, id: a.id, email: a.email || 'Google-account' })), ...(m.accounts || []).map((a) => ({ provider: 'microsoft' as const, id: a.id, email: a.email || 'Outlook' }))]),
+    );
+  }, []);
+  if (!list) return <Spinner />;
+  if (!list.length) return <p className="text-sm text-muted">Je hebt nog geen Gmail of Outlook gekoppeld. Doe dat eerst bij Apps.</p>;
+  return (
+    <Field label="Welke mailbox">
+      <select className="h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm" value={config.connectionId || ''} onChange={(e) => {
+        const p = list.find((x) => x.id === e.target.value);
+        onConfig({ ...config, connectionId: p?.id || '', provider: p?.provider || '' });
+      }} translate="no">
+        <option value="">Kies een mailbox</option>
+        {list.map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.email} ({x.provider === 'google' ? 'Gmail' : 'Outlook'})
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }

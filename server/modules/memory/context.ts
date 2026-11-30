@@ -552,6 +552,11 @@ export async function buildTurnContext(svc: MemoryService, agent: Agent, thread:
   // On a channel: what this customer already got on another channel (crosschannel.ts).
   const sent = sentElsewhere(svc, thread, input);
   if (sent) out.push(sent);
+  // 4.26.0, a customer conversation in worker mode: the team's knowledge above, and this customer's own dossier too.
+  if (reader.customerDossierId) {
+    const own = await customerTurnContext(svc, agent, thread, input, reader).catch(() => null);
+    if (own) out.unshift(own);
+  }
 
   // Record what was used (inspector + no repetition) and bump reuse stats.
   if (used.length) {

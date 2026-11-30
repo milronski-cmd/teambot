@@ -183,6 +183,14 @@ export function tooFast(status: number, body: string): boolean {
 /** `timeoutMs`: for a call Google itself takes long over (inspecting a URL: often 10 s, sometimes over 40 s); default 45 s. */
 type Call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, opts?: { query?: Record<string, any>; body?: any; headers?: Record<string, string>; raw?: boolean; timeoutMs?: number }) => Promise<any>;
 
+/** Gmail's API for another module (the mailbox channel): the owner's own Google login of this connection, or null. */
+export const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+export type GoogleCall = Call;
+export function googleCallFor(ctx: Ctx, connId: string): Call | null {
+  const mgr = (ctx.services as any).mcp?._manager as McpManager | undefined;
+  return mgr && getConn(ctx, connId) ? caller(ctx, mgr, connId) : null;
+}
+
 function caller(ctx: Ctx, mgr: McpManager, connId: string): Call {
   return async (method, url, opts = {}) => {
     const c = getConn(ctx, connId);

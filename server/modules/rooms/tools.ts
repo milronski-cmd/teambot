@@ -154,6 +154,7 @@ export function teamTools(s: RoomService, board: Board): ToolDef[] {
           bots: { type: 'array', items: { type: 'string' }, description: 'Namen (of id’s) van de bots, of ["team"] voor iedereen in je team' },
           note: { type: 'string', description: 'Wat ze moeten weten, kort, met waar het staat (map, link, taak)' },
           decision: { type: 'boolean', description: 'true = een besluit of afspraak van de eigenaar: ook vastleggen in het Overzicht (één zelfstandige zin)' },
+          standing: { type: 'boolean', description: 'Alleen voor de teamleider: true = een vaste werkafspraak ("voortaan …"); de collega bewaart hem in zijn werknotities' },
         },
         required: ['bots', 'note'],
       },
@@ -184,6 +185,22 @@ export function teamTools(s: RoomService, board: Board): ToolDef[] {
           const r = mem?.teamDecision ? mem.teamDecision(t.agent.id, note, { guard: !fromOwner }) : { ok: false, message: 'Het geheugen is niet beschikbaar.' };
           kept = r.ok ? ' Vastgelegd in het Overzicht van je team, onder de besluiten van de eigenaar.' : ` Niet vastgelegd in het Overzicht: ${r.message}`;
         }
+        // 4.26.0: a standing order of the team lead stays with each colleague (its working notes), not only until its next turn.
+        let kept2 = '';
+        if (a?.standing === true || a?.standing === 'true') {
+          const mem = (s.ctx.services as any).memory;
+          if (!s.ctx.services.teams?.isMain?.(t.agent.id)) kept2 = ' Geen vaste afspraak vastgelegd: dat doet alleen de teamleider.';
+          else if (mem?.leadOrder) {
+            const guard = !!mem.svc && !!t.run && runTainted(mem.svc, t.run) && !runFromOwner(mem.svc, t.run, t.thread);
+            const ok: string[] = [];
+            for (const ref of refs) {
+              const target = s.orch.resolveBot(t.thread.user_id, ref, room);
+              if (target && target.id !== t.agent.id && mem.leadOrder(t.agent.id, target.id, note, { guard }).ok) ok.push(target.name);
+            }
+            kept2 = ok.length ? ` Als vaste afspraak bewaard in de werknotities van ${[...new Set(ok)].join(', ')}.` : ' De vaste afspraak kon niet worden bewaard.';
+          }
+        }
+        kept += kept2;
         if (!done.length && !kept) return toolError(`Onbekende bot: ${unknown.join(', ')}.`);
         if (!done.length) return { text: kept.trim() };
         return { text: `Melding achtergelaten voor ${done.join(', ')}: zij lezen hem aan het begin van hun volgende beurt. Er start geen beurt en er komt geen antwoord.${unknown.length ? ` Niet gevonden: ${unknown.join(', ')}.` : ''}${kept}` };

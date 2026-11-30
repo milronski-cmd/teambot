@@ -1,4 +1,4 @@
-import { Gamepad2, Hash, Info, Mail, MessageCircle, QrCode, Send, Webhook, type LucideIcon } from 'lucide-react';
+import { Gamepad2, Hash, Info, Mail, MessageCircle, QrCode, Send, Webhook, type LucideIcon, Inbox } from 'lucide-react';
 import { Badge } from '../../components/ui';
 import { t, uiLocale } from '../../lib/i18n';
 import { healthBadge, type HealthView } from './health';
@@ -145,6 +145,7 @@ export const ADAPTER_ICON: Record<string, LucideIcon> = {
   discord: Gamepad2,
   slack: Hash,
   email: Mail,
+  mailbox: Inbox,
   whatsapp: MessageCircle,
   'whatsapp-web': QrCode,
   webhook: Webhook,

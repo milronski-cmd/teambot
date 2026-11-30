@@ -254,6 +254,8 @@ export class MemoryService {
     const members = ((thread.meta?.memberUserIds as string[]) || []).filter((u) => u && u !== ownerId);
     // 0.4.5: a channel conversation with an identified customer (private chat, customer mode, e-mail only with a
     // passed sender check) reads that customer's dossier and nothing else; every other channel thread stays public.
+    // 4.26.0: in worker mode the bot is staff: it reads what the team knows (as on any channel), not only this customer.
+    if (thread.kind === 'channel' && this.workerThread(thread)) return 'public';
     if (thread.kind === 'channel' && !members.length && thread.user_id === ownerId && this.customerDossierOf(thread)) return 'customer';
     // The owner himself writing to his own bot on a channel (WhatsApp, Telegram …; the channel verified the sender in a
     // one-to-one chat): his bot knows there what it knows in the app, and keeps the dossiers up to date from there too.
@@ -278,6 +280,8 @@ export class MemoryService {
 
   /** The dossier of the identified customer of a channel thread (customers.ts), or null. Set by the module. */
   customerDossierOf: (thread: Thread) => string | null = () => null;
+  /** 4.26.0: a customer conversation where the bot works as a staff member (channels' worker mode). */
+  workerThread: (thread: Thread) => boolean = () => false;
 
   readerFor(agent: Agent, thread: Thread | null): Reader {
     const e = this.effective(agent);
@@ -285,7 +289,7 @@ export class MemoryService {
     const r: Reader = { userId: agent.user_id, agentId: agent.id, audience, readShared: e.readShared, readAboutYou: e.readAboutYou, teams: this.teamScope(agent) };
     // readShared/readAboutYou stay as they are for the owner's standing rules (system prompt, as in any channel
     // thread); for memory itself the customer wall in aclSql/readableDossiers ignores them.
-    if (audience === 'customer') r.customerDossierId = this.customerDossierOf(thread!);
+    if (audience === 'customer' || (thread?.kind === 'channel' && this.workerThread(thread))) r.customerDossierId = this.customerDossierOf(thread!);
     return r;
   }
 

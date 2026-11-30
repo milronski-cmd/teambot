@@ -5,6 +5,9 @@ import type { HealthRecord } from './health.js';
 /** What a sender may make the bot do through a channel. */
 export type AccessLevel = 'none' | 'readonly' | 'agent';
 
+/** Channels whose conversations are e-mail (threads by Message-ID, sender check by the receiving server). */
+export const isMailAdapter = (a: string | null | undefined) => a === 'email' || a === 'mailbox';
+
 export type BindingStatus = 'stopped' | 'connecting' | 'connected' | 'listening' | 'error';
 
 /** A channel binding: (user, bot or room, adapter, settings, secret references, allowlist). */
@@ -134,6 +137,8 @@ export interface ReceiveResult {
 /** What an adapter gets from the framework. */
 export interface AdapterContext {
   bindingId: string;
+  /** TeamBot itself, for an adapter that uses another module's login (the mailbox channel: Apps › Google/Outlook). */
+  app?: import('../../core/types.js').Ctx;
   binding(): Binding;
   secret(field: string): string | null;
   /** Store a server-generated secret (e.g. a webhook token we hand to the platform). */

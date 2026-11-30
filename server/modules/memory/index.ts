@@ -23,6 +23,7 @@ import { assistantImportRoutes } from './assistant-import.js';
 import { addRecord, addSourceAsync, createDossier, findDossier, getDossier, listDossiers } from './dossiers.js';
 import { itemLine } from './context.js';
 import { DECISIONS_SECTION, dossierAt, writeNote } from './write.js';
+import { notesDossier } from './living.js';
 import type { Candidate, Reader, Scope } from './types.js';
 import { copyTeamKnowledge, fileUnderTeams } from './teams.js';
 import { confirmFact, detectReviewKind } from './refresh.js';
@@ -140,6 +141,13 @@ const mod: Module = {
     const svc = new MemoryService(ctx);
     // 0.4.5: who is writing on a channel decides which customer's dossier a thread may read (customers.ts).
     svc.customerDossierOf = (thread) => customerDossierOf(svc, thread);
+    svc.workerThread = (thread) => {
+      try {
+        return !!(ctx.services as any).channels?.customerOf?.(thread.id)?.worker;
+      } catch {
+        return false;
+      }
+    };
     const learner = new Learner(svc);
     // 0.4.4: a dossier whose content changed is read again against its facts (reread.ts).
     const rereader = new Rereader(svc);
@@ -345,6 +353,19 @@ const mod: Module = {
         const line = `- ${day}: ${String(text).replace(/\s+/g, ' ').trim().replace(/^[-*]\s+/, '')}`;
         const r = writeNote(svc, { dossier: d, text: line, section: DECISIONS_SECTION, actor: { type: 'agent', id: a.id, guard: o.guard }, full: 'room', move: true });
         return { ok: r.action !== 'refused', message: r.message, teamId };
+      },
+      /**
+       * 4.26.0 (owner, 30 Nov 2026: "Milronski moet die agents ook instructies kunnen geven en dat ze die onthouden"):
+       * a standing order of the team lead for one colleague, in that colleague's working notes under "Opdrachten van
+       * <lead>", read in every turn. The owner's own orders stand above it in the same notes and go first.
+       */
+      leadOrder(leadId: string, targetId: string, text: string, o: { guard: boolean }): { ok: boolean; message: string } {
+        const lead = ctx.store.agent(leadId);
+        const target = ctx.store.agent(targetId);
+        if (!lead || !target || lead.user_id !== target.user_id) return { ok: false, message: 'Onbekende bot.' };
+        const line = `- ${String(text).replace(/\s+/g, ' ').trim().replace(/^[-*]\s+/, '')}`;
+        const r = writeNote(svc, { dossier: notesDossier(svc, target), text: line, section: `Opdrachten van ${lead.name} (teamleider)`, actor: { type: 'agent', id: lead.id, guard: o.guard }, full: 'room' });
+        return { ok: r.action !== 'refused', message: r.message };
       },
       forget(userId: string, ref: string, o: { alsoSource?: boolean; actorId?: string } = {}) {
         return forgetRecord(svc, userId, ref, { actor: 'system', actorId: o.actorId || 'service', alsoSource: o.alsoSource });

@@ -195,6 +195,23 @@ export const GUIDES: Record<string, Guide> = {
     ],
   },
 
+  mailbox: {
+    id: 'mailbox',
+    title: 'Gekoppelde mailbox',
+    tagline: 'Je Gmail of Outlook uit Apps: klantmail wordt een gesprek, zonder wachtwoord.',
+    quick: { line: 'Kies een mailbox die je al bij Apps koppelde. Nieuwe mail wordt een gesprek; het antwoord gaat terug vanuit dezelfde mailbox, in dezelfde draad.', fields: [] },
+    defaults: { provider: '', connectionId: '', pollSeconds: 60, requireAuth: true, chat: true },
+    requirements: () => [
+      { tone: 'ok', text: 'Geen wachtwoord en geen publieke URL nodig' },
+      { tone: 'ok', text: 'Je mail blijft ongelezen en op zijn plek staan' },
+    ],
+    steps: () => [<>Koppel de mailbox eerst bij Apps › Google of Apps › Outlook, als dat nog niet zo is.</>],
+    fields: [
+      { key: 'pollSeconds', label: 'Elke hoeveel seconden kijken', kind: 'number', advanced: true },
+      { key: 'requireAuth', label: 'Alleen afzenders die de mailserver heeft gecontroleerd', kind: 'toggle', advanced: true },
+    ],
+  },
+
   email: {
     id: 'email',
     title: 'E-mail',

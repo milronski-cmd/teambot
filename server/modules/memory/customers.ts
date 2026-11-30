@@ -40,6 +40,8 @@ export interface ChannelCustomer {
   teamId: string | null;
   private: boolean;
   verified: boolean;
+  /** 4.26.0: the channel's worker mode (the bot is staff, see channels/customer.ts). */
+  worker?: boolean;
 }
 
 export interface CustomerIdRow {
@@ -66,7 +68,7 @@ export function normSender(adapter: string, id: string): string {
     const digits = s.replace(/@.*$/, '').replace(/\D/g, '');
     if (digits.length >= 8) return `+${digits.replace(/^00/, '')}`;
   }
-  if (adapter === 'email' || /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(s)) return s.toLowerCase();
+  if (adapter === 'email' || adapter === 'mailbox' || /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(s)) return s.toLowerCase();
   return s;
 }
 
@@ -164,7 +166,7 @@ export function ensureCustomer(svc: MemoryService, thread: Thread, msg?: Message
       svc.ctx.log.warn('[memory] klantdossier maken mislukt', e?.message || e);
       return null;
     }
-    const strength = c.adapter === 'email' ? 'email-auth' : 'channel';
+    const strength = c.adapter === 'email' || c.adapter === 'mailbox' ? 'email-auth' : 'channel';
     const id = newId('mcu_');
     svc.store.exec(
       'INSERT OR IGNORE INTO memory_customer_ids (id, user_id, team_id, dossier_id, adapter, binding_id, ext_hash, label, strength, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',

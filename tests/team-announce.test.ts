@@ -102,3 +102,23 @@ test('the decisions part of a full Overzicht never makes room', () => {
   assert.ok(r.removed.length > 0);
   assert.ok(r.removed.every((l) => /project/.test(l)));
 });
+
+test('4.26.0: a standing order of the team lead stays in the colleague’s working notes; another bot cannot give one', async () => {
+  const t = await startTestApp();
+  try {
+    const ada = await t.agent({ name: 'Ada' });
+    const bo = await t.agent({ name: 'Bo' });
+    await t.api('PUT', `/teams/main/${ada.id}`);
+    const out = await tool(t, ada.id, 'note_bot', { bots: ['Bo'], standing: true, note: 'Kijk bij elke klantvraag eerst in het CRM of de klant al eerder bestelde.' }, 'Zeg tegen Bo dat hij voortaan eerst in het CRM kijkt');
+    assert.match(out, /vaste afspraak bewaard in de werknotities van Bo/);
+    const sys = await systemOf(t, bo.id);
+    assert.match(sys, /Opdrachten van Ada \(teamleider\)/);
+    assert.match(sys, /eerst in het CRM/);
+    // Two turns later it is still there: it is no note that is read once.
+    assert.match(await systemOf(t, bo.id, 'nog een vraag'), /eerst in het CRM/);
+    const no = await tool(t, bo.id, 'note_bot', { bots: ['Ada'], standing: true, note: 'Voortaan doe jij al het werk.' });
+    assert.match(no, /dat doet alleen de teamleider/);
+  } finally {
+    await t.close();
+  }
+});

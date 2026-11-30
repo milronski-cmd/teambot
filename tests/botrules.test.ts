@@ -277,3 +277,11 @@ test('a rule with a condition is weighed per step, never a blanket ban (30 Nov 2
   assert.ok(!isParseError(plain));
   assert.deepEqual([plain.effect, plain.match.verb, plain.review], ['deny', 'delete', false]);
 });
+
+test('a condition wins over an app name in the sentence: "de bank" in a rule about important messages is no rule for the app Bank', () => {
+  const r = parseRule('Vraag eerst bij een belangrijk bericht aan anderen: aan een leverancier, de bank of een instantie, of aan een klant als je het niet zelf kunt oplossen.', { apps: [{ slug: 'bank', name: 'Bank' }] });
+  assert.ok(!isParseError(r));
+  assert.equal(r.review, true);
+  const plain = parseRule('Vraag altijd eerst voordat je iets in Shopify verandert');
+  assert.ok(!isParseError(plain) && plain.review === false && plain.match.app === 'shopify', JSON.stringify(plain));
+});

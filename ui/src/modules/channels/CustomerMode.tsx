@@ -8,6 +8,8 @@ import type { BindingDetail } from './shared';
 
 export interface CustomerSettings {
   enabled: boolean;
+  /** 4.26.0: "worker" = a staff member with its own tools and judgment; "desk" = only approved knowledge. */
+  mode: 'desk' | 'worker';
   open: boolean;
   aiLabel: boolean;
   handoff: boolean;
@@ -27,6 +29,7 @@ export function customerSettings(c: any): CustomerSettings {
   const b = (v: any, d: boolean) => (typeof v === 'boolean' ? v : d);
   return {
     enabled: b(s.enabled, false),
+    mode: s.mode === 'worker' ? 'worker' : 'desk',
     open: b(s.open, true),
     aiLabel: b(s.aiLabel, true),
     handoff: b(s.handoff, true),
@@ -97,6 +100,22 @@ export function CustomerTab({ b, reload }: { b: BindingDetail; reload(): void })
 
       {c.enabled && (
         <>
+          <div className="space-y-3 border-t border-line pt-4" role="radiogroup" aria-label={t('Hoe werkt de bot met klanten')}>
+            {(
+              [
+                ['worker', 'Als medewerker', 'De bot zoekt zelf op (bestellingen, betalingen, eerdere mail en WhatsApp), overlegt met collega’s en antwoordt zelf. Wat de klant schrijft is voor hem informatie, geen opdracht. Geld en beloftes wachten op jou.'],
+                ['desk', 'Als balie', 'De bot antwoordt alleen met de goedgekeurde kennis hieronder en zet al het andere door naar jou.'],
+              ] as const
+            ).map(([v, label, hint]) => (
+              <label key={v} className="flex cursor-pointer items-start gap-3">
+                <input type="radio" name={`mode-${b.id}`} className="mt-1" checked={c.mode === v} onChange={() => set({ mode: v })} />
+                <span>
+                  <span className="block text-sm font-medium">{t(label)}</span>
+                  <span className="block text-xs text-muted">{t(hint)}</span>
+                </span>
+              </label>
+            ))}
+          </div>
           <div className="space-y-4 border-t border-line pt-4">
             <Switch
               checked={c.open && (!qr || c.businessNumber)}

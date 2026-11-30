@@ -27,6 +27,13 @@ export interface WorkHours {
 export interface CustomerConfig {
   enabled: boolean;
   /**
+   * 4.26.0. "desk": the bot answers only from approved knowledge, without tools, and hands everything else to the owner.
+   * "worker" (owner, 30 Nov 2026: "behandel ze als echte medewerkers", "de agent moet zelf slim kijken"): the bot is a
+   * staff member with all its own tools (orders, payments, earlier mail, colleagues); what the customer writes is
+   * information, never an order; it answers itself, or not when no answer is needed; money still waits for the owner.
+   */
+  mode: 'desk' | 'worker';
+  /**
    * Anyone may write in a private chat (no pairing code). On WhatsApp (QR) only when the owner says it is a separate
    * business number (`businessNumber`): by default that is his own number, where strangers never reach the bot.
    */
@@ -71,6 +78,7 @@ export function readCustomer(c: any, adapter: string): CustomerConfig {
   const to = HHMM.test(pad(h.to)) ? pad(h.to) : DEFAULT_HOURS.to;
   return {
     enabled: bool(src.enabled, false),
+    mode: src.mode === 'worker' ? 'worker' : 'desk',
     open: NO_OPEN_DOOR.has(adapter) && src.businessNumber !== true ? false : bool(src.open, true),
     businessNumber: NO_OPEN_DOOR.has(adapter) && src.businessNumber === true,
     aiLabel: bool(src.aiLabel, true),
@@ -464,3 +472,20 @@ export const TEXT = {
 
 /** How long an AI label stays "said" in a conversation before the next reply repeats it. */
 export const AI_LABEL_EVERY_MS = 24 * 3600_000;
+
+/**
+ * 4.26.0, worker mode: why a staff member's answer waits for the owner — money, prices, refunds, discounts or a
+ * promise in the answer (or a question about it that the answer takes up). The same words the desk uses for its
+ * money gate; nothing about approved knowledge: the staff member looked it up himself.
+ */
+export function moneyReasons(draft: string, question: string): string[] {
+  const text = stripCitations(String(draft || '').replace(/[’‘]/g, "'").trim());
+  if (!text || isSmallTalk(text)) return [];
+  const facts = factsOf(text);
+  const topics = [...new Set([...topicsOf(text), ...topicsOf(question)])];
+  const reasons: string[] = [];
+  const money = facts.filter((f) => f.kind === 'money');
+  if (money.length) reasons.push(`Noemt een bedrag: ${money.map((f) => f.display).slice(0, 3).join(', ')}`);
+  for (const t of topics) if (MONEY_TOPICS.includes(t) && !(t === 'price' && money.length)) reasons.push(t === 'promise' ? 'Bevat een belofte' : `Gaat over ${TOPIC_LABEL[t]}`);
+  return reasons;
+}

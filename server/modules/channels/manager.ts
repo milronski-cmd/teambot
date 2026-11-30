@@ -13,7 +13,7 @@ import { RateLimiter, scrub, sha256 } from './security.js';
 import { ChannelTeams } from './teams.js';
 import { botTags, plusAddress } from './email-util.js';
 import { computeHealth, ERROR_KINDS, NOT_RECEIVED, parseTestCode, type HealthRecord, type HealthView } from './health.js';
-import { AI_LABEL_EVERY_MS, TEXT, canOpenDoor, classifyDraft, hoursSummary, humanRequested, isOpen, knowledgeItems, nextOpening, readCustomer, type CustomerConfig, type DraftVerdict, type KnowledgeItem } from './customer.js';
+import { AI_LABEL_EVERY_MS, TEXT, canOpenDoor, classifyDraft, hoursSummary, humanRequested, isOpen, knowledgeItems, moneyReasons, nextOpening, readCustomer, type CustomerConfig, type DraftVerdict, type KnowledgeItem } from './customer.js';
 import {
   ChannelError,
   type AccessLevel,
@@ -35,6 +35,7 @@ import {
   type ReceiveResult,
   type Sender,
   type Transcriber,
+  isMailAdapter,
 } from './types.js';
 
 interface Live {
@@ -153,6 +154,9 @@ export function matchBotName(text: string, bots: { id: string; name: string }[])
   }
   return null;
 }
+
+/** Worker mode: the bot decided this message needs no answer (a thank-you, a newsletter that slipped through). */
+const NO_ANSWER = /^\[?\s*geen antwoord\s*\]?\.?$/i;
 
 export class ChannelManager {
   adapters = new Map<string, AdapterDef>();
@@ -582,6 +586,7 @@ export class ChannelManager {
     const userId = b.user_id;
     return {
       bindingId: id,
+      app: this.ctx,
       binding: () => this.binding(id)!,
       secret: (f) => {
         const cur = this.binding(id);
@@ -723,7 +728,7 @@ export class ChannelManager {
     try {
       const day = 864e5;
       this.ctx.store.exec(
-        "DELETE FROM channel_msg_ids WHERE created_at < ? AND binding_id NOT IN (SELECT id FROM channel_bindings WHERE adapter = 'email')",
+        "DELETE FROM channel_msg_ids WHERE created_at < ? AND binding_id NOT IN (SELECT id FROM channel_bindings WHERE adapter IN ('email', 'mailbox'))",
         new Date(Date.now() - 30 * day).toISOString(),
       );
       this.ctx.store.exec('DELETE FROM channel_msg_ids WHERE created_at < ?', new Date(Date.now() - 365 * day).toISOString());
@@ -878,7 +883,8 @@ export class ChannelManager {
 
   accessFor(b: Binding, conv: Pick<Conversation, 'is_private' | 'meta'>, sender: Sender | null): AccessLevel {
     // Customer mode: someone who is not on the allowlist (a stranger who simply wrote) never gets any tools.
-    if ((!sender || sender.source === 'customer') && readCustomer(b.config?.customer, b.adapter).enabled) return 'none';
+    const cust = readCustomer(b.config?.customer, b.adapter);
+    if ((!sender || sender.source === 'customer') && cust.enabled) return cust.mode === 'worker' && conv.is_private ? 'agent' : 'none';
     const owner = !!sender?.is_owner && conv.is_private && !conv.meta?.unverified;
     const lvl = owner ? b.config.ownerAccess : b.config.othersAccess;
     return ACCESS_LEVELS.includes(lvl) ? lvl : owner ? 'agent' : 'none';
@@ -1087,7 +1093,7 @@ export class ChannelManager {
 
   /** Offer a chat message to routine triggers (never e-mail: that has its own trigger). Untrusted data. */
   private offerToRoutines(b: Binding, def: AdapterDef, m: Inbound, text: string, transcripts: string[], o: { known: boolean; isOwner: boolean; name?: string; conversationId: string | null }): { quiet: boolean; routines: string[] } {
-    if (b.adapter === 'email' || !this.chatListeners.size) return { quiet: false, routines: [] };
+    if (isMailAdapter(b.adapter) || !this.chatListeners.size) return { quiet: false, routines: [] };
     const date = m.date && Number.isFinite(new Date(m.date).getTime()) ? new Date(m.date).toISOString() : now();
     return this.emitChat({
       userId: b.user_id,
@@ -1792,6 +1798,32 @@ export class ChannelManager {
         return [];
       }
     })();
+    // 4.26.0, worker mode: the bot decided itself (with its tools and colleagues); no answer needed sends nothing,
+    // and only money, prices, refunds and promises wait for the owner, as in every other part of TeamBot.
+    if (cust.mode === 'worker') {
+      const draft = o.draft.trim();
+      if (!draft || NO_ANSWER.test(draft)) {
+        (o.run ? this.markDelivery(thread, o.run, { status: 'skipped', adapter: b.adapter, label, at: now() }) : null);
+        this.ctx.chat.addEvent(thread, `${o.agentName} stuurde hier geen antwoord: dit bericht vroeg er niet om.`, { kind: 'channel_skipped' });
+        this.log(b.id, 'system', 'skipped', 'Geen antwoord nodig volgens de bot', { conversationId: conv.external_id });
+        return 'send';
+      }
+      const reasons = moneyReasons(draft, question);
+      const rec0: OutboxRec = { kind: 'reply', runId: o.run?.id ?? null, messageId: o.messageId, threadId: thread.id, agentId: o.agentId, question, draft, reasons };
+      const mark0 = (patch: Record<string, any>) => (o.run ? this.markDelivery(thread, o.run, patch) : this.markMessage(thread, o.messageId, patch));
+      if (reasons.length && cust.approveMoney) {
+        this.holdReply(b, conv, thread, rec0, { action: 'hold', text: draft, reasons, topics: [], cited: [] }, o.files, mark0);
+        return 'hold';
+      }
+      try {
+        await this.deliverCustomer(b, conv, { text: draft, files: o.files }, rec0);
+        mark0({ status: 'sent', adapter: b.adapter, label, at: now() });
+        return 'send';
+      } catch (e: any) {
+        this.deliveryFailed(thread, o.run || o.messageId, b, e);
+        return 'failed';
+      }
+    }
     const v = classifyDraft({ draft: o.draft, question, knowledge: this.knowledgeFor(b, cust), customer });
     const rec: OutboxRec = { kind: 'reply', runId: o.run?.id ?? null, messageId: o.messageId, threadId: thread.id, agentId: o.agentId, question, draft: o.draft, reasons: v.reasons };
     const mark = (patch: Record<string, any>) => (o.run ? this.markDelivery(thread, o.run, patch) : this.markMessage(thread, o.messageId, patch));
@@ -2189,7 +2221,7 @@ export class ChannelManager {
   /** Normalize an address the way the allowlist stores it. */
   normalizeExternal(b: Binding, v: string): string {
     const t = String(v || '').trim().slice(0, 300);
-    if (b.adapter === 'email') return t.toLowerCase();
+    if (isMailAdapter(b.adapter)) return t.toLowerCase();
     if ((b.adapter === 'whatsapp' || b.adapter === 'whatsapp-web') && /^\+?[\d\s().-]{8,20}$/.test(t)) return t.replace(/[^\d]/g, '');
     return t;
   }

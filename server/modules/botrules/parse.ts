@@ -210,7 +210,9 @@ export function parseRule(text: string, o: ParseOptions = {}): ParsedRule | Pars
   // A condition TeamBot cannot pin down in code ("over een site die niet meer in beheer is", "als de klant …") makes
   // it a rule the reviewer weighs per step. Without this, "Maak nooit taken over een site die niet meer in beheer is"
   // became "nooit iets veranderen" and stopped every bot of the team (30 Nov 2026: 35 steps refused in one day).
-  const review = !target && (match.verb === 'any' || has(rest, CONDITION));
+  // Also when the sentence names an app or a place: "Vraag eerst bij een bericht aan de bank als …" is about the condition,
+  // not about every step in the app called Bank (30 Nov 2026).
+  const review = (!target && match.verb === 'any') || (effect !== 'allow' && has(rest, CONDITION));
 
   if (effect === 'allow') {
     if (review || !target)

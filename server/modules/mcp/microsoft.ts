@@ -115,7 +115,13 @@ export function setMsRetryWaits(ms: number[] | null) {
   retryWaits = ms || [5_000, 15_000, 30_000];
 }
 
-export type MsCall = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, opts?: { query?: Record<string, any>; body?: any; headers?: Record<string, string> }) => Promise<any>;
+export type MsCall = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, opts?: { query?: Record<string, any>; body?: any; headers?: Record<string, string>; raw?: boolean; text?: string }) => Promise<any>;
+
+/** Microsoft Graph for another module (the mailbox channel): the owner's own Microsoft login of this connection, or null. */
+export function msCallFor(ctx: Ctx, connId: string): MsCall | null {
+  const mgr = (ctx.services as any).mcp?._manager as McpManager | undefined;
+  return mgr && getConn(ctx, connId) ? caller(ctx, mgr, connId) : null;
+}
 
 function caller(ctx: Ctx, mgr: McpManager, connId: string): MsCall {
   return async (method, url, opts = {}) => {
@@ -127,8 +133,8 @@ function caller(ctx: Ctx, mgr: McpManager, connId: string): MsCall {
       try {
         return await net()(u.href, {
           method,
-          headers: { authorization: `Bearer ${await accessToken(ctx, mgr, c, force)}`, ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...(opts.headers || {}) },
-          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+          headers: { authorization: `Bearer ${await accessToken(ctx, mgr, c, force)}`, ...(opts.body !== undefined ? { 'content-type': 'application/json' } : opts.text !== undefined ? { 'content-type': 'text/plain' } : {}), ...(opts.headers || {}) },
+          body: opts.body !== undefined ? JSON.stringify(opts.body) : opts.text,
           signal: AbortSignal.timeout(45_000),
         });
       } catch (e: any) {
@@ -156,6 +162,7 @@ function caller(ctx: Ctx, mgr: McpManager, connId: string): MsCall {
       }
       throw new GraphError(res.status, String(j?.error?.message || text.slice(0, 300) || `HTTP ${res.status}`).slice(0, 600), j?.error?.code);
     }
+    if (opts.raw) return text;
     return text ? JSON.parse(text) : {};
   };
 }

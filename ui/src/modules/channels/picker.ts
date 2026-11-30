@@ -5,7 +5,7 @@
  * needs a Meta business account and a public address: it sits behind "Meer opties".
  */
 
-export const ADAPTER_ORDER = ['telegram', 'whatsapp-web', 'email', 'discord', 'slack', 'webhook', 'whatsapp'];
+export const ADAPTER_ORDER = ['telegram', 'whatsapp-web', 'email', 'mailbox', 'discord', 'slack', 'webhook', 'whatsapp'];
 
 /** Channels an ordinary user does not need (a public address, a business account): behind "Meer opties". */
 export const MORE_ADAPTERS = ['whatsapp'];

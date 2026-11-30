@@ -9,6 +9,7 @@ import { slackManifest } from './adapters/slack.js';
 import { EMAIL_PRESETS } from './adapters/email.js';
 import { discordInviteUrl } from './adapters/discord.js';
 import type { Binding, Conversation } from './types.js';
+import { isMailAdapter } from './types.js';
 import { normalizeCustomer } from './customer.js';
 
 /** Rooms are owned by the rooms module; look them up defensively (service first, then its table). */
@@ -472,7 +473,7 @@ export function channelRoutes(ctx: Ctx, m: ChannelManager) {
       const u = user(req);
       const b = ownBinding(req);
       let ext = str(req.body?.external_id, 200).trim();
-      if (b.adapter === 'email') ext = ext.toLowerCase();
+      if (isMailAdapter(b.adapter)) ext = ext.toLowerCase();
       if (b.adapter === 'whatsapp') ext = ext.replace(/[^\d]/g, '');
       if (b.adapter === 'whatsapp-web' && !ext.startsWith('lid:')) ext = ext.replace(/[^\d]/g, '');
       if (!ext) throw bad('Vul de afzender-id in');
