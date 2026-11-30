@@ -127,9 +127,14 @@ function readiness(info: VoiceInfo | null, dx: DuplexStatus | null) {
 /**
  * The first call kind that works: the one chosen in Settings ("local" = the free live call), else the free live call
  * once it is ready, else a cloud voice with a key; nothing ready: the free live call with "Klaarmaken en bellen".
+ *
+ * A bot on a CLI engine (Google Antigravity, Claude Code, Codex …) starts in the free live call, where that engine
+ * itself is the brain: 30 Nov 2026, the owner: "met Milronski bellen via Antigravity CLI". A cloud voice would only
+ * pass the work on (and costs per minute); the dialog still offers it.
  */
-function defaultKind(info: VoiceInfo, dx: DuplexStatus | null): Kind {
+function defaultKind(info: VoiceInfo, dx: DuplexStatus | null, cliBot = false): Kind {
   const ready = readiness(info, dx);
+  if (cliBot && dx && !dx.sttProblem && !dx.ttsProblem) return 'duplex';
   const chosen: Kind = info.settings.call.engine === 'local' ? 'duplex' : info.settings.call.engine;
   if (ready[chosen]) return chosen;
   return (['duplex', 'realtime', 'gemini'] as Kind[]).find((k) => ready[k]) || 'duplex';
@@ -138,6 +143,7 @@ function defaultKind(info: VoiceInfo, dx: DuplexStatus | null): Kind {
 function CallDialog({ threadId, agentId, onClose }: { threadId: string; agentId: string; onClose(): void }) {
   const { info, error, reload } = useVoice();
   const agent = useApp((s) => s.agents.find((a) => a.id === agentId));
+  const cliBot = useApp((s) => s.providers.find((p) => p.id === agent?.provider_id)?.type === 'cli');
   const userBotLang = useApp((s) => (s.settings as any)?.botLanguage);
   const [stage, setStage] = useState<Stage>('setup');
   const [kind, setKind] = useState<Kind>('realtime');
@@ -171,9 +177,9 @@ function CallDialog({ threadId, agentId, onClose }: { threadId: string; agentId:
     setMode(av.liveMode && av.liveMode !== 'default' ? av.liveMode : info.settings.realtime.mode);
     setModel(info.settings.realtime.model);
     setKeep(info.settings.keepTranscripts);
-    setKind(defaultKind(info, dx));
+    setKind(defaultKind(info, dx, cliBot));
     setInited(true);
-  }, [info, inited, agent, dxLoaded, dx]);
+  }, [info, inited, agent, dxLoaded, dx, cliBot]);
 
   const begin = (k: Kind = kind) => {
     unlockAudio();

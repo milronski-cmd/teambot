@@ -252,6 +252,10 @@ try {
   const norm = (h) => h.replace(/^#\/?/, '').split('?')[0].replace(/\/$/, '');
   // 4.17.0: the places are in the menu bar at the top (the main menu), on every page.
   const level1 = await mainMenu.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+  // The places under the menu's Meer (Routines, Geheugen, Apps, Marktplaats) are one click from the sidebar as well.
+  await mainMenu.getByRole('button', { name: 'Meer', exact: true }).click();
+  level1.push(...(await mainMenu.getByRole('menuitem').evaluateAll((as) => as.map((a) => a.getAttribute('href')))));
+  await d.keyboard.press('Escape');
   for (const h of level1) reached.add(norm(h));
   for (const h of level1) {
     await go(d, h, 500);
@@ -330,7 +334,7 @@ try {
   await go(d, '#/m/teamdata/tabellen');
   check('diepe link naar een verborgen tabblad (Tabellen) werkt', (await d.getByRole('tab', { name: /Tabellen/ }).getAttribute('aria-selected')) === 'true');
   await go(d, `#/t/${chatMila.id}`);
-  if (!(await d.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await d.getByRole('button', { name: 'Zijpaneel' }).click();
+  if (!(await d.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) (await d.locator('header').getByRole('button', { name: 'Meer opties' }).click(), await d.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click());
   await d.waitForTimeout(300);
   // A bot's panel, as in Grok Bot: no tabs, its computer, its routines and the files of this conversation.
   const inspSimple = await d.getByRole('tab').allInnerTexts();
@@ -356,7 +360,7 @@ try {
   check('Taken (geavanceerd): ook beslissingen, gebeurtenissen, experimenten en tabellen van Teamwerk in één klik', (await Promise.all(['logboek', 'beslissingen', 'gebeurtenissen', 'experimenten', 'tabellen'].map(tw))).every((n) => n === 1));
   await d.keyboard.press('Escape');
   await go(d, `#/t/${chatMila.id}`);
-  if (!(await d.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await d.getByRole('button', { name: 'Zijpaneel' }).click();
+  if (!(await d.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) (await d.locator('header').getByRole('button', { name: 'Meer opties' }).click(), await d.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click());
   await d.waitForTimeout(300);
   const inspAdv = await d.getByRole('tab').allInnerTexts();
   check('zijpaneel (geavanceerd): ook Activiteit en Details', inspAdv.includes('Activiteit') && inspAdv.includes('Details'), inspAdv.join(', '));

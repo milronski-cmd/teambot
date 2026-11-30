@@ -27,18 +27,21 @@ function Interrupted({ a, question }: { a: Approval; question?: boolean }) {
   );
 }
 
-/** Not answered within a short while: the bot went on with its other work, and the decision still reaches it. */
+/**
+ * Not answered within a short while: the bot went on with its other work, and the decision still reaches it.
+ * One quiet line, no box (4.24.2, owner: calm layout): it stood as a grey bar on nearly every card in Wacht op jou.
+ */
 function Parked({ a, question }: { a: Approval; question?: boolean }) {
   const name = agentById(a.agent_id)?.name || 'de bot';
   return (
-    <div className="mt-2 flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2 text-[13px] text-muted" role="note">
-      <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span>
-        <span className="font-semibold text-fg">{name} werkt intussen door.</span> {question ? 'Je antwoord krijgt hij zodra je het geeft.' : 'Als je toestaat, voert hij dit alsnog uit; weigeren kan ook.'}
-      </span>
+    <div className="mt-1 text-[12.5px] text-muted" role="note">
+      {name} werkt intussen door. {question ? 'Je antwoord krijgt hij zodra je het geeft.' : 'Als je toestaat, voert hij dit alsnog uit; weigeren kan ook.'}
     </div>
   );
 }
+
+/** A long question in bold is a wall of text: bold only while it is short (4.24.2). */
+export const titleWeight = (t: unknown) => (String(t ?? '').length > 140 ? 'font-medium' : 'font-bold');
 
 /**
  * A question with choices, MausBot-style: lettered options, or type your own answer. Used for bot questions (ask_user)
@@ -61,7 +64,7 @@ export function QuestionCard({ title, subtitle, options, meta, busy, onAnswer, o
       <div className="flex items-start gap-2">
         <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="whitespace-pre-wrap text-[15px] font-bold leading-snug">{title}</div>
+          <div className={cx('whitespace-pre-wrap text-[15px] leading-snug', typeof title === 'string' ? titleWeight(title) : 'font-bold')}>{title}</div>
           {subtitle && <div className="mt-1 text-[13.5px] text-muted">{subtitle}</div>}
         </div>
       </div>
@@ -168,7 +171,7 @@ function DefaultApprovalCard({ a, showThreadLink }: { a: Approval; showThreadLin
       <div className="mt-2 flex items-start gap-2">
         <span className={cx('mt-[7px] h-2 w-2 shrink-0 rounded-full', danger ? 'bg-danger' : 'bg-accent')} aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="whitespace-pre-wrap break-words text-[15px] font-bold leading-snug">{stripRefs(a.summary)}</div>
+          <div className={cx('whitespace-pre-wrap break-words text-[15px] leading-snug', titleWeight(a.summary))}>{stripRefs(a.summary)}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-muted">
             <Badge tone={r.tone}>{r.badge}</Badge>
             <span>{r.text}</span>
@@ -234,7 +237,7 @@ function FormCard({ a, busy, decide, showThreadLink }: { a: Approval; busy: stri
         </div>
         <div className="flex items-start gap-2">
           <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
-          <div className="whitespace-pre-wrap text-[15px] font-bold leading-snug">{a.input?.title || a.summary}</div>
+          <div className={cx('whitespace-pre-wrap text-[15px] leading-snug', titleWeight(a.input?.title || a.summary))}>{a.input?.title || a.summary}</div>
         </div>
         {fields.map((f) => {
           const id = `f-${a.id}-${f.name}`;

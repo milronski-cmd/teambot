@@ -386,7 +386,8 @@ test('one turn on Claude Code: the CLI finds and uses a tool outside its list in
     const main = await t.api('POST', '/agents', { name: 'Eerste', provider_id: p.id, model: '' });
     const bot = await t.api('POST', '/agents', { name: 'Tweede', provider_id: p.id, model: '' });
     const b = await claudeTurn(t, bot.id);
-    assert.ok(b.found.length > 80 && b.found.includes('routine_list') && b.found.includes('browser_click') && b.found.includes('my_settings'), `${b.found.length} tools found outside the list`);
+    // (> 70 since 30 Nov 2026: the desktop tools are no longer part of full access by themselves.)
+    assert.ok(b.found.length > 70 && b.found.includes('routine_list') && b.found.includes('browser_click') && b.found.includes('my_settings'), `${b.found.length} tools found outside the list`);
     assert.deepEqual({ name: b.used?.name, fields: b.used?.fields, ok: b.used?.ok }, { name: 'routine_list', fields: true, ok: true }, JSON.stringify(b.used));
     assert.match(b.msg.content, /tools_call routine_list: gelukt/);
     // In the steps of the answer: what it looked for and what it did, in words.
@@ -401,10 +402,12 @@ test('one turn on Claude Code: the CLI finds and uses a tool outside its list in
     const ctx = t.app.ctx;
     const whole = (await ctx.tools.forAgent(ctx.store.agent(main.id)!, ctx.store.thread(m.th.id)!)).map((x) => x.name).filter((n) => !nativeExclusions('claude', 'full').has(n));
     // (109: skill_prepare_scripts was taken out on purpose with the one skills sync, commit 810f9838.)
-    assert.ok(whole.length >= 109, `${whole.length} tools`);
+    // (100 since 30 Nov 2026: the nine desktop tools come only when the owner chooses his desktop for the bot.)
+    assert.ok(whole.length >= 100, `${whole.length} tools`);
     const reach = new Set([...m.listed, ...m.found]);
     assert.deepEqual(whole.filter((n) => !reach.has(n)), [], 'every tool of the main bot is listed or found');
-    for (const n of ['bot_settings', 'bot_rules', 'team_add_bot', 'team_from_template', 'team_templates', 'team_profile', 'my_settings', 'my_routines', 'routine_create', 'browser_click', 'desktop_computer']) assert.ok(reach.has(n), `${n} within reach`);
+    for (const n of ['bot_settings', 'bot_rules', 'team_add_bot', 'team_from_template', 'team_templates', 'team_profile', 'my_settings', 'my_routines', 'routine_create', 'browser_click']) assert.ok(reach.has(n), `${n} within reach`);
+    assert.ok(!reach.has('desktop_computer'), 'the owner desktop only when chosen for this bot');
     // The message names team_templates: listed for this run (tools/selection.ts `wanted`), not looked up.
     assert.ok(m.listed.includes('team_templates') && !m.found.includes('team_templates'));
     assert.deepEqual({ name: m.used?.name, ok: m.used?.ok }, { name: 'team_templates', ok: true }, JSON.stringify(m.used));

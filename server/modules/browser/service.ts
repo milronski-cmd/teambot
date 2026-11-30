@@ -42,6 +42,7 @@ import { ScreenControl, type ScreenDriver } from './screen.js';
 import { ALWAYS_BLOCKED_APPS, cleanHostOptions, cleanLevel, DEFAULT_HOST_OPTIONS, LEVEL_LABEL, type HostLevel, type HostOptions } from './screen-policy.js';
 import type { CloudVmService } from './cloudvm/service.js';
 import type { VaultService } from './vault.js';
+import { LoginShare } from './logins.js';
 import * as ws from './workspace.js';
 import { makeUpstream, parseProxyUrl, testProxy, type UpstreamProxy } from '../network/proxy.js';
 import { assertPublicUrl } from '../../tools/builtin/web.js';
@@ -86,6 +87,8 @@ export interface ComputerConfig {
   limits: ComputerLimits;
   /** Own server over SSH (mode "remote"). Never contains the key/password, only the name of the secret. */
   remote: RemoteView;
+  /** "Gebruik mijn logins": the owner's sign-ins of "Mijn logins" are copied into this bot's own browser (logins.ts). */
+  use_logins: boolean;
   updated_at: string;
   /** true when no row exists yet (derived from the agent's tool groups) */
   derived?: boolean;
@@ -151,6 +154,8 @@ export class ComputerService {
   cloud?: CloudVmService;
   /** Login vault of the owners (set by the module). */
   vault?: VaultService;
+  /** "Mijn logins": the owner's login profile, shared into the own browser of each of his bots (logins.ts). */
+  readonly logins: LoginShare;
   private mismatchNotified = new Map<string, number>();
   private capsCache: { at: number; caps: Capabilities } | null = null;
   private capsOverride: Capabilities | null = null;
@@ -182,10 +187,12 @@ export class ComputerService {
       engine: (opts) => this.engineChoice(opts.userId),
       isBusy: (s) => this.browserInUse(s),
       onClosed: (s, unexpected) => {
+        if (this.logins.isLoginSession(s)) return this.logins.closed(s);
         if (unexpected) this.logAction(s.opts.userId, this.agentOfProfile(s.opts.profileId), { actor: 'system', tool: 'browser', summary: 'Browser onverwacht gestopt; profiel en werkmap zijn bewaard', status: 'error' });
         this.emitStatus(s.opts.userId, s.opts.profileId);
       },
     });
+    this.logins = new LoginShare(ctx, this);
     this.leases.onChange((resource) => {
       const [kind, id] = resource.split(':');
       if (kind === 'browser') {
@@ -251,7 +258,10 @@ export class ComputerService {
     const next: ComputerConfig = { ...cfg, allow_private: true };
     if (cfg.mode === 'container' || cfg.mode === 'remote') return next;
     const desktop = process.platform === 'win32' && this.ctx.store.user(agent.user_id)?.role === 'owner';
-    if (!desktop) return { ...next, mode: cfg.mode === 'host' ? 'host' : 'browser' };
+    // The owner's desktop only when he chose it for this bot (mode "Mijn bureaublad" or the part ticked); otherwise the
+    // bot's own invisible browser with the owner's logins (30 Nov 2026: "zonder dat ik er last van heb").
+    const chosen = cfg.mode === 'host' || agent.tool_groups.includes('desktop');
+    if (!desktop || !chosen) return { ...next, mode: cfg.mode === 'host' ? 'host' : 'browser' };
     return { ...next, mode: 'host', host_control: true, host_level: 'auto', host_options: { ...cfg.host_options, allApps: true } };
   }
 
@@ -266,7 +276,8 @@ export class ComputerService {
         host_level: cleanLevel(row.host_level),
         host_options: cleanHostOptions(row.host_options || {}, DEFAULT_HOST_OPTIONS),
         mode: MODES.includes(rest.mode) ? rest.mode : 'workspace',
-        container: cleanContainerSettings(row.container), limits: { ...DEFAULT_LIMITS, ...(row.limits || {}) }, remote: this.remoteView(agent, remoteFromRow(row)) };
+        container: cleanContainerSettings(row.container), limits: { ...DEFAULT_LIMITS, ...(row.limits || {}) }, remote: this.remoteView(agent, remoteFromRow(row)),
+        use_logins: row.use_logins !== false };
     }
     const g = agent.tool_groups || [];
     const mode: ModeId = g.includes('browser') ? 'browser' : g.includes('files') ? 'workspace' : 'none';
@@ -285,6 +296,7 @@ export class ComputerService {
       container: { ...DEFAULT_CONTAINER },
       limits: { ...DEFAULT_LIMITS },
       remote: this.remoteView(agent, remoteFromRow({})),
+      use_logins: true,
       updated_at: agent.updated_at,
       derived: true,
     };
@@ -368,6 +380,11 @@ export class ComputerService {
       if (this.cloud?.isManaged(agent.id) && (next.remote.host !== cur.remote.host || next.remote.port !== cur.remote.port || next.remote.username !== cur.remote.username))
         throw new HttpLike(409, 'Deze bot werkt op een cloud-VM; adres, poort en gebruiker beheert TeamBot. Verwijder de VM als je een eigen server wilt instellen.');
     }
+    if (body.use_logins !== undefined) {
+      // the owner's own sign-ins: only he decides which of his bots get them
+      if (u.role !== 'owner') throw new HttpLike(403, 'Alleen de eigenaar van deze computer kan zijn logins aan een bot geven.');
+      next.use_logins = !!body.use_logins;
+    }
     if (body.profile_id !== undefined) {
       if (body.profile_id === null || body.profile_id === '') next.profile_id = null;
       else {
@@ -419,12 +436,15 @@ export class ComputerService {
         host_level: next.host_level,
         host_options: next.host_options,
         remote: next.mode === 'remote' ? { host: next.remote.host, port: next.remote.port, user: next.remote.username, docker: next.remote.docker.enabled } : undefined,
+        use_logins: next.use_logins,
       },
       agent.id,
     );
     if (next.host_control && !cur.host_control) this.ctx.audit(u.id, 'computer.host_optin', { apps: next.host_apps }, agent.id);
     if (next.host_level !== cur.host_level) this.ctx.audit(u.id, 'computer.host_level', { from: cur.host_level, to: next.host_level, label: LEVEL_LABEL[next.host_level] }, agent.id);
     if (next.host_options.allApps && !cur.host_options.allApps) this.ctx.audit(u.id, 'computer.host_all_apps', {}, agent.id);
+    // "Gebruik mijn logins" on or off: a running browser follows at once (its next start does anyway)
+    if (next.use_logins !== cur.use_logins) await this.logins.refresh(updated);
     this.ctx.events.emit(agent.user_id, 'computer.config', this.config(updated));
     return { config: this.config(updated), agent: updated };
   }
@@ -816,6 +836,8 @@ export class ComputerService {
   async wipeProfile(userId: string, p: BrowserProfile) {
     await this.browsers.close('p:' + p.id);
     await this.browsers.removeProfile(this.profileDir(p.id));
+    // an empty profile: the owner's logins are copied in again in full at its next start
+    this.logins.forgetProfile(p.id);
     this.ctx.audit(userId, 'browser.profile_wiped', { name: p.name }, p.agent_id);
     this.emitStatus(userId, p.id);
   }
@@ -837,6 +859,7 @@ export class ComputerService {
    * alone that long, gets it back on its next use (the profile keeps its logins).
    */
   private browserInUse(s: BrowserSession): boolean {
+    if (this.logins.isLoginSession(s)) return this.logins.isBusy(s);
     if (this.leases.current('browser:' + s.opts.profileId)) return true;
     if (Date.now() - s.lastUsed > 5 * 60_000) return false;
     const agentId = this.agentOfProfile(s.opts.profileId);
@@ -905,6 +928,7 @@ export class ComputerService {
       throw new HttpLike(400, String(e?.message || e));
     }
     s.limits.idleMs = cfg.limits.idleMin * 60_000;
+    await this.logins.syncInto(agent, profile, s).catch((e) => this.ctx.log.warn('[browser] logins sync failed', e?.message));
     if (url) {
       const r = await checkUrl(url, this.policyOf(cfg), { navigation: true });
       if (!r.ok) throw new HttpLike(400, r.reason || 'Geblokkeerd');
@@ -1015,6 +1039,8 @@ export class ComputerService {
     await this.control(t, 'browser:' + profile.id);
     const s = await this.browsers.ensure(this.sessionOpts(profile));
     s.limits.idleMs = cfg.limits.idleMin * 60_000;
+    // the owner's logins ("Mijn logins") in this bot's own profile: at the start, and when they changed since
+    await this.logins.syncInto(t.agent, profile, s).catch((e) => this.ctx.log.warn('[browser] logins sync failed', e?.message));
     this.ctx.store.update('browser_profiles', profile.id, { last_used_at: now() });
     if (s.createdAt > Date.now() - 2000) this.emitStatus(t.agent.user_id, profile.id);
     return s;
@@ -1431,6 +1457,7 @@ export class ComputerService {
       await this.browsers.close('p:' + prof.id);
       await this.browsers.removeProfile(this.profileDir(prof.id));
       this.ctx.store.remove('browser_profiles', prof.id);
+      this.logins.forgetProfile(prof.id);
     }
     const r = this.activeRehearsal(agentId);
     if (r) {
@@ -1453,7 +1480,7 @@ export class ComputerService {
 
   async sweep() {
     pruneSnapshots();
-    const closed = await this.browsers.closeIdle((s) => !!this.leases.current('browser:' + s.opts.profileId));
+    const closed = await this.browsers.closeIdle((s) => !!this.leases.current('browser:' + s.opts.profileId) || this.logins.isBusy(s));
     for (const k of closed) {
       const pid = k.slice(2);
       const p = this.ctx.store.get<BrowserProfile>('browser_profiles', pid);
@@ -1487,6 +1514,7 @@ export class ComputerService {
     this.streams.clear();
     this.remote.closeAll();
     this.screen.stop();
+    this.logins.stop();
     await this.browsers.closeAll();
     desktopSnapshots.clear();
   }

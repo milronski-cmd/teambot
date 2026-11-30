@@ -11,12 +11,18 @@ import type { Brain } from './session.js';
  */
 export function agentBrain(ctx: Ctx, o: { user: Pick<User, 'id' | 'name'>; call: { id: string; thread_id: string; agent_id: string; user_id: string; status: string }; lang: string }): Brain {
   let lastRun: string | null = null;
+  // 30 Nov 2026, the owner: "blijven doorbellen terwijl ik een ander tabblad bekijk" — what they look at goes with
+  // every turn, so "zet dit op de lijst" can be about the page that is open.
+  let view = '';
   return {
+    view(text) {
+      view = text;
+    },
     async reply(text, { onSentence, signal }) {
       const thread = ctx.store.thread(o.call.thread_id);
       const agent = ctx.store.agent(o.call.agent_id);
       if (!thread || !agent || thread.user_id !== o.user.id || agent.user_id !== o.user.id) throw new Error('Gesprek of bot niet gevonden');
-      const msg = await ctx.chat.postUserMessage({ thread, user: o.user, content: text.slice(0, 8000), parts: { voice: { via: 'call', callId: o.call.id, duplex: true } }, route: false });
+      const msg = await ctx.chat.postUserMessage({ thread, user: o.user, content: text.slice(0, 8000), parts: { voice: { via: 'call', callId: o.call.id, duplex: true, ...(view ? { view } : {}) } }, route: false });
       const run = ctx.chat.startAgent(thread, agent.id, msg.id, 'voice', { voiceCallId: o.call.id, voiceRequest: text.slice(0, 300) });
       if (!run) throw new Error('Bot niet gevonden');
       lastRun = run.id;

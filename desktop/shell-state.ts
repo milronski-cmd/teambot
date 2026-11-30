@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomicSync } from '../server/core/fs-atomic.js';
 
 export interface Rect {
   x: number;
@@ -53,14 +54,11 @@ export function readShellState(dir: string): ShellState {
   }
 }
 
-/** Merge and save (write to a temporary file, then rename: a hard stop never leaves half a file). */
+/** Merge and save (write to a temporary file, fsync, then rename: a hard stop never leaves a half or zeroed file). */
 export function writeShellState(dir: string, patch: ShellState): ShellState {
   const next = { ...readShellState(dir), ...patch };
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = path.join(dir, `${FILE}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(next, null, 1));
-    fs.renameSync(tmp, path.join(dir, FILE));
+    writeAtomicSync(path.join(dir, FILE), JSON.stringify(next, null, 1));
   } catch {
     /* a tip may show once more, the window opens in the middle: never worth failing for */
   }

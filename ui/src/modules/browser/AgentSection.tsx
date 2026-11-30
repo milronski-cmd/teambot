@@ -33,7 +33,7 @@ interface Texts {
 const textsOf = (c: ComputerConfig): Texts => ({ allow: c.allow_domains.join('\n'), deny: c.deny_domains.join('\n'), apps: c.host_apps.join(', '), blockWords: (c.host_options?.blockWords || []).join('\n') });
 
 /** What "opslaan" sends for this section; also used to see whether the draft differs from what is stored. */
-function payloadOf(c: ComputerConfig, t: Texts, hostSettings: boolean, storedAllApps: boolean) {
+function payloadOf(c: ComputerConfig, t: Texts, hostSettings: boolean, storedAllApps: boolean, owner: boolean) {
   return {
     mode: c.mode,
     allow_domains: lines(t.allow),
@@ -45,6 +45,8 @@ function payloadOf(c: ComputerConfig, t: Texts, hostSettings: boolean, storedAll
     container: c.container,
     limits: c.limits,
     remote: { host: c.remote.host, port: c.remote.port, username: c.remote.username, dir: c.remote.dir, docker: c.remote.docker, limits: c.remote.limits },
+    // the owner's own sign-ins: only he may send this (the server refuses it for anyone else)
+    ...(owner ? { use_logins: c.use_logins !== false } : {}),
     ...(hostSettings ? { host_level: c.host_level, host_options: { ...c.host_options, allApps: storedAllApps, blockWords: lines(t.blockWords) } } : {}),
   };
 }
@@ -91,7 +93,8 @@ function Inner({ agent, onChange }: { agent: Agent; onChange(patch: Partial<Agen
     if (cred.value) return true;
     const draft = cloudPending ? { ...d, mode: stored.mode } : d;
     const allApps = !!stored.host_options?.allApps;
-    return stableJson(payloadOf(draft, texts, hostOn, allApps)) !== stableJson(payloadOf(stored, textsOf(stored), hostOn, allApps));
+    const owner = !!caps.data?.isOwner;
+    return stableJson(payloadOf(draft, texts, hostOn, allApps, owner)) !== stableJson(payloadOf(stored, textsOf(stored), hostOn, allApps, owner));
   };
   // The editor saves this section by itself with the rest of the bot; leaving with changes here saves first.
   const editor = useEditorSection('browser:computer', { label: 'Computer & bestanden', dirty: isDirty, save: () => persist() });
@@ -121,7 +124,7 @@ function Inner({ agent, onChange }: { agent: Agent; onChange(patch: Partial<Agen
 
   async function persist(extra: any = {}) {
     if (!d || !cur.data) return;
-    const r = await computers.save(agent.id, { ...payloadOf(cloudPending ? { ...d, mode: cur.data.config.mode } : d, texts, hostOn, !!cur.data.config.host_options.allApps), ...extra });
+    const r = await computers.save(agent.id, { ...payloadOf(cloudPending ? { ...d, mode: cur.data.config.mode } : d, texts, hostOn, !!cur.data.config.host_options.allApps, !!caps.data?.isOwner), ...extra });
     // The server adjusts the bot's tool groups to the mode; that is stored already, so it is not an unsaved change.
     if (editor) editor.synced({ tool_groups: r.agent.tool_groups });
     else onChange({ tool_groups: r.agent.tool_groups });
@@ -179,6 +182,19 @@ function Inner({ agent, onChange }: { agent: Agent; onChange(patch: Partial<Agen
       {(d.mode === 'browser' || d.mode === 'host') && (
         <div className="space-y-3 rounded-xl border border-line p-3">
           <div className="text-sm font-medium">Browser</div>
+          {caps.data.isOwner && (
+            <div className="space-y-1">
+              <Toggle
+                checked={d.use_logins !== false && !d.profile_id}
+                disabled={!!d.profile_id}
+                onChange={(v) => (set({ use_logins: v }), save({ use_logins: v }))}
+                label="Gebruik mijn logins"
+              />
+              <p className="text-xs text-muted">
+                {d.profile_id ? 'Niet bij een gedeeld profiel.' : 'De bot is ingelogd waar jij bent ingelogd bij Mijn logins (Computers). Hij ziet je wachtwoord niet.'}
+              </p>
+            </div>
+          )}
           <Field label="Browserprofiel" hint="Een eigen profiel per bot is het veiligst. Een gedeeld profiel deelt cookies en logins met andere bots die je hetzelfde profiel geeft.">
             <Select value={d.profile_id || ''} onChange={(e) => set({ profile_id: e.target.value || null })}>
               <option value="">Eigen profiel van deze bot (aanbevolen)</option>

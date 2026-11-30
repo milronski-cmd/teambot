@@ -7,13 +7,22 @@ import zlib from 'node:zlib';
 import { chromium } from 'playwright-core';
 
 const root = process.cwd();
-const svg = fs.readFileSync(path.join(root, 'ui/public/icon.svg'), 'utf8');
+// --ios: the iPhone icon full bleed (iOS rounds it itself), from the same recipe as scripts/make-icons.mjs (needs
+// `node --import tsx`); otherwise every icon from ui/public/icon.svg.
+const iosOnly = process.argv.includes('--ios');
+let svg = fs.readFileSync(path.join(root, 'ui/public/icon.svg'), 'utf8');
+if (iosOnly) {
+  const { botSvg } = await import(new URL('file:///' + path.join(root, 'shared/botface.ts').split(path.sep).join('/')).href);
+  const { appIconSvg } = await import(new URL('file:///' + path.join(root, 'shared/appicon.ts').split(path.sep).join('/')).href);
+  const traits = { shape: 'squircle', color: 'tangerine', eyes: 'bean', mouth: 'smile', extra: 'antenna', cheeks: true };
+  svg = appIconSvg(botSvg('TeamBot', { traits, uid: 'tb' }).replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''));
+}
 const exe =
-  process.argv[2] ||
+  process.argv.slice(2).find((a) => !a.startsWith('--')) ||
   ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
 if (!exe) throw new Error('Geen Chromium/Edge gevonden; geef het pad als argument');
 
-const BG = '#4f46e5';
+const BG = '#0b0b0e';
 const targets = [
   { file: 'ui/public/icon-192.png', size: 192, mode: 'any' },
   { file: 'ui/public/icon-512.png', size: 512, mode: 'any' },
@@ -59,7 +68,9 @@ const browser = await chromium.launch({ executablePath: exe, headless: true });
 try {
   const page = await browser.newPage();
   await page.setContent('<!doctype html><canvas id="c"></canvas>');
-  for (const t of targets) {
+  // --ios: only the iPhone icon (npm run icons: scripts/make-icons.mjs writes the web and desktop icons itself).
+  const only = iosOnly ? targets.filter((t) => t.file.startsWith('mobile/')) : targets;
+  for (const t of only) {
     const b64 = await page.evaluate(
       async ({ svg, size, mode, bg }) => {
         const img = new Image();

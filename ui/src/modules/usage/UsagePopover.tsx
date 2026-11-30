@@ -204,9 +204,11 @@ export function ChatUsage({ agent, provider, threadId, busy, reserve }: { agent:
           <Ring value={known ? context!.percent! : null} size={18} stroke={3} />
           {warn && <span className={cx('absolute -end-1 -top-1 h-2 w-2 rounded-full ring-2 ring-surface', warn === 'danger' ? 'bg-danger' : 'bg-warn-strong')} aria-hidden />}
         </span>
-        {provider && (
+        {/* The model's name is in the chat header (its switcher) since 30 Nov 2026, the owner: no double model, a calmer
+            bar. Only a reserve engine that answers right now still says so here. */}
+        {provider && reserve && (
           <span className="hidden max-w-[10rem] items-center gap-1.5 sm:flex">
-            {reserve && <span className="shrink-0 rounded-full bg-warn-soft px-1.5 text-[11px] font-bold text-warn">reserve</span>}
+            <span className="shrink-0 rounded-full bg-warn-soft px-1.5 text-[11px] font-bold text-warn">reserve</span>
             <span className="truncate" translate="no">
               {chip}
             </span>

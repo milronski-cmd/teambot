@@ -299,23 +299,30 @@ test('the starting rules: no reviewer call for a file write or a command; a mess
   }
 });
 
-test('every part on full: terminal and desktop without ticking them, desktop in all apps without a question per action, request_part at once', async () => {
+test('every part on full: terminal and browser without ticking them, the owner desktop only when chosen (then all apps, no question per action), request_part at once', async () => {
   const t = await startTestApp();
   try {
     const a = await t.agent({ access_mode: 'full', tool_groups: ['files', 'web', 'browser', 'memory', 'team', 'skills', 'routines'] });
     const auto = await t.agent({ access_mode: 'auto', tool_groups: ['files', 'web', 'browser'] });
     const tools = t.app.ctx.tools;
-    for (const g of ['shell', 'desktop', 'browser', 'channels', 'rehearsal']) assert.equal(tools.groupEnabled(A(t, a.id), g), true, `${g} on full`);
+    for (const g of ['shell', 'browser', 'channels', 'rehearsal']) assert.equal(tools.groupEnabled(A(t, a.id), g), true, `${g} on full`);
+    // 30 Nov 2026, the owner: "zonder dat ik er last van heb": full access never takes his mouse and screen by itself.
+    assert.equal(tools.groupEnabled(A(t, a.id), 'desktop'), false, 'the desktop is not switched on by full access');
     for (const g of ['container', 'remote']) assert.equal(tools.groupEnabled(A(t, a.id), g), false, `${g} needs a setup first`);
     assert.equal(tools.groupEnabled(A(t, auto.id), 'shell'), false, 'other levels: what is ticked');
     assert.equal(tools.groupEnabled({ ...A(t, a.id), settings: { sharedRun: {} } } as Agent, 'shell'), false, 'never a shared run');
     assert.equal(tools.groupEnabled({ ...A(t, a.id), settings: { partsNarrowed: true } } as Agent, 'shell'), false, 'a routine that narrowed the parts');
     const th0 = await t.api('POST', '/threads', { agentId: a.id });
     const names = (await tools.forAgent(A(t, a.id), t.app.ctx.store.thread(th0.id)!)).map((x) => x.name);
-    for (const n of ['run_command', 'desktop_computer', 'desktop_windows', 'browser_open']) assert.ok(names.includes(n), `${n} is offered`);
+    for (const n of ['run_command', 'browser_open']) assert.ok(names.includes(n), `${n} is offered`);
+    assert.ok(!names.includes('desktop_computer'), 'no desktop tools unless chosen');
 
-    // the desktop: one switch
-    const cfg = t.app.ctx.services.computers.config(a.id);
+    // without the desktop chosen: the bot's own invisible browser
+    assert.equal(t.app.ctx.services.computers.config(a.id).mode, 'browser');
+    // the desktop chosen for this bot: one switch, all apps, no question per action
+    const withDesk = await t.agent({ access_mode: 'full', tool_groups: ['files', 'web', 'browser', 'desktop'] });
+    assert.equal(tools.groupEnabled(A(t, withDesk.id), 'desktop'), true);
+    const cfg = t.app.ctx.services.computers.config(withDesk.id);
     if (process.platform === 'win32') {
       assert.equal(cfg.mode, 'host');
       assert.equal(cfg.host_control, true);
@@ -324,7 +331,7 @@ test('every part on full: terminal and desktop without ticking them, desktop in 
     } else assert.equal(cfg.mode, 'browser');
     const other = t.app.ctx.services.computers.config(auto.id);
     assert.equal(other.host_control, false);
-    assert.ok(!t.app.ctx.store.get('computer_configs', a.id, 'agent_id'), 'nothing was stored: lowering the level takes it away again');
+    assert.ok(!t.app.ctx.store.get('computer_configs', withDesk.id, 'agent_id'), 'nothing was stored: lowering the level takes it away again');
     // what still asks on the desktop and in the browser: paying and sending
     const click = (name: string, full: boolean) => classifySideEffect({ action: 'click', target: { process: 'chrome', elementName: name } }, { full }).danger;
     assert.deepEqual([click('Verwijderen', true), click('Install', true), click('Publiceren', true), click('Bevestigen', true)], [false, false, false, false]);

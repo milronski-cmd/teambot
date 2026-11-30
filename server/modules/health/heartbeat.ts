@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from '../../core/types.js';
+import { writeAtomicSync } from '../../core/fs-atomic.js';
 
 /**
  * The heartbeat for the watchdog outside the app (0.4.4, P14). Every minute the server writes
@@ -78,12 +79,8 @@ export function watchNotify(ctx: Ctx): boolean {
 
 export function writeHeartbeat(ctx: Ctx, boot: string, stopped = false) {
   const hb: Heartbeat = { v: 1, at: new Date().toISOString(), boot, pid: process.pid, port: Number(ctx.config.port) || 0, version: ctx.config.version, exe: process.execPath, notify: watchNotify(ctx), stopped };
-  const file = heartbeatFile(ctx);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // Write and rename: the script never reads half a file.
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(hb));
-  fs.renameSync(tmp, file);
+  // Write, fsync and rename: the script never reads a half or zeroed file.
+  writeAtomicSync(heartbeatFile(ctx), JSON.stringify(hb), `.${process.pid}.tmp`);
   return hb;
 }
 

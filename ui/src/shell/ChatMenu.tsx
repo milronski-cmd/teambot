@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, BookmarkPlus, Copy, Download, Ellipsis, Eraser, Eye, FileJson, FileText, FolderInput, MessageSquarePlus, MoreVertical, PanelRight, Pencil, Pin, Search, Settings2, Shrink, Star, Trash2, UserRound } from 'lucide-react';
+import { Archive, BookmarkPlus, Copy, Download, Ellipsis, Eraser, Eye, FileJson, FileText, FolderInput, Globe, MessageSquarePlus, MoreVertical, PanelRight, Pencil, Pin, Search, Settings2, Shrink, Star, Trash2, UserRound } from 'lucide-react';
 import { authUrl } from '../lib/api';
 import type { Agent, Thread } from '../lib/types';
 import { Button } from '../components/ui';
@@ -22,8 +22,10 @@ type View = 'root' | 'export' | 'more' | 'bot';
 export interface ChatMenuActions {
   newChat(): void;
   find(): void;
-  /** Phone: the side panel (files, changes) has no button of its own in the header. */
+  /** The side panel (files, changes): no button of its own in the header (also on the desktop since 30 Nov 2026). */
   openPanel(): void;
+  /** The bot's own computer (its browser): the globe left the header unless the browser works. */
+  openBrowser?: () => void;
   rename(): void;
   togglePin(): void;
   compact(): void;
@@ -148,9 +150,13 @@ export function ChatMenu({
                 <Search aria-hidden /> Zoeken in dit gesprek
                 {desktop && <MenuHint>Ctrl+F</MenuHint>}
               </button>
-              {!desktop && (
-                <button className={menuRow} onClick={run(act.openPanel)}>
-                  <PanelRight aria-hidden /> {advanced ? 'Activiteit, bestanden en details' : 'Bestanden en wijzigingen'}
+              {/* Also on the desktop (30 Nov 2026): the side panel left the header's row of icons for this menu. */}
+              <button className={menuRow} onClick={run(act.openPanel)}>
+                <PanelRight aria-hidden /> {advanced ? 'Activiteit, bestanden en details' : 'Bestanden en wijzigingen'}
+              </button>
+              {agent && !room && !shared && agent.tool_groups?.includes('browser') && act.openBrowser && (
+                <button className={menuRow} onClick={run(act.openBrowser)}>
+                  <Globe aria-hidden /> Computer van {agent.name}
                 </button>
               )}
               <SubmenuRow icon={<Download aria-hidden />} onOpen={() => show('export', true)}>

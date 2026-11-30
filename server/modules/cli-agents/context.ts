@@ -536,7 +536,7 @@ export function lastOutput(tail: string, max = 500): string {
 
 /** Fold "please log in"-style CLI output into an actionable message. */
 export function authHint(text: string, loginCmd: string): string | null {
-  if (/not\s+logged\s+in|please\s+(run\s+)?\/?login|invalid api key|authentication[_ ](error|failed|required)|unauthori[sz]ed|401\b|oauth token (has )?expired|credentials? (not found|expired)|auth_required|log in again/i.test(text)) {
+  if (/not\s+logged\s+in|please\s+(run\s+)?\/?login|invalid api key|authentication[_ ](error|failed|required)|unauthori[sz]ed|\b401\b|oauth token (has )?expired|credentials? (not found|expired)|auth_required|log in again/i.test(text)) {
     return `De CLI is niet (meer) ingelogd. Log zelf in met: ${loginCmd}`;
   }
   return null;

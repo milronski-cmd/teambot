@@ -12,6 +12,7 @@ import { closeLiveText, liveText } from './follow.js';
 import { openDictation } from './dictation.js';
 import { spokenNamesHint } from './names-hint.js';
 import { closeDuplex, duplex } from './duplex/index.js';
+import { cleanView } from './duplex/session.js';
 
 const timers = new WeakMap<Ctx, NodeJS.Timeout>();
 
@@ -53,7 +54,10 @@ const mod: Module = {
           : 'De gebruiker heeft dit bericht ingesproken; het is een automatisch transcript en kan herkenningsfouten bevatten. Houd je antwoord goed uit te spreken.';
       // Handing work to another bot by voice: the bot must recognise a misheard colleague name.
       const names = agent?.tool_groups?.includes('team') ? spokenNamesHint(agent.id, ctx.store.agents(agent.user_id)) : null;
-      return names ? `${base}\n${names}` : base;
+      // 30 Nov 2026: the owner keeps talking while looking at another page of TeamBot (live call): say which one.
+      const view = v.duplex && typeof v.view === 'string' ? cleanView(v.view) : '';
+      const seen = view ? `Tijdens dit gesprek kijkt de eigenaar in TeamBot naar: ${view}. Woorden als "dit", "hier" of "deze" kunnen daarop slaan; vraag het als het niet duidelijk is.` : null;
+      return [base, names, seen].filter(Boolean).join('\n');
     });
 
     ctx.hooks.agentDeleted.push(({ agentId, userId }) => {

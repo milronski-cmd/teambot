@@ -97,6 +97,35 @@ Plan: §14 (bot-computers), §21.7, §26 (platform-truth-table), §5, §25 check
     bots mogen erom vragen. Foutmeldingen herhalen nooit een cel uit het bestand.
   - *Zelf inloggen*: de bot pauzeert (lease naar de gebruiker), in de desktop-app opent een zichtbaar venster met
     hetzelfde profiel (anders het browserpaneel) en de vraag heeft “Klaar”. Menselijke invoer wordt niet gelogd.
+- **Mijn logins** (`logins.ts`, `logins-routes.ts`, `MyLogins.tsx`): de eigenaar logt één keer in, al zijn bots met een
+  eigen browser gebruiken die logins, elk in zijn eigen onzichtbare profiel en dus allemaal tegelijk (geen lease).
+  - *Inlogprofiel*: een eigen TeamBot-profiel van de eigenaar (`<data>/browser/profiles/logins-<userId>`, sessie
+    `logins:<userId>`), zonder rij in `browser_profiles`: geen bot kan het krijgen of bedienen, en de API-routes staan
+    voor bots op de weigerlijst (`teams/manage.ts`). *Inloggen op een site* opent het als venster (desktop-app, zelfde
+    machinerie als *Open als venster*); kan dat niet (gewone browser, telefoon, `TEAMBOT_BROWSER_HEADLESS_ONLY`) dan
+    een live beeld met klikken/typen op de kaart. Netwerk via de beleidsproxy (SSRF-regels, geen privé-adressen).
+  - *Vastleggen*: zolang het open is elke 15 s en kort na een navigatie: `context.cookies()` + `localStorage` van de open
+    pagina's (hoofdframe). Sluit de eigenaar het venster, dan leest TeamBot het profiel nog één keer onzichtbaar
+    (headless). *Klaar* legt vast en sluit. Opgeslagen versleuteld (`ctx.secrets.encrypt`) in `browser_login_state`;
+    bij elke start krijgt het profiel die cookies terug (Chrome vergeet sessiecookies bij een herstart).
+  - *Naar de bots*: bij de start van een botbrowser (`browserFor`, `startBrowser`) en bij elke wijziging van het
+    inlogprofiel voor alle draaiende botbrowsers (`addCookies`). Regel: een cookie van het inlogprofiel wint bij dezelfde
+    naam/domein/pad, andere cookies van de bot blijven. Een cookie die sinds de vorige keer niet veranderd is, wordt
+    niet opnieuw gezet (de site kan hem in de bot vernieuwd hebben), ook niet als de bot hem kwijt is (uitgelogd), behalve
+    een sessiecookie. Wat uit het inlogprofiel kwam en daar weg is (*Uitloggen*, *Alles wissen*), gaat ook uit de bot.
+    Wat er gekopieerd is staat per botprofiel als hashes (versleuteld) in `browser_login_sync`. Local storage alleen bij
+    de start van een botbrowser, via een onzichtbaar extra tabblad waarvan TeamBot de verzoeken zelf beantwoordt
+    (er gaat niets het net op; origins buiten de allowlist van de bot worden overgeslagen).
+  - *Wie*: alleen de eigenaar van deze computer (`role = owner`). Per bot *Gebruik mijn logins* (`use_logins`, standaard
+    aan; alleen de eigenaar mag het zetten; een bot die het zelf aan wil zetten = meer toegang, eerst vragen). Nooit: een
+    bot van een lid, een run voor een teamlid (`sharedRun`), een gedeeld profiel. Uitzetten haalt wat uit het
+    inlogprofiel kwam weer uit die bot.
+  - *Geheimhouding*: cookie- en opslagwaarden nooit in API-antwoorden (alleen sites en aantallen), audit
+    (`browser.logins_opened/logout_site/wiped`: alleen aantallen of de site), events (`computer.logins`: alleen
+    `running`, `visible`, aantal sites), logs of exports. Kluis, beleidsproxy, allowlists, `session.scrub` en de
+    risico-indeling blijven ongewijzigd.
+  - *Onzichtbaar*: botbrowsers blijven headless / onzichtbare tabbladen; het delen is alleen cookie-aanroepen. Alleen
+    het inlogprofiel zelf komt als venster, en alleen als de eigenaar daarom vraagt.
 - **Browserpaneel en live meekijken**: MJPEG-stream (`/stream`, CDP-screencast, max ~5 fps, alleen als iemand kijkt),
   losse frames, en per bot-actie een geschiedenisframe (laatste 80) voor terugkijken. Het paneel naast de chat toont
   tabbladen (met titel), een adresbalk die de bot live volgt (status-event bij elke navigatie, gedebounced), terug /
@@ -338,6 +367,10 @@ inloggegevens zijn, of de serversleutel niet vertrouwd is.
   `PUT /computers/profiles/:id/proxy {url, username?, password?, clear_login?}` (`url` '' = geen eigen proxy; lege
   login-velden houden de opgeslagen login) · `POST /computers/profiles/:id/proxy/test {url?, username?, password?}`
   (example.com via de proxy). `GET /computers/profiles` geeft per profiel `proxy: { url, has_login } | null`.
+- Mijn logins (alleen de eigenaar; nooit via een bot): `GET /computers/logins` → `{allowed, running, visible, canWindow,
+  sites: [{site, cookies}], updated_at, bots}` · `POST /computers/logins/open {url?, visible?}` · `/done` ·
+  `/logout {site}` · `/wipe` · `GET /computers/logins/stream` · `/frame.jpg` · `POST /computers/logins/input`.
+  `PUT /computers/:agentId/config` neemt `use_logins` (alleen de eigenaar).
 - `GET /computers/:agentId/desktop/windows` · `.../desktop/preview/:sid` · `.../desktop/ref?ref=`
 - Computer use (eigenaar): `GET /computers/desktop/state` · `POST /computers/desktop/stop {source?}` ·
   `POST /computers/desktop/resume` · `GET /computers/:agentId/screen` (niveau, opties, controller, taakscope,
@@ -374,13 +407,15 @@ provider + id, type/locatie/image, IP, status + toelichting, vingerafdruk van de
 Docker, prijsschatting, tijden; géén geheimen — token en clientsleutel (`cloudvm-key:<vmId>`) staan in `secrets`, de
 privé-hostsleutel wordt niet bewaard). `vault_logins` (migratie `browser-005`: eigenaar, naam, `origins` (JSON,
 exact), `username_enc`/`password_enc`/`totp_enc` (versleuteld met de hoofdsleutel van de secret store), `agent_ids`
-(JSON; leeg = alle bots), tijden) en `vault_grants` (login + bot + origin = "altijd toestaan"). Bestanden onder
+(JSON; leeg = alle bots), tijden) en `vault_grants` (login + bot + origin = "altijd toestaan"). Migratie `browser-007`:
+`computer_configs.use_logins` (standaard 1), `browser_login_state` (eigenaar, `state_enc` = versleutelde cookies +
+local storage, tijd = versie) en `browser_login_sync` (per botprofiel versleuteld wat er gekopieerd is, als hashes). Bestanden onder
 `<data>/browser/{profiles,frames,rehearsals,snapshots,host,tmp}`.
 
 ## Events
 
 `computer.status`, `computer.action`, `computer.frame`, `computer.config`, `rehearsal.updated`, `snapshot.updated`,
-`cloudvm.updated` (VM-rij), plus `agent.updated` (toolgroepen/werkmap) en `notification` (repetitie klaar,
+`cloudvm.updated` (VM-rij), `computer.logins` (alleen `running`, `visible`, aantal sites), plus `agent.updated` (toolgroepen/werkmap) en `notification` (repetitie klaar,
 serversleutel klopt niet, cloud-VM klaar, VM van een verwijderde bot bestaat nog, VM buiten TeamBot om verwijderd).
 Audit: `cloudvm.token_set/token_deleted/created/create_failed/ready/poweroff/poweron/deleted/orphaned/gone/error`,
 `vault.created/updated/deleted/grant_added/grant_revoked/login/login_denied/imported` (nooit gebruikersnaam, wachtwoord
@@ -550,6 +585,13 @@ altijd-bovenop venster; browser: pop-up) via `#/m/browser/live/<bot>/pip` of `/p
   Import alleen uit CSV (geen 1Password `.1pux`, versleutelde Bitwarden-JSON of KeePass `.kdbx`); een dubbele login
   wordt overgeslagen, niet bijgewerkt (een nieuwer wachtwoord pas je aan met Bewerken). Een CSV in een andere
   tekenset dan UTF-8 (oude Excel) kan accenten verkeerd tonen.
+- Mijn logins: niet het echte Chrome-profiel van de eigenaar (vergrendeld, app-bound encryptie); de eigenaar logt
+  opnieuw in in het inlogprofiel. Geen IndexedDB/sessionStorage, local storage alleen van pagina's die open waren
+  tijdens het vastleggen en pas bij de volgende start van een botbrowser. Sites die een login aan het apparaat of IP
+  binden, of een sessie die op twee plekken tegelijk weigeren, kunnen de bot of de eigenaar uitloggen. Een site kan
+  Google-achtige weigeringen geven in de ingebouwde browser. Het venster van de desktop-app heeft geen adresbalk: een
+  andere site open je met *Inloggen op een site*. Vraagt een bot zelf om in te loggen (`browser_request_login`), dan
+  gebeurt dat nog in zijn eigen browser, niet in *Mijn logins*.
 - Iframes worden niet uitgelezen (wel gemeld). Sessie-opslag gaat verloren bij overschakelen headless ↔ venster
   (cookies blijven). Zichtbaar venster alleen in de desktop-app voor de eigenaar.
 - Schermafbeeldingen (browser, venster, bureaublad) gaan als afbeelding naar modellen met beeld (de nieuwste 3 in de

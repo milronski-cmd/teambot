@@ -11,6 +11,7 @@ import { cloudVmRoutes } from './cloudvm/routes.js';
 import { screenTools } from './screen-tools.js';
 import { MOBILE_SCREEN_ROUTES, screenRoutes } from './screen-routes.js';
 import { LEVEL_LABEL } from './screen-policy.js';
+import { loginRoutes } from './logins-routes.js';
 
 /**
  * Browser & computer (plan §14, §21.7): computer mode per bot, an own browser per bot (Playwright +
@@ -19,7 +20,7 @@ import { LEVEL_LABEL } from './screen-policy.js';
  * table (fail closed, never a host fallback), rehearsals on a workspace copy, snapshots/restore.
  */
 
-defineTable('computer_configs', { json: ['allow_domains', 'deny_domains', 'host_apps', 'host_options', 'container', 'limits', 'remote_docker', 'remote_limits'], bool: ['allow_private', 'host_control'] });
+defineTable('computer_configs', { json: ['allow_domains', 'deny_domains', 'host_apps', 'host_options', 'container', 'limits', 'remote_docker', 'remote_limits'], bool: ['allow_private', 'host_control', 'use_logins'] });
 defineTable('browser_profiles', { bool: ['shared'] });
 defineTable('workspace_snapshots', { bool: ['auto', 'partial'] });
 defineTable('cloud_vms', { json: ['price'], bool: ['docker'] });
@@ -132,6 +133,20 @@ CREATE INDEX vault_grants_entry ON vault_grants(entry_id, agent_id);
       id: 'browser-006',
       sql: `ALTER TABLE browser_profiles ADD COLUMN proxy_url TEXT NOT NULL DEFAULT '';`,
     },
+    {
+      // "Mijn logins" (logins.ts): the owner's login profile is shared into the own browser of each of his bots.
+      // use_logins = "Gebruik mijn logins" per bot (default on). browser_login_state = the captured cookies and local
+      // storage, encrypted with the secret store's master key (AES-256-GCM); browser_login_sync = per bot profile what
+      // was copied in (hashes of the values, encrypted too). No cookie value is ever stored in plain text.
+      id: 'browser-007',
+      sql: `
+ALTER TABLE computer_configs ADD COLUMN use_logins INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE browser_login_state (user_id TEXT PRIMARY KEY, state_enc TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE browser_login_sync (
+  profile_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, applied_enc TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+`,
+    },
   ],
 
   init(ctx: Ctx) {
@@ -151,6 +166,7 @@ CREATE INDEX vault_grants_entry ON vault_grants(entry_id, agent_id);
     vaultRoutes(ctx, vault); // before the generic /computers/:agentId routes
     cloudVmRoutes(ctx, cloud); // idem
     screenRoutes(ctx, s); // idem (/computers/desktop/...)
+    loginRoutes(ctx, s); // idem (/computers/logins/...)
     computerRoutes(ctx, s);
     // a paired phone may watch the controlled screen, stop, pause/resume and revoke a task approval (nothing else)
     if (!Array.isArray(ctx.services.mobileRoutes)) ctx.services.mobileRoutes = [];
@@ -187,6 +203,8 @@ CREATE INDEX vault_grants_entry ON vault_grants(entry_id, agent_id);
           '- Moet er worden ingelogd? Gebruik browser_request_login. Staat de site in de kluis van de gebruiker, dan vult TeamBot na goedkeuring zelf de gegevens in en krijg jij alleen te horen of het gelukt is; anders logt de gebruiker zelf in. Vraag nooit om wachtwoorden of codes in de chat en typ ze nooit zelf.',
           '- Neemt de gebruiker de browser over of pauzeert hij je, dan wachten je browseracties vanzelf.',
         ];
+        // "Mijn logins": the same session as the owner's login profile and his other bots; logging out ends it for all
+        if (s.logins.enabledFor(agent)) lines.push('- Je browser is ingelogd waar je eigenaar is ingelogd bij “Mijn logins”. Log op een website nooit uit: dan is je eigenaar daar ook uitgelogd, en de andere bots ook.');
         if (cfg.allow_domains.length) lines.push(`- Toegestane domeinen: ${[...cfg.allow_domains].sort().join(', ')}.`);
         return lines.join('\n');
       },

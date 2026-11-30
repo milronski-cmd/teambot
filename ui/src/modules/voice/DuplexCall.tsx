@@ -4,7 +4,7 @@ import { api, on } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { clock } from './api';
 import { formatSeconds } from '../../lib/format';
-import { agentById } from '../../lib/store';
+import { agentById, useApp } from '../../lib/store';
 import { Button, Spinner, toastError } from '../../components/ui';
 import { BotAvatar } from '../../components/BotFace';
 import { DuplexCall, type DuplexLatency, type DuplexPhase, type DuplexStatus } from './duplex';
@@ -69,6 +69,11 @@ export function DuplexCallView({ threadId, agentId, onEnded }: { threadId: strin
       echo: (a) => setEchoOff(a === false),
     });
     call.current = c;
+    // 30 Nov 2026, the owner: "blijven doorbellen als ik naar een andere bot of Wacht op jou ga, zodat ik live dingen
+    // kan doorgeven terwijl ik een ander tabblad bekijk": the bot hears which page that is.
+    const sendView = () => c.setView(describeView(threadId));
+    sendView();
+    window.addEventListener('hashchange', sendView);
     // Started a tick later: React's development double mount (mount, unmount, mount) then never opens a call it
     // hangs up at once.
     const starter = window.setTimeout(() => void c.start({ agentId, threadId }).catch((e) => end({ error: String(e?.message || e) })), 0);
@@ -82,6 +87,7 @@ export function DuplexCallView({ threadId, agentId, onEnded }: { threadId: strin
       window.clearTimeout(starter);
       window.clearInterval(tick);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('hashchange', sendView);
       c.hangup();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,14 +97,24 @@ export function DuplexCallView({ threadId, agentId, onEnded }: { threadId: strin
     box.current?.scrollTo({ top: box.current.scrollHeight });
   }, [lines]);
 
+  const here = useHere(threadId);
   const label =
-    phase === 'connecting' ? 'Verbinden…' : phase === 'listening' ? 'Ik luister' : phase === 'thinking' ? t('{0} denkt na…', name) : phase === 'speaking' ? t('{0} praat. Praat gerust door hem heen.', name) : 'Opgehangen';
+    phase === 'connecting' ? 'Verbinden…' : phase === 'listening' ? t('{0} luistert', name) : phase === 'thinking' ? t('{0} denkt na…', name) : phase === 'speaking' ? t('{0} praat. Praat gerust door hem heen.', name) : 'Opgehangen';
 
   // A compact bar above the message field, not a window: the chat behind it stays in use (CallBar.tsx).
   return (
     <CallBar
       label={t('Live gesprek met {0}', name)}
-      face={<BotAvatar bot={agent || { name: '?' }} size={30} />}
+      face={
+        // Elsewhere in the app the face leads back to the call's own chat.
+        here ? (
+          <BotAvatar bot={agent || { name: '?' }} size={30} />
+        ) : (
+          <a href={`#/t/${threadId}`} title={t('Terug naar het gesprek met {0}', name)} aria-label={t('Terug naar het gesprek met {0}', name)} className="block rounded-full transition hover:opacity-80">
+            <BotAvatar bot={agent || { name: '?' }} size={30} />
+          </a>
+        )
+      }
       status={
         <>
           {phase === 'connecting' || phase === 'thinking' ? <Spinner /> : null}
@@ -108,7 +124,7 @@ export function DuplexCallView({ threadId, agentId, onEnded }: { threadId: strin
       tone={phase === 'listening' ? 'ok' : undefined}
       meta={
         <>
-          {clock(elapsed)} · gratis, op je eigen pc
+          {clock(elapsed)} · {here ? 'gratis, op je eigen pc' : t('met {0}, je kijkt ergens anders', name)}
           {latency ? ` · ${t('eerste klank na {0}', formatSeconds(latency.totalMs))}` : ''}
         </>
       }
@@ -150,4 +166,49 @@ export function DuplexCallView({ threadId, agentId, onEnded }: { threadId: strin
       )}
     </CallBar>
   );
+}
+
+/** Is the call's own chat open? (Elsewhere the bar says whom you talk to and leads back.) */
+function useHere(threadId: string): boolean {
+  const [hash, setHash] = useState(() => location.hash);
+  useEffect(() => {
+    const f = () => setHash(location.hash);
+    window.addEventListener('hashchange', f);
+    return () => window.removeEventListener('hashchange', f);
+  }, []);
+  return hash.startsWith(`#/t/${threadId}`);
+}
+
+const PLACES: [string, string][] = [
+  ['#/inbox', 'Wacht op jou (wat op zijn beslissing wacht)'],
+  ['#/dashboard', 'het dashboard'],
+  ['#/tasks', 'het takenbord'],
+  ['#/settings', 'de instellingen'],
+  ['#/m/routines', 'de routines'],
+  ['#/m/memory', 'het geheugen'],
+  ['#/m/mcp', 'de apps'],
+  ['#/m/skills', 'de marktplaats'],
+  ['#/m/teamdata', 'het takenbord'],
+];
+
+/** The page you look at, in words for the bot ('' = the call's own chat). */
+export function describeView(callThreadId: string, hash = location.hash): string {
+  if (hash.startsWith(`#/t/${callThreadId}`)) return '';
+  const st = useApp.getState();
+  const th = hash.startsWith('#/t/') ? hash.slice(4).split(/[/?]/)[0] : '';
+  if (th) {
+    const thread = st.threads.find((x) => x.id === th);
+    const bot = thread?.agent_id ? st.agents.find((a) => a.id === thread.agent_id) : null;
+    if (thread?.kind === 'room') return `het groepsgesprek "${thread.title || 'groep'}"`;
+    return bot ? `het gesprek met ${bot.name}${thread?.title ? ` ("${thread.title}")` : ''}` : 'een ander gesprek';
+  }
+  const ag = hash.startsWith('#/agents/') ? hash.slice(9).split(/[/?]/)[0] : hash.startsWith('#/a/') ? hash.slice(4).split(/[/?]/)[0] : '';
+  if (ag) {
+    const bot = st.agents.find((a) => a.id === ag);
+    return bot ? `de pagina van ${bot.name}` : 'de pagina van een bot';
+  }
+  const place = PLACES.find(([pre]) => hash.startsWith(pre));
+  if (place) return place[1];
+  const h1 = document.querySelector('main h1, [role="main"] h1, h1')?.textContent?.trim();
+  return h1 ? `de pagina "${h1.slice(0, 80)}"` : 'een andere pagina van TeamBot';
 }

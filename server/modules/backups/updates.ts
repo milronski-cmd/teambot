@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomicSync } from '../../core/fs-atomic.js';
 
 /**
  * Updates of TeamBot itself: what ran last, which update or rollback is under way, the history, and the installers
@@ -74,10 +75,7 @@ export function readUpdateState(dataDir: string): UpdateState {
 }
 
 export function writeUpdateState(dataDir: string, s: UpdateState) {
-  fs.mkdirSync(updatesDir(dataDir), { recursive: true });
-  const f = stateFile(dataDir);
-  fs.writeFileSync(f + '.tmp', JSON.stringify({ ...s, history: s.history.slice(0, 30) }, null, 1));
-  fs.renameSync(f + '.tmp', f);
+  writeAtomicSync(stateFile(dataDir), JSON.stringify({ ...s, history: s.history.slice(0, 30) }, null, 1));
 }
 
 export function patchUpdateState(dataDir: string, fn: (s: UpdateState) => void): UpdateState {

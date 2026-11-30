@@ -13,6 +13,9 @@ function KennisbankButton({ agentId }: { threadId: string; agentId: string | nul
   const s = agentId ? list.find((x) => x.agentId === agentId && x.enabled) : null;
   if (!s) return null;
   const waiting = s.counts.review + s.counts.reportsUnseen;
+  // A quiet header (30 Nov 2026): the book only when something in the knowledge base waits for you; the knowledge bases
+  // stay under Meer › Geheugen and in the bot's page.
+  if (!waiting) return null;
   const label = waiting ? t('Kennisbank van {0} ({1} wacht op jou)', s.agentName, waiting) : t('Kennisbank van {0}', s.agentName);
   return (
     <Button variant="ghost" size="icon" aria-label={label} title={label} className="relative" onClick={() => navigate(`/m/specialists/${s.agentId}${s.counts.review ? '/controleren' : ''}`)}>

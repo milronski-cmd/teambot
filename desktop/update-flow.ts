@@ -22,6 +22,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomicSync } from '../server/core/fs-atomic.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
@@ -252,8 +253,7 @@ export class UpdateFlow {
   }
 
   private write(next: Saved) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(next, null, 1));
+    writeAtomicSync(this.file, JSON.stringify(next, null, 1));
   }
 
   /** Check times survive a restart (once a day means once a day, also when TeamBot is restarted often). */

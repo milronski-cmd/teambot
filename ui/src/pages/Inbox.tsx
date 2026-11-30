@@ -89,7 +89,7 @@ function Overview({ approvals }: { approvals: number }) {
   const counts = uiModules.filter((m) => m.inbox?.useCount).map((m) => ({ id: m.id, n: m.inbox!.useCount!() }));
   const parts = [{ id: 'approvals', n: approvals }, ...[...counts].sort((x, y) => (ORDER.indexOf(x.id) + 1 || 99) - (ORDER.indexOf(y.id) + 1 || 99))].filter((p) => p.n > 0);
   if (parts.length < 2) return null;
-  const go = (id: string) => document.getElementById(`inbox-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const go = (id: string) => document.getElementById(`inbox-sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return (
     <nav aria-label="Wat er op je wacht" className="flex flex-wrap gap-x-4 gap-y-1 pb-1 text-sm text-muted">
       {parts.map((p) => (
@@ -147,7 +147,7 @@ export function InboxPage() {
                 Vraagt een bot iets, dan zie je het hier.
               </EmptyState>
             ) : (
-              <div id="inbox-approvals" className="scroll-mt-4 space-y-3">
+              <div id="inbox-sec-approvals" className="scroll-mt-4 space-y-3">
                 {approvalBlocks(pending).map((b) => (b.kind === 'one' ? <ApprovalCard key={b.a.id} a={b.a} showThreadLink /> : <ApprovalGroup key={b.key} items={b.items} name={agents.find((x) => x.id === b.agentId)?.name || 'Bot'} />))}
               </div>
             ))}
@@ -157,7 +157,7 @@ export function InboxPage() {
               .map((m) => {
                 const Section = m.inbox?.component;
                 return Section ? (
-                  <div key={m.id} id={`inbox-${m.id}`} className="scroll-mt-4 space-y-3">
+                  <div key={m.id} id={`inbox-sec-${m.id}`} className="scroll-mt-4 space-y-3">
                     <Section />
                   </div>
                 ) : null;

@@ -118,7 +118,9 @@ export const useTasksForYouCount = () => useTasksForYou()?.length || 0;
 function TaskRow({ t }: { t: ForYouTask }) {
   const [open, setOpen] = useState(false);
   const agents = useApp((s) => s.agents);
-  const bot = t.agentId ? agents.find((a) => a.id === t.agentId) : null;
+  const bot =
+    (t.agentId ? agents.find((a) => a.id === t.agentId) : null) ||
+    (t.bot ? agents.find((a) => a.name.toLowerCase() === t.bot.trim().toLowerCase()) : null);
   return (
     <li className="py-3">
       <div className="flex items-start gap-3">

@@ -137,7 +137,7 @@ try {
   await page.locator('.md pre').first().scrollIntoViewIfNeeded();
   await shot(page, 'c4-a35-code-licht');
   // A-58: the side panel lists the CLI bot's steps (no "Nog geen tools gebruikt").
-  await page.getByRole('button', { name: 'Zijpaneel' }).click();
+  await (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })();
   await page.getByText('Stappen in dit gesprek').waitFor({ timeout: 5000 });
   if (await page.getByText('Nog geen tools gebruikt').count()) fail('zijpaneel zegt nog "Nog geen tools gebruikt"');
   for (const s of ['Schreef scripts/tel.py', 'Voerde uit: python scripts/tel.py']) if (!(await page.getByRole('complementary').or(page.locator('body')).getByText(s, { exact: false }).count())) fail(`stap "${s}" niet in het zijpaneel`);

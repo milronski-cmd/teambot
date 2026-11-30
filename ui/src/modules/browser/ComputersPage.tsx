@@ -17,6 +17,7 @@ import { browserApi, CAP_STATUS, cloud, computers, fmtTime, MODE_LABEL, useLive,
 import { LivePanel } from './LivePanel';
 import { ComputerLive, DesktopPanel } from './DesktopPanel';
 import { CloudVmList } from './CloudVmSection';
+import { MyLogins } from './MyLogins';
 
 /** "Dit apparaat": one line; it opens to the browser choice and the facts of the device check. */
 function DeviceCard() {
@@ -498,6 +499,7 @@ export function ComputersPage() {
         >
           Logins waarmee je bots mogen inloggen. Een bot ziet je wachtwoord nooit.
         </Shortcut>
+        <MyLogins />
         <DeviceCard />
         {/* Not a fold: a fold clips the "⋯" menu of a row. */}
         <section className="space-y-3 pt-2" data-testid="browser-profiles">

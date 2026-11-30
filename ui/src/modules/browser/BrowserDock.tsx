@@ -81,6 +81,9 @@ export function BrowserDockButton({ threadId, agentId }: { threadId: string; age
   const open = useDock((s) => !!(agentId && s.open[agentId]));
   const running = useRunning((s) => !!(agentId && s[agentId]));
   if (!agent || isRoom || !agent.tool_groups?.includes('browser')) return null;
+  // A quiet header (30 Nov 2026, the owner: "al die tekens"): the globe only while the bot's browser works or is open;
+  // otherwise it is in the chat's ⋮ menu ("Computer van …").
+  if (!running && !open) return null;
   return (
     <Button
       variant="ghost"

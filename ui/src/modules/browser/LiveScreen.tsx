@@ -27,11 +27,11 @@ const CTRL_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y']);
  * Human input for the bot's browser while you have control: click in the image, then type and scroll straight into
  * it (characters are batched, never stored or logged). `active` = you control it and the bot is not just paused.
  */
-export function useScreenInput(agentId: string, active: boolean) {
+export function useScreenInput(agentId: string, active: boolean, base = `/computers/${agentId}`) {
   const typedBuf = useRef('');
   const typedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wheel = useRef({ dy: 0, t: null as ReturnType<typeof setTimeout> | null });
-  const send = (body: any) => api.post<{ ok: boolean; url: string }>(`/computers/${agentId}/input`, body).catch((e) => (toastError(e), null));
+  const send = (body: any) => api.post<{ ok: boolean; url: string }>(`${base}/input`, body).catch((e) => (toastError(e), null));
 
   const flushTyped = () => {
     if (typedTimer.current) clearTimeout(typedTimer.current);
@@ -128,6 +128,7 @@ export function LiveImage({
   onReconnect,
   className,
   label = 'Live beeld van de browser van de bot',
+  base = `/computers/${agentId}`,
 }: {
   agentId: string;
   input: ReturnType<typeof useScreenInput>;
@@ -137,11 +138,13 @@ export function LiveImage({
   onReconnect(): void;
   className?: string;
   label?: string;
+  /** API path of the browser shown (default: this bot's browser; "Mijn logins" has its own) */
+  base?: string;
 }) {
   const [loaded, setLoaded] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   // One signed URL per (re)connect: a re-render never restarts the stream.
-  const streamSrc = useMemo(() => authUrl(`/computers/${agentId}/stream?k=${streamKey}`), [agentId, streamKey]);
+  const streamSrc = useMemo(() => authUrl(`${base}/stream?k=${streamKey}`), [base, streamKey]);
   // an MJPEG <img> does not always fire "load": watch for the first decoded frame instead
   useEffect(() => {
     setLoaded(false);

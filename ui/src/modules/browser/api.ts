@@ -165,6 +165,8 @@ export interface ComputerConfig {
   container: { image: string; network: 'none' | 'bridge'; memoryMb: number; cpus: number };
   limits: { downloadMb: number; idleMin: number };
   remote: RemoteConfig;
+  /** "Gebruik mijn logins": the owner's sign-ins of "Mijn logins" in this bot's own browser (default on) */
+  use_logins: boolean;
   derived?: boolean;
 }
 
@@ -232,6 +234,25 @@ export const vault = {
   update: (id: string, d: VaultDraft) => api.put<VaultEntryView>(`/computers/vault/${id}`, d),
   remove: (id: string) => api.del(`/computers/vault/${id}`),
   revoke: (id: string, agentId: string) => api.del<VaultEntryView>(`/computers/vault/${id}/grants/${agentId}`),
+};
+
+/** "Mijn logins": the owner's own login profile, shared into the browser of each of his bots. Sites only, no values. */
+export interface LoginsView {
+  allowed: boolean;
+  running: boolean;
+  visible: boolean;
+  canWindow: boolean;
+  sites: { site: string; cookies: number }[];
+  updated_at: string | null;
+  bots: number;
+}
+
+export const loginsApi = {
+  get: () => api.get<LoginsView>('/computers/logins'),
+  open: (o: { url?: string; visible?: boolean }) => api.post<LoginsView>('/computers/logins/open', o),
+  done: () => api.post<LoginsView>('/computers/logins/done', {}),
+  logout: (site: string) => api.post<LoginsView>('/computers/logins/logout', { site }),
+  wipe: () => api.post<LoginsView>('/computers/logins/wipe', {}),
 };
 
 export const browserApi = {

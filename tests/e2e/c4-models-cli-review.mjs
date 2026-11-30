@@ -451,7 +451,7 @@ try {
   fs.writeFileSync(path.join(row.copy_dir, 'boodschappen.md'), '- havermout\n- bananen\n');
   const th = await api('POST', '/threads', { agentId: lokaal.id });
   await page.goto(`${app.url}/#/t/${th.id}`);
-  await page.getByRole('button', { name: 'Zijpaneel' }).click();
+  await (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })();
   await page.getByRole('tab', { name: 'Wijzigingen' }).click();
   await page.getByRole('button', { name: 'plan.md' }).click();
   const sbs = page.getByTestId('side-by-side');
@@ -521,7 +521,7 @@ try {
     await tab.click();
   };
   await page.goto(`${app.url}/#/t/${opTh.id}`);
-  await openChanges(page, () => page.getByRole('button', { name: 'Zijpaneel' }).click());
+  await openChanges(page, () => (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })());
   const movedRows = page.getByTestId('moved-change');
   await movedRows.first().waitFor({ timeout: 10000 });
   if ((await movedRows.count()) !== 3) fail(`B-36: ${await movedRows.count()} verplaatst-regels i.p.v. 3`);

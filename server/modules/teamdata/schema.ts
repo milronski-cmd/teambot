@@ -159,10 +159,16 @@ export function parseOptions(raw: unknown): DecisionOption[] {
           .filter(Boolean)
           .slice(0, 12);
         if (list.length >= 2) {
-          return list.map((t, i) => {
-            const m = t.match(/^([A-H]|\d{1,2})[).:]\s+(.*)$/s);
-            return { key: m ? m[1] : String(i + 1), text: clean(m ? m[2] : t), answer: t };
+          // "A: Ja", "B) Nee", and with a note: "A (aanbevolen): Ja" → key A, text "Ja (aanbevolen)" (4.24.2).
+          const parsed = list.map((t) => {
+            const m = t.match(/^([A-H]|\d{1,2})(?:\s*\(([^()]{1,30})\))?[).:]\s+(.*)$/s);
+            return m ? { key: m[1], text: clean(m[3]) + (m[2] ? ` (${m[2].trim()})` : '') } : null;
           });
+          const keys = parsed.map((p) => p?.key);
+          // Only when every option has its own label; a mix ("B (advies): …", "A: …", "Er is …") would show as
+          // "B, A, 3, C" — then number them in order and keep each text whole, labels included.
+          if (parsed.every(Boolean) && new Set(keys).size === keys.length) return parsed.map((p, i) => ({ key: p!.key, text: p!.text, answer: list[i] }));
+          return list.map((t, i) => ({ key: String(i + 1), text: clean(t), answer: t }));
         }
       }
     } catch {

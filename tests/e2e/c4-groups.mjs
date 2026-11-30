@@ -188,7 +188,7 @@ try {
   await shot(pageFiles, 'c4-a60-groepsbestanden');
   await pageFiles.keyboard.press('Escape');
   // The same files in the side panel of the group chat (read + preview; managing is in the group settings).
-  await page.getByRole('button', { name: 'Zijpaneel' }).click();
+  await (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })();
   await page.getByRole('tab', { name: 'Team' }).click();
   await page.getByText('Groepsbestanden', { exact: false }).first().waitFor({ timeout: 5000 });
   if (!(await page.getByRole('complementary').or(page.locator('body')).getByText('samenvatting.md').count())) fail('zijpaneel: groepsbestanden ontbreken');

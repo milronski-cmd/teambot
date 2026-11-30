@@ -1,5 +1,32 @@
 # Changelog
 
+## [4.24.2] — 2026-11-30
+
+### Verbeterd
+- **Rustiger Wacht op jou.** "… werkt intussen door" staat niet meer als grijze balk op elke vraag, maar als één kleine regel onder de naam. Lange vragen staan niet meer helemaal vetgedrukt; korte wel.
+
+### Hersteld
+- **Keuzes in een beslissing staan weer op volgorde.** Schreef een bot "A (aanbevolen): …" of mengde hij keuzes met en zonder letter, dan stond er "1, A, 3, C" voor de keuzes. Nu krijgt "A (aanbevolen): Ja" gewoon letter A (met "aanbevolen" erachter), en een gemengde lijst wordt 1, 2, 3, 4 met de letters van de bot in de tekst.
+- TeamBot laadt ook als de lijst met gedeelde bots onverwacht leeg of kapot terugkomt, in plaats van "TeamBot kon niet laden".
+
+## [4.24.1] — 2026-11-30
+
+### Hersteld
+- **Bots nemen je muis en scherm niet meer over.** "Volledige toegang" zette elke bot automatisch op *Mijn bureaublad* (alle apps, zonder te vragen), ook als je dat voor die bot nooit had gekozen. Nu werkt een bot met volledige toegang in zijn eigen onzichtbare browser met jouw logins, en al je bots kunnen dat tegelijk. Je eigen bureaublad gebruikt een bot alleen nog als je *Mijn bureaublad* voor hem kiest; vraagt een bot er zelf om, dan vraagt TeamBot het eerst aan jou.
+
+## [4.24.0] — 2026-11-30
+
+### Nieuw
+- **Mijn logins voor al je bots.** Je logt één keer in op een site (Google, je winkels, Ads …) in je eigen TeamBot-browser: Computers › Mijn logins › *Inloggen op een site*. Elke bot krijgt die logins in zijn eigen, onzichtbare browser, zodat ze allemaal tegelijk kunnen werken zonder dat jij er last van hebt en zonder dat je per bot opnieuw moet inloggen. Per bot uit te zetten met *Gebruik mijn logins*; per site uitloggen of alles wissen kan op dezelfde kaart. De logins staan versleuteld op je pc en gaan nooit naar de bots van anderen.
+- **Bellen met Milronski via zijn eigen Antigravity CLI.** Een bot op een CLI-engine (Antigravity, Claude Code, Codex) belt nu standaard met het *gratis live gesprek op je eigen pc*: hij antwoordt zelf, met zijn eigen model, tools en geheugen. De gesprekshulp (35 MB) staat klaar.
+- **Doorbellen terwijl je verder kijkt.** Ga tijdens een gesprek naar een andere bot, Wacht op jou of het dashboard: het gesprek loopt door. De balk zegt met wie je praat ("Milronski luistert"), het gezichtje brengt je terug naar het gesprek, en de bot weet welke pagina je bekijkt, dus "zet deze op de lijst" kan over wat je ziet gaan.
+
+### Verbeterd
+- **Het vorige menu is terug**: Dashboard, Wacht, Taken en Meer als vier tegels.
+- **Rustiger chat-kop**: alleen de modelnaam (zonder "Google Antigravity CLI ·"), Bellen en ⋮. Het zijpaneel en de browser van de bot staan in het ⋮-menu; het wereldbolletje en het boekje verschijnen alleen als de browser werkt of als er iets op je wacht. Onderin staat het model niet meer dubbel. Op de telefoon past de naam van de bot weer in de kop.
+- **Het 3D-logo van de eerste versies is terug**: de oranje 3D-bot op donker, in het menu, het app-icoon, de taakbalk, de webapp en de iPhone-app.
+- *Meer* in het menu sluit met Escape.
+
 ## [4.23.1] — 2026-11-30
 
 ### Hersteld

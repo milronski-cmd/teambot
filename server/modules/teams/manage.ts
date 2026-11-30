@@ -427,6 +427,7 @@ const NEVER: { re: RegExp; write?: boolean; key?: boolean; why: string }[] = [
   { re: /^\/(admin|memory\/admin)(\/|$)/i, why: 'beheer van gebruikers en van de installatie doet de eigenaar zelf' },
   { re: /^\/(secrets|script-keys|realtime\/client_secrets|teams\/keys|mcp\/server-tokens)(\/|$)/i, key: true, why: 'sleutels en tokens gaan nooit via een bot' },
   { re: /^\/computers\/vault(\/|$)/i, why: 'de kluis met wachtwoorden opent alleen de eigenaar' },
+  { re: /^\/computers\/logins(\/|$)/i, why: '“Mijn logins” (waar de eigenaar zelf inlogt) gebruikt alleen de eigenaar' },
   { re: /(^|\/)(secret|secrets|client_secrets|token|tokens|github-token|credential|credentials|password|login|oauth|rotate|revoke-previous|proxy)(\/|$)/i, key: true, why: 'sleutels, wachtwoorden en inloggen bij een dienst gaan nooit via een bot' },
   { re: /^\/voice\/(realtime|gemini)\/session(\/|$)/i, why: 'dit geeft een tijdelijke sleutel uit' },
   { re: /^\/(sessions|pairing|pair|auth|mobile|remote-desktop)(\/|$)/i, why: 'inlogsessies, gekoppelde apparaten, koppelen en bureaublad op afstand regelt de eigenaar zelf' },
@@ -495,6 +496,7 @@ function widening(ctx: Ctx, method: string, path: string, body: any, parts: bool
   if (/^\/agents\/import\/?$|^\/import\/agents\/?$/i.test(path)) out.push('geïmporteerde bots met hun eigen toegang');
   if (/^\/teams\/[^/]+\/access\/[^/]+\/?$/i.test(path) && b.level !== 'none' && b.level !== null) out.push(`toegang tot een ander team${inputLine(b.level, 20) ? ` (${inputLine(b.level, 20)})` : ''}`);
   if (/^\/folders\/team\/?$/i.test(path)) out.push('een map op de computer voor de bots van een team');
+  if (/^\/computers\/[^/]+\/config\/?$/i.test(path) && b.use_logins === true) out.push('de logins van de eigenaar (Mijn logins) in de browser van een bot');
   return out;
 }
 

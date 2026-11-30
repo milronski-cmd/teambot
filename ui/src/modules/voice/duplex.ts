@@ -81,7 +81,7 @@ export class DuplexCall {
       if (!this.closed) this.finish(e.reason || 'Verbinding verbroken');
     };
     await new Promise<void>((res, rej) => {
-      ws.onopen = () => res();
+      ws.onopen = () => (res(), this.resendView());
       ws.onerror = () => rej(new Error('Geen verbinding met TeamBot voor het gesprek.'));
     });
     this.cap = await PcmCapture.open(this.stream);
@@ -203,6 +203,17 @@ export class DuplexCall {
 
   setMuted(m: boolean) {
     this.muted = m;
+  }
+
+  /** What you look at in TeamBot now ('' = the call's own chat); the bot hears it with your next sentence. */
+  private view = '';
+  setView(text: string) {
+    this.view = text;
+    this.send({ type: 'view', text });
+  }
+  /** Sent again once the socket is open (the first page may be set before that). */
+  private resendView() {
+    if (this.view) this.send({ type: 'view', text: this.view });
   }
 
   private finish(reason: string) {

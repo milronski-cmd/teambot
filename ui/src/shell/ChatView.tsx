@@ -13,7 +13,7 @@ import { askConfirm, Button, EmptyState, Input, Modal, Spinner, cx, dayLabel, li
 import { MenuLabel, Pop, menuKeys, menuRow, useDismiss } from '../components/Menu';
 import { ChatMenu, openChatMenuFor } from './ChatMenu';
 import { ModelSwitcher } from './ModelSwitcher';
-import { useRunning } from '../modules/browser/BrowserDock';
+import { openDock, useRunning } from '../modules/browser/BrowserDock';
 import { MessageItem } from './Message';
 import { Composer } from './Composer';
 import { FindInChat } from './FindInChat';
@@ -710,7 +710,8 @@ export function ChatView({ threadId }: { threadId: string }) {
               {agent && thread.kind !== 'room' && <h1 className="sr-only">{title}</h1>}
             </div>
             {/* Which AI and model this bot is on; a click puts it on another (not for a group, nor for a bot someone else shares). */}
-            {modelSwitch && <ModelSwitcher agent={agent} busy={busy} />}
+            {/* On a phone the header keeps the bot's name readable (30 Nov 2026: "Mi…"): the model is in the bot's settings there. */}
+            {modelSwitch && desktop && <ModelSwitcher agent={agent} busy={busy} />}
             {/* One row of the same quiet icon buttons (36 px, 44 on touch), each with its name as a tooltip. */}
             <div className="flex shrink-0 items-center gap-0.5">
               {headerActions.map((A, i) => (
@@ -722,8 +723,10 @@ export function ChatView({ threadId }: { threadId: string }) {
                   <Monitor className="size-icon" />
                 </Button>
               )}
-              {desktop && (
-                <Button variant="ghost" size="icon" className="tb-tip tb-tip-end aria-pressed:bg-surface-3 aria-pressed:text-fg" aria-label="Zijpaneel" aria-pressed={inspector} onClick={() => (inspector ? showPanel(false) : openInspector())}>
+              {/* The side panel is in the ⋮ menu (30 Nov 2026, the owner: "al die tekens" made the header busy); while it is
+                  open this button closes it again. */}
+              {desktop && inspector && (
+                <Button variant="ghost" size="icon" className="tb-tip tb-tip-end aria-pressed:bg-surface-3 aria-pressed:text-fg" aria-label="Zijpaneel sluiten" aria-pressed onClick={() => showPanel(false)}>
                   <PanelRight className="size-icon" />
                 </Button>
               )}
@@ -740,6 +743,7 @@ export function ChatView({ threadId }: { threadId: string }) {
                   newChat,
                   find: () => setFinding(true),
                   openPanel: () => openInspector(),
+                  openBrowser: agent ? () => openDock(agent.id) : undefined,
                   rename: () => setRename(thread.title || ''),
                   togglePin: () => void patchThread({ pinned: !thread.pinned }),
                   compact: () => void compactThread(),

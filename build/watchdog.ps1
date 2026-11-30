@@ -35,6 +35,7 @@ $toldFile = Join-Path $health 'watchdog-told.txt'
 
 if (-not (Test-Path -LiteralPath $hbFile)) { exit 0 }
 try { $hb = Get-Content -LiteralPath $hbFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { exit 0 }
+if (-not $hb -or -not $hb.at -or -not $hb.boot) { exit 0 }
 
 function As-Utc($v) {
   if ($v -is [DateTime]) { return $v.ToUniversalTime() }

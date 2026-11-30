@@ -101,7 +101,7 @@ export const useApp = create<State>((set, get) => ({
       api.get('/settings'),
       api.get<any[]>('/agents/shared').catch(() => []),
     ]);
-    set({ me: me.user, mode: me.mode, device: me.session?.kind === 'device', agents, threads, providers, approvals, runs, settings, shared: shared.map(sharedAgent) });
+    set({ me: me.user, mode: me.mode, device: me.session?.kind === 'device', agents, threads, providers, approvals, runs, settings, shared: (Array.isArray(shared) ? shared : []).map(sharedAgent) });
   },
   async loadThread(id) {
     try {

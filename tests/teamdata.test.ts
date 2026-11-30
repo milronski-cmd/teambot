@@ -67,6 +67,13 @@ test('parseOptions: the ways bots write options', () => {
   assert.deepEqual(texts('A) Lite: ca. €28 per maand, zie (1) hieronder. B) Gratis plan; te weinig. C) Zelf koppelen'), ['Lite: ca. €28 per maand, zie (1) hieronder', 'Gratis plan; te weinig', 'Zelf koppelen']);
   assert.equal(parseOptions('A) Gedaan; B) Later; C) Niet doen')[1].answer, 'B) Later');
   assert.deepEqual(texts('Ja\nNee\nLater'), ['Ja', 'Nee', 'Later']);
+  // A label with a note (4.24.2): "A (aanbevolen): …".
+  const n = parseOptions('["A (aanbevolen): alle drie versturen", "B: alleen Marjo", "C: niets versturen"]');
+  assert.deepEqual(n.map((o) => [o.key, o.text]), [['A', 'alle drie versturen (aanbevolen)'], ['B', 'alleen Marjo'], ['C', 'niets versturen']]);
+  assert.equal(n[0].answer, 'A (aanbevolen): alle drie versturen');
+  // Some options labelled and one not: numbered in order with the labels kept, never "B, A, 3, C".
+  const mix = parseOptions('["B (advies): inloggen bij Vercel", "A: token in GitHub", "Er is nog een andere weg", "C: zo laten"]');
+  assert.deepEqual(mix.map((o) => [o.key, o.text]), [['1', 'B (advies): inloggen bij Vercel'], ['2', 'A: token in GitHub'], ['3', 'Er is nog een andere weg'], ['4', 'C: zo laten']]);
   assert.deepEqual(parseOptions('Graag even bellen'), []);
   assert.deepEqual(parseOptions(null), []);
   assert.deepEqual(columnsFromSql("CREATE TABLE x (\n id INTEGER PRIMARY KEY, naam TEXT, -- uitleg\n n INT DEFAULT (1), UNIQUE(naam))"), ['id', 'naam', 'n']);

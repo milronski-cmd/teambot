@@ -10,6 +10,12 @@ const NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
  * container, his own server over SSH) and are the bot's computer mode, not an extra. `request_part` switches them on.
  */
 export const FULL_NEEDS_SETUP: ReadonlySet<string> = new Set(['container', 'remote']);
+/**
+ * Parts "Volledige toegang" does not switch on by itself: the owner's own desktop (mouse, keyboard, screen). 30 Nov 2026,
+ * the owner: the bots must do their work "zonder dat ik er last van heb" — with full access a bot works in its own
+ * invisible browser (with the owner's logins); the desktop only when the owner ticks it for that bot.
+ */
+export const FULL_NOT_BY_ITSELF: ReadonlySet<string> = new Set(['desktop']);
 
 /** What a tool returns when it cannot do what was asked: the reason, for the bot. */
 export const toolError = (text: string): ToolOutput => ({ text, isError: true });
@@ -81,7 +87,7 @@ export class ToolRegistry {
     // "Volledige toegang": the bot simply has every part (terminal, browser, desktop, channels …), whatever was ticked
     // when it was made. Not the parts that need a setup of their own first (FULL_NEEDS_SETUP), not for a shared bot in
     // a member's conversation, and not when this run was narrowed on purpose (a routine with fewer parts).
-    return agent.access_mode === 'full' && !agent.settings?.sharedRun && !agent.settings?.partsNarrowed && !FULL_NEEDS_SETUP.has(group.split(':')[0]);
+    return agent.access_mode === 'full' && !agent.settings?.sharedRun && !agent.settings?.partsNarrowed && !FULL_NEEDS_SETUP.has(group.split(':')[0]) && !FULL_NOT_BY_ITSELF.has(group.split(':')[0]);
   }
 
   async forAgent(agent: Agent, thread: Thread): Promise<ToolDef[]> {

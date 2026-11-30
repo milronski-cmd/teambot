@@ -1,6 +1,6 @@
 import type { Agent, Ctx, ToolContext, ToolDef, ToolGroup } from '../../core/types.js';
 import { inputLine } from '../../core/util.js';
-import { toolError } from '../registry.js';
+import { FULL_NOT_BY_ITSELF, toolError } from '../registry.js';
 import { PARKED_TEXT } from '../broker.js';
 import { isParseError } from '../../modules/botrules/parse.js';
 import { fullAccess } from './files.js';
@@ -93,7 +93,8 @@ export function registerSelfServe(ctx: Ctx) {
         if (need) return need;
         const why = inputLine(a?.why, 300);
         // "Volledige toegang": the bot has every part; one that needs a setup first is switched on at once, no question.
-        const direct = fullAccess(agent);
+        // Never the owner's own desktop without asking (FULL_NOT_BY_ITSELF): that takes over his mouse and screen.
+        const direct = fullAccess(agent) && !FULL_NOT_BY_ITSELF.has(g.id);
         if (!why && !direct) return toolError('Zeg in één zin waarom je dit onderdeel nodig hebt (why).');
         const r = direct ? { yes: true, answer: undefined } : await askYesNo(t, PART_TOOL, { part: g.id, why }, `${agent.name} heeft ${g.label} nodig: ${sentence(why)} Aanzetten?`);
         if (r.no) return r.no;

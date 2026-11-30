@@ -202,7 +202,7 @@ const ON_LIMIT: { id: string; label: string; text: string }[] = [
 ];
 
 export const FULL_WARNING =
-  'Volledige toegang: de bot werkt zonder te vragen op je hele computer: alle mappen, terminal, browser en bureaublad. Mappen met sleutels en wachtwoorden blijven dicht. Versturen, publiceren en betalen vragen nog toestemming. Alles wordt gelogd. Doorgaan?';
+  'Volledige toegang: de bot werkt zonder te vragen op je hele computer: alle mappen, de terminal en een eigen onzichtbare browser met jouw logins. Je eigen scherm en muis alleen als je "Mijn bureaublad" voor deze bot kiest. Mappen met sleutels en wachtwoorden blijven dicht. Versturen, publiceren en betalen vragen nog toestemming. Alles wordt gelogd. Doorgaan?';
 
 /** The warning for "Volledige toegang", honest about an engine that cannot keep reads inside the bot's folders here. */
 export function fullWarning(read?: { text: string; confined: boolean } | null): string {

@@ -47,7 +47,8 @@ const pages = ['/', '/dashboard', '/dashboard/verbruik', `/t/${th.id}`, '/agents
 const opened = {
   [`/t/${th.id}`]: [
     { name: `/t/${th.id} (gebruik-popover)`, click: 'main button[aria-haspopup="dialog"]:not([data-testid="model-switch"])' },
-    { name: `/t/${th.id} (modelkiezer)`, click: 'main button[data-testid="model-switch"]' },
+    // On a phone the model is in the bot's settings, not in the header (30 Nov 2026).
+    { name: `/t/${th.id} (modelkiezer)`, click: 'main button[data-testid="model-switch"]', desktopOnly: true },
   ],
   '/inbox': [
     { name: '/inbox (Ctrl+K-palet)', keys: ['Control+k', 't', 'o', 'e'], desktopOnly: true },

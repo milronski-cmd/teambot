@@ -191,7 +191,7 @@ try {
     const tabsOf = async (h) => (await go(page, h), (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim()));
     const inspector = async () => {
       await go(page, `#/t/${adaThread}`);
-      if (!(await page.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await page.getByRole('button', { name: 'Zijpaneel' }).click().catch(() => {});
+      if (!(await page.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })().catch(() => {});
       await page.waitForTimeout(300);
       const tabs = (await page.getByRole('tab').allInnerTexts()).map((t) => t.trim());
       // Simple: one purpose, no tabs. A group's panel is then called "Bestanden van dit gesprek"; a bot's chat opens on
@@ -460,7 +460,7 @@ try {
     r = await adaTries('Schrijf toch een notitie in de map van Webshop B.', { name: 'write_file', args: { path: path.join(fb, 'van-ada.md'), content: 'Ada was hier' } }).catch((e) => ({ tool: String(e) }));
     check('B-07', 'met Aansturen: zelf schrijven in de map van B blijft geweigerd', !fs.existsSync(path.join(fb, 'van-ada.md')), r.tool.slice(0, 200));
     // The side panel never claims Ada made or changed a file in team B (every write there was refused).
-    if (!(await page.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await page.getByRole('button', { name: 'Zijpaneel' }).click().catch(() => {});
+    if (!(await page.getByRole('button', { name: 'Zijpaneel sluiten' }).count())) await (async () => { await page.locator('header').getByRole('button', { name: 'Meer opties' }).click(); await page.getByRole('button', { name: /^(Bestanden en wijzigingen|Activiteit, bestanden en details)$/ }).click(); })().catch(() => {});
     await page.getByRole('tab', { name: 'Bestanden' }).click().catch(() => {});
     await page.waitForTimeout(1200);
     const made = await page.locator('section[aria-label="Gemaakt of gewijzigd door Ada"]').innerText().catch(() => '');

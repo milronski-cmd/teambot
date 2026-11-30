@@ -8,7 +8,18 @@ export interface Brain {
   reply(text: string, o: { onSentence(s: string): void; signal: AbortSignal }): Promise<void>;
   /** You interrupted: only `heard` of the last answer reached you (keep the history to that). */
   interrupted?(heard: string): void;
+  /** What the owner looks at in TeamBot during the call ("Wacht op jou", "het gesprek met ADS"); '' = the call's chat. */
+  view?(text: string): void;
   close?(): void;
+}
+
+/** One short line of plain text from the page: no line breaks or control characters, at most 160 characters. */
+export function cleanView(v: unknown): string {
+  return String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
 }
 
 export interface Voice {
@@ -329,6 +340,7 @@ export class DuplexSession implements CallMode, CallToolHooks {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'played') this.played(Number(msg.epoch), Number(msg.samples), !!msg.interrupted);
     else if (msg.type === 'hangup') this.stop('Opgehangen');
+    else if (msg.type === 'view') this.d.brain.view?.(cleanView(msg.text));
   }
 
   /** The page played `samples` of answer `epoch` (all of it, or up to where you interrupted). */

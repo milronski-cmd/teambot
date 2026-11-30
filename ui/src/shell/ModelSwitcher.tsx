@@ -113,11 +113,7 @@ export function ModelSwitcher({ agent: given, busy }: { agent: Agent; busy: bool
         <span className="flex h-7 min-w-0 items-center gap-0.5 rounded-full ps-2 pe-1 text-[12px] font-medium text-muted transition-colors group-hover:bg-surface-2 group-hover:text-fg group-aria-expanded:bg-surface-2 group-aria-expanded:text-fg @[620px]:gap-1 @[620px]:ps-2.5 @[620px]:pe-1.5 @[620px]:text-[12.5px]">
           <SlidersHorizontal className="size-4 shrink-0 @[440px]:hidden" aria-hidden />
           <span className="hidden min-w-0 truncate @[440px]:inline">
-            {text.ai && (
-              <span className="hidden @[620px]:inline" translate="no">
-                {text.ai} ·{' '}
-              </span>
-            )}
+            {/* Only the model (30 Nov 2026, the owner: the header was "druk"); the AI service is in the menu and the label. */}
             <span translate={auto ? undefined : 'no'}>{model}</span>
           </span>
           <ChevronDown className={cx('size-3 shrink-0 transition-transform duration-150 @[620px]:size-3.5', open && 'rotate-180')} aria-hidden />
