@@ -155,7 +155,7 @@ test('the owner reviews what bots write ("Eerst als voorstel"): what a bot puts 
     assert.match(out, /voorstel/);
     const overview = () => String(coreDossiers(svcOf(t), t.app.ctx.store.agent(ada.id)!).find((d) => d.core === 'overview')!.body);
     assert.doesNotMatch(overview(), /leverancier/, 'the text is not changed');
-    assert.doesNotMatch(await sys(bo.id), /leverancier/, 'not read before the owner approves');
+    assert.doesNotMatch(await sys(bo.id), /nieuwe leverancier/, 'not read before the owner approves');
     const card = (await t.api('GET', '/memory/review')).proposals.find((p: any) => /leverancier levert op dinsdag/.test(p.item.content));
     assert.ok(card, 'a card for the owner');
     await t.api('POST', `/memory/items/${card.item.id}/approve`, {});

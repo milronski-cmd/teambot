@@ -165,11 +165,23 @@ async function check() {
   const s = await waitFor(version);
   if (!s) return `TeamBot ${version} start niet (geen antwoord binnen 2 minuten)`;
   await sleep(5000);
-  const h = await api('POST', '/mcp/health').catch((e) => ({ ok: false, results: [], error: String(e) }));
-  if (h.error) return `appcontrole mislukt: ${h.error}`;
-  const broken = (h.results || []).filter((r) => !r.ok && !brokenBefore.has(r.id));
-  if (broken.length) return `apps werken niet meer: ${broken.map((r) => `${r.name} (${r.error})`).join('; ')}`;
-  return null;
+  // An app that fails can be a hiccup on the other side (30 Nov 2026: Google answered "The service is currently
+  // unavailable" once, and a good update was rolled back): look again a few times before calling it broken.
+  let broken = [];
+  for (let i = 0; i < 4; i++) {
+    if (i) {
+      log(`app gaf een fout, over 20 s nog eens kijken: ${broken.map((r) => r.name).join(', ')}`);
+      await sleep(20_000);
+    }
+    const h = await api('POST', '/mcp/health').catch((e) => ({ ok: false, results: [], error: String(e) }));
+    if (h.error) {
+      broken = [{ name: 'appcontrole', error: h.error }];
+      continue;
+    }
+    broken = (h.results || []).filter((r) => !r.ok && !brokenBefore.has(r.id));
+    if (!broken.length) return null;
+  }
+  return `apps werken niet meer: ${broken.map((r) => `${r.name} (${r.error})`).join('; ')}`;
 }
 
 log(`installeren: ${path.basename(setup)}…`);
@@ -188,6 +200,8 @@ log(`PROBLEEM: ${problem}`);
 log(`terugzetten naar ${before}…`);
 closeTeamBot();
 const reinstalled = install(prev);
+// The installer may start TeamBot by itself: closed again, so no data file is open while the backup goes back.
+closeTeamBot();
 const restored = mirror(backup, DATA);
 startTeamBot();
 const back = await waitFor(before);

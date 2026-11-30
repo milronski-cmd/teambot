@@ -240,6 +240,19 @@ const mod: Module = {
   init(ctx) {
     const svc = new BotRules(ctx);
     instances.set(ctx, svc);
+    // A rule saved before 4.25.0 whose condition got lost ("Maak nooit taken … over een site die niet meer in beheer
+    // is" became "nooit iets veranderen" and stopped every bot of the team): read again, it is weighed per step.
+    try {
+      for (const r of ctx.store.all<any>('SELECT id, user_id, text, effect FROM bot_rules WHERE review = 0 AND effect != ?', 'allow')) {
+        const p = svc.parse(r.user_id, r.text);
+        if (!isParseError(p) && p.review) {
+          ctx.store.exec('UPDATE bot_rules SET review = 1, match = ? WHERE id = ?', JSON.stringify(p.match), r.id);
+          ctx.log.info(`[botrules] regel ${r.id} wordt voortaan per stap gewogen (voorwaarde in de tekst)`);
+        }
+      }
+    } catch (e: any) {
+      ctx.log.warn('[botrules] regels opnieuw lezen', e?.message || e);
+    }
     const api = ctx.api;
     const loosenMsg = 'Een regel die de bot meer laat doen, of een regel weghalen, doe je op je computer.';
     // Making a bot looser hands out access: never from a paired phone (also closed in the mobile policy).

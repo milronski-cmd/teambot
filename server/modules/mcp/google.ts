@@ -5,7 +5,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Ctx } from '../../core/types.js';
 import { newId, now } from '../../core/db.js';
-import { ah, bad, str, user } from '../../core/http.js';
+import { HttpError, ah, bad, str, user } from '../../core/http.js';
+import { INLINE_MAX, INLINE_TOTAL, MAIL_ID, MAIL_PAGE_MAX, cidKey, decodeText, mailBox, safeMailHtml, sendMailFile } from './ownmail.js';
 import type { ConnectionRow } from './db.js';
 import type { McpManager } from './runtime.js';
 import { AuthRequiredError, getConn, patchOAuth } from './oauth.js';
@@ -269,13 +270,55 @@ const header = (m: any, name: string) => (m?.payload?.headers || []).find((h: an
 
 function mailBody(part: any): string {
   if (!part) return '';
-  const data = part.body?.data ? Buffer.from(part.body.data, 'base64url').toString('utf8') : '';
+  const ct = ((part.headers || []) as any[]).find((h) => String(h.name).toLowerCase() === 'content-type')?.value || '';
+  const data = part.body?.data ? decodeText(Buffer.from(part.body.data, 'base64url'), ct) : '';
   if (part.mimeType === 'text/plain' && data) return data;
   const kids: any[] = part.parts || [];
   const plain = kids.map(mailBody).find((x) => x);
   if (plain) return plain;
   if (part.mimeType === 'text/html' && data) return data.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, '').replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   return '';
+}
+
+/** Every part of a Gmail message, flat: where its data is, what it is, and its name when it is a file. */
+interface GPart {
+  partId: string;
+  mime: string;
+  type: string;
+  filename: string;
+  size: number;
+  cid: string;
+  data?: string;
+  attachmentId?: string;
+}
+function gmailParts(p: any, out: GPart[] = []): GPart[] {
+  if (!p) return out;
+  const h = (n: string) => ((p.headers || []) as any[]).find((x) => String(x.name).toLowerCase() === n)?.value || '';
+  out.push({ partId: String(p.partId ?? ''), mime: String(p.mimeType || '').toLowerCase(), type: h('content-type'), filename: String(p.filename || ''), size: Number(p.body?.size) || 0, cid: cidKey(h('content-id') || h('x-attachment-id')), data: p.body?.data, attachmentId: p.body?.attachmentId });
+  for (const k of (p.parts || []) as any[]) gmailParts(k, out);
+  return out;
+}
+
+/** The bytes of one part: in the message itself when small, otherwise fetched as an attachment. */
+async function partData(g: Call, messageId: string, p: GPart): Promise<Buffer> {
+  if (p.data) return Buffer.from(p.data, 'base64url');
+  if (!p.attachmentId) return Buffer.alloc(0);
+  const a = await g('GET', `${GMAIL}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(p.attachmentId)}`, { timeoutMs: 120_000 });
+  return Buffer.from(String(a.data || ''), 'base64url');
+}
+
+/** Gmail's snippets come with HTML entities (&#39;, &amp;). */
+const decodeEntities = (s: string) => s.replace(/&(#\d+|#x[\da-f]+|amp|lt|gt|quot|apos|nbsp);/gi, (all, e: string) => {
+  const k = e.toLowerCase();
+  if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10));
+  return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' } as Record<string, string>)[k] ?? all;
+});
+
+/** The message ids of a request (1 to 50). */
+function mailIds(v: unknown): string[] {
+  const ids = (Array.isArray(v) ? v : [v]).map((x) => String(x || '')).filter((x) => MAIL_ID.test(x));
+  if (!ids.length) throw bad('Welke mail?');
+  return [...new Set(ids)].slice(0, 50);
 }
 
 function rfc822(a: { to: string; subject: string; body: string; cc?: string; inReplyTo?: string }) {
@@ -1325,6 +1368,31 @@ export function registerGoogle(ctx: Ctx, mgr: McpManager, h: GoogleHelpers) {
     }
   };
 
+  /** Whether this Google login may change mail (read/unread, archive, trash): the right "gmail.modify". */
+  const canModify = (req: Request) => {
+    const scope = String((pick(req)?.oauth as any)?.scope || '');
+    return toolGranted(GOOGLE_TOOLS.find((x) => x.name === 'gmail_mark')!, scope) || scope.includes('mail.google.com');
+  };
+
+  /** Gmail for the owner himself, with plain words when it is not connected, not allowed or its login ran out. */
+  const ownGmail = async <T>(req: Request, need: 'read' | 'modify', fn: (g: Call) => Promise<T>): Promise<T> => {
+    const c = pick(req);
+    const o: any = c?.oauth || {};
+    if (!c || o.status !== 'connected' || !serviceIds(o.services).includes('gmail')) throw bad('Gmail is niet gekoppeld. Koppel Google bij Apps en vink Gmail aan.');
+    const scope = String(o.scope || '');
+    const may = (n: string) => toolGranted(GOOGLE_TOOLS.find((x) => x.name === n)!, scope) || scope.includes('gmail.modify') || scope.includes('mail.google.com');
+    if (!may('gmail_read')) throw bad('Je hebt bij Google het lezen van mail niet aangevinkt. Log opnieuw in bij Apps › Google.');
+    if (need === 'modify' && !may('gmail_mark'))
+      throw new HttpError(400, 'Om mail te verwijderen of als gelezen te markeren heeft TeamBot één extra toestemming van Google nodig. Log één keer opnieuw in bij Apps › Google.', 'gmail_modify');
+    try {
+      return await fn(caller(ctx, mgr, c.id));
+    } catch (e: any) {
+      if (e instanceof AuthRequiredError) throw bad('De inlog bij Google is verlopen. Log opnieuw in bij Apps › Google.');
+      if (e instanceof HttpError) throw e;
+      throw bad(`Google gaf een fout: ${cleanError(e).slice(0, 300)}`);
+    }
+  };
+
   // New mail in Gmail starts the routines that wait for mail (trigger "E-mail"), like a mailbox connected as a channel.
   if (!process.env.NODE_TEST_CONTEXT) {
     const timer = setInterval(() => void watchGmail(ctx, mgr).catch((e) => ctx.log.warn('[mcp] gmail kijken', cleanError(e))), GMAIL_WATCH_MS);
@@ -1339,14 +1407,129 @@ export function registerGoogle(ctx: Ctx, mgr: McpManager, h: GoogleHelpers) {
       const c = pick(req);
       const o: any = c?.oauth || {};
       if (!c || o.status !== 'connected' || !serviceIds(o.services).includes('gmail')) return { messages: [], off: 'Gmail is niet gekoppeld. Koppel Google bij Apps en vink Gmail aan.' };
-      return { messages: await mail(req, 'gmail_search', { query: str(req.query.q, 300).trim() || 'in:inbox', limit: Math.min(25, Math.max(1, Number(req.query.limit) || 15)) }) };
+      const box = mailBox(req.query.box);
+      // Without a box: the earlier form (q holds "in:inbox …"), kept for the small mail card and older apps.
+      if (!box) return { messages: await mail(req, 'gmail_search', { query: str(req.query.q, 300).trim() || 'in:inbox', limit: Math.min(25, Math.max(1, Number(req.query.limit) || 15)) }) };
+      const words = str(req.query.q, 300).trim();
+      const where = { inbox: 'in:inbox', unread: 'in:inbox is:unread', sent: 'in:sent', all: '', trash: 'in:trash', spam: 'in:spam' }[box];
+      return ownGmail(req, 'read', async (g) => {
+        const list = await g('GET', `${GMAIL}/messages`, {
+          query: { q: [where, words].filter(Boolean).join(' '), maxResults: Math.min(MAIL_PAGE_MAX, Math.max(1, Number(req.query.limit) || 30)), pageToken: str(req.query.page, 300) || undefined, includeSpamTrash: box === 'trash' || box === 'spam' ? 'true' : undefined },
+        });
+        const rows = await Promise.all(((list.messages || []) as any[]).map((m) => g('GET', `${GMAIL}/messages/${m.id}`, { query: { format: 'metadata', metadataHeaders: ['From', 'To', 'Subject', 'Date', 'Content-Type'] } }).catch(() => null)));
+        const messages = rows.filter(Boolean).map((m: any) => ({
+          id: m.id,
+          thread: m.threadId,
+          from: header(m, 'from'),
+          to: header(m, 'to'),
+          subject: header(m, 'subject'),
+          date: Number(m.internalDate) ? new Date(Number(m.internalDate)).toISOString() : header(m, 'date'),
+          unread: (m.labelIds || []).includes('UNREAD'),
+          snippet: decodeEntities(String(m.snippet || '')),
+          attachments: /^multipart\/(mixed|report)/i.test(header(m, 'content-type')),
+        }));
+        return { messages, next: list.nextPageToken || null, total: Number(list.resultSizeEstimate) || null, canModify: canModify(req) };
+      });
     }),
   );
 
   api.get(
     '/mcp/google/mail/:id',
-    ah(async (req) => mail(req, 'gmail_read', { id: str(req.params.id, 120) })),
+    ah(async (req) => {
+      const id = str(req.params.id, 120);
+      if (!MAIL_ID.test(id)) throw bad('Onbekende mail.');
+      // The small mail card and older apps ask for the plain form.
+      if (req.query.full !== '1') return mail(req, 'gmail_read', { id });
+      return ownGmail(req, 'read', async (g) => {
+        const m = await g('GET', `${GMAIL}/messages/${encodeURIComponent(id)}`, { query: { format: 'full' } });
+        const parts = gmailParts(m.payload);
+        const htmlPart = parts.find((p) => p.mime === 'text/html' && !p.filename);
+        const html = htmlPart ? decodeText(await partData(g, id, htmlPart), htmlPart.type) : '';
+        const inline = new Map<string, string>();
+        let total = 0;
+        for (const p of parts.filter((x) => x.cid && x.mime.startsWith('image/') && x.size <= INLINE_MAX && html.toLowerCase().includes('cid:'))) {
+          if (total + p.size > INLINE_TOTAL) break;
+          const b = await partData(g, id, p).catch(() => null);
+          if (!b) continue;
+          total += b.length;
+          inline.set(p.cid, `data:${p.mime};base64,${b.toString('base64')}`);
+        }
+        const attachments = parts
+          .filter((p) => p.filename && !(p.cid && inline.has(p.cid)))
+          .map((p) => ({ id: p.partId, name: p.filename, mime: p.mime, size: p.size }));
+        return {
+          id: m.id,
+          thread: m.threadId,
+          from: header(m, 'from'),
+          to: header(m, 'to'),
+          cc: header(m, 'cc'),
+          subject: header(m, 'subject'),
+          date: Number(m.internalDate) ? new Date(Number(m.internalDate)).toISOString() : header(m, 'date'),
+          messageId: header(m, 'message-id'),
+          references: header(m, 'references'),
+          unread: (m.labelIds || []).includes('UNREAD'),
+          trashed: (m.labelIds || []).includes('TRASH'),
+          body: mailBody(m.payload).slice(0, 200_000),
+          html: html ? safeMailHtml(html, inline).slice(0, 2_000_000) : '',
+          attachments,
+          canModify: canModify(req),
+        };
+      });
+    }),
   );
+
+  /** One attachment of a mail, by its part (Gmail's own attachment ids change on every read; the part does not). */
+  api.get(
+    '/mcp/google/mail/:id/attachments/:part',
+    ah(async (req, res) => {
+      const id = str(req.params.id, 120);
+      const partId = str(req.params.part, 40);
+      if (!MAIL_ID.test(id) || !/^[\d.]{1,40}$/.test(partId)) throw bad('Onbekende bijlage.');
+      const out = await ownGmail(req, 'read', async (g) => {
+        const m = await g('GET', `${GMAIL}/messages/${encodeURIComponent(id)}`, { query: { format: 'full' } });
+        const p = gmailParts(m.payload).find((x) => x.partId === partId);
+        if (!p) throw bad('Deze bijlage staat niet (meer) in de mail.');
+        return { buf: await partData(g, id, p), name: p.filename || 'bijlage', mime: p.mime };
+      });
+      sendMailFile(req, res, out.buf, out.name, out.mime);
+    }),
+  );
+
+  /** Read or unread, out of the inbox (archive) or back: the owner orders his own mail. */
+  api.post(
+    '/mcp/google/mail/mark',
+    ah(async (req) => {
+      const ids = mailIds(req.body?.ids);
+      const add: string[] = [];
+      const remove: string[] = [];
+      if (req.body?.read === true) remove.push('UNREAD');
+      if (req.body?.read === false) add.push('UNREAD');
+      if (req.body?.archive === true) remove.push('INBOX');
+      if (req.body?.inbox === true) add.push('INBOX');
+      if (!add.length && !remove.length) throw bad('Zeg wat er met de mail moet gebeuren.');
+      return ownGmail(req, 'modify', async (g) => {
+        await g('POST', `${GMAIL}/messages/batchModify`, { body: { ids, ...(add.length ? { addLabelIds: add } : {}), ...(remove.length ? { removeLabelIds: remove } : {}) } });
+        return { ok: true, ids };
+      });
+    }),
+  );
+
+  /** To the trash (Gmail keeps it 30 days), or back out of it. */
+  for (const [path, verb] of [
+    ['/mcp/google/mail/trash', 'trash'],
+    ['/mcp/google/mail/untrash', 'untrash'],
+  ] as const)
+    api.post(
+      path,
+      ah(async (req) => {
+        const ids = mailIds(req.body?.ids);
+        return ownGmail(req, 'modify', async (g) => {
+          for (const id of ids) await g('POST', `${GMAIL}/messages/${encodeURIComponent(id)}/${verb}`);
+          ctx.audit(user(req).id, `mcp.google.mail_${verb}`, { n: ids.length });
+          return { ok: true, ids };
+        });
+      }),
+    );
 
   /** The owner answers or writes a mail himself: it goes out at once, from his own address. */
   api.post(

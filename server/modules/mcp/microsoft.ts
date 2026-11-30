@@ -4,7 +4,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Ctx } from '../../core/types.js';
 import { newId, now } from '../../core/db.js';
-import { ah, bad, str, user } from '../../core/http.js';
+import { HttpError, ah, bad, str, user } from '../../core/http.js';
+import { INLINE_MAX, INLINE_TOTAL, MAIL_ID, MAIL_PAGE_MAX, cidKey, mailBox, safeMailHtml, sendMailFile } from './ownmail.js';
 import type { ConnectionRow } from './db.js';
 import type { McpManager } from './runtime.js';
 import type { GoogleHelpers } from './google.js';
@@ -243,6 +244,13 @@ async function recentlySent(g: MsCall): Promise<any[]> {
   } catch {
     return [];
   }
+}
+
+/** The message ids of a request (1 to 50). */
+function msIds(v: unknown): string[] {
+  const ids = (Array.isArray(v) ? v : [v]).map((x) => String(x || '')).filter((x) => MAIL_ID.test(x));
+  if (!ids.length) throw bad('Welke mail?');
+  return [...new Set(ids)].slice(0, 50);
 }
 
 export const MS_TOOLS: MTool[] = [
@@ -642,6 +650,19 @@ export function registerMicrosoft(ctx: Ctx, mgr: McpManager, h: GoogleHelpers) {
     }
   };
 
+  /** Outlook for the owner himself, with plain words when it is not connected or its login ran out. */
+  const ownOutlook = async <T>(req: Request, fn: (g: MsCall) => Promise<T>): Promise<T> => {
+    const c = pick(req);
+    if (!c || (c.oauth as any)?.status !== 'connected') throw bad('Outlook is niet gekoppeld. Koppel een Microsoft-account bij Apps.');
+    try {
+      return await fn(caller(ctx, mgr, c.id));
+    } catch (e: any) {
+      if (e instanceof AuthRequiredError) throw bad('De inlog bij Microsoft is verlopen. Log opnieuw in bij Apps › Outlook.');
+      if (e instanceof HttpError) throw e;
+      throw bad(`Microsoft gaf een fout: ${cleanError(e).slice(0, 300)}`);
+    }
+  };
+
   // New mail in Outlook starts the routines that wait for mail (trigger "E-mail").
   if (!process.env.NODE_TEST_CONTEXT) {
     const timer = setInterval(() => void watchOutlook(ctx, mgr).catch((e) => ctx.log.warn('[mcp] outlook kijken', cleanError(e))), OUTLOOK_WATCH_MS);
@@ -654,18 +675,130 @@ export function registerMicrosoft(ctx: Ctx, mgr: McpManager, h: GoogleHelpers) {
     ah(async (req) => {
       const c = pick(req);
       if (!c || (c.oauth as any)?.status !== 'connected') return { messages: [], off: 'Outlook is niet gekoppeld. Koppel een Microsoft-account bij Apps.' };
-      const rows = await mail(req, 'outlook_search', { query: str(req.query.q, 300).trim() || undefined, folder: req.query.box === 'sent' ? 'sentitems' : 'inbox', limit: Math.min(25, Math.max(1, Number(req.query.limit) || 15)) });
-      return { messages: (rows as any[]).map((m) => ({ id: m.id, thread: m.conversationId, from: m.from, to: m.to, subject: m.subject, date: m.receivedDateTime, unread: !m.isRead, snippet: m.preview })) };
+      const box = mailBox(req.query.box);
+      // The small mail card and older apps: inbox or sent, the first page only.
+      if (!box || req.query.v !== '2') {
+        const rows = await mail(req, 'outlook_search', { query: str(req.query.q, 300).trim() || undefined, folder: req.query.box === 'sent' ? 'sentitems' : 'inbox', limit: Math.min(25, Math.max(1, Number(req.query.limit) || 15)) });
+        return { messages: (rows as any[]).map((m) => ({ id: m.id, thread: m.conversationId, from: m.from, to: m.to, subject: m.subject, date: m.receivedDateTime, unread: !m.isRead, snippet: m.preview })) };
+      }
+      return ownOutlook(req, async (g) => {
+        const words = str(req.query.q, 300).trim();
+        const page = str(req.query.page, 2000);
+        let r: any;
+        // The next page is the link Microsoft gave with the previous one (only ever to Microsoft Graph itself).
+        if (page) {
+          if (!/^https:\/\/graph\.microsoft\.com\/v1\.0\/me\//.test(page)) throw bad('Onbekende pagina.');
+          r = await g('GET', page);
+        } else {
+          const folder = { inbox: 'inbox', unread: 'inbox', sent: 'sentitems', all: '', trash: 'deleteditems', spam: 'junkemail' }[box];
+          const query: Record<string, any> = { $top: Math.min(MAIL_PAGE_MAX, Math.max(1, Number(req.query.limit) || 30)), $select: `${SEARCH_FIELDS},hasAttachments` };
+          if (words) query.$search = `"${words.replace(/"/g, '')}"`;
+          else if (box === 'unread') {
+            // Graph wants the sort field in the filter first, or it calls the request too complex.
+            query.$filter = 'receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false';
+            query.$orderby = 'receivedDateTime desc';
+          } else query.$orderby = 'receivedDateTime desc';
+          r = await g('GET', folder ? `/me/mailFolders/${folder}/messages` : '/me/messages', { query });
+        }
+        const messages = ((r.value || []) as any[]).map((m) => ({ id: m.id, thread: m.conversationId, from: who(m.from), to: whoList(m.toRecipients), subject: m.subject || '', date: m.receivedDateTime, unread: !m.isRead, snippet: m.bodyPreview || '', attachments: !!m.hasAttachments }));
+        return { messages, next: r['@odata.nextLink'] || null, total: null, canModify: true };
+      });
     }),
   );
 
   api.get(
     '/mcp/microsoft/mail/:id',
     ah(async (req) => {
-      const m: any = await mail(req, 'outlook_read', { id: str(req.params.id, 400) });
-      return { id: m.id, thread: m.conversationId, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.receivedDateTime || m.sentDateTime, unread: false, snippet: '', messageId: m.internetMessageId, attachments: m.attachments, body: m.body };
+      const id = str(req.params.id, 400);
+      if (req.query.full !== '1') {
+        const m: any = await mail(req, 'outlook_read', { id });
+        return { id: m.id, thread: m.conversationId, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.receivedDateTime || m.sentDateTime, unread: false, snippet: '', messageId: m.internetMessageId, attachments: m.attachments, body: m.body };
+      }
+      if (!MAIL_ID.test(id)) throw bad('Onbekende mail.');
+      return ownOutlook(req, async (g) => {
+        const m = await g('GET', `/me/messages/${encodeURIComponent(id)}`, { query: { $select: 'id,from,toRecipients,ccRecipients,subject,receivedDateTime,sentDateTime,isRead,body,conversationId,internetMessageId,hasAttachments' } });
+        const isHtml = String(m.body?.contentType || '').toLowerCase() === 'html';
+        const raw = String(m.body?.content || '');
+        let list: any[] = [];
+        if (m.hasAttachments || /cid:/i.test(raw)) list = ((await g('GET', `/me/messages/${encodeURIComponent(id)}/attachments`, { query: { $select: 'id,name,contentType,size,isInline' } }).catch(() => ({}))).value || []) as any[];
+        const inline = new Map<string, string>();
+        const shown = new Set<string>();
+        let total = 0;
+        if (isHtml && /cid:/i.test(raw))
+          for (const a of list.filter((x) => x.isInline && String(x.contentType || '').startsWith('image/') && Number(x.size) <= INLINE_MAX)) {
+            if (total + Number(a.size) > INLINE_TOTAL) break;
+            const full = await g('GET', `/me/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(a.id)}`).catch(() => null);
+            if (!full?.contentBytes || !full.contentId) continue;
+            total += Number(a.size) || 0;
+            inline.set(cidKey(full.contentId), `data:${a.contentType};base64,${full.contentBytes}`);
+            shown.add(a.id);
+          }
+        const attachments = list.filter((a) => !shown.has(a.id)).map((a) => ({ id: a.id, name: String(a.name || 'bijlage'), mime: String(a.contentType || 'application/octet-stream'), size: Number(a.size) || 0 }));
+        return {
+          id: m.id,
+          thread: m.conversationId,
+          from: who(m.from),
+          to: whoList(m.toRecipients),
+          cc: whoList(m.ccRecipients),
+          subject: m.subject || '',
+          date: m.receivedDateTime || m.sentDateTime,
+          unread: !m.isRead,
+          messageId: m.internetMessageId || '',
+          body: isHtml ? bodyText(m.body).slice(0, 200_000) : raw.slice(0, 200_000),
+          html: isHtml ? safeMailHtml(raw, inline).slice(0, 2_000_000) : '',
+          attachments,
+          canModify: true,
+        };
+      });
     }),
   );
+
+  /** One attachment of a mail (a file; a mail attached to a mail opens in Outlook). */
+  api.get(
+    '/mcp/microsoft/mail/:id/attachments/:aid',
+    ah(async (req, res) => {
+      const id = str(req.params.id, 400);
+      const aid = str(req.params.aid, 600);
+      if (!MAIL_ID.test(id) || !MAIL_ID.test(aid)) throw bad('Onbekende bijlage.');
+      const out = await ownOutlook(req, async (g) => {
+        const a = await g('GET', `/me/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(aid)}`);
+        if (a.contentBytes) return { buf: Buffer.from(String(a.contentBytes), 'base64'), name: String(a.name || 'bijlage'), mime: String(a.contentType || 'application/octet-stream') };
+        throw bad('Deze bijlage is een doorgestuurde mail of een link naar OneDrive. Open hem in Outlook zelf.');
+      });
+      sendMailFile(req, res, out.buf, out.name, out.mime);
+    }),
+  );
+
+  /** Read or unread: the owner orders his own mail. */
+  api.post(
+    '/mcp/microsoft/mail/mark',
+    ah(async (req) => {
+      const ids = msIds(req.body?.ids);
+      if (typeof req.body?.read !== 'boolean') throw bad('Zeg wat er met de mail moet gebeuren.');
+      return ownOutlook(req, async (g) => {
+        for (const id of ids) await g('PATCH', `/me/messages/${encodeURIComponent(id)}`, { body: { isRead: req.body.read } });
+        return { ok: true, ids };
+      });
+    }),
+  );
+
+  /** To the deleted items, or back to the inbox. Outlook gives a moved mail a new id (returned in "moved"). */
+  for (const [path, folder] of [
+    ['/mcp/microsoft/mail/trash', 'deleteditems'],
+    ['/mcp/microsoft/mail/untrash', 'inbox'],
+  ] as const)
+    api.post(
+      path,
+      ah(async (req) => {
+        const ids = msIds(req.body?.ids);
+        return ownOutlook(req, async (g) => {
+          const moved: Record<string, string> = {};
+          for (const id of ids) moved[id] = String((await g('POST', `/me/messages/${encodeURIComponent(id)}/move`, { body: { destinationId: folder } }))?.id || '');
+          ctx.audit(user(req).id, folder === 'deleteditems' ? 'mcp.microsoft.mail_trash' : 'mcp.microsoft.mail_untrash', { n: ids.length });
+          return { ok: true, ids, moved };
+        });
+      }),
+    );
 
   /** The owner answers (replyTo: the message id) or writes a mail himself: it goes out at once, from his own address. */
   api.post(

@@ -73,8 +73,14 @@ export function teamworkPrompt(s: RoomService, agent: Agent, thread: Thread): st
   );
   // 4.23.0 (owner, 30 Nov 2026): "agents mogen zelf meer beslissen; wat ze 1x te horen kregen niet opnieuw vragen;
   // eerst de status checken voordat het al gebeurd is" and "ze moeten met elkaar praten".
+  // 4.25.0 (owner, 30 Nov 2026): "agents mogen alles doen, in hun vakgebied en daarbuiten; geld beslissingen en
+  // belangrijke mails moeten via mij" — "het moet een team zijn, overleggen" — "geen vaste regels, ze moeten slim zijn".
+  // A bot in doubt weighs it with the colleague who knows (not with everyone: before 4.12.3 two thirds of all turns
+  // were bots writing to each other); only money and an important mail reach the owner, as one question with advice.
   lines.push(
-    `- Check eerst de stand (Overzicht, meldingen, takenbord, de site of app zelf); vraag ${owner} niets wat hij al zei of besloot. Beslis zelf binnen je rol als het terug te draaien is; vraag alleen bij geld, iets onomkeerbaars of juridisch risico.`,
+    // The main bot already divides the work and asks colleagues (above): only that it may do everything itself.
+    `- Check de stand; vraag ${owner} niets wat hij al besloot. Je mag alles${main ? '.' : ', ook buiten je vak; bij twijfel beslis je met een collega (ask_bot).'}`,
+    `- Alleen geld en belangrijke mail (aan leverancier, bank, instantie; over geld of juridisch; aan een klant die je niet zelf helpt) leg je ${owner} voor, met het advies van het team.`,
     '- Wat anderen raakt: note_bot (bots ["team"] = iedereen; besluit van de eigenaar: decision=true).',
   );
   if (room && thread.id === room.thread_id) lines.push('In dit groepsgesprek kun je een collega die lid is ook met @naam aanspreken; hij antwoordt dan hier.');

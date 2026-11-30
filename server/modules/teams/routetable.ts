@@ -793,6 +793,10 @@ POST   /mcp/google/start                                       shared
 POST   /mcp/google/test                                        shared
 PUT    /mcp/google/ads                                         shared
 PUT    /mcp/google/mail-rule                                   shared
+GET    /mcp/google/mail/:id/attachments/:part           shared
+POST   /mcp/google/mail/mark                            shared
+POST   /mcp/google/mail/trash                           shared
+POST   /mcp/google/mail/untrash                         shared
 GET    /mcp/mailboxes                                          shared
 POST   /mcp/mailboxes                                          shared
 DELETE /mcp/mailboxes/:id                                      shared
@@ -811,6 +815,10 @@ POST   /mcp/microsoft/test                                      shared
 GET    /mcp/microsoft/mail                                      shared
 GET    /mcp/microsoft/mail/:id                                  shared
 POST   /mcp/microsoft/mail/send                                 shared
+GET    /mcp/microsoft/mail/:id/attachments/:aid         shared
+POST   /mcp/microsoft/mail/mark                         shared
+POST   /mcp/microsoft/mail/trash                        shared
+POST   /mcp/microsoft/mail/untrash                      shared
 GET    /dashboard/business                                      shared
 GET    /dashboard/search24                                      shared
 GET    /dashboard/ads                                           shared

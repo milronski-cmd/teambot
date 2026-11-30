@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.25.0] — 2026-11-30
+
+### Nieuw
+- **Je mail, helemaal.** Post laat nu al je mail zien, per account: *Postvak IN*, *Ongelezen*, *Verzonden*, *Alle mail*, *Prullenbak* en *Spam*, en onderaan komt vanzelf de volgende pagina, tot en met je oudste mail. Een mail staat er zoals hij gemaakt is, met opmaak en de plaatjes die erin zitten; plaatjes van internet pas als je op *Afbeeldingen van internet tonen* klikt (die laten de afzender zien dat je de mail opende).
+- **Bijlagen openen.** Elke bijlage van een mail opent in TeamBot: pdf's, foto's, tekst en meer, en alles is te downloaden. Een bijlage van een vreemde kan nooit iets uitvoeren in TeamBot.
+- **Verwijderen, gelezen en ongelezen.** Een mail gaat met *Verwijderen* naar de prullenbak (bij Gmail 30 dagen terug te halen met *Terugzetten*), en een mail die je opent is gelezen. Voor Gmail log je daarvoor één keer opnieuw in bij Apps › Google; Outlook kan het meteen.
+
+### Verbeterd
+- **Mail laadt niet steeds opnieuw.** Wat je al zag staat er meteen; TeamBot kijkt op de achtergrond elke minuut, en als je terugkomt in het venster, of er nieuwe mail is en zet die er bovenaan bij.
+- **Je bots werken als een team.** Ze mogen alles, ook buiten hun eigen vak, en beslissen zelf. Twijfelt een bot, dan overlegt hij eerst met de collega die er verstand van heeft (geld, juridisch) of met Milronski, en dan beslissen ze samen. Alleen een beslissing over geld of een belangrijke mail komt bij jou, als één vraag met het advies van het team erbij. Een mail aan een klant die de bot zelf kan oplossen, stuurt hij zelf.
+- **Milronski heeft alle rechten.** Hij past regels en de instellingen van je bots zelf aan, zonder kaartje. Alleen een regel over geld losser maken doet hij op jouw eigen woord, en wat begon met een mail of bericht van buiten (een vreemde) legt hij je eerst voor.
+- **Op de iPhone** opent een bestand niet meer over de app heen zonder weg terug: *Bewaren of delen* zet het in Bestanden of Foto's, of opent het in een andere app.
+
+### Hersteld
+- **Een regel met een voorwaarde blokkeerde al je bots.** "Maak nooit taken … over een site die niet meer in beheer is" werd opgeslagen als "verander nooit iets": sinds 30 november weigerde TeamBot daardoor 35 stappen van je bots, ook het alleen bekijken van bestellingen en het weghalen van die regel. Zo'n regel wordt nu per stap gewogen, en je bestaande regel is bij het bijwerken gerepareerd.
+
 ## [4.24.2] — 2026-11-30
 
 ### Verbeterd

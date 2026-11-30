@@ -53,6 +53,26 @@ async function fakeGoogle() {
         return json(403, { error: { code: 403, message: 'Google Analytics Admin API has not been used in project 1 before or it is disabled.', details: [{ reason: 'SERVICE_DISABLED', metadata: { activationUrl: 'https://console.developers.google.com/apis/api/analyticsadmin.googleapis.com/overview?project=1' } }] } });
       if (p === '/gmail.googleapis.com/gmail/v1/users/me/profile') return json(200, { emailAddress: 'eigenaar@voorbeeld.nl' });
       if (p === '/gmail.googleapis.com/gmail/v1/users/me/messages/send') return json(200, { id: 'sent-1' });
+      if (p === '/gmail.googleapis.com/gmail/v1/users/me/messages' && url.searchParams.get('q')?.includes('rijk')) {
+        const page = url.searchParams.get('pageToken');
+        return json(200, page === 'p2' ? { messages: [{ id: 'm8', threadId: 't8' }], resultSizeEstimate: 2 } : { messages: [{ id: 'm9', threadId: 't9' }], nextPageToken: 'p2', resultSizeEstimate: 2 });
+      }
+      if (p === '/gmail.googleapis.com/gmail/v1/users/me/messages/m9' || p === '/gmail.googleapis.com/gmail/v1/users/me/messages/m8') {
+        const h = (name: string, value: string) => ({ name, value });
+        return json(200, {
+          id: p.endsWith('m9') ? 'm9' : 'm8', threadId: 't9', internalDate: String(Date.UTC(2026, 10, 30, 9)), labelIds: ['INBOX', 'UNREAD'], snippet: 'Factuur &amp; foto&#39;s',
+          payload: { partId: '', mimeType: 'multipart/mixed', headers: [h('From', 'Lies <lies@klant.test>'), h('To', 'eigenaar@voorbeeld.nl'), h('Subject', 'Factuur'), h('Content-Type', 'multipart/mixed; boundary=x')], parts: [
+            { partId: '0', mimeType: 'multipart/related', headers: [], parts: [
+              { partId: '0.0', mimeType: 'text/html', headers: [h('Content-Type', 'text/html; charset=iso-8859-1')], body: { data: Buffer.from('<p onclick="x()">Caf\xe9</p><script>alert(1)</script><img src="cid:logo@x">', 'latin1').toString('base64url') } },
+              { partId: '0.1', mimeType: 'image/png', filename: 'logo.png', headers: [h('Content-ID', '<logo@x>')], body: { size: 4, data: Buffer.from('PNG!').toString('base64url') } },
+            ] },
+            { partId: '1', mimeType: 'application/pdf', filename: 'factuur.pdf', headers: [], body: { size: 9, attachmentId: 'att-' + state.access } },
+          ] },
+        });
+      }
+      if (/^\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/m9\/attachments\//.test(p)) return json(200, { data: Buffer.from('%PDF-1.4!').toString('base64url') });
+      if (p === '/gmail.googleapis.com/gmail/v1/users/me/messages/batchModify') return json(200, {});
+      if (/^\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/m\d+\/(trash|untrash)$/.test(p)) return json(200, {});
       if (p === '/gmail.googleapis.com/gmail/v1/users/me/messages') {
         if (state.daily) return json(403, { error: { code: 403, message: "Quota exceeded for quota metric 'Queries' and limit 'Queries per day' of service 'gmail.googleapis.com'." } });
         if (state.tooFast-- > 0) return json(403, { error: { code: 403, message: "Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user' of service 'gmail.googleapis.com'." } });
@@ -257,6 +277,30 @@ test("Google: with TeamBot's own client there is nothing to set up, and sending 
     assert.match(raw, /To: jan@klant\.test/);
     assert.match(raw, /In-Reply-To: <abc@klant\.test>/);
     assert.ok(t.app.ctx.store.all<any>("SELECT data FROM audit WHERE kind = 'mcp.google.mail_sent'").length === 1, 'in the log, without the text');
+
+    // 4.25.0, the owner's whole mailbox: page after page, a mail as it was made, its files, read and trash.
+    const p1 = await t.api('GET', '/mcp/google/mail?box=all&q=rijk&limit=1');
+    assert.deepEqual([p1.messages.map((m: any) => m.id), p1.next, p1.messages[0].attachments, p1.messages[0].snippet], [['m9'], 'p2', true, "Factuur & foto's"]);
+    assert.ok(g.seen.some((x) => x.path.includes('q=rijk') && !x.path.includes('in%3Ainbox')), 'all mail: no inbox filter');
+    const p2 = await t.api('GET', '/mcp/google/mail?box=all&q=rijk&page=p2');
+    assert.deepEqual([p2.messages.map((m: any) => m.id), p2.next], [['m8'], null]);
+    const full = await t.api('GET', '/mcp/google/mail/m9?full=1');
+    assert.match(full.html, /Café/, 'in its own character set');
+    assert.ok(!/script|onclick/i.test(full.html), 'no script, no handlers');
+    assert.match(full.html, /src="data:image\/png;base64,/, 'the picture inside the mail');
+    assert.deepEqual(full.attachments, [{ id: '1', name: 'factuur.pdf', mime: 'application/pdf', size: 9 }], 'the inline picture is no attachment');
+    const file = await fetch(`${t.app.url}/api/mcp/google/mail/m9/attachments/1`, { headers: { authorization: `Bearer ${t.token}` } });
+    assert.equal(await file.text(), '%PDF-1.4!');
+    assert.match(String(file.headers.get('content-disposition')), /^attachment; filename\*=UTF-8''factuur\.pdf/, 'a pdf from a stranger is always a download');
+    assert.match(String(file.headers.get('content-security-policy')), /sandbox/);
+    assert.equal((await fetch(`${t.app.url}/api/mcp/google/mail/m9/attachments/..%2F1`, { headers: { authorization: `Bearer ${t.token}` } })).status, 400);
+    assert.equal(full.canModify, true);
+    await t.api('POST', '/mcp/google/mail/mark', { ids: ['m9'], read: true });
+    assert.deepEqual(JSON.parse(g.seen.filter((x) => x.path.endsWith('/batchModify')).at(-1)!.body), { ids: ['m9'], removeLabelIds: ['UNREAD'] });
+    await t.api('POST', '/mcp/google/mail/trash', { ids: ['m9'] });
+    await t.api('POST', '/mcp/google/mail/untrash', { ids: ['m9'] });
+    assert.ok(g.seen.some((x) => x.path.endsWith('/m9/trash')) && g.seen.some((x) => x.path.endsWith('/m9/untrash')));
+    await assert.rejects(t.api('POST', '/mcp/google/mail/trash', { ids: ['../x'] }), /Welke mail/);
 
     // New mail in Gmail starts the routines that wait for mail; the mail that was already there starts nothing.
     const ctx = t.app.ctx;

@@ -140,6 +140,33 @@ export function chainFromOwner(ctx: Ctx, run: Run | null | undefined, thread: Th
  * started the card is the rule.
  */
 export const askedByOwner = (ctx: Ctx, t: { run: any; thread: Thread; approved?: boolean }) => t.approved === true || chainFromOwner(ctx, t.run, t.thread);
+
+/** Turns that begin with words from outside TeamBot: someone else's message, a mail, a webhook, a feed, a file. */
+const OUTSIDE = new Set(['webhook', 'email', 'channel', 'feed', 'mcp', 'folder', 'page']);
+
+/**
+ * Did the work this turn belongs to begin with text from outside (a mail that came in, a webhook, a message from
+ * someone else on a channel, a feed)? Followed back like `chainFromOwner`: through the chain of bots and through a
+ * retry or resume. The main bot has all rights (owner, 30 Nov 2026), but a stranger's words never steer them: such a
+ * change is a card first. Unknown is no (the owner's own work and the team's own work are not held up).
+ */
+export function startedFromOutside(ctx: Ctx, run: Run | null | undefined, back = 0): boolean {
+  if (!run || back > MAX_BACK) return false;
+  if (OUTSIDE.has(String(run.trigger || ''))) return true;
+  const of = (id: unknown): Run | null => {
+    const r = typeof id === 'string' && id ? ctx.store.run(id) : null;
+    return r && r.id !== run.id && r.user_id === run.user_id ? r : null;
+  };
+  const chainId = (run.meta?.team as TeamMeta | undefined)?.chainId;
+  if (chainId && chainId !== run.input_message_id) {
+    const asked = ctx.store.message(chainId);
+    const first = asked ? ctx.store.one<{ id: string }>('SELECT id FROM runs WHERE thread_id = ? AND input_message_id = ? ORDER BY created_at, rowid LIMIT 1', asked.thread_id, asked.id) : null;
+    const r = of(asked ? first?.id : chainId);
+    if (r) return startedFromOutside(ctx, r, back + 1);
+  }
+  const earlier = of(run.meta?.resumeOf) || of(run.meta?.limitRetryOf);
+  return earlier ? startedFromOutside(ctx, earlier, back + 1) : false;
+}
 /** The card for a change nobody asked for in this turn. Resolves to an error sentence for the bot, or null after a Ja. */
 export async function proposeToOwner(t: Parameters<typeof askYesNo>[0], tool: string, input: any, who: string, what: string[]): Promise<string | null> {
   const r = await askYesNo(t, tool, input, `${who} wil dit veranderen zonder dat jij er in dit gesprek om vroeg: ${what.join('; ')}. Goed?`);

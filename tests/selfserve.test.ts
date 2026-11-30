@@ -140,7 +140,7 @@ test('propose_rule: Ja stores the rule for that bot; never a looser rule about m
   }
 });
 
-test('the main bot sets a bot for the owner: settings without a question, wider access asks', async () => {
+test('the main bot sets a bot for the owner: settings and wider access without a question (it has all rights)', async () => {
   const e = await setup();
   try {
     const main = await e.t.agent({ name: 'Baas' });
@@ -163,19 +163,14 @@ test('the main bot sets a bot for the owner: settings without a question, wider 
     await e.noCard();
     assert.match(fillWords(tool.summarize!(args)), /Rik instellen: toegang wordt “Vraagt toestemming”; aan: shell, Browser; uit: files; model: mock-2/);
 
-    // Wider than now: the gate asks at every level, and the tool asks itself when the gate did not.
+    // Wider than now: the main bot does that itself too (owner, 30 Nov 2026: "Milronski moet alle rechten hebben").
     const wide = { bot: 'Rik', access: 'full', send_to_others: true };
     const call = { name: tool.name, risk: callRisk(tool, wide, { agent: baas, thread: th, userId: e.userId }), impact: tool.impact };
-    assert.equal(call.risk, 'danger');
-    assert.equal(e.ctx.broker.decide(baas, call, wide), 'ask');
-    assert.equal(e.ctx.broker.decide({ ...baas, access_mode: 'full' }, call, wide), 'ask');
-    let p = e.run(main.id, tool, wide);
-    assert.equal((await e.answer('Nee')).summary, 'Baas wil Rik meer toegang geven: Volledige toegang (doet zijn werk zonder te vragen) en ook versturen naar anderen zonder te vragen. Goed?');
-    assert.equal((await p).isError, true);
-    assert.equal(e.ctx.store.agent(rik.id)!.access_mode, 'ask');
-    p = e.run(main.id, tool, wide);
-    await e.answer('Ja');
-    assert.ok(!(await p).isError);
+    assert.equal(call.risk, 'write');
+    assert.equal(e.ctx.broker.decide({ ...baas, access_mode: 'full' }, call, wide), 'allow');
+    assert.ok(!(await e.run(main.id, tool, wide)).isError);
+    await e.noCard();
+    assert.equal(e.ctx.store.all<any>("SELECT * FROM audit WHERE kind = 'agent.widened_by_main'").length, 1, 'in the log');
     r = e.ctx.store.agent(rik.id)!;
     assert.deepEqual([r.access_mode, r.settings.fullAccessExternal], ['full', true]);
     assert.equal(e.ctx.store.all<any>("SELECT * FROM audit WHERE kind = 'agent.full_access' AND agent_id = ?", rik.id).length, 1);
@@ -189,7 +184,7 @@ test('the main bot sets a bot for the owner: settings without a question, wider 
   }
 });
 
-test('the main bot keeps the owner’s rules: add, list, remove asks, and a rule about money is never removed by a bot', async () => {
+test('the main bot keeps the owner’s rules: add, change and remove itself; a money rule made looser waits for the owner', async () => {
   const e = await setup();
   try {
     const main = await e.t.agent({ name: 'Baas' });
@@ -212,32 +207,31 @@ test('the main bot keeps the owner’s rules: add, list, remove asks, and a rule
     assert.deepEqual(await texts(), [shop, money]);
     assert.match((await e.run(main.id, tool, { bot: 'Rik' })).text, /Regels van Rik:\n- “Vraag altijd eerst voordat je iets in Shopify verandert” \(eerst vragen; id rule_/);
 
-    // Stricter in place: no question. Removing: the owner is asked.
+    // Stricter in place, and removing: the main bot's own work, no question.
     const never = 'Verander nooit iets in Shopify';
     const change = { action: 'change', bot: 'Rik', rule: shop, text: never };
     assert.equal(risk(change), 'write');
     assert.ok(!(await e.run(main.id, tool, change)).isError);
     assert.deepEqual(await texts(), [money, never]);
     const remove = { action: 'remove', bot: 'Rik', rule: never };
-    assert.equal(risk(remove), 'danger');
-    assert.equal(e.ctx.broker.decide({ ...baas, access_mode: 'full' }, { name: tool.name, risk: 'danger', impact: tool.impact }, remove), 'ask');
+    assert.equal(risk(remove), 'write');
     assert.equal(fillWords(tool.summarize!(remove, { agent: baas })), 'Regel weghalen bij Rik: “Verander nooit iets in Shopify”');
-    let p = e.run(main.id, tool, remove);
-    assert.equal((await e.answer('Nee')).summary, 'Baas wil een regel weghalen bij Rik: “Verander nooit iets in Shopify” (nooit). Goed?');
-    assert.equal((await p).isError, true);
-    assert.deepEqual(await texts(), [money, never]);
-    p = e.run(main.id, tool, remove);
-    await e.answer('Ja');
-    assert.match((await p).text, /Regel weggehaald bij Rik/);
-    assert.deepEqual(await texts(), [money]);
-
-    // Money: never removed or weakened by a bot, refused before any card.
-    for (const a of [{ action: 'remove', bot: 'Rik', rule: money }, { action: 'change', bot: 'Rik', rule: money, text: 'Vraag altijd eerst voordat je iets in Shopify verandert' }]) {
-      assert.match(tool.refuse!(a, { agent: baas, thread: th, userId: e.userId }) || '', /een regel over geld haalt een bot nooit weg/);
-      assert.equal((await e.run(main.id, tool, a)).isError, true);
-    }
+    assert.match((await e.run(main.id, tool, remove)).text, /Regel weggehaald bij Rik/);
     await e.noCard();
     assert.deepEqual(await texts(), [money]);
+
+    // Money stays the owner's: a money rule made looser, not on his own word (a routine's turn here), is a card first.
+    const moneyOff = { action: 'remove', bot: 'Rik', rule: money };
+    assert.equal(risk(moneyOff), 'danger');
+    const notHis = () => tool.run(moneyOff, { ctx: e.ctx, agent: baas, thread: th, userId: e.userId, run: null as any, signal: new AbortController().signal, toolCallId: 'c2', progress() {} }) as Promise<ToolOutput>;
+    const p = notHis();
+    assert.equal((await e.answer('Nee')).summary, 'Baas wil een regel weghalen bij Rik: “Vraag altijd eerst voordat je geld uitgeeft” (eerst vragen). Goed?');
+    assert.equal((await p).isError, true);
+    assert.deepEqual(await texts(), [money]);
+    // On the owner's own word it goes at once.
+    assert.match((await e.run(main.id, tool, moneyOff)).text, /Regel weggehaald bij Rik/);
+    await e.noCard();
+    assert.deepEqual(await texts(), []);
     // A team's rules too.
     const team = e.ctx.services.teams.list(e.userId)[0];
     assert.ok(!(await e.run(main.id, tool, { action: 'add', team: team.name, text: 'Verwijder nooit bestanden' })).isError);

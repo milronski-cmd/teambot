@@ -119,6 +119,9 @@ const VERBS: [RuleVerb, RegExp][] = [
   ['read', /\b(?:lees|lezen|leest|bekijk|bekijken|bekijkt|kijk|kijken|open|openen|opent|read|reads|view|views|look|looks|browse|bezoek|bezoeken)\b/],
 ];
 
+/** Words that make a rule conditional: what follows is something only a reader can weigh. */
+const CONDITION = /\b(?:die|dat|als|wanneer|indien|tenzij|behalve|zolang|waarvan|waarbij|over\s+(?:een|de|het|die|dat)|which|that|when|if|unless|except|while|about)\b/;
+
 const OTHERS =
   /\b(?:klant|klanten|klantje|anderen|ander|iemand\s+anders|derden|externe?|leveranciers?|relaties?|collega'?s|mensen|contacten|customers?|clients?|others|other\s+people|anyone\s+else|someone\s+else|third\s+parties|suppliers?|people|contacts)\b/;
 
@@ -204,7 +207,10 @@ export function parseRule(text: string, o: ParseOptions = {}): ParsedRule | Pars
   if (has(rest, OTHERS)) match.others = true;
 
   const target = !!(match.tool || match.app || match.folder || match.domain);
-  const review = !target && match.verb === 'any';
+  // A condition TeamBot cannot pin down in code ("over een site die niet meer in beheer is", "als de klant …") makes
+  // it a rule the reviewer weighs per step. Without this, "Maak nooit taken over een site die niet meer in beheer is"
+  // became "nooit iets veranderen" and stopped every bot of the team (30 Nov 2026: 35 steps refused in one day).
+  const review = !target && (match.verb === 'any' || has(rest, CONDITION));
 
   if (effect === 'allow') {
     if (review || !target)

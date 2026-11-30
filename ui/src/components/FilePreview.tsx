@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, ExternalLink, FileQuestion, Maximize2, Minimize2 } from 'lucide-react';
-import { Button, Modal, Spinner, Tabs, timeAgo } from './ui';
+import { Button, Modal, Spinner, Tabs, timeAgo, toastError } from './ui';
 import { Markdown } from '../shell/Markdown';
 import { fileUrl, getBytes } from '../lib/api';
 import type { AttachmentRef } from '../lib/types';
 import { langForFile, useHighlight } from '../lib/highlight';
 import { formatBytes } from '../lib/format';
+import { isNativeApp } from '../modules/mobile/pwa';
 
 const PdfView = lazy(() => import('./PdfView'));
 
@@ -71,7 +72,7 @@ export function attachmentSource(a: AttachmentRef): PreviewSource {
 export function AttachmentLink({ a, className, children }: { a: AttachmentRef; className: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const source = useMemo(() => attachmentSource(a), [a.id, a.name, a.mime, a.size]);
-  if (source.kind === 'binary')
+  if (source.kind === 'binary' && !isNativeApp())
     return (
       <a href={fileUrl(a.id, true)} className={className}>
         {children}
@@ -85,6 +86,13 @@ export function AttachmentLink({ a, className, children }: { a: AttachmentRef; c
       {open && <FilePreviewModal source={source} onClose={() => setOpen(false)} />}
     </>
   );
+}
+
+/** A content type by extension, for the share sheet (it decides which apps can take the file). */
+function mimeOf(name: string): string {
+  const e = ext(name);
+  const known: Record<string, string> = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.heic': 'image/heic', '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.eml': 'message/rfc822' };
+  return known[e] || 'application/octet-stream';
 }
 
 const MAX_PDF = 60 * 1024 * 1024;
@@ -103,8 +111,22 @@ export function FilePreviewModal({ source, onClose }: { source: PreviewSource | 
     document.addEventListener('fullscreenchange', f);
     return () => document.removeEventListener('fullscreenchange', f);
   }, []);
+  const [sharing, setSharing] = useState(false);
   if (!source) return null;
   const s = source;
+  const native = isNativeApp();
+  const shareFile = async () => {
+    setSharing(true);
+    try {
+      const file = new File([await s.bytes()], s.name, { type: mimeOf(s.name) });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: s.name });
+      else throw new Error('Dit bestand kan de iPhone hier niet bewaren. Open het op je computer.');
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') toastError(e);
+    } finally {
+      setSharing(false);
+    }
+  };
   const canFull = typeof document !== 'undefined' && !!document.fullscreenEnabled && (s.kind === 'pdf' || s.kind === 'image' || s.kind === 'video');
   const openable = s.openable ?? (s.kind !== 'pdf' && s.kind !== 'binary' && ext(s.name) !== '.svg');
   const toggleFull = () => {
@@ -128,16 +150,24 @@ export function FilePreviewModal({ source, onClose }: { source: PreviewSource | 
               {full ? 'Klein' : 'Volledig scherm'}
             </Button>
           )}
-          {openable && (
+          {openable && !native && (
             <a href={s.url()} target="_blank" rel="noreferrer noopener" className="inline-flex h-9 items-center gap-2 rounded-control border border-line bg-surface px-4 text-sm font-semibold hover:bg-surface-3 coarse:h-11">
               <ExternalLink className="h-4 w-4" />
               Openen
             </a>
           )}
-          <a href={s.url(true)} download={s.name} className="inline-flex h-9 items-center gap-2 rounded-control bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 coarse:h-11">
-            <Download className="h-4 w-4" />
-            Downloaden
-          </a>
+          {native ? (
+            // In the iPhone app a link to a file would open over the app with no way back: the share sheet saves it
+            // (Bestanden, Foto's) or opens it in another app instead.
+            <Button variant="primary" icon={<Download className="h-4 w-4" />} loading={sharing} onClick={() => void shareFile()}>
+              Bewaren of delen
+            </Button>
+          ) : (
+            <a href={s.url(true)} download={s.name} className="inline-flex h-9 items-center gap-2 rounded-control bg-accent px-4 text-sm font-semibold text-accent-fg hover:opacity-90 coarse:h-11">
+              <Download className="h-4 w-4" />
+              Downloaden
+            </a>
+          )}
         </>
       }
     >

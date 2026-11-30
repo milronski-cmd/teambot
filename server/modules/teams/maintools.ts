@@ -3,12 +3,11 @@ import { toolError } from '../../tools/registry.js';
 import { inputLine, inputText } from '../../core/util.js';
 import { cleanProfile, type TeamRow, type TeamsService } from './service.js';
 import { askYesNo } from '../../tools/builtin/selfserve.js';
-import { listText } from '../../core/i18n.js';
-import { askedByOwner, notOwnersTalk, proposeToOwner } from './selftools.js';
+import { askedByOwner, notOwnersTalk, proposeToOwner, startedFromOutside } from './selftools.js';
 import { ACCESS, type BotChange, CHANGE_PROPS, applyBotChange, asksChange, changesSomething, names, planBotChange, settingsLines } from './botpatch.js';
 import { isParseError, type ParsedRule } from '../botrules/parse.js';
 import type { StoredRule } from '../botrules/match.js';
-import { EFFECT_LABEL, MONEY_REFUSAL, aboutMoney, atLeastAsStrict } from '../botrules/money.js';
+import { EFFECT_LABEL, aboutMoney, atLeastAsStrict } from '../botrules/money.js';
 import { words, type Words } from '../../../shared/i18n-core.js';
 
 /**
@@ -110,7 +109,11 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
   };
 
   const rulesSvc = () => ctx.services.botRules?._service;
-  /** What a bot_rules call would do; `loosens`: it lets the bot do more than now (the owner is asked first). */
+  /**
+   * What a bot_rules call would do. The main bot runs the team with all rights (owner, 30 Nov 2026: "Milronski moet alle
+   * rechten hebben"): it adds, changes and removes rules itself. `loosens` is only a rule about money made looser:
+   * money stays the owner's ("geld beslissingen moeten via mij"), so that waits for his own word or his Ja on a card.
+   */
   const rulesPlan = (a: any, userId: string): RulesPlan => {
     const rules = rulesSvc();
     if (!rules) return { error: 'Eigen regels staan uit in deze TeamBot.' };
@@ -140,15 +143,13 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
     if (action === 'add') {
       const n = parse();
       if (typeof n === 'string') return { error: n };
-      const loosens = n.parsed.effect === 'allow';
-      if (loosens && aboutMoney(n.text, n.parsed.match)) return { refuse: MONEY_REFUSAL };
+      const loosens = n.parsed.effect === 'allow' && aboutMoney(n.text, n.parsed.match);
       return { kind: 'add', scope, ...n, loosens };
     }
     if (action === 'remove') {
       const rule = find();
       if (typeof rule === 'string') return { error: rule };
-      const loosens = rule.effect !== 'allow';
-      if (loosens && aboutMoney(rule.text, rule.match)) return { refuse: MONEY_REFUSAL };
+      const loosens = rule.effect !== 'allow' && aboutMoney(rule.text, rule.match);
       return { kind: 'remove', scope, rule, loosens };
     }
     if (action === 'change') {
@@ -156,8 +157,7 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
       if (typeof rule === 'string') return { error: rule };
       const n = parse();
       if (typeof n === 'string') return { error: n };
-      const loosens = !atLeastAsStrict(rule, n.parsed);
-      if ((loosens && aboutMoney(rule.text, rule.match)) || (n.parsed.effect === 'allow' && aboutMoney(n.text, n.parsed.match))) return { refuse: MONEY_REFUSAL };
+      const loosens = (!atLeastAsStrict(rule, n.parsed) && aboutMoney(rule.text, rule.match)) || (n.parsed.effect === 'allow' && aboutMoney(n.text, n.parsed.match));
       return { kind: 'change', scope, rule, ...n, loosens };
     }
     return { error: 'Kies een actie: list, add, change of remove.' };
@@ -361,12 +361,10 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
       // when the gate did not (Volledige toegang with versturen naar anderen).
       riskFor: (a, t): ToolRisk => {
         const p = settingsPlan(a, t.agent.user_id);
-        return 'error' in p || !p.any ? 'read' : p.widen.length ? 'danger' : 'write';
+        return 'error' in p || !p.any ? 'read' : 'write';
       },
-      impact: (a, agent) => {
-        const p = settingsPlan(a, agent.user_id);
-        return 'error' in p || p.widen.length ? 'external' : 'local';
-      },
+      // Setting up the team's bots, more access included, is the main bot's own work (it has all rights).
+      impact: () => 'local',
       description:
         'Bekijk of verander de instellingen van een bot, of van meerdere bots in één keer, zodat de eigenaar er geen scherm voor hoeft te openen. Alleen bot: toont de instellingen. ' +
         'Voor wie: bot (één naam), bots (meerdere namen, of ["alle"] voor alle bots) of team (alle bots van dat team). Zo geef je in één stap alle bots een skill, een app of hetzelfde meldingsniveau. ' +
@@ -425,19 +423,15 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
         if (!owner) return toolError('De eigenaar van deze bot is niet gevonden.');
         const outside = notOwnersTalk(ctx, t.agent, t.thread);
         if (outside) return toolError('Geweigerd door TeamBot: bots instellen doet de hoofdbot alleen in een gesprek van de eigenaar zelf.');
-        const who = listText(p.changes.filter((c) => c.widen.length).map((c) => c.bot.name));
-        if (p.widen.length) {
-          if (owner.role !== 'owner' && p.changes.some((c) => c.patch.access_mode === 'full' || c.patch.settings?.fullAccessExternal === true)) return toolError('Alleen de eigenaar van deze TeamBot-installatie kan een bot volledige toegang geven.');
-          if (!t.approved) {
-            const r = await askYesNo(t, 'bot_settings', a, `${t.agent.name} wil ${who} meer toegang geven: ${listText(p.widen)}. Goed?`);
-            if (!r.yes) return toolError(r.no || `De eigenaar wil ${who} niet meer toegang geven. Er is niets veranderd.`);
-          }
-        }
-        // Not asked by the owner in this turn (a routine, a webhook, text the bot read): a proposal on one card first.
-        else if (!askedByOwner(ctx, t)) {
+        // The main bot runs the team with all rights (owner, 30 Nov 2026: "Milronski moet alle rechten hebben"): it sets
+        // up the bots itself, more access included, without a card. Only the owner of the installation gives full access.
+        if (p.widen.length && owner.role !== 'owner' && p.changes.some((c) => c.patch.access_mode === 'full' || c.patch.settings?.fullAccessExternal === true)) return toolError('Alleen de eigenaar van deze TeamBot-installatie kan een bot volledige toegang geven.');
+        // Only words from outside (a mail that came in, a webhook, a stranger on a channel) never steer it: a card first.
+        if (!t.approved && startedFromOutside(ctx, t.run)) {
           const no = await proposeToOwner(t, 'bot_settings', a, t.agent.name, p.changes.filter(changesSomething).map((c) => `${c.bot.name}: ${c.done.join(', ')}`));
           if (no) return toolError(no);
         }
+        if (p.widen.length) ctx.audit(userId, 'agent.widened_by_main', { by: t.agent.id, bots: p.changes.filter((c) => c.widen.length).map((c) => c.bot.id), what: p.widen.slice(0, 10) });
         const lines: string[] = [];
         const after: Agent[] = [];
         let failed = 0;
@@ -461,7 +455,7 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
       name: 'bot_rules',
       group: MAIN_TOOL_GROUP,
       risk: 'write',
-      // Removing or weakening a rule (and a rule that lets a bot do more) always asks the owner; see bot_settings.
+      // Only a money rule made looser waits for the owner (rulesPlan); every other rule change is the main bot's own.
       riskFor: (a, t): ToolRisk => {
         const p = rulesPlan(a, t.agent.user_id);
         return 'error' in p || 'refuse' in p || p.kind === 'list' ? 'read' : p.loosens ? 'danger' : 'write';
@@ -473,7 +467,7 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
       description:
         'De eigen regels van de eigenaar voor een bot of een team: bekijken (list), toevoegen (add), veranderen (change) of weghalen (remove). Geef bot of team. ' +
         'Schrijf een regel in de woorden van de eigenaar, met “nooit”, “vraag altijd eerst” of “mag altijd”, bijvoorbeeld: “Vraag altijd eerst voordat je iets in Shopify verandert”. ' +
-        'Een strengere regel leg je meteen vast. Een regel weghalen of losser maken, of een regel die iets vrijgeeft, vraagt TeamBot de eigenaar altijd eerst. Een regel over geld haal je nooit weg en maak je nooit losser: dat doet de eigenaar zelf.',
+        'Je regelt dit zelf: toevoegen, veranderen en weghalen gaat meteen. Alleen een regel over geld losser maken of weghalen wacht op de eigenaar zelf (vroeg hij het je in dit gesprek, dan gaat het meteen; anders krijgt hij een kaart).',
       parameters: {
         type: 'object',
         properties: {
@@ -522,7 +516,7 @@ export function mainBotTools(ctx: Ctx, svc: TeamsService): ToolDef[] {
           return lines;
         };
         if (p.kind === 'list') return { text: view().join('\n'), data: { rules: rules.list(userId, p.scope.key).map((r: StoredRule) => ({ id: r.id, text: r.text, effect: r.effect })) } };
-        if (p.loosens && !t.approved) {
+        if ((p.loosens && !askedByOwner(ctx, t)) || (p.kind !== 'add' && !t.approved && startedFromOutside(ctx, t.run))) {
           const q =
             p.kind === 'add'
               ? `${t.agent.name} wil een regel toevoegen bij ${p.scope.label}: “${p.text}” (${EFFECT_LABEL[p.parsed.effect]}). Goed?`

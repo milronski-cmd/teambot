@@ -263,3 +263,17 @@ test('making a bot looser goes through /loosen only, from the computer or the ow
     await t.close();
   }
 });
+
+test('a rule with a condition is weighed per step, never a blanket ban (30 Nov 2026: one rule stopped every bot)', () => {
+  const dead = parseRule('Maak nooit taken, controles, advertenties of beslissingskaarten aan over een site die in het Overzicht of het sitedossier als niet meer in beheer staat.');
+  assert.ok(!isParseError(dead));
+  assert.deepEqual([dead.effect, dead.review], ['deny', true], 'the reviewer weighs whether a step is about such a site');
+  for (const t of ['Verwijder nooit bestanden die ouder zijn dan een week', 'Mail nooit een klant als die al geantwoord heeft']) {
+    const r = parseRule(t);
+    assert.ok(!isParseError(r) && (r.review || !!r.match.app), t);
+  }
+  // Without a condition it stays a plain rule TeamBot holds to in code.
+  const plain = parseRule('Verwijder nooit bestanden');
+  assert.ok(!isParseError(plain));
+  assert.deepEqual([plain.effect, plain.match.verb, plain.review], ['deny', 'delete', false]);
+});
