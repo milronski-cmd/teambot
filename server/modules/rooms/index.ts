@@ -8,6 +8,7 @@ import { Orchestrator } from './orchestration.js';
 import { Board } from './board.js';
 import { roomTools, teamTools } from './tools.js';
 import { roomRoutes } from './routes.js';
+import { activityRoutes } from './activity.js';
 import { busyNow, routeReminder, systemPromptFor, turnContextFor } from './prompt.js';
 import { installTeam, normalizeTeam } from './packages.js';
 import { backfillRooms, memberRefusal, roomTeam } from './walls.js';
@@ -87,6 +88,8 @@ const mod: Module = {
     });
 
     roomRoutes(ctx, s, board);
+    // The dashboard's "Wat doen je bots" (read only).
+    activityRoutes(ctx);
     // "Alles stoppen": bot messages that still wait for their recipient are stopped too (orchestration.ts).
     (ctx.hooks.stopAll ??= []).push(({ userId }) => void s.orch.stopQueued(userId));
 

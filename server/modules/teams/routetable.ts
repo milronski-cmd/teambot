@@ -464,6 +464,10 @@ export const RULES: Record<string, Rule> = {
   // The owner's dashboard (4.4.3): a bot sees the tiles of its own team, as with the summary.
   'GET /teamdata/dashboard': r('totals', { before: ownTeamTotals('team') }),
   'GET /teamdata/decisions': r('totals', { before: ownTeamTotals('team') }),
+  // The dashboard's Klanten and "Wat doen je bots" (4.26): a bot sees its own team's customers and bots.
+  'GET /customers': r('totals', { before: ownTeamTotals('teamId') }),
+  'GET /customers/:key': r('totals', { before: ownTeamTotals('teamId') }),
+  'GET /dashboard/bots': r('totals', { before: ownTeamTotals('teamId') }),
   'GET /proactive/projects': r('totals', { before: ownTeamTotals('team') }),
   'GET /proactive/kansen': r('totals', { before: ownTeamTotals('team') }),
   // Search: the team database's tasks come from one team only (without a team: the default team's).
