@@ -73,6 +73,47 @@ function closeTeamBot() {
   spawnSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
 }
 
+/**
+ * 30 Nov 2026: after a silent install 16 small files (ssh2, sherpa-onnx, onnxruntime) were on disk at their right size
+ * but full of zero bytes, and TeamBot would not start ("Invalid or unexpected token"). Every installed file is compared
+ * with the build (release/win-unpacked); a file that differs is copied again. Returns the files it could not repair.
+ */
+function verifyInstall() {
+  const from = path.join(root, 'release', 'win-unpacked');
+  const to = path.dirname(EXE);
+  if (!fs.existsSync(from)) return [];
+  const bad = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const src = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(src);
+        continue;
+      }
+      const rel = path.relative(from, src);
+      const dst = path.join(to, rel);
+      const same = () => {
+        try {
+          return fs.statSync(dst).size === fs.statSync(src).size && fs.readFileSync(dst).equals(fs.readFileSync(src));
+        } catch {
+          return false;
+        }
+      };
+      if (same()) continue;
+      log(`kapot na installeren, opnieuw gezet: ${rel}`);
+      try {
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(src, dst);
+      } catch {
+        /* checked below */
+      }
+      if (!same()) bad.push(rel);
+    }
+  };
+  walk(from);
+  return bad;
+}
+
 const startTeamBot = () => spawn(EXE, [], { detached: true, stdio: 'ignore' }).unref();
 const install = (exe) => spawnSync(`"${exe}"`, ['/S', '/currentuser'], { stdio: 'inherit', shell: true }).status === 0;
 /** robocopy: exit codes below 8 are success. */
@@ -151,7 +192,16 @@ for (let i = 0; i < 60; i++) {
 const backup = path.join(APPDATA, `TeamBot-backup-voor-${version}`);
 log(`TeamBot sluiten en back-up naar ${backup}…`);
 closeTeamBot();
-if (!mirror(DATA, backup)) {
+// 1 Dec 2026: the backup failed once on electronNetworkCookies, still locked just after TeamBot closed (or TeamBot
+// was opened again meanwhile). Closed again and tried again a few times before giving up.
+let backedUp = mirror(DATA, backup);
+for (let i = 0; !backedUp && i < 3; i++) {
+  log('een bestand was nog in gebruik, TeamBot nog eens sluiten en opnieuw proberen…');
+  closeTeamBot();
+  await sleep(5000);
+  backedUp = mirror(DATA, backup);
+}
+if (!backedUp) {
   startTeamBot();
   die('back-up mislukt; niets geïnstalleerd');
 }
@@ -186,6 +236,12 @@ async function check() {
 
 log(`installeren: ${path.basename(setup)}…`);
 let problem = install(setup) ? null : 'installer gaf een fout';
+if (!problem) {
+  // The installer may start TeamBot by itself: closed, so no file is in use while it is checked.
+  closeTeamBot();
+  const bad = verifyInstall();
+  if (bad.length) problem = `bestanden kapot na installeren: ${bad.slice(0, 5).join(', ')}`;
+}
 if (!problem) {
   startTeamBot();
   problem = await check();

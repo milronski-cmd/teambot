@@ -85,7 +85,7 @@ function Stat({ label, value, href, tone, dot, testid }: { label: string; value:
         </span>
         <ArrowUpRight className="size-3.5 text-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100" aria-hidden />
       </div>
-      <div className="mt-2 text-[28px] font-semibold leading-none tabular-nums tracking-tight">{value}</div>
+      <div className="mt-2 text-[24px] font-semibold leading-none tabular-nums tracking-tight">{value}</div>
     </a>
   );
 }
@@ -106,7 +106,7 @@ function Greeting({ apps }: { apps: AppRow[] | null }) {
     <div className="space-y-5 pt-2" data-testid="dashboard-hero">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[28px]" translate="no">
+          <h1 className="text-[22px] font-semibold leading-tight tracking-tight sm:text-[24px]" translate="no">
             {first ? `${hello}, ${first}` : hello}
           </h1>
           <div className="mt-1 text-[13px] text-muted">

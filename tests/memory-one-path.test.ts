@@ -270,7 +270,7 @@ test('what one bot learns its team knows in the next turn; a bot of another team
     assert.doesNotMatch(await sys(bo.id), /leverancier van de verpakkingen/, 'another team');
     assert.doesNotMatch(await sys(cas.id), /productteksten in de je-vorm/, 'a colleague does not read another bot’s own notes');
     assert.match(await sys(ada.id), /productteksten in de je-vorm/);
-    assert.doesNotMatch(await tool(t, bo.id, 'memory_search', { query: 'leverancier verpakkingen dinsdag' }), /dinsdag/);
+    assert.doesNotMatch(await tool(t, bo.id, 'memory_search', { query: 'leverancier verpakkingen dinsdag' }), /verpakkingen levert/, 'another team does not find it either (not /dinsdag/: the date in the context says the weekday on a Tuesday)');
   } finally {
     await t.close();
   }

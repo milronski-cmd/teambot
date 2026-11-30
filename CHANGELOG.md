@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.26.1] — 2026-12-01
+
+### Verbeterd
+- **Strakkere layout, in de stijl van Grok.** Kleinere afrondingen, donkerdere vlakken met een scherpe dunne rand, een compactere lijst met bots in de zijbalk en rustigere koppen op het dashboard en de pagina's.
+
+### Hersteld
+- **TeamBot startte niet na het bijwerken** ("Invalid or unexpected token"). Bij het installeren waren 16 kleine bestanden leeg op de schijf gezet. Na elke installatie wordt nu elk bestand gecontroleerd, en een kapot bestand wordt meteen opnieuw gezet.
+
 ## [4.26.0] — 2026-12-01
 
 ### Nieuw

@@ -25,7 +25,9 @@
  *  - Icons (lucide): 16 px in buttons and lines (size-icon), 20 px for places and big actions (size-icon-lg).
  *  - Spacing: a 4 px rhythm (Tailwind's 1 = 4 px: gap-1, gap-2, gap-3, p-4 …); half steps only inside small controls.
  *  - Shadows only on things that float over the page: menus, popovers, toasts (shadow-pop; the old shadow-lg/xl/2xl
- *    are the same soft shadow). Cards, dialogs and bars use a border and a surface step instead.
+ *    are the same soft shadow).
+ *  - Strak (1 Dec 2026, the owner: "wat strakker, net als Grok"): smaller radii (controls 8, cards 12, groups 14,
+ *    dialogs 16), a darker surface with a crisp 1 px line, a denser sidebar and calmer headings. Cards, dialogs and bars use a border and a surface step instead.
  *  - Calm (30 Nov 2026, the owner: "rustig, duidelijk, net als Grok … geen AI-achtige pictogrammen"): card and section
  *    titles are words only (no icon tile), empty states are words only, counts are quiet grey, no glows or gradients.
  */
@@ -33,13 +35,13 @@
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
-  --radius-2xl: 0.875rem;
-  --radius-3xl: 1rem;
-  --radius-control: 0.625rem;
-  --radius-card: 1rem;
-  --radius-group: 1.125rem;
-  --radius-bubble: 1.25rem;
-  --radius-dialog: 1.25rem;
+  --radius-2xl: 0.75rem;
+  --radius-3xl: 0.875rem;
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
+  --radius-group: 0.875rem;
+  --radius-bubble: 1.125rem;
+  --radius-dialog: 1rem;
   --spacing-icon: 1rem;
   --spacing-icon-lg: 1.25rem;
   --shadow-pop: 0 12px 32px -6px rgb(0 0 0 / 0.18), 0 2px 6px -1px rgb(0 0 0 / 0.08);
@@ -87,13 +89,13 @@
 .dark {
   --color-rail: #0a0a0a;
   --color-canvas: #000000;
-  --color-surface: #141414;
-  --color-surface-2: #1d1d1d;
+  --color-surface: #0f0f0f;
+  --color-surface-2: #1a1a1a;
   --color-surface-3: #282828;
   --color-fg: #fafafa;
   --color-muted: #9b9b9b;
-  --color-line: #1f1f1f;
-  --color-line-strong: #303030;
+  --color-line: #222222;
+  --color-line-strong: #333333;
   --color-bubble: #1d1d1d;
   --color-bubble-me: #262626;
   --color-bubble-me-fg: #fafafa;

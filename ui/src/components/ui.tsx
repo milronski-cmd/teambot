@@ -447,7 +447,7 @@ export function PageHeader({ title, subtitle, actions, back: given, width = '4xl
         <div className="min-w-0">
           <div className="flex items-center gap-3">
             <div className="flex min-w-0 flex-wrap items-center">
-              <h1 className="tb-editorial text-[26px] font-semibold leading-tight sm:text-[28px]">{title}</h1>
+              <h1 className="tb-editorial text-[22px] font-semibold leading-tight tracking-tight sm:text-[24px]">{title}</h1>
               {subtitle && <HintTip text={subtitle} />}
             </div>
           </div>

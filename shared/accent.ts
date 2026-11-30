@@ -82,7 +82,7 @@ export const DEFAULT_ACCENT = 'standard';
  */
 export const NEUTRALS = {
   light: { canvas: '#ffffff', surface: '#ffffff', 'surface-2': '#f3f3f3', 'surface-3': '#e7e7e7', fg: '#0d0d0d', muted: '#5c5c5c', line: '#ececec', 'line-strong': '#d6d6d6' },
-  dark: { canvas: '#000000', surface: '#141414', 'surface-2': '#1d1d1d', 'surface-3': '#282828', fg: '#fafafa', muted: '#9b9b9b', line: '#1f1f1f', 'line-strong': '#303030' },
+  dark: { canvas: '#000000', surface: '#0f0f0f', 'surface-2': '#1a1a1a', 'surface-3': '#282828', fg: '#fafafa', muted: '#9b9b9b', line: '#222222', 'line-strong': '#333333' },
 } as const;
 export type Mode = keyof typeof NEUTRALS;
 
