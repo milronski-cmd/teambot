@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, LayoutTemplate, MessagesSquare, Plus, Users } from 'lucide-react';
+import { LayoutTemplate, MessagesSquare, Plus, UserRound, Users } from 'lucide-react';
 import { Modal, cx } from '../components/ui';
 import { Pop, menuKeys, menuRow, useDismiss } from '../components/Menu';
 import { navigate } from '../lib/router';
@@ -72,7 +72,7 @@ export function NewMenu({ size = 'desk', onNavigate, align = 'end' }: { size?: '
               onNavigate?.();
             }}
           >
-            <Bot aria-hidden /> Nieuwe bot
+            <UserRound aria-hidden /> Nieuwe bot
           </a>
           {/* Several bots in one conversation: it lands in the chat list like any chat. */}
           <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => (close(false), setGroupChat(true))}>

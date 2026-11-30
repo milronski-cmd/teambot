@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, ArrowRight, Ban, Check, ClipboardCheck, GitMerge, ShieldAlert, Trash2, X, GraduationCap, Wrench, Coins, Gauge } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Ban, BookOpen, Check, ClipboardCheck, Coins, Gauge, GitMerge, ShieldAlert, Trash2, Wrench, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { stripRefs } from '../../lib/preview';
 import { useApp } from '../../lib/store';
@@ -438,7 +438,7 @@ export function StoragePage() {
     <MemoryShell tab="opslag" actions={<ExportButtons />}>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="space-y-3 p-4">
-          <CardHead icon={GraduationCap} tone="violet" title="Leren" />
+          <CardHead icon={BookOpen} tone="violet" title="Leren" />
           <Segmented<string>
             label="Leermodus"
             value={settings.learnMode}
@@ -489,7 +489,7 @@ export function StoragePage() {
           <MoreOptions>
             <div className="grid gap-4 lg:grid-cols-2">
         <Card className="space-y-3 p-4">
-          <CardHead icon={GraduationCap} tone="violet" title="Hoe TeamBot leert" />
+          <CardHead icon={BookOpen} tone="violet" title="Hoe TeamBot leert" />
           <Field label="Herkennen met" hint={<MoreInfo>Standaard het model van de bot zelf, als dat niets extra kost.</MoreInfo>}>
             <Select value={settings.extractor} onChange={(e) => save({ extractor: e.target.value })}>
               <option value="own">Slim, met het model van de bot (aanbevolen)</option>

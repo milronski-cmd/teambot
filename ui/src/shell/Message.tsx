@@ -1,7 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import {
-  AlertTriangle, RotateCcw, AppWindow, Brain, Check, Circle, GitBranch, ChevronDown, ChevronRight, CircleSlash, Copy, CornerUpLeft, FileText, Gauge, Info, Link as LinkIcon, ListChecks, Loader2, MoreHorizontal, Pencil, Pin, Smile, Trash2, Wrench, X,
-} from 'lucide-react';
+import { AlertTriangle, AppWindow, Check, ChevronDown, ChevronRight, Circle, CircleSlash, Copy, CornerUpLeft, FileText, Gauge, GitBranch, Info, Link as LinkIcon, ListChecks, Loader2, MessageSquareText, MoreHorizontal, Pencil, Pin, RotateCcw, Smile, Trash2, Wrench, X } from 'lucide-react';
 import { api, fileUrl } from '../lib/api';
 import { navigate } from '../lib/router';
 import { agentById, useApp } from '../lib/store';
@@ -726,7 +724,7 @@ export const MessageItem = memo(function MessageItem({ m, results, compact, show
                 'text-[14.5px] leading-relaxed',
                 external
                   ? 'rounded-2xl border border-line bg-surface-2 px-4 py-2.5 text-fg'
-                  : 'rounded-[24px] bg-bubble-me px-4.5 py-2.5 text-bubble-me-fg',
+                  : 'rounded-[22px] border border-line/80 bg-bubble-me px-4 py-2.5 text-bubble-me-fg shadow-[0_1px_2px_rgb(0_0_0/0.04)]',
                 m.pinned && 'ring-2 ring-warn',
               )}
             >
@@ -789,7 +787,7 @@ export const MessageItem = memo(function MessageItem({ m, results, compact, show
           </div>
         )}
         {m.parts.reasoning && (
-          <Collapsible icon={<Brain className="h-3.5 w-3.5" />} title={streaming && !m.content ? 'Denkt na…' : 'Denkproces'}>
+          <Collapsible icon={<MessageSquareText className="h-3.5 w-3.5" />} title={streaming && !m.content ? 'Denkt na…' : 'Denkproces'}>
             <div className="whitespace-pre-wrap">{m.parts.reasoning}</div>
           </Collapsible>
         )}
@@ -830,7 +828,7 @@ export const MessageItem = memo(function MessageItem({ m, results, compact, show
         {streaming && !thinking && <LiveLine m={m} sig={liveSig} label={status || ''} detail="" dots={false} chip={steps.length > 0} />}
         {m.status === 'error' && m.parts.error && m.parts.budget && <BudgetStopNote m={m} />}
         {m.status === 'error' && m.parts.error && !m.parts.budget && (
-          <div className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger">
+          <div className="flex items-start gap-2 rounded-xl border border-danger/20 bg-danger-soft px-3 py-2 text-xs text-danger">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <div className="min-w-0">
               <span className="whitespace-pre-wrap">{m.parts.error}</span>

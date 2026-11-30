@@ -75,7 +75,7 @@ function Delta({ now, before, days }: { now: number; before: number; days: numbe
 
 function Tile({ label, value, color, points, children, testid }: { label: string; value: string; color: string; points?: Point[]; children?: React.ReactNode; testid: string }) {
   return (
-    <div className="tb-glass flex min-w-0 flex-col rounded-2xl px-4 pb-3 pt-3.5" data-testid={testid}>
+    <div className="tb-glass flex min-w-0 flex-col rounded-2xl px-4 pb-3 pt-3.5 transition-[border-color,transform] duration-150 hover:border-line-strong" data-testid={testid}>
       <div className="flex items-center gap-2 text-[13px] font-medium text-muted">
         <span className="size-2.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden />
         {label}

@@ -61,12 +61,6 @@ if (Test-Path -LiteralPath $markerFile) {
   # Written during this run of TeamBot, and no heartbeats long after it (a stop that did not happen does not count).
   if ($marked -ge $boot.AddSeconds(-5) -and $marked -ge $beat.AddMinutes(-2)) { Write-Finding 'stopped' 'TeamBot is bewust gestopt.'; Clear-Told; exit 0 }
 }
-# The pc was restarted or shut down since the last heartbeat: Windows went away, TeamBot did not crash.
-try {
-  $up = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
-  if ($up -gt $beat) { Write-Finding 'stopped' 'De pc is opnieuw opgestart.'; Clear-Told; exit 0 }
-} catch { }
-
 # The process of this heartbeat (a PID that Windows gave to another program since does not count).
 $proc = Get-Process -Id ([int]$hb.pid) -ErrorAction SilentlyContinue
 $alive = $false
@@ -79,6 +73,11 @@ function Test-Answers {
 }
 
 if (-not $alive) {
+  # The pc was restarted or shut down since the last heartbeat: Windows went away, TeamBot did not crash.
+  try {
+    $up = (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
+    if ($up -gt $beat) { Write-Finding 'stopped' 'De pc is opnieuw opgestart.'; Clear-Told; exit 0 }
+  } catch { }
   $status = 'down'; $detail = 'Het programma draait niet meer.'
 } elseif (Test-Answers) {
   Write-Finding 'ok' ''; Clear-Told; exit 0

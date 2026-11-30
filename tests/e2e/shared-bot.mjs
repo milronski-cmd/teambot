@@ -106,8 +106,8 @@ try {
   for (let i = 0; i < 50 && app.ctx.store.agent(bot.id).settings?.shared !== true; i++) await op.waitForTimeout(100);
   if (app.ctx.store.agent(bot.id).settings?.shared !== true) fail('delen: de schakelaar in de bot-editor deelde de bot niet');
   else step('eigenaar: "Gedeeld met het team" aangezet in de bot-editor');
-  await op.getByText('gedeeld met het team', { exact: true }).first().waitFor({ timeout: 10000 });
-  step('eigenaar: in zijn lijst staat "gedeeld met het team" bij de bot');
+  await op.getByRole('navigation', { name: 'Hoofdmenu' }).getByText('Helpdesk').first().waitFor({ timeout: 10000 });
+  step('eigenaar: de gedeelde bot staat in de zijbalk');
 
   // ---- a member finds it under "Gedeeld" with the owner's name and talks to it ----
   const lp = await browser.newPage({ viewport: { width: 1360, height: 880 }, bypassCSP: true });

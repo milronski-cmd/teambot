@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, ChevronRight, ClipboardCheck, Download, FolderOpen, HardDrive, History, Pause, Play, Plus, Search, Share2, User } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Download, FolderOpen, HardDrive, History, Pause, Play, Plus, Search, Share2, User, UserRound } from 'lucide-react';
 import { api, authUrl } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { stripRefs } from '../../lib/preview';
@@ -368,7 +368,7 @@ export function BotsPage({ params }: { params: string[] }) {
           </a>
         </div>
         <PlaceText scope="agent" agentId={agentId} />
-        <ItemList base={{ scope: 'agent', agentId }} hideScope addDefaults={{ scope: 'agent', agentId }} empty={<EmptyState icon={<Bot />} title="Deze bot heeft nog geen notities" />} />
+        <ItemList base={{ scope: 'agent', agentId }} hideScope addDefaults={{ scope: 'agent', agentId }} empty={<EmptyState icon={<UserRound />} title="Deze bot heeft nog geen notities" />} />
       </MemoryShell>
     );
   }
@@ -380,11 +380,11 @@ export function BotsPage({ params }: { params: string[] }) {
         <SkeletonRows n={4} />
       ) : agents.data.length === 0 ? (
         <Card>
-          <EmptyState icon={<Bot />} title="Nog geen bots" action={<Button onClick={() => navigate('/agents/new')}>Bot maken</Button>} />
+          <EmptyState icon={<UserRound />} title="Nog geen bots" action={<Button onClick={() => navigate('/agents/new')}>Bot maken</Button>} />
         </Card>
       ) : shown.length === 0 ? (
         <Card>
-          <EmptyState icon={<Bot />} title="Geen bots in dit team" />
+          <EmptyState icon={<UserRound />} title="Geen bots in dit team" />
         </Card>
       ) : (
         <Card className="divide-y divide-line overflow-hidden">

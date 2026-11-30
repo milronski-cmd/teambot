@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Bot, CalendarDays, ChevronRight, Copy, Cpu, Download, FileDown, Gauge, Languages, Laptop, Lock, MonitorSmartphone, Palette as IcPalette, Search, Settings2, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Trash2, UserPlus } from 'lucide-react';
-import { Activity as IcActivity, AlarmClock as IcAlarm, ArrowRightLeft as IcSwitch, Bell as IcBell, BellRing as IcBellRing, Blocks as IcBlocks, Brain as IcBrain, DatabaseBackup as IcBackup, FolderOpen as IcFolder, Gift as IcGift, Globe as IcGlobe, GraduationCap as IcGrad, HardDrive as IcDrive, Image as IcImage, KeyRound as IcKey, LayoutGrid as IcGrid, Mic as IcMic, Monitor as IcMonitor, Network as IcNetwork, NotebookPen as IcNotes, RadioTower as IcRadio, Shuffle as IcShuffle, Smartphone as IcPhone, Terminal as IcTerminal, Trash as IcTrash, UserRound as IcUser, Users as IcUsers } from 'lucide-react';
+import { Plug, ArrowLeft, CalendarDays, ChevronRight, Copy, Cpu, Download, FileDown, Gauge, Languages, Laptop, Lock, MonitorSmartphone, Palette as IcPalette, Search, Settings2, ShieldCheck, SlidersHorizontal, Smartphone, Trash2, UserPlus, UserRound } from 'lucide-react';
+import { Activity as IcActivity, AlarmClock as IcAlarm, ArrowRightLeft as IcSwitch, Bell as IcBell, BellRing as IcBellRing, Blocks as IcBlocks, BookOpen as IcBrain, DatabaseBackup as IcBackup, FolderOpen as IcFolder, Gift as IcGift, Globe as IcGlobe, BookOpenText as IcGrad, HardDrive as IcDrive, Image as IcImage, KeyRound as IcKey, LayoutGrid as IcGrid, Mic as IcMic, Monitor as IcMonitor, Network as IcNetwork, NotebookPen as IcNotes, RadioTower as IcRadio, Shuffle as IcShuffle, Smartphone as IcPhone, Terminal as IcTerminal, Trash as IcTrash, UserRound as IcUser, Users as IcUsers } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api, authUrl } from '../lib/api';
 import { useApp } from '../lib/store';
@@ -166,7 +166,7 @@ function BotDefaults() {
   const isDefault = !settings.defaultModel && !settings.timezone && !budget;
   return (
     <SettingsSection
-      icon={Bot}
+      icon={UserRound}
       tone="teal"
       title="Standaarden voor nieuwe bots"
       isDefault={isDefault}
@@ -259,7 +259,7 @@ function Usage() {
       </Card>
       <div className="grid gap-4 sm:grid-cols-2">
         <Card className="p-4">
-          <CardHead className="mb-2" icon={Bot} tone="teal" title="Per bot" />
+          <CardHead className="mb-2" icon={UserRound} tone="teal" title="Per bot" />
           {d.byAgent.length === 0 && <p className="text-sm text-muted">Nog niets.</p>}
           {d.byAgent.map((x: any) => (
             <div key={x.agent_id || 'x'} className="flex justify-between py-1 text-sm">
@@ -749,7 +749,7 @@ interface SettingsTab {
 /** Wide enough for the settings list next to the page (beside the sidebar). */
 const WIDE_QUERY = '(min-width: 1024px)';
 
-const ROW_ICONS: Record<string, LucideIcon> = { Sparkles, Smartphone, Palette: IcPalette, ShieldCheck, DatabaseBackup: IcBackup, Lock, Bot, Users: IcUsers, Brain: IcBrain, RadioTower: IcRadio, Blocks: IcBlocks, FolderOpen: IcFolder, LayoutGrid: IcGrid };
+const ROW_ICONS: Record<string, LucideIcon> = { Sparkles: Plug, Smartphone, Palette: IcPalette, ShieldCheck, DatabaseBackup: IcBackup, Lock, Bot: UserRound, Users: IcUsers, Brain: IcBrain, RadioTower: IcRadio, Blocks: IcBlocks, FolderOpen: IcFolder, LayoutGrid: IcGrid };
 /** One short line under each row of the list on a narrow screen, and under the title of its page (shared/settings.ts). */
 const ROW_HINT: Record<string, string> = Object.fromEntries(SETTINGS_ROWS.map((r) => [r.id, r.hint]));
 
@@ -781,7 +781,7 @@ const ENTRY_ICON: Record<string, LucideIcon> = {
   'openbot-import-overstappen': IcSwitch,
   'health-status': IcActivity,
   'network-proxy': IcNetwork,
-  'agents/': Bot,
+  'agents/': UserRound,
   'teams-teams': IcUsers,
   'teams/alle': IcGrid,
   'memory/': IcBrain,
@@ -818,11 +818,11 @@ const ENTRY_ICON: Record<string, LucideIcon> = {
   'teams': IcUsers,
   'telefoon': IcPhone,
   'veilig': IcBackup,
-  'bot-defaults': Bot,
+  'bot-defaults': UserRound,
   'systeem': IcMonitor,
   'ai-meer': Cpu,
   'skills-uitgevers': IcKey,
-  'providers': Sparkles,
+  'providers': Plug,
 };
 /** One short line under an entry in a list of links (shared/settings.ts, where a bot finds the same words). */
 const ENTRY_HINT: Record<string, string> = Object.fromEntries(Object.entries(SETTINGS_PAGES).flatMap(([k, p]) => (p.hint ? [[k, p.hint]] : [])));

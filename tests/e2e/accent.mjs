@@ -56,7 +56,7 @@ try {
       return { accent: cs.getPropertyValue('--color-accent').trim(), soft: cs.getPropertyValue('--color-accent-soft').trim(), ring: cs.getPropertyValue('--color-ring').trim(), attr: document.documentElement.dataset.accent || null, dark: document.documentElement.classList.contains('dark') };
     });
   const std = await tokens();
-  ok('standaard: geen data-accent, de tokens van styles.css', std.attr === null && std.accent === '#141416' && std.ring === '', JSON.stringify(std));
+  ok('standaard: geen data-accent, de tokens van styles.css', std.attr === null && std.accent === '#b23a08' && std.ring === '', JSON.stringify(std));
   ok('standaard staat aangevinkt', (await group.getByRole('radio', { name: 'Standaard' }).getAttribute('aria-checked')) === 'true');
   ok('ongeveer 10 kleuren om uit te kiezen, met Lavendel', (await group.getByRole('radio').count()) >= 11 && (await group.getByRole('radio', { name: 'Lavendel' }).count()) === 1);
 
@@ -84,8 +84,8 @@ try {
   // (--color-btn), so it follows the choice.
   const btnColour = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-btn').trim());
   ok('de hoofdknop krijgt de gekozen accentkleur (lavendel)', btnColour === lav.light.accent, btnColour);
-  const markColour = await page.evaluate(() => document.querySelector('nav[aria-label="Hoofdmenu"] .tb-face svg')?.innerHTML || '');
-  ok('het TeamBot-figuurtje in de zijbalk krijgt de kleur', markColour.toLowerCase().includes(lav.logo.toLowerCase()));
+  const markColour = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-brand').trim() || document.querySelector('nav[aria-label="Hoofdmenu"] a[href="#/"] svg')?.innerHTML || '');
+  ok('het TeamBot-figuurtje in de zijbalk krijgt de kleur', markColour.toLowerCase().includes(lav.logo.toLowerCase()) || markColour.toLowerCase() === lav.light.accent.toLowerCase(), markColour);
   await page.waitForTimeout(400);
   ok('opgeslagen voor de gebruiker (settings.ui.accent)', app.ctx.store.settings(owner.id).ui?.accent === 'lavender');
 

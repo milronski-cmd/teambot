@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, Bot, CircleStop, Globe, Hand, History, Keyboard, MonitorUp, Pause, PictureInPicture2, Play, Power, RefreshCw, User } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, CircleStop, Globe, Hand, History, Keyboard, MonitorUp, Pause, PictureInPicture2, Play, Power, RefreshCw, User, UserRound } from 'lucide-react';
 import { authUrl } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { t } from '../../lib/i18n';
@@ -28,7 +28,7 @@ export function StepList({ agentId, title, steps, compact }: { agentId: string; 
           <ul className={cx('divide-y divide-line rounded-xl border border-line', compact && 'max-h-80 overflow-y-auto')}>
             {steps.map((a) => (
               <li key={a.id} className="flex items-start gap-2 px-3 py-2 text-sm">
-                {a.actor === 'user' ? <User className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-label="Gebruiker" /> : <Bot className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-label="Bot" />}
+                {a.actor === 'user' ? <User className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-label="Gebruiker" /> : <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-label="Bot" />}
                 <div className="min-w-0 flex-1">
                   <div className={cx('break-words', (a.status === 'error' || a.status === 'denied') && 'text-danger')}>{a.summary}</div>
                   <div className="truncate text-xs text-muted">{fmtTime(a.created_at)}{a.url ? ` · ${a.url}` : ''}</div>
@@ -145,7 +145,7 @@ export function LivePanel({ agentId, compact = false }: { agentId: string; compa
           </Button>
         )}
         {iControl && (
-          <Button size="sm" variant="primary" icon={sticky ? <Play className="h-4 w-4" /> : <Bot className="h-4 w-4" />} loading={busy} onClick={() => post('/release', {}, 'De bot gaat verder')}>
+          <Button size="sm" variant="primary" icon={sticky ? <Play className="h-4 w-4" /> : <UserRound className="h-4 w-4" />} loading={busy} onClick={() => post('/release', {}, 'De bot gaat verder')}>
             {sticky ? 'Ga verder' : 'Geef terug aan bot'}
           </Button>
         )}

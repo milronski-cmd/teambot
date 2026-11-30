@@ -68,7 +68,10 @@ test('approval cards say what the bot wants, per tool and group, never a technic
   assert.equal(v('claude-code:Bash:danger', { command: 'git push' }, 'danger').tone, 'danger');
   assert.equal(v('codex-cli:netwerk', {}, 'danger').verb, 'wil internet gebruiken');
   assert.equal(v('opencode:edit').badge, 'Bestand');
-  assert.equal(v('mcp_gmail_send_email', {}, 'danger').verb, 'wil iets doen in gmail');
+  assert.equal(v('mcp_gmail_send_email', {}, 'danger').verb, 'wil een bericht versturen via Gmail');
+  assert.equal(v('mcp_google_gmail_send', {}, 'write').verb, 'wil een bericht versturen via Google');
+  assert.equal(v('mcp_google_ads_budget_set', {}, 'write').tone, 'danger');
+  assert.equal(v('mcp_stripe_lookup', {}, 'danger').verb, 'wil iets doen in Stripe');
   assert.equal(v('channel_send', { channel: 'WhatsApp' }, 'danger').verb, 'wil een bericht versturen via WhatsApp');
   assert.equal(v('desktop_request_access').tone, 'danger');
   assert.equal(v('iets_onbekends', {}, 'exec').verb, 'wil een opdracht uitvoeren');

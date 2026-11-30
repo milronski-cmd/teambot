@@ -1,4 +1,4 @@
-import { Activity, AlarmClock, Blocks, Brain, Ellipsis, Inbox, LayoutDashboard, MessageCircle, Settings, SquareKanban, Store } from 'lucide-react';
+import { Activity, AlarmClock, Blocks, BookOpen, Ellipsis, Inbox, LayoutDashboard, MessageCircle, Settings, SquareKanban, Store } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { settingsHostOf } from '../lib/palette';
 import { uiModules } from '../modules';
@@ -54,7 +54,7 @@ export const DESTINATIONS: Record<DestId, Destination> = {
   // Apps (4.17.0): the connections of the bots, a place of its own in the menu bar (was a page under Instellingen).
   apps: { id: 'apps', href: '#/m/mcp/', label: 'Apps', icon: Blocks, active: (r) => mod(r, 'mcp') },
   routines: { id: 'routines', href: '#/m/routines/', label: 'Routines', icon: AlarmClock, active: (r) => mod(r, 'routines') },
-  memory: { id: 'memory', href: '#/m/memory/', label: 'Geheugen', icon: Brain, active: (r) => mod(r, 'memory') },
+  memory: { id: 'memory', href: '#/m/memory/', label: 'Geheugen', icon: BookOpen, active: (r) => mod(r, 'memory') },
   market: { id: 'market', href: '#/m/skills/', label: 'Marktplaats', icon: Store, active: (r) => mod(r, 'skills') },
   settings: { id: 'settings', href: '#/settings', label: 'Instellingen', icon: Settings, active: (r) => !!settingsEntryOf(r) },
   more: { id: 'more', href: '#/more', label: 'Meer', icon: Ellipsis, active: (r) => r[0] === 'more' },

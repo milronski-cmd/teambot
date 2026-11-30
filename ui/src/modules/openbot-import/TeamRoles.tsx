@@ -1,4 +1,4 @@
-import { Crown, ExternalLink, FolderOpen, GraduationCap, SquareKanban, Users } from 'lucide-react';
+import { BookOpen, Crown, ExternalLink, FolderOpen, SquareKanban, Users } from 'lucide-react';
 import { Badge, Card, Field, Input, Select } from '../../components/ui';
 import { t, uiLocale } from '../../lib/i18n';
 import { formatNumber } from '../../lib/format';
@@ -210,7 +210,7 @@ export function RolesSection({ plan, roles, onRoles, selected, team }: { plan: P
         {specialists.length > 0 && (
           <div className="space-y-2 border-t border-line pt-3">
             <div className="flex items-center gap-1.5 text-sm font-medium">
-              <GraduationCap className="h-4 w-4 text-accent" /> Specialisten
+              <BookOpen className="h-4 w-4 text-accent" /> Specialisten
             </div>
             {!r.specialistsAvailable && <p className="text-xs text-muted">{r.specialistsNote}</p>}
             {specialists.map((s) => (

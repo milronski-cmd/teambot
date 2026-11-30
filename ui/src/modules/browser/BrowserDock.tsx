@@ -1,28 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Bot,
-  CircleStop,
-  Eraser,
-  Expand,
-  Globe,
-  Hand,
-  KeyRound,
-  Keyboard,
-  Lock,
-  LockOpen,
-  LogOut,
-  MonitorUp,
-  MoreVertical,
-  Pause,
-  PictureInPicture2,
-  Play,
-  Power,
-  RotateCw,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, CircleStop, Eraser, Expand, Globe, Hand, Keyboard, KeyRound, Lock, LockOpen, LogOut, MonitorUp, MoreVertical, Pause, PictureInPicture2, Play, Power, RotateCw, UserRound, X } from 'lucide-react';
 import { on } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { navigate } from '../../lib/router';
@@ -126,11 +104,27 @@ export function BrowserDock({ agentId }: { threadId: string; agentId: string | n
   const open = useDock((s) => !!(agentId && s.open[agentId]));
   const desktop = useIsDesktop();
   const wide = useMedia('(min-width: 1100px)');
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const isSheet = !!agentId && open && !desktop;
+  useEffect(() => {
+    if (!isSheet || !sheetRef.current?.parentElement) return;
+    const sibs = [...sheetRef.current.parentElement.children].filter((el) => el !== sheetRef.current) as HTMLElement[];
+    for (const s of sibs) {
+      s.setAttribute('aria-hidden', 'true');
+      s.inert = true;
+    }
+    return () => {
+      for (const s of sibs) {
+        s.removeAttribute('aria-hidden');
+        s.inert = false;
+      }
+    };
+  }, [isSheet]);
   if (!agentId || !open) return null;
   const close = () => useDock.getState().setOpen(agentId, false);
   if (!desktop)
     return (
-      <div className="safe-top safe-bottom safe-x fixed inset-0 z-50 flex flex-col bg-canvas" role="dialog" aria-modal="true" aria-label="Browser van de bot">
+      <div ref={sheetRef} className="safe-top safe-bottom safe-x fixed inset-0 z-50 flex flex-col bg-canvas" role="dialog" aria-modal="true" aria-label="Browser van de bot">
         <BrowserPanel agentId={agentId} onClose={close} variant="sheet" />
       </div>
     );
@@ -425,7 +419,7 @@ export function BrowserPanel({ agentId, onClose, variant }: { agentId: string; o
                 <LiveImage agentId={agentId} input={scr} active={active} filling={status.browser.filling} streamKey={streamKey} onReconnect={() => setStreamKey((k) => k + 1)} label={`Live beeld van de browser van ${name}: ${parts.host || 'lege pagina'}`} />
                 {pill && !status.browser.filling && (
                   <div className="pointer-events-none absolute bottom-2 start-2 flex max-w-[85%] items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs font-medium text-white shadow-lg" aria-live="polite">
-                    <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     <span className="truncate">{pill.summary}</span>
                   </div>
                 )}
@@ -464,7 +458,7 @@ export function BrowserPanel({ agentId, onClose, variant }: { agentId: string; o
             <div className={cx('shrink-0 space-y-2.5 px-3 pb-3 pt-3', sheet && 'border-t border-line bg-canvas')}>
               <div className="flex flex-wrap items-center gap-2">
                 {iControl ? (
-                  <Button variant="primary" size={sheet ? 'lg' : 'md'} icon={sticky ? <Play className="h-4 w-4" /> : <Bot className="h-4 w-4" />} loading={busy} onClick={() => post('/release', {})} className={cx(sheet && 'flex-1 justify-center')}>
+                  <Button variant="primary" size={sheet ? 'lg' : 'md'} icon={sticky ? <Play className="h-4 w-4" /> : <UserRound className="h-4 w-4" />} loading={busy} onClick={() => post('/release', {})} className={cx(sheet && 'flex-1 justify-center')}>
                     {sticky ? 'Ga verder' : `Geef terug aan ${name}`}
                   </Button>
                 ) : (
@@ -584,7 +578,7 @@ function RecentSteps({ agentId }: { agentId: string }) {
       <ul className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" tabIndex={0} aria-label="Laatste stappen">
         {rows.map((a) => (
           <li key={a.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-[13px]">
-            {a.actor === 'user' ? <Hand className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" aria-label="Jij" /> : a.actor === 'system' ? <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-label="TeamBot" /> : <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-label="Bot" />}
+            {a.actor === 'user' ? <Hand className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" aria-label="Jij" /> : a.actor === 'system' ? <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-label="TeamBot" /> : <UserRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-label="Bot" />}
             <span className={cx('min-w-0 flex-1 break-words', a.status === 'error' && 'text-danger')}>{a.summary}</span>
             <span className="shrink-0 text-xs text-muted">{new Date(a.created_at).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit' })}</span>
           </li>

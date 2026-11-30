@@ -208,7 +208,7 @@ export function nameLike(src) {
     .replace(/(^|\s)[/@$][\w.-]+/g, ' ') // commands and handles ("/invite @bot")
     .replace(/<[a-z][\w-]*>/g, ' ') // placeholder words ("Bearer <token>")
     .replace(/\b[a-z]+[-_]…?(?=\s|$)/g, ' ') // token prefixes ("xoxb-…", "tbmcp_")
-    .replace(/\b(https?|winget|npm|npx|pip|brew|curl|git|ssh|localhost|wifi|cmd)\b/g, ' '); // lowercase tool names
+    .replace(/\b(https?|winget|npm|npx|pip|brew|curl|git|ssh|localhost|wifi|cmd|irm|iex|scoop|choco|powershell)\b/g, ' '); // lowercase tool names
   // Dutch name particles between names ("J. de Vries", "Van der Berg", a business "Catering De Keuken") belong to the name.
   t = t.replace(/(?<=\p{Lu}[\p{L}.]*\s)(de|De|van|der|den|ter|ten)(?=\s+(?:(?:de|van|der|den|ter|ten)\s+)*\p{Lu})/gu, 'X');
   // A handle after a person's first and last name ("Jesse Vincent (obra)"), unless it is a Dutch word ("(aanbevolen)").
@@ -266,6 +266,7 @@ const noCode = (s) =>
     // A literal output marker with a variable name ("[verborgen: $NAAM]") is code, the same in every language.
     .replace(/\[[^\]]*\$[A-Z][A-Z0-9_]*\]/g, ' ')
     .replace(/https?:\/\/\S+|`[^`]*`|\S+@\S+\.\S+|\S*[\\/]\S*/g, ' ')
+    .replace(/\b(irm|iex|scoop|choco|powershell|winget|npx|npm|pip|brew|curl)\b/gi, ' ')
     // Ids with digits, colons or underscores ("qwen3.6-uncensored-snel:latest", "gpt-5.4-mini") are names.
     .replace(/\S*\p{L}\S*?[\d:_]\S+|\S*[\d_]\S*?\p{L}\S*/gu, (w) => (/^[\d.,:]+\p{L}{0,3}[.,;)]?$/u.test(w) ? w : ' '));
 /** Lowercase words of a text (letters only, at least `min`). */

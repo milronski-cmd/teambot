@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AlarmClock, AppWindow, Bell, BellOff, Bot, Brain, CheckCheck, Gauge, MessageCircleQuestion, MessagesSquare, Monitor, Settings, ShieldCheck, Sparkles, Store, Trash2, TriangleAlert, Users, X } from 'lucide-react';
+import { Blocks, AlarmClock, AppWindow, Bell, BellOff, BookOpen, CheckCheck, Gauge, MessageCircleQuestion, MessagesSquare, Monitor, Settings, ShieldCheck, Store, Trash2, TriangleAlert, UserRound, Users, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useApp } from '../../lib/store';
 import { navigate } from '../../lib/router';
@@ -34,14 +34,14 @@ import { Menu, Skeleton } from '../../components/overview';
 const KIND_ICON: Record<string, LucideIcon> = {
   approval: ShieldCheck,
   question: MessageCircleQuestion,
-  run: Bot,
+  run: UserRound,
   routine: AlarmClock,
   limit: Gauge,
   channel: MessagesSquare,
   team: Users,
-  memory: Brain,
+  memory: BookOpen,
   mcp: AppWindow,
-  skill: Sparkles,
+  skill: Blocks,
   warning: TriangleAlert,
   computer: Monitor,
   report: Store,
@@ -235,9 +235,8 @@ export function NotificationBell({ className, size = 'md', labeled }: { classNam
   const label = unread ? `Meldingen, ${unread} ongelezen` : 'Meldingen';
   const btn = cx('relative flex items-center justify-center text-muted hover:bg-surface-2 hover:text-fg', size === 'lg' ? 'h-11 w-11 rounded-full bg-surface-2 text-fg' : 'h-9 w-9 rounded-control coarse:h-11 coarse:w-11', className);
   const badge = !!unread && (
-    <span className={cx('absolute flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-warn-strong px-1 text-[10.5px] font-bold tabular-nums text-warn-fg', size === 'lg' ? '-end-0.5 -top-0.5' : '-end-1 -top-1')} aria-hidden>
-      {unread > 99 ? '99+' : unread}
-    </span>
+    // Calm (30 Nov 2026): a small dot that there is something new, not an orange number; the count is in the label.
+    <span className={cx('absolute size-2 rounded-full bg-brand ring-2 ring-[color:var(--color-rail)]', size === 'lg' ? 'end-2 top-2' : 'end-1.5 top-1.5')} aria-hidden />
   );
   if (!desktop)
     return (
@@ -371,7 +370,7 @@ export function NotificationSettings({ simple }: { simple?: boolean } = {}) {
       >
         <NotifyRows prefs={prefs} />
       </SettingsSection>
-      <SettingsSection title="Per bot" icon={Bot} tone="teal" hint="Hoeveel je van elke bot wilt horen." info={LEVEL_HINT}>
+      <SettingsSection title="Per bot" icon={UserRound} tone="teal" hint="Hoeveel je van elke bot wilt horen." info={LEVEL_HINT}>
         {agents.length === 0 ? (
           <p className="py-3 text-sm text-muted">Nog geen bots.</p>
         ) : (

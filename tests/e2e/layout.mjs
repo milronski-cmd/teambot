@@ -91,36 +91,26 @@ try {
   watch(d);
   await d.goto(`${app.url}/#token=${token}`);
   await d.waitForTimeout(1200);
-  // 4.17.0: the main menu is the menu bar at the top (places), the list of bots is the aside next to the chats.
+  // 4.18.18: one single sidebar (Hoofdmenu) with a plain list (Dashboard, Wacht op jou, Taken, Meer), the list of bots, and Instellingen at the bottom.
   const mainMenu = d.getByRole('navigation', { name: 'Hoofdmenu' });
-  const side = d.locator('aside').first();
+  const side = mainMenu;
   const menuCur = () => mainMenu.locator('a[aria-current="page"]').first().evaluate((a) => (a.getAttribute('aria-label') || a.textContent || '').trim()).catch(() => '');
 
-  // Sidebar: the fixed places in order, no Meer and no Teamwerk (0.4.5: Nu bezig and the Marktplaats are fixed places).
-  const fixed = await mainMenu.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => (a.getAttribute('aria-label') || a.textContent || '').trim()).filter((t) => ['Wacht op jou', 'Nu bezig', 'Taken', 'Marktplaats', 'Routines', 'Geheugen', 'Instellingen', 'Meer', 'Teamwerk'].includes(t)));
-  check('zijbalk: Wacht op jou, Taken, Marktplaats, Instellingen (geen Routines, Geheugen of Meer; Nu bezig via Taken)', fixed.join(',') === 'Wacht op jou,Taken,Marktplaats,Instellingen', fixed.join(','));
+  // Sidebar: Dashboard, Wacht op jou, Taken, Meer (with Routines, Geheugen, Apps, Marktplaats), and Instellingen.
+  const fixed = await mainMenu.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => (a.getAttribute('aria-label') || a.textContent || '').trim().replace(/(,\s*)?\d+$/, '')).filter((t) => ['Dashboard', 'Wacht op jou', 'Taken', 'Instellingen'].includes(t)));
+  check('zijbalk: Dashboard, Wacht, Taken, Instellingen (en Meer-menu)', fixed.join(',') === 'Dashboard,Wacht op jou,Taken,Instellingen' && (await mainMenu.getByRole('button', { name: 'Meer', exact: true }).count()) === 1, fixed.join(','));
   check('zijbalk: Taken gaat naar #/tasks', (await mainMenu.getByRole('link', { name: 'Taken', exact: true }).getAttribute('href')) === '#/tasks');
-  check('zijbalk: Marktplaats gaat naar #/m/skills/', (await mainMenu.getByRole('link', { name: 'Marktplaats', exact: true }).getAttribute('href')) === '#/m/skills/');
-  check('menubalk: Apps is een eigen plek (#/m/mcp/)', (await mainMenu.getByRole('link', { name: 'Apps', exact: true }).getAttribute('href')) === '#/m/mcp/');
+  await mainMenu.getByRole('button', { name: 'Meer', exact: true }).click();
+  check('zijbalk › Meer: Marktplaats gaat naar #/m/skills/', (await mainMenu.getByRole('menuitem', { name: 'Marktplaats', exact: true }).getAttribute('href')) === '#/m/skills/');
+  check('zijbalk › Meer: Apps gaat naar #/m/mcp/', (await mainMenu.getByRole('menuitem', { name: 'Apps', exact: true }).getAttribute('href')) === '#/m/mcp/');
+  await d.keyboard.press('Escape');
   // Each row ends in ONE signal (count that waits, working, unread); calm shows nothing, but says data-status="idle".
   const dots = await side.locator('[data-status]').evaluateAll((ds) => ds.map((x) => x.getAttribute('data-status')));
   check('zijbalk: elke bot heeft een statusbolletje (rustig: grijs)', dots.length >= 3 && dots.every((x) => x === 'idle'), dots.join(', '));
-  // The usage meters at the bottom: one ring per provider, each its own button (here the local Ollama); a click shows
-  // that provider only, one sentence per line. The gauge next to the rings goes to the whole usage page.
-  const meter = side.locator('button[data-usage-meter]');
-  await meter.waitFor({ timeout: 8000 }).catch(() => {});
-  check('zijbalk: gebruiksmeter onderaan', (await meter.count()) === 1);
-  if (await meter.count()) {
-    await meter.click();
-    check('gebruiksmeter: de ring heeft een eigen naam (Ollama …)', /^Ollama/.test((await meter.getAttribute('aria-label')) || ''), (await meter.getAttribute('aria-label')) || '');
-    check('gebruiksmeter: een aparte weg naar alle limieten', (await side.getByRole('link', { name: 'Gebruik en limieten' }).getAttribute('href')) === '#/m/usage/');
-    const pop = d.getByRole('dialog', { name: 'Ollama' });
-    const popText = (await pop.innerText().catch(() => '')).replace(/\s+/g, ' ');
-    check('gebruiksmeter: popover met Ollama (lokaal), een zin en de weg naar alle limieten', /Ollama/.test(popText) && /Lokaal/.test(popText) && /Alle limieten en verbruik per bot/.test(popText), popText.slice(0, 200));
-    await shot(d, 'gebruik');
-    await d.keyboard.press('Escape');
-    check('gebruiksmeter: Escape sluit, de focus staat weer op de knop', !(await pop.count()) && (await meter.evaluate((b) => b === document.activeElement)));
-  }
+  // 4.18.15: usage moved from the sidebar footer to the Dashboard (Verbruik tile).
+  await go(d, '#/dashboard', 800);
+  check('dashboard: tegel Verbruik gaat naar #/dashboard/verbruik', (await d.getByTestId('dashboard-stat-usage').getAttribute('href')) === '#/dashboard/verbruik');
+  await go(d, `#/t/${chatSam.id}`, 600);
   // One team ("Mijn team", made on the first look): nothing about teams in view.
   check('één team: geen teamkiezer', (await d.getByTestId('team-switcher').count()) === 0 && (await call('GET', '/teams')).length === 1);
   // Pinned bots: above the scrolling list (always in view), not again in the list.
@@ -185,21 +175,21 @@ try {
     const sideCur = await menuCur();
     check(`${h}: binnen Instellingen (${row} gemarkeerd, zijbalk op Instellingen)`, cur === row && sideCur === 'Instellingen', `${cur} / ${sideCur}`);
   }
-  // 4.17.0: Apps has its own place in the menu bar (no longer a page inside Instellingen).
+  // 4.18.18: Apps & Marktplaats live under Meer (their own pages, not inside Instellingen).
   await go(d, '#/m/mcp/');
-  check('#/m/mcp/: eigen plek (menubalk op Apps, niet binnen Instellingen)', (await menuCur()) === 'Apps' && !(await settingsNav.count()), await menuCur());
-  // 0.4.5: "Nu bezig" has its own place in the sidebar (no longer on the Geavanceerd page of Instellingen).
+  check('#/m/mcp/: eigen plek (niet binnen Instellingen)', !(await settingsNav.count()), await menuCur());
+  // 0.4.5: "Nu bezig" has its own place (via Taken, not inside Instellingen).
   await go(d, '#/m/usage/status');
   {
     const sideCur = await menuCur();
     check('#/m/usage/status: een eigen pagina (via Taken, niet binnen Instellingen)', !(await settingsNav.count()), `${sideCur} / instellingen: ${await settingsNav.count()}`);
   }
   await shot(d, 'instellingen-kanalen');
-  // The Marktplaats (0.4.5): its own place, not inside Instellingen; its tabs and details keep the sidebar on it.
+  // The Marktplaats: its own place (under Meer), not inside Instellingen.
   for (const h of ['#/m/skills/', '#/m/skills/mine']) {
     await go(d, h);
     const sideCur = await menuCur();
-    check(`${h}: eigen plek (zijbalk op Marktplaats, niet binnen Instellingen)`, sideCur === 'Marktplaats' && !(await settingsNav.count()), sideCur);
+    check(`${h}: eigen plek (niet binnen Instellingen)`, !(await settingsNav.count()), sideCur);
   }
   // Detail page under its list page; deep link with parameters keeps working.
   await go(d, '#/m/channels/nieuw');
@@ -402,10 +392,10 @@ try {
   const shop = await call('POST', '/teams', { name: 'Webshop', color: '#10b981' });
   await call('PUT', `/teams/${shop.id}/bots/${noor.id}`);
   await go(d, `#/t/${chatMila.id}`, 300);
-  // 4.17.0: the team switcher is in the menu bar (it filters Taken and the Dashboard too, so it is on every page).
-  const switcher = d.getByTestId('topbar').getByTestId('team-switcher').getByRole('button').first();
+  // 4.18.18: the team switcher is the header above the conversations in the sidebar.
+  const switcher = mainMenu.getByTestId('team-switcher').getByRole('button').first();
   const appeared = await until(async () => (await switcher.count()) === 1);
-  check('tweede team: de teamkiezer verschijnt vanzelf, in de menubalk', appeared);
+  check('tweede team: de teamkiezer verschijnt vanzelf, in de zijbalk', appeared);
   check('teamkiezer: begint op Alle teams (niets verborgen)', (await switcher.innerText()).includes('Alle teams') && (await d.getByRole('list', { name: 'Bots en groepen' }).innerText()).includes('Noor'));
   // Keyboard: Enter opens with the focus on the current choice, Escape closes and gives the focus back.
   await switcher.focus();
@@ -497,7 +487,7 @@ try {
   await mainSide.getByTestId('team-switcher').getByRole('button').first().click();
   await mp.getByRole('menuitemradio', { name: /Mijn team/ }).click();
   await mp.waitForTimeout(400);
-  const tiles = await mp.locator('aside').first().getByRole('group', { name: 'Vastgezette bots' }).getByRole('link').allInnerTexts();
+  const tiles = await mainSide.getByRole('group', { name: 'Vastgezette bots' }).getByRole('link').allInnerTexts();
   check('hoofdbot: eerste tegel, ook met een ander team gekozen', !!tiles[0]?.includes('Noor') && tiles.some((x) => x.includes('Mila')), tiles.join(' | ').replace(/\n/g, ' '));
   await shot(mp, 'hoofdbot');
   await mainCtx.close();

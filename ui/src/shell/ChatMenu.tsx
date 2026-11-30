@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, BookmarkPlus, Bot, Copy, Download, Ellipsis, Eraser, Eye, FileJson, FileText, FolderInput, MessageSquarePlus, MoreVertical, PanelRight, Pencil, Pin, Search, Settings2, Shrink, Star, Trash2 } from 'lucide-react';
+import { Archive, BookmarkPlus, Copy, Download, Ellipsis, Eraser, Eye, FileJson, FileText, FolderInput, MessageSquarePlus, MoreVertical, PanelRight, Pencil, Pin, Search, Settings2, Shrink, Star, Trash2, UserRound } from 'lucide-react';
 import { authUrl } from '../lib/api';
 import type { Agent, Thread } from '../lib/types';
 import { Button } from '../components/ui';
@@ -171,7 +171,7 @@ export function ChatMenu({
                         <Eye aria-hidden />
                         <span className="min-w-0 truncate">Wat {agent.name} zag en deed</span>
                       </a>
-                      <SubmenuRow icon={<Bot aria-hidden />} onOpen={() => show('bot', true)}>
+                      <SubmenuRow icon={<UserRound aria-hidden />} onOpen={() => show('bot', true)}>
                         Bot beheren
                       </SubmenuRow>
                     </>

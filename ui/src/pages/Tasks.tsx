@@ -1,5 +1,5 @@
 import React, { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, CircleAlert, Flag, FlaskConical, Hourglass, ListChecks, MessageSquare, Paperclip, Plus, Repeat, Scale, ScrollText, Sparkles, Table2, Trash2, Users, Waypoints } from 'lucide-react';
+import { Activity, CircleAlert, Flag, FlaskConical, Hourglass, ListChecks, MessageSquare, Paperclip, PenLine, Plus, Repeat, Scale, ScrollText, Table2, Trash2, Users, Waypoints } from 'lucide-react';
 import { TaskLinks } from '../modules/routines/Head';
 import { useAdvanced } from '../shell/advanced';
 import { api, on } from '../lib/api';
@@ -227,12 +227,12 @@ function TaskCard({ t, plain, onOpen, onMoved }: { t: BoardTask; plain?: Plain; 
       <button type="button" onClick={onOpen} className="block w-full rounded-xl p-3 text-start">
         {plain ? (
           <>
-            <span className="line-clamp-3 block pe-7 font-semibold leading-snug" data-testid="task-plain">
+            <span className="line-clamp-3 block pe-7 font-medium leading-snug" data-testid="task-plain">
               {plain.wat}
             </span>
             {plain.waarom && <span className="mt-1 line-clamp-2 block text-[13px] leading-snug text-muted">{plain.waarom}</span>}
             {plain.wacht && t.column !== 'done' && (
-              <span className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-soft px-2 py-1 text-[12px] leading-snug text-warn">
+              <span className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug text-muted">
                 <Hourglass className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span className="line-clamp-2">{plain.wacht}</span>
               </span>
@@ -243,7 +243,7 @@ function TaskCard({ t, plain, onOpen, onMoved }: { t: BoardTask; plain?: Plain; 
           </>
         ) : (
           <>
-            <span className="line-clamp-3 block pe-7 font-semibold leading-snug [overflow-wrap:anywhere]" translate="no">
+            <span className="line-clamp-3 block pe-7 font-medium leading-snug [overflow-wrap:anywhere]" translate="no">
               {t.title}
             </span>
             {t.result && (
@@ -301,7 +301,7 @@ function Column({ id, label, hint, list, plain, onOpen, onMoved }: { id: Place; 
         dragged = null;
         if (t && droppable) void moveAndTell(t, id as ColumnId, onMoved);
       }}
-      className={cx('min-w-0 rounded-card border p-2 transition-colors duration-150', over ? 'border-line-strong bg-surface-3' : id === 'review' && list.length ? 'tb-ask' : 'border-transparent bg-surface-2')}
+      className={cx('min-w-0 rounded-card border p-2 transition-colors duration-150', over ? 'border-line-strong bg-surface-3' : 'border-transparent bg-surface-2')}
     >
       <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
         <h2 className="text-[13px] font-semibold">{label}</h2>
@@ -461,7 +461,7 @@ function TaskDetails({ t, plain, onClose, onChanged }: { t: BoardTask; plain?: P
         {plain && (
           <section className="space-y-1.5 rounded-2xl border border-line bg-surface-2/60 p-3.5" data-testid="task-plain-details">
             <h3 className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-muted">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden /> In gewone woorden
+              <PenLine className="h-3.5 w-3.5" aria-hidden /> In gewone woorden
             </h3>
             <p className="text-[15px] font-semibold leading-snug">{plain.wat}</p>
             {plain.waarom && <p className="text-sm text-muted">{plain.waarom}</p>}

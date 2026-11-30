@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { GraduationCap } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { BotAvatar } from '../components/BotFace';
@@ -54,7 +54,7 @@ export function Learned({ onOpen }: { onOpen(): void }) {
   if (!shown.length)
     return (
       <Card>
-        <EmptyState icon={<GraduationCap />} title="Nog niets geleerd" action={<Button onClick={onOpen}>Naar open vragen</Button>}>
+        <EmptyState icon={<BookOpen />} title="Nog niets geleerd" action={<Button onClick={onOpen}>Naar open vragen</Button>}>
           Beantwoord je een vraag van een bot, dan onthoudt je team het antwoord en vraagt het niet opnieuw.
         </EmptyState>
       </Card>

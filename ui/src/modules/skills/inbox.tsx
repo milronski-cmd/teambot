@@ -87,8 +87,8 @@ export function DraftInbox() {
   if (!drafts.length) return null;
   return (
     <section aria-labelledby="inbox-skills" className="space-y-3">
-      <h2 id="inbox-skills" className="flex items-center gap-2 pt-2 text-[15px] font-bold tracking-tight">
-        <Puzzle className="h-4 w-4 text-muted" aria-hidden /> {t('Skills die op jou wachten')} <span className="font-semibold tabular-nums text-muted">{drafts.length}</span>
+      <h2 id="inbox-skills" className="pt-2 text-[15px] font-semibold tracking-tight">
+        {t('Skills die op jou wachten')} <span className="font-normal tabular-nums text-muted">{drafts.length}</span>
       </h2>
       {drafts.slice(0, 10).map((s) => (
         <DraftCard key={s.id} s={s} onDone={reload} />

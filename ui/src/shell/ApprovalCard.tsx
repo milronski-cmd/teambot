@@ -59,7 +59,7 @@ export function QuestionCard({ title, subtitle, options, meta, busy, onAnswer, o
     <div role="group" aria-label={label} className="w-full overflow-hidden rounded-card border tb-ask p-4">
       {meta && <div className="mb-2">{meta}</div>}
       <div className="flex items-start gap-2">
-        <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-warn" aria-hidden />
+        <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="whitespace-pre-wrap text-[15px] font-bold leading-snug">{title}</div>
           {subtitle && <div className="mt-1 text-[13.5px] text-muted">{subtitle}</div>}
@@ -166,7 +166,7 @@ function DefaultApprovalCard({ a, showThreadLink }: { a: Approval; showThreadLin
       {a.interrupted_at && <Interrupted a={a} />}
       {a.parked_at && <Parked a={a} />}
       <div className="mt-2 flex items-start gap-2">
-        <span className={cx('mt-[7px] h-2 w-2 shrink-0 rounded-full', danger ? 'bg-danger' : 'bg-warn')} aria-hidden />
+        <span className={cx('mt-[7px] h-2 w-2 shrink-0 rounded-full', danger ? 'bg-danger' : 'bg-accent')} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="whitespace-pre-wrap break-words text-[15px] font-bold leading-snug">{stripRefs(a.summary)}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-muted">
@@ -233,7 +233,7 @@ function FormCard({ a, busy, decide, showThreadLink }: { a: Approval; busy: stri
           {a.interrupted_at && <Interrupted a={a} question />}
         </div>
         <div className="flex items-start gap-2">
-          <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-warn" aria-hidden />
+          <span className="mt-[7px] h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
           <div className="whitespace-pre-wrap text-[15px] font-bold leading-snug">{a.input?.title || a.summary}</div>
         </div>
         {fields.map((f) => {

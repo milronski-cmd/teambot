@@ -29,7 +29,7 @@ const showInactive = BrowserWindow.prototype.showInactive;
 BrowserWindow.prototype.showInactive = function (this: BrowserWindow) {
   shown++;
   this.setOpacity(0);
-  this.setIgnoreMouseEvents(true);
+  this.setIgnoreMouseEvents(true, { forward: true });
   this.setFocusable(false);
   return showInactive.call(this);
 };

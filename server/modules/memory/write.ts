@@ -35,6 +35,8 @@ export interface NoteIn {
    * archive, or make room: the oldest lines go to the archive (makeRoom) and the new ones come in.
    */
   full?: 'refuse' | 'archive' | 'room';
+  /** Move a line it replaces or repeats elsewhere under `section` (addToBody `move`). */
+  move?: boolean;
 }
 
 export interface NoteOut {
@@ -56,8 +58,11 @@ export interface NoteOut {
 function roomFor(d: any, body: string, text: string): { body: string; removed: string[] } | null {
   if (d.core === 'owner') return null;
   const fresh = new Set(tidyBody(text).split('\n').map(lineKey).filter(Boolean));
-  return makeRoom(body, limitOf(d), { keep: (l) => fresh.has(lineKey(l)), keepPart: (h) => /^opdrachten van de eigenaar$/i.test(h) });
+  return makeRoom(body, limitOf(d), { keep: (l) => fresh.has(lineKey(l)), keepPart: (h) => /^opdrachten van de eigenaar$/i.test(h) || h.toLowerCase() === DECISIONS_SECTION.toLowerCase() });
 }
+
+/** The part of a team's Overzicht with the owner's decisions for the whole team (note_bot decision=true); it never makes room. */
+export const DECISIONS_SECTION = 'Besluiten en afspraken van de eigenaar';
 
 /** What a bot is told after older lines made way: which ones, so it can put back what still holds. */
 function roomText(removed: string[]): string {
@@ -88,7 +93,7 @@ export function writeNote(svc: MemoryService, n: NoteIn): NoteOut {
   const base = { dossier: d, changeId: null, archived: 0 };
   const where = `dossier “${d.title}” [d:${d.ref}]`;
   if (n.actor.idemKey && svc.store.one('SELECT 1 FROM memory_changes WHERE user_id = ? AND idem_key = ? LIMIT 1', d.user_id, n.actor.idemKey)) return { ...base, action: 'same', reason: 'idempotent', message: 'Al verwerkt.' };
-  const next = addToBody(String(d.body || ''), n.text, n.section, n.key);
+  const next = addToBody(String(d.body || ''), n.text, n.section, n.key, { move: n.move });
   if (!next) return { ...base, action: 'same', message: `Dat stond al in ${where}; er is niets gewijzigd.` };
   try {
     const w = writeBody(svc, d.id, next.body, n.actor);

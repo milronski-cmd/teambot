@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Check, ChevronDown, CircleAlert, Copy, Loader2, MessageSquare, Sparkles, Trash2, Settings2, ShieldCheck, ScrollText } from 'lucide-react';
+import { Archive, Check, ChevronDown, CircleAlert, Copy, Loader2, MessageSquare, PenLine, ScrollText, Settings2, ShieldCheck, Trash2 } from 'lucide-react';
 import { EditorSaveContext, changedFields, dirtySectionKeys, flushSections, prepareSections, unsavedLabels, type EditorSaveApi, type EditorSection } from '../lib/editorSave';
 import { formatList, tText } from '../lib/format';
 import { api } from '../lib/api';
@@ -955,7 +955,7 @@ function BotPage({ id }: { id: string }) {
           </Card>
 
           <Card className="space-y-4 p-5">
-            <CardHead icon={Sparkles} tone="violet" title="AI en model" />
+            <CardHead icon={PenLine} tone="violet" title="AI en model" />
             {providerOptions.length === 0 ? (
               <EmptyLine href="#/settings/providers" action="AI koppelen">
                 Er is nog geen AI gekoppeld.
@@ -1027,7 +1027,7 @@ function BotPage({ id }: { id: string }) {
             {/* What the owner told it in a conversation, in its Werknotities: here too, so all it must do is in one spot. */}
             {existing && <AgentOrders agentId={existing.id} />}
             <div className="space-y-1.5">
-              <Button size="sm" icon={<Sparkles className="h-4 w-4" />} loading={gen.busy} disabled={!genFrom || !genEngine} onClick={() => generate()} title={genFrom ? undefined : 'Vul eerst een rol in'}>
+              <Button size="sm" icon={<PenLine className="h-4 w-4" />} loading={gen.busy} disabled={!genFrom || !genEngine} onClick={() => generate()} title={genFrom ? undefined : 'Vul eerst een rol in'}>
                 Laat AI de instructies schrijven
               </Button>
               {genErr && !gen.busy && (

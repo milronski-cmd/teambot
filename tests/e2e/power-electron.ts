@@ -35,8 +35,9 @@ app.whenReady().then(async () => {
     const ctx = handle.ctx;
     const owner = ctx.auth.owner() || (ctx.auth.ensureLocalOwner(), ctx.auth.owner())!;
     let s = ctx.services.power.state();
-    check('desktop-app: optie beschikbaar, standaard uit', s.available === true && s.enabled === false, JSON.stringify(s));
-    // A routine that starts in 10 minutes (the owner's TeamBot), option still off: nothing held.
+    check('desktop-app: optie beschikbaar, standaard aan', s.available === true && s.enabled === true, JSON.stringify(s));
+    // A routine that starts in 10 minutes with option switched off: nothing held.
+    ctx.store.setSetting(owner.id, 'keepAwake', false);
     const agent = ctx.store.createAgent(owner.id, { name: 'Nachtwacht' });
     const now = Date.now();
     ctx.store.insert('routines', { id: 'rt_live', user_id: owner.id, agent_id: agent.id, name: 'Ochtendnieuws', prompt: 'x', status: 'active', schedule: { kind: 'none' }, timezone: 'Europe/Amsterdam', options: {}, next_run_at: new Date(now + 10 * 60_000).toISOString(), created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString() });

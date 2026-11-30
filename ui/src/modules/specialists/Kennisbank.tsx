@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ban, BookOpen, Brain, Check, ChevronRight, ExternalLink, GraduationCap, Lightbulb, Plus, RotateCcw, Settings2, Trash2, Wand2 } from 'lucide-react';
+import { Ban, BookOpen, Check, ChevronRight, ExternalLink, Info, PenLine, Plus, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import { askConfirm, Badge, Button, Card, EmptyState, Field, Input, Modal, Page, PageHeader, Tabs, Textarea, cx, toast, toastError, useAsync, CardHead } from '../../components/ui';
 import { Fold, Menu, SkeletonRows } from '../../components/overview';
 import { MoreInfo } from '../../components/MoreInfo';
@@ -64,7 +64,7 @@ function SpecialistList() {
       <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6">
         {active.length === 0 ? (
           <Card>
-            <EmptyState icon={<GraduationCap />} title="Nog geen specialisten" action={<Button onClick={() => navigate('/agents')}>Naar je bots</Button>}>
+            <EmptyState icon={<BookOpen />} title="Nog geen specialisten" action={<Button onClick={() => navigate('/agents')}>Naar je bots</Button>}>
               Maak van een bot een specialist bij de bot zelf, onder Specialisme.
             </EmptyState>
           </Card>
@@ -142,13 +142,13 @@ function Kennisbank({ agentId, tab }: { agentId: string; tab: Tab }) {
               variant="secondary"
               items={[
                 { label: 'Instellingen van deze bot', icon: <Settings2 />, href: `#/agents/${agentId}/edit` },
-                !!v.dossierId && { label: 'In Geheugen bekijken', icon: <Brain />, href: `#/m/memory/dossiers/${v.dossierId}` },
+                !!v.dossierId && { label: 'In Geheugen bekijken', icon: <BookOpen />, href: `#/m/memory/dossiers/${v.dossierId}` },
               ]}
             />
             {v.enabled && (
               <Button
                 variant="primary"
-                icon={<GraduationCap className="h-4 w-4" />}
+                icon={<BookOpen className="h-4 w-4" />}
                 loading={learn.busy}
                 onClick={() =>
                   learn.run(async () => {
@@ -455,7 +455,7 @@ function GoalsTab({ agentId, enabled }: { agentId: string; enabled: boolean }) {
           <ul>
             {open.map((g) => (
               <li key={g.id} className="flex flex-wrap items-center gap-2 border-b border-line py-3 last:border-0">
-                <Lightbulb className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+                <Info className="h-4 w-4 shrink-0 text-accent" aria-hidden />
                 <span className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">{g.question}</span>
                 <Badge>{ORIGIN[g.origin]}</Badge>
                 {g.hits > 1 && <Badge tone="warn">{t('{0} keer gevraagd', g.hits)}</Badge>}

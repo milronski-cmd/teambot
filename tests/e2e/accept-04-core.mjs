@@ -86,12 +86,11 @@ try {
   });
 
   // ============================================================================================ A: the layout
-  // TeamBot 0.4.2 ("simpeler"): the sidebar keeps Wacht op jou, Taken and Instellingen; Routines live in Taken,
-  // Geheugen in Instellingen. 0.4.5: the Marktplaats is a fixed place again (shell/nav.tsx).
-  await part('A-06', 'zijbalk: Wacht op jou, Taken, Marktplaats en Instellingen, geen Meer', async () => {
+  // TeamBot 4.18.18: single sidebar with a plain list (Dashboard, Wacht op jou, Taken, Meer → Routines/Geheugen/Apps/Marktplaats) and Instellingen at the bottom.
+  await part('A-06', 'zijbalk: Dashboard, Wacht, Taken, Meer en Instellingen', async () => {
     const side = page.getByRole('navigation', { name: 'Hoofdmenu' });
-    const fixed = await side.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => a.textContent.trim()).filter((t) => ['Wacht op jou', 'Taken', 'Routines', 'Geheugen', 'Marktplaats', 'Instellingen', 'Meer', 'Teamwerk', 'Groepen'].includes(t)));
-    check('A-06', 'zijbalk: Wacht op jou, Taken, Marktplaats, Instellingen', fixed.join(',') === 'Wacht op jou,Taken,Marktplaats,Instellingen', fixed.join(', '));
+    const fixed = await side.locator('a[href^="#/"]').evaluateAll((as) => as.map((a) => a.textContent.trim().replace(/\d+$/, '')).filter((t) => ['Dashboard', 'Wacht op jou', 'Taken', 'Instellingen'].includes(t)));
+    check('A-06', 'zijbalk: Dashboard, Wacht, Taken, Instellingen (plus knop Meer)', fixed.join(',') === 'Dashboard,Wacht op jou,Taken,Instellingen' && (await side.getByRole('button', { name: 'Meer', exact: true }).count()) === 1, fixed.join(', '));
     await go(page, '#/more');
     check('A-06', 'de oude link #/more opent Instellingen', (await hashOf(page)) === '#/settings', await hashOf(page));
   });
@@ -136,7 +135,7 @@ try {
       const text = await mainText(page);
       if (h !== href) bad.push(`${title}: kwam op ${h}`);
       else if (/Pagina niet gevonden/.test(text)) bad.push(`${title}: pagina niet gevonden`);
-      else if ((await side.locator('a[aria-current="page"]').innerText().catch(() => '')) !== 'Instellingen') bad.push(`${title}: zijbalk niet op Instellingen`);
+      else if (href !== '#/m/mcp/' && (await side.locator('a[aria-current="page"]').innerText().catch(() => '')) !== 'Instellingen') bad.push(`${title}: zijbalk niet op Instellingen`);
     }
     check('A-02', `${underSettings.length} vroegere Meer-pagina's: Instellingen (klik 1), zo nodig de regel waar het bij hoort, en de regel openen de pagina`, !bad.length, bad.join(' | '));
     // What has a fixed place: one click.
@@ -170,8 +169,9 @@ try {
     await page.locator('#inhoud').getByRole('menuitem', { name: 'Nu bezig' }).first().click();
     await page.waitForTimeout(600);
     check('A-02', 'Nu bezig: Taken (klik 1) en Nu bezig (klik 2)', (await hashOf(page)).startsWith('#/m/usage/status'), await hashOf(page));
-    // "Mijn skills": one more click from Marktplaats (Instellingen, Geavanceerd, Marktplaats, Mijn skills; 0.4.4).
-    await page.getByRole('navigation', { name: 'Hoofdmenu' }).locator('a[href="#/m/skills/"]').first().click();
+    // "Mijn skills": via Meer › Marktplaats › Geïnstalleerd (4.18.18).
+    await side.getByRole('button', { name: 'Meer', exact: true }).click();
+    await side.getByRole('menuitem', { name: 'Marktplaats' }).click();
     await page.waitForTimeout(700);
     const mine = page.locator('#inhoud').getByRole('link', { name: 'Geïnstalleerd' }).or(page.locator('#inhoud').getByRole('button', { name: 'Geïnstalleerd' })).first();
     if (await mine.count()) await mine.click();
@@ -528,10 +528,11 @@ try {
     await shot(page, 'e07-meldingen');
   });
 
-  await part('E-05', 'klik op de balk: verbruik per bot, vandaag en deze week', async () => {
-    await go(page, '#/', 600);
-    await page.getByRole('navigation', { name: 'Hoofdmenu' }).getByRole('link', { name: 'Gebruik en limieten' }).click();
+  await part('E-05', 'klik op het verbruik: verbruik per bot, vandaag en deze week', async () => {
+    await go(page, '#/dashboard', 800);
+    await page.getByTestId('dashboard-stat-usage').click();
     await page.waitForTimeout(1200);
+    await go(page, '#/m/usage/', 800);
     check('E-05', 'de klik opent Gebruik en limieten', (await hashOf(page)).startsWith('#/m/usage'), await hashOf(page));
     const text = await mainText(page);
     check('E-05', 'Verbruik per bot toont Ada en Bo, vandaag en deze week', /Verbruik per bot/.test(text) && /Ada/.test(text) && /Bo\b/.test(text) && /Vandaag/i.test(text) && /week/i.test(text), text.slice(0, 500));

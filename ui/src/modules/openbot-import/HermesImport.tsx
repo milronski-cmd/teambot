@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlarmClock, Bot, Brain, CheckCircle2, ClipboardList, Puzzle } from 'lucide-react';
+import { AlarmClock, BookOpen, CheckCircle2, ClipboardList, Puzzle, UserRound } from 'lucide-react';
 import { Badge, Card, Input, Select, Spinner, cx } from '../../components/ui';
 import { BotAvatar } from '../../components/BotFace';
 import { t } from '../../lib/i18n';
@@ -108,7 +108,7 @@ export function HermesImport() {
         <>
           <PlanTop path={plan.source.home} attention={plan.attention} reading={busy === 'read'} onRead={read} />
 
-          <Section icon={<Bot className="h-4 w-4" />} title="Bots" count={t('{0} van {1}', bots.size, plan.bots.length)} actions={<AllNone onAll={() => setBots(new Set(plan.bots.filter((b) => !b.existing).map((b) => b.key)))} onNone={() => setBots(new Set())} />}>
+          <Section icon={<UserRound className="h-4 w-4" />} title="Bots" count={t('{0} van {1}', bots.size, plan.bots.length)} actions={<AllNone onAll={() => setBots(new Set(plan.bots.filter((b) => !b.existing).map((b) => b.key)))} onNone={() => setBots(new Set())} />}>
             <Card className="divide-y divide-line">
               {plan.bots.map((b) => (
                 <div key={b.key} className={cx('flex items-start gap-3 px-4 py-3', !bots.has(b.key) && 'opacity-70')}>
@@ -187,7 +187,7 @@ export function HermesImport() {
           </Section>
 
           {plan.memories.total + plan.memories.userFacts > 0 && (
-            <Section icon={<Brain className="h-4 w-4" />} title="Herinneringen">
+            <Section icon={<BookOpen className="h-4 w-4" />} title="Herinneringen">
               <Card className="space-y-2 px-4 py-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <span className="text-sm">{t('{0, plural, one {# notitie van de bots} other {# notities van de bots}} en {1, plural, one {# ding over jou} other {# dingen over jou}}', plan.memories.total, plan.memories.userFacts)}</span>

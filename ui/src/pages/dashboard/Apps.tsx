@@ -74,7 +74,7 @@ export function AppsSection({ apps, compact }: { apps: AppRow[] | null; compact?
                 <a
                   key={a.id}
                   href={`#/m/mcp/c/${a.id}`}
-                  className="group block rounded-card transition-transform hover:-translate-y-0.5"
+                  className="group block rounded-card"
                   data-testid="dashboard-app"
                 >
                   <Card className="flex h-full items-center gap-3 p-3 transition-colors group-hover:border-fg/30">

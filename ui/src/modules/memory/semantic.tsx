@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Download, Sparkles, Trash2, Search } from 'lucide-react';
+import { Download, PenLine, Search, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { Button, Card, Field, Select, Toggle, useAsync, CardHead } from '../../components/ui';

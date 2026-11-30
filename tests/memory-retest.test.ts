@@ -94,7 +94,7 @@ test('memory full: notes over their quota → said in the chat right there; a fu
     await freeEngine(t);
     await t.api('PUT', '/memory/settings', { extractor: 'free' });
     const ov = (await t.api('GET', '/memory/dossiers')).find((d: any) => d.core === 'overview');
-    const filler = Array.from({ length: 70 }, (_, i) => `- Regel ${i} over een lopend project met genoeg woorden om het dossier te vullen, nummer ${i * 7}.`).join('\n').slice(0, ov.body_limit - 10);
+    const filler = Array.from({ length: 110 }, (_, i) => `- Regel ${i} over een lopend project met genoeg woorden om het dossier te vullen, nummer ${i * 7}.`).join('\n').slice(0, ov.body_limit - 10);
     await t.api('PATCH', `/memory/dossiers/${ov.id}`, { body: filler });
     setShortCallFake((system) => (/Je bent het geheugen van TeamBot/.test(system) ? 'Overzicht: Offertes gaan altijd via Jan\nSamenvatting: Over offertes.' : ''));
     t.script.push({ text: 'Begrepen.' });

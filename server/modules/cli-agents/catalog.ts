@@ -200,7 +200,7 @@ export const CLI_DEFS: CliDef[] = [
     billing: 'free',
     // TeamBot keeps its own copy (runtimes.ts, from the GitHub releases); npm only has the older 1.x line.
     npmPackage: 'opencode-ai',
-    install: { unix: 'curl -fsSL https://opencode.ai/v2/install | bash', npm: 'npm i -g opencode-ai', windows: 'scoop install opencode  (of: choco install opencode)', brew: 'brew install anomalyco/tap/opencode-v2' },
+    install: { unix: 'curl -fsSL https://opencode.ai/v2/install | bash', npm: 'npm i -g opencode-ai', windows: 'scoop install opencode / choco install opencode', brew: 'brew install anomalyco/tap/opencode-v2' },
     login: 'opencode auth login',
     docsUrl: 'https://opencode.ai/docs/acp/',
     description: 'OpenCode via het Agent Client Protocol (opencode acp). Heeft gratis modellen zonder account (OpenCode Zen, bijv. opencode/big-pickle) en werkt ook met lokale Ollama-modellen en de providers die je in OpenCode koppelde.',

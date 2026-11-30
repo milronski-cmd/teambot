@@ -17,6 +17,17 @@ import { stripRefs } from '../lib/preview';
 import { uiModules, useInboxExtraCount } from '../modules';
 import { Learned } from './InboxLearned';
 
+/** One request in plain words (4.23.0): "Aan simone@… · Je aanvraag bij KozijnRadar" and the start of the message, not the raw tool call. */
+function plainLine(a: Approval): { head: string; sub: string } {
+  const i = a.input && typeof a.input === 'object' ? a.input : {};
+  const to = i.to || i.recipient || i.email || i.phone || i.chat || '';
+  const subject = i.subject || i.title || i.name || '';
+  const body = String(i.body || i.text || i.message || i.content || '').replace(/\s+/g, ' ').trim();
+  if (to || subject) return { head: [to ? `Aan ${Array.isArray(to) ? to.join(', ') : to}` : '', subject].filter(Boolean).join(' · '), sub: body.slice(0, 160) };
+  const sum = stripRefs(a.summary).replace(/^[^·:]{1,40}·\s*[a-z0-9_]+:\s*/i, '');
+  return { head: sum.slice(0, 160), sub: '' };
+}
+
 /** A form answer is stored as JSON; show its values ("Sanne, herfst"), never the raw JSON. */
 function answerText(answer: string): string {
   try {
@@ -40,7 +51,7 @@ function ApprovalGroup({ items, name }: { items: Approval[]; name: string }) {
     <Card className="p-3 sm:p-4" role="group" aria-label={label}>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <h2 className="text-[15px] font-bold">{title}</h2>
-        <span className="text-xs text-muted">Open een regel om hem te lezen en te beslissen.</span>
+        <span className="text-xs text-muted">Klik op een regel om alles te lezen en te beslissen.</span>
       </div>
       <ul className="mt-2 divide-y divide-line">
         {items.map((a, n) => (
@@ -52,7 +63,10 @@ function ApprovalGroup({ items, name }: { items: Approval[]; name: string }) {
             ) : (
               <button className="flex w-full items-start gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-surface-2 coarse:min-h-11" onClick={() => setOpen(a.id)} aria-expanded={false}>
                 <span className="mt-0.5 w-5 shrink-0 text-right text-xs font-semibold text-muted">{n + 1}</span>
-                <span className={cx('min-w-0 flex-1 text-sm', 'line-clamp-2 break-words')}>{stripRefs(a.summary)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-1 break-words text-sm font-medium">{plainLine(a).head}</span>
+                  {plainLine(a).sub && <span className="line-clamp-1 break-words text-[13px] text-muted">{plainLine(a).sub}</span>}
+                </span>
                 <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden />
               </button>
             )}
@@ -60,6 +74,30 @@ function ApprovalGroup({ items, name }: { items: Approval[]; name: string }) {
         ))}
       </ul>
     </Card>
+  );
+}
+
+/** The order of the sections in Wacht op jou: what blocks work first, what the bots learned last. */
+const ORDER = ['teamdata', 'quality', 'channels', 'skills', 'rooms', 'routines', 'memory'];
+const NAMES: Record<string, string> = { teamdata: 'Taken en beslissingen', quality: 'Te controleren', channels: 'Klanten', skills: 'Skills', rooms: 'Voorstellen', routines: 'Kansen', memory: 'Geleerd' };
+
+/**
+ * One calm line on top (4.23.0): what waits, per kind, each a jump to its section, so nothing is missed further down.
+ * Every module's count hook is called in the same order on every render (the list of modules never changes).
+ */
+function Overview({ approvals }: { approvals: number }) {
+  const counts = uiModules.filter((m) => m.inbox?.useCount).map((m) => ({ id: m.id, n: m.inbox!.useCount!() }));
+  const parts = [{ id: 'approvals', n: approvals }, ...[...counts].sort((x, y) => (ORDER.indexOf(x.id) + 1 || 99) - (ORDER.indexOf(y.id) + 1 || 99))].filter((p) => p.n > 0);
+  if (parts.length < 2) return null;
+  const go = (id: string) => document.getElementById(`inbox-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return (
+    <nav aria-label="Wat er op je wacht" className="flex flex-wrap gap-x-4 gap-y-1 pb-1 text-sm text-muted">
+      {parts.map((p) => (
+        <button key={p.id} type="button" onClick={() => go(p.id)} className="rounded hover:text-fg hover:underline underline-offset-4">
+          {p.id === 'approvals' ? 'Toestemming' : NAMES[p.id] || uiModules.find((m) => m.id === p.id)?.label} <span className="tabular-nums text-fg">{p.n}</span>
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -98,6 +136,7 @@ export function InboxPage() {
           ]}
         />
         <div key={tab} className="tb-in space-y-3 pt-4">
+          {tab === 'open' && <Overview approvals={pending.length} />}
           {tab === 'open' &&
             (pending.length === 0 && extra === 0 ? (
               <EmptyState
@@ -108,13 +147,21 @@ export function InboxPage() {
                 Vraagt een bot iets, dan zie je het hier.
               </EmptyState>
             ) : (
-              approvalBlocks(pending).map((b) => (b.kind === 'one' ? <ApprovalCard key={b.a.id} a={b.a} showThreadLink /> : <ApprovalGroup key={b.key} items={b.items} name={agents.find((x) => x.id === b.agentId)?.name || 'Bot'} />))
+              <div id="inbox-approvals" className="scroll-mt-4 space-y-3">
+                {approvalBlocks(pending).map((b) => (b.kind === 'one' ? <ApprovalCard key={b.a.id} a={b.a} showThreadLink /> : <ApprovalGroup key={b.key} items={b.items} name={agents.find((x) => x.id === b.agentId)?.name || 'Bot'} />))}
+              </div>
             ))}
           {tab === 'open' &&
-            uiModules.map((m) => {
-              const Section = m.inbox?.component;
-              return Section ? <Section key={m.id} /> : null;
-            })}
+            [...uiModules]
+              .sort((x, y) => (ORDER.indexOf(x.id) + 1 || 99) - (ORDER.indexOf(y.id) + 1 || 99))
+              .map((m) => {
+                const Section = m.inbox?.component;
+                return Section ? (
+                  <div key={m.id} id={`inbox-${m.id}`} className="scroll-mt-4 space-y-3">
+                    <Section />
+                  </div>
+                ) : null;
+              })}
           {tab === 'learned' && <Learned onOpen={() => setTab('open')} />}
           {tab === 'history' &&
             (history === null ? (

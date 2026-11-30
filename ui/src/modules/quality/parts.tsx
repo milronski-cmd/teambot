@@ -288,7 +288,6 @@ function SuggestionCard({ s }: { s: Suggestion }) {
   return (
     <div role="group" aria-label={t('Skillvoorstel van {0}', s.agentName)} className="w-full space-y-2 rounded-2xl border border-line bg-surface p-4">
       <div className="flex items-center gap-2 text-xs text-muted">
-        <Sparkles className="h-3.5 w-3.5" aria-hidden />
         <span>{t('Voorstel, {0}', timeAgo(s.created_at))}</span>
       </div>
       <div className="break-words text-[15px] font-bold leading-snug">{t('Een vaste werkwijze (skill) voor “{0}”?', s.title)}</div>
@@ -316,8 +315,8 @@ export function ReviewInbox() {
     <section aria-labelledby="inbox-quality" className="space-y-3">
       {tasks.length > 0 && (
         <>
-          <h2 id="inbox-quality" className="flex items-center gap-2 pt-2 text-[15px] font-bold tracking-tight">
-            <AlertTriangle className="h-4 w-4 text-muted" aria-hidden /> Te controleren <span className="font-semibold tabular-nums text-muted">{tasks.length}</span>
+          <h2 id="inbox-quality" className="pt-2 text-[15px] font-semibold tracking-tight">
+            Te controleren <span className="font-normal tabular-nums text-muted">{tasks.length}</span>
           </h2>
           {tasks.map((x) => (
             <OpenTaskCard key={`${x.kind}:${x.ref}`} item={x} />
@@ -326,8 +325,8 @@ export function ReviewInbox() {
       )}
       {sugg.length > 0 && (
         <>
-          <h2 className="flex items-center gap-2 pt-2 text-[15px] font-bold tracking-tight">
-            <Sparkles className="h-4 w-4 text-muted" aria-hidden /> Voorstellen voor skills <span className="font-semibold tabular-nums text-muted">{sugg.length}</span>
+          <h2 className="pt-2 text-[15px] font-semibold tracking-tight">
+            Voorstellen voor skills <span className="font-normal tabular-nums text-muted">{sugg.length}</span>
           </h2>
           {sugg.map((s) => (
             <SuggestionCard key={s.id} s={s} />

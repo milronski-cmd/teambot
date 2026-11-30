@@ -411,6 +411,14 @@ export class MemoryService {
     return !!t && tm.read.includes(t);
   }
 
+  /** Is this the reader's own (home) team? Without teams: yes. */
+  inHomeTeam(reader: Reader, teamId: string | null | undefined): boolean {
+    const tm = reader.teams;
+    if (!tm) return true;
+    const t = teamId || tm.def;
+    return !!t && t === tm.home;
+  }
+
   /** May this bot write data of this team (a stored value)? Only its home team, never "alle teams" (the owner's). */
   botMayWriteTeam(agent: Agent, teamId: string | null | undefined): boolean {
     const tm = this.teamScope(agent);
@@ -580,6 +588,15 @@ export class MemoryService {
    * Dossier ids a reader (bot or human) may read. `archived` (0.4.4): also archived dossiers (a customer nobody worked on
    * for a long time) — for a bot's own search, never for its per-turn block.
    */
+  /** The specialists' knowledge dossiers ("Kennisbank van …") of this owner; empty without the specialists module. */
+  knowledgeDossierIds(userId: string): Set<string> {
+    try {
+      return new Set(this.store.all<any>('SELECT p.dossier_id FROM specialist_profiles p JOIN agents a ON a.id = p.agent_id WHERE a.user_id = ? AND p.dossier_id IS NOT NULL', userId).map((r) => r.dossier_id));
+    } catch {
+      return new Set();
+    }
+  }
+
   readableDossiers(reader: Reader, o: { archived?: boolean } = {}): string[] {
     // A customer conversation (0.4.5): that customer's dossier only, within the bot's team walls.
     if (reader.audience === 'customer') {
@@ -599,6 +616,9 @@ export class MemoryService {
     }
     // Team walls first (a dossier of a team the bot may not read is closed, whatever its bot list says), then the
     // dossier's own bot list (null = every bot that may read its team).
+    // 4.23.0: a specialist's kennisbank is the team's knowledge too ("het is een team", owner 30 Nov 2026): every bot of
+    // that team reads it (not in a room or public conversation); writing stays with the specialist (dossierWriteRefusal).
+    const teamRead = reader.readShared && reader.audience === 'private' ? this.knowledgeDossierIds(reader.userId) : new Set<string>();
     const own = this.store
       .all<any>(`SELECT id, agent_ids, team_id, core FROM memory_dossiers WHERE user_id = ? AND status IN ('active','closed'${o.archived ? ",'archived'" : ''})`, reader.userId)
       .filter((d) => {
@@ -615,7 +635,7 @@ export class MemoryService {
             ids = null;
           }
         }
-        return !Array.isArray(ids) || ids.includes(reader.agentId);
+        return !Array.isArray(ids) || ids.includes(reader.agentId) || (teamRead.has(d.id) && this.inHomeTeam(reader, d.team_id));
       })
       .map((d) => d.id);
     if (!reader.readShared) return own;

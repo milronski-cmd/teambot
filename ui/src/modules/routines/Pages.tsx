@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlarmClock, CalendarDays, CheckCircle2, Copy, Eye, Gauge, History, Hourglass, Lightbulb, MessageSquare, Pause, Play, Plus, PowerOff, Settings2, Target, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import { AlarmClock, CalendarDays, CheckCircle2, Copy, Eye, Gauge, History, Hourglass, MessageSquare, Pause, Play, Plus, PowerOff, Settings2, Target, Trash2, TrendingUp, Workflow as WorkflowIcon } from 'lucide-react';
 import { api, on } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { navigate, query } from '../../lib/router';
@@ -372,7 +372,7 @@ export function RoutinesPage() {
               items={[
                 { label: 'Kalender', icon: <CalendarDays />, href: '#/m/routines/kalender' },
                 { label: 'Projecten', icon: <Target />, href: '#/m/routines/werk/projecten' },
-                { label: 'Kansen', icon: <Lightbulb />, href: '#/m/routines/werk/kansen' },
+                { label: 'Kansen', icon: <TrendingUp />, href: '#/m/routines/werk/kansen' },
                 'sep',
                 { label: 'Limieten voor routines', icon: <Gauge />, onSelect: () => setLimits(true) },
                 { label: 'Eerder gemist', icon: <PowerOff />, checked: missedAll, onSelect: () => setMissedAll(!missedAll) },

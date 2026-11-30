@@ -508,8 +508,8 @@ try {
   step('goedkeuring: kaart in de chat (zonder "Altijd toestaan", met de reden), teller op de tab, goedgekeurd in Wacht op jou (de melding ervan verdwijnt), de bot maakt het af');
 
   // ================================================================ 5. the voice call screen (no microphone needed)
-  const callBtn = page.getByRole('button', { name: 'Live praten' });
-  await bigEnough(callBtn, 'knop Live praten');
+  const callBtn = page.getByRole('button', { name: 'Bellen' });
+  await bigEnough(callBtn, 'knop Bellen');
   await tap(callBtn);
   const callDlg = page.getByRole('dialog', { name: 'Praten met Mila' });
   await callDlg.waitFor({ timeout: 8000 });

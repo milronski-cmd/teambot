@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, Bot, ClipboardCheck, Clock, ExternalLink, History, Lock, MessageSquare, Pencil, Pin, PinOff, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, Undo2, User } from 'lucide-react';
+import { AlertTriangle, Archive, ClipboardCheck, Clock, ExternalLink, History, Lock, MessageSquare, Pencil, Pin, PinOff, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, Undo2, User, UserRound } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { stripRefs } from '../../lib/preview';
 import { useApp } from '../../lib/store';
@@ -465,7 +465,7 @@ export function ChangeRow({ c, onUndone, showLink }: { c: Change; onUndone?(): v
           <div className="break-words">{stripRefs(c.summary)}</div>
           <div className="mt-0.5 text-xs text-muted">
             {OP_LABEL[c.op] || c.op} ·{' '}
-            {c.actor === 'agent' ? <Bot className="me-1 inline h-3 w-3" /> : null}
+            {c.actor === 'agent' ? <UserRound className="me-1 inline h-3 w-3" /> : null}
             <bdi translate="no">{c.actor_name}</bdi> · {timeAgo(c.created_at)}
             {/* A bot writes its own reason, with memory codes ("eigen kopie in [m:izs8b5]"): the owner reads it plain, as written. */}
             {c.reason ? <> · {REASON_LABEL[c.reason] || <span translate="no">{stripRefs(c.reason)}</span>}</> : ''}

@@ -132,7 +132,7 @@ function TabBar({ route }: { route: string[] }) {
             <span className={cx('relative flex h-7 w-14 items-center justify-center rounded-full', active && 'bg-surface-3')}>
               <Icon className="h-5 w-5" />
               {!!badge && (
-                <span className="absolute -end-0.5 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn-strong px-1 text-[10.5px] font-bold text-warn-fg">
+                <span className="absolute -end-0.5 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-3 px-1 text-[10.5px] font-semibold text-fg ring-2 ring-canvas">
                   {badge}
                 </span>
               )}
@@ -214,7 +214,7 @@ function Shell() {
     <div className="tb-desk safe-x flex h-full overflow-hidden">
       <SkipLink />
       <NavRail route={parts} />
-      <div className="flex min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 overflow-hidden p-2 ps-0">
         <div className="tb-sheet flex min-w-0 flex-1 overflow-hidden">
           <main id="inhoud" tabIndex={-1} className={cx('relative flex min-w-0 flex-1 flex-col overflow-hidden outline-none', onDesk ? 'tb-desk-page' : 'tb-pane')}>
             <OfflineBar />

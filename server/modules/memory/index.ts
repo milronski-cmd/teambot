@@ -22,6 +22,7 @@ import { memoryRoutes } from './routes.js';
 import { assistantImportRoutes } from './assistant-import.js';
 import { addRecord, addSourceAsync, createDossier, findDossier, getDossier, listDossiers } from './dossiers.js';
 import { itemLine } from './context.js';
+import { DECISIONS_SECTION, dossierAt, writeNote } from './write.js';
 import type { Candidate, Reader, Scope } from './types.js';
 import { copyTeamKnowledge, fileUnderTeams } from './teams.js';
 import { confirmFact, detectReviewKind } from './refresh.js';
@@ -329,6 +330,21 @@ const mod: Module = {
       ownOrder(userId: string, agentId: string, content: string, o: { threadId: string; messageId: string; excerpt?: string; idemKey: string }) {
         const a = ctx.store.agent(agentId);
         return a && a.user_id === userId ? keepOrder(svc, a, content, o) : null;
+      },
+      /**
+       * 4.23.0: a decision or standing agreement of the owner for the whole team (note_bot with decision=true): one dated line in
+       * the team's Overzicht under "Besluiten en afspraken van de eigenaar", the part every bot reads in every turn and
+       * that never makes room for newer lines (write.ts roomFor). Null: not written (the message says why).
+       */
+      teamDecision(agentId: string, text: string, o: { guard: boolean }): { ok: boolean; message: string; teamId: string | null } {
+        const a = ctx.store.agent(agentId);
+        if (!a) return { ok: false, message: 'Onbekende bot.', teamId: null };
+        const teamId = svc.homeTeam(a);
+        const d = dossierAt(svc, a.user_id, 'overview', { teamId });
+        const day = new Date().toLocaleDateString('sv-SE'); // the owner's own date (YYYY-MM-DD), not UTC's
+        const line = `- ${day}: ${String(text).replace(/\s+/g, ' ').trim().replace(/^[-*]\s+/, '')}`;
+        const r = writeNote(svc, { dossier: d, text: line, section: DECISIONS_SECTION, actor: { type: 'agent', id: a.id, guard: o.guard }, full: 'room', move: true });
+        return { ok: r.action !== 'refused', message: r.message, teamId };
       },
       forget(userId: string, ref: string, o: { alsoSource?: boolean; actorId?: string } = {}) {
         return forgetRecord(svc, userId, ref, { actor: 'system', actorId: o.actorId || 'service', alsoSource: o.alsoSource });

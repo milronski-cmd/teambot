@@ -151,7 +151,7 @@ export function Field({ label, hint, children, className }: { label: React.React
 
 export function Card({ className, children, ...p }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div {...p} className={cx('rounded-card border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.03)]', className)}>
+    <div {...p} className={cx('rounded-card border border-line bg-surface', className)}>
       {children}
     </div>
   );
@@ -197,17 +197,17 @@ export function HintTip({ text }: { text: React.ReactNode }) {
 
 /**
  * The head of a card: the icon tile, the title and (optional) one short line under it and something on the right.
- * RULE: every card on a settings page starts with this (or with SettingsSection, which uses it), always with an icon,
- * so a page reads at a glance. `as` is the heading level (h2 on a page, h3 inside another section).
+ * RULE: every card on a settings page starts with this (or with SettingsSection, which uses it). Callers still pass an icon,
+ * but it is not drawn (30 Nov 2026: text first). `as` is the heading level (h2 on a page, h3 inside another section).
  */
-export function CardHead({ icon, tone, title, hint, action, className, id, as: H = 'h2' }: { icon: LucideIcon; tone?: Tone; title: React.ReactNode; hint?: React.ReactNode; action?: React.ReactNode; className?: string; id?: string; as?: 'h2' | 'h3' }) {
+export function CardHead({ title, hint, action, className, id, as: H = 'h2' }: { icon: LucideIcon; tone?: Tone; title: React.ReactNode; hint?: React.ReactNode; action?: React.ReactNode; className?: string; id?: string; as?: 'h2' | 'h3' }) {
   return (
     <div className={cx('flex flex-wrap items-center gap-x-3 gap-y-1', className)}>
-      {/* Clean (24 Nov 2026): the icon small and quiet in front of the title, not a coloured tile. */}
-      <IconTile icon={icon} tone={tone} size="sm" />
+      {/* Calm (30 Nov 2026, the owner: "rustig, duidelijk … geen AI-achtige pictogrammen"): the title alone, no icon in
+          front of it. `icon`/`tone` are still accepted from callers. */}
       {/* The (i) sits next to the title, not in it: the heading's name stays the title alone. */}
       <div className="flex min-w-[min(100%,9rem)] flex-1 flex-wrap items-center">
-        <H id={id} className="text-[15px] font-bold leading-snug tracking-tight [overflow-wrap:anywhere]">
+        <H id={id} className="text-[15px] font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">
           {title}
         </H>
         {hint && <HintTip text={hint} />}
@@ -233,24 +233,24 @@ export function SectionTitle({ children, action, className }: { children: React.
 export function Badge({ tone = 'neutral', children, className }: { tone?: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger'; children: React.ReactNode; className?: string }) {
   const t = {
     neutral: 'bg-surface-3 text-muted',
-    accent: 'bg-surface-3 text-fg ring-1 ring-inset ring-line-strong',
-    ok: 'bg-ok-soft text-ok ring-1 ring-inset ring-ok/15',
-    warn: 'bg-warn-soft text-warn ring-1 ring-inset ring-warn/15',
-    danger: 'bg-danger-soft text-danger ring-1 ring-inset ring-danger/15',
+    accent: 'bg-surface-3 text-fg',
+    ok: 'bg-ok-soft text-ok',
+    warn: 'bg-warn-soft text-warn',
+    danger: 'bg-danger-soft text-danger',
   }[tone];
-  return <span className={cx('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-semibold', t, className)}>{children}</span>;
+  return <span className={cx('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-medium', t, className)}>{children}</span>;
 }
 
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cx('h-4 w-4 animate-spin text-muted', className)} />;
 }
 
-export function EmptyState({ icon, art, title, children, action, compact }: { icon?: React.ReactNode; art?: React.ReactNode; title: string; children?: React.ReactNode; action?: React.ReactNode; /** Inside a card: less air around it. */ compact?: boolean }) {
+export function EmptyState({ art, title, children, action, compact }: { icon?: React.ReactNode; art?: React.ReactNode; title: string; children?: React.ReactNode; action?: React.ReactNode; /** Inside a card: less air around it. */ compact?: boolean }) {
   return (
     <div className={cx('flex flex-col items-center justify-center gap-3 text-center', compact ? 'px-4 py-6' : 'px-6 py-14')}>
       {art && <div className="mb-1">{art}</div>}
-      {icon && !art && <div className="mb-1 flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-2 text-muted [&_svg]:h-5 [&_svg]:w-5">{icon}</div>}
-      <div className="text-base font-bold tracking-tight">{title}</div>
+      {/* No icon tile above the words (30 Nov 2026: calm, text first); `icon` is still accepted from callers. */}
+      <div className="text-[15px] font-semibold tracking-tight">{title}</div>
       {/* overflow-wrap: a long folder path in the text wraps instead of making the page scroll sideways on a phone. */}
       {children && <div className="max-w-sm text-sm leading-relaxed text-muted [overflow-wrap:anywhere]">{children}</div>}
       {action && <div className="mt-1">{action}</div>}
@@ -424,7 +424,7 @@ export type PageWidth = keyof typeof WIDTH;
 export const BackShown = React.createContext(false);
 
 /** Page title area: big title, calm subtitle, actions on the right. `width` matches the page body below it. */
-export function PageHeader({ title, subtitle, actions, back: given, width = '4xl', icon, tone }: { title: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode; back?: { href: string; label: string }; width?: PageWidth; /** The page's icon tile, as on the settings pages. */ icon?: LucideIcon; tone?: Tone }) {
+export function PageHeader({ title, subtitle, actions, back: given, width = '4xl' }: { title: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode; back?: { href: string; label: string }; width?: PageWidth; /** The page's icon tile, as on the settings pages. */ icon?: LucideIcon; tone?: Tone }) {
   // On the phone every page has a way back: a page that names none (Taken, Marktplaats, Automatisch … are reached from
   // the "Meer" tab there, and have no sidebar next to them) goes back to Meer. The tabs themselves need none.
   const desktop = useIsDesktop();
@@ -446,9 +446,8 @@ export function PageHeader({ title, subtitle, actions, back: given, width = '4xl
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
           <div className="flex items-center gap-3">
-            {icon && <IconTile icon={icon} tone={tone} size="xl" />}
             <div className="flex min-w-0 flex-wrap items-center">
-              <h1 className="tb-editorial text-[26px] font-bold leading-tight sm:text-[28px]">{title}</h1>
+              <h1 className="tb-editorial text-[26px] font-semibold leading-tight sm:text-[28px]">{title}</h1>
               {subtitle && <HintTip text={subtitle} />}
             </div>
           </div>

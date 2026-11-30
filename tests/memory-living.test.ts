@@ -68,7 +68,7 @@ test('fresh install: an empty data dir, a first bot, a few messages — the doss
       return msgs.filter((m: any) => m.role === 'tool').slice(-calls.length).map((m: any) => String(m.content));
     };
     const r1 = await turn('Ik heet Sam en ik wil altijd korte antwoorden.', [{ dossier: 'Eigenaar', content: 'Heet Sam. Wil altijd korte antwoorden.' }]);
-    assert.match(r1[0], /bijgewerkt \(\d+\/5000 tekens\)/);
+    assert.match(r1[0], new RegExp(`bijgewerkt \\(\\d+/${BODY_LIMITS.owner} tekens\\)`));
     const r2 = await turn('Ik ben bezig met de verbouwing van mijn zolder; de aannemer begint in maart.', [
       { dossier: 'Verbouwing zolder', kind: 'project', content: 'De zolder wordt een werkkamer. De aannemer begint in maart.' },
       { dossier: 'Overzicht', content: '- Verbouwing zolder: start in maart (dossier "Verbouwing zolder").' },
@@ -94,7 +94,7 @@ test('fresh install: an empty data dir, a first bot, a few messages — the doss
 
     // Within the limit, whatever the bots try: a write that would go over it is refused and nothing changes.
     const big = Array.from({ length: 120 }, (_, i) => `- Regel ${i} met genoeg woorden om ruimte te vullen in dit dossier, nummer ${i * 13}.`).join('\n');
-    assert.match(await tool(t, second.id, 'dossier_write', { dossier: 'Eigenaar', content: big }), /er passen er 5000 in/);
+    assert.match(await tool(t, second.id, 'dossier_write', { dossier: 'Eigenaar', content: big }), new RegExp(`er passen er ${BODY_LIMITS.owner} in`));
     for (const d of store.all<any>('SELECT core, LENGTH(body) AS n FROM memory_dossiers')) assert.ok(d.n <= BODY_LIMITS[(d.core as keyof typeof BODY_LIMITS) || 'subject'], `${d.core}: ${d.n}`);
     // What TeamBot caught by itself along the way is already in a dossier: no loose notes in view, nothing waits for
     // the owner.
@@ -205,7 +205,7 @@ test('update in place: replace, duplicates are not added, the limit makes the bo
     assert.doesNotMatch(d().body, /6 projecten/);
     // Over the limit: refused, with the numbers, nothing changed.
     const before = d().body;
-    const big = Array.from({ length: 80 }, (_, i) => `- Regel ${i} over iets heel anders met genoeg woorden om ruimte te vullen in dit dossier, nummer ${i * 7}.`).join('\n');
+    const big = Array.from({ length: 120 }, (_, i) => `- Regel ${i} over iets heel anders met genoeg woorden om ruimte te vullen in dit dossier, nummer ${i * 7}.`).join('\n');
     const full = await tool(t, ada.id, 'dossier_write', { dossier: 'Overzicht', content: big });
     assert.match(full, new RegExp(`er passen er ${BODY_LIMITS.overview} in`));
     assert.match(full, /mode rewrite/);
@@ -265,7 +265,7 @@ test('a full dossier makes room: the oldest lines go to the archive and the new 
 
     // The owner's own dossier never loses what he said to make room.
     const own = t.app.ctx.store.decode<any>('memory_dossiers', t.app.ctx.store.one<any>("SELECT * FROM memory_dossiers WHERE core = 'owner'"));
-    const mine = `Over de eigenaar.\n${Array.from({ length: 60 }, (_, i) => `- Voorkeur ${i}: zo wil de eigenaar het hebben, met genoeg woorden om te vullen.`).join('\n')}`.slice(0, BODY_LIMITS.owner - 20);
+    const mine = `Over de eigenaar.\n${Array.from({ length: 90 }, (_, i) => `- Voorkeur ${i}: zo wil de eigenaar het hebben, met genoeg woorden om te vullen.`).join('\n')}`.slice(0, BODY_LIMITS.owner - 20);
     t.app.ctx.store.update('memory_dossiers', own.id, { body: mine });
     const said = await tool(t, ada.id, 'dossier_write', { dossier: 'Eigenaar', content: `- Over de vakantie in de zomer: ${'de zaak gaat dan drie weken dicht en de klanten krijgen vooraf bericht; '.repeat(5)}` });
     assert.doesNotMatch(said, /oudere regels/);

@@ -253,8 +253,8 @@ export function ProposalsInbox() {
   return (
     <section aria-labelledby="inbox-proposals" className="space-y-3">
       <div className="flex items-end justify-between gap-3 pt-2">
-        <h2 id="inbox-proposals" className="flex items-center gap-2 text-[15px] font-bold tracking-tight">
-          <UserPlus className="h-4 w-4 text-muted" aria-hidden /> Nieuwe teamleden <span className="font-semibold tabular-nums text-muted">{list.length}</span>
+        <h2 id="inbox-proposals" className="text-[15px] font-semibold tracking-tight">
+          Nieuwe teamleden <span className="font-normal tabular-nums text-muted">{list.length}</span>
         </h2>
         <a href="#/m/rooms/" className="text-[13px] font-semibold text-muted underline-offset-2 hover:text-fg hover:underline">
           Alle groepen

@@ -18,6 +18,8 @@ test('engine errors are classified and reset times read from CLI/API messages', 
   assert.equal(classifyEngineError(new Error("You've hit your usage limit. Try again in 2 hours 5 minutes.")), 'limit');
   assert.equal(classifyEngineError(new Error('De CLI is niet (meer) ingelogd. Log zelf in met: claude auth login')), 'auth');
   assert.equal(classifyEngineError(new Error('Claude Code is niet gevonden op deze computer.')), 'unavailable');
+  assert.equal(classifyEngineError(new Error('Google Antigravity CLI kon het model "gemini-4-neon-high" niet instellen: Unknown model ID: gemini-4-neon-high')), 'unavailable');
+  assert.equal(classifyEngineError(new Error('getaddrinfo ENOTFOUND oauth2.googleapis.com')), 'outage');
   assert.equal(classifyEngineError(new Error('Argument bevat ongeldige tekens')), 'other', 'ordinary errors never switch engines');
   const now = Date.parse('2026-11-07T10:00:00Z');
   assert.equal(resetTimeFrom('Claude AI usage limit reached|1762531200', now), 1762531200 * 1000);

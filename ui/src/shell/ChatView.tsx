@@ -100,7 +100,7 @@ function ThreadSwitcher({ agent, thread, onNew }: { agent: Agent; thread: Thread
     <div className="relative" ref={ref}>
       <button
         ref={btn}
-        className="flex h-7 max-w-full items-center gap-1 rounded-control px-1 text-[15px] font-bold tracking-tight transition-colors hover:bg-surface-2 aria-expanded:bg-surface-2 coarse:-my-2 coarse:h-11 coarse:min-w-11"
+        className="flex h-7 min-w-7 max-w-full items-center gap-1 rounded-control px-1 text-[15px] font-bold tracking-tight transition-colors hover:bg-surface-2 aria-expanded:bg-surface-2 coarse:-my-2 coarse:h-11 coarse:min-w-11"
         aria-expanded={open}
         aria-haspopup="true"
         aria-label={tText('Gesprekken met {0} ({1})', agent.name, list.length)}
@@ -660,23 +660,23 @@ export function ChatView({ threadId }: { threadId: string }) {
   return (
     <div className="flex h-full min-w-0 bg-canvas">
       <div className="flex min-w-0 flex-1 flex-col" style={pagesDocked ? { minWidth: CHAT_MIN } : undefined}>
-        <header className="safe-top shrink-0 bg-canvas">
+        <header className="safe-top relative z-20 shrink-0 border-b border-line/70 bg-canvas/85 backdrop-blur-md">
           {/* With the model control in it, the phone's header stands a little closer together, so the name and the model both fit. */}
-          <div className={cx('@container flex h-[56px] items-center px-3 desk:h-[52px] desk:px-5', modelSwitch ? 'gap-1.5 desk:gap-2' : 'gap-2')}>
+          <div className={cx('@container flex h-[56px] items-center px-2 desk:h-[52px] desk:px-5', modelSwitch ? 'gap-1 desk:gap-2' : 'gap-2')}>
             {!desktop && (
-              <a href="#/" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-surface-2 active:bg-surface-3" aria-label="Terug naar chats">
+              <a href="#/" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg transition-colors hover:bg-surface-2 active:bg-surface-3 coarse:h-11 coarse:w-11" aria-label="Terug naar chats">
                 <ArrowLeft className="h-5 w-5" />
               </a>
             )}
             {room ? (
-              <StackedFaces bots={room.bots.map((b) => ({ id: b.agentId, name: b.name, avatar: b.avatar }))} size={36} />
+              <StackedFaces bots={room.bots.map((b) => ({ id: b.agentId, name: b.name, avatar: b.avatar }))} size={desktop ? 36 : 30} />
             ) : agent ? (
-              <LiveBotAvatar bot={agent} size={desktop ? 36 : 36} />
+              <LiveBotAvatar bot={agent} size={desktop ? 36 : 30} />
             ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-3 text-xs font-bold">{kindTitle[thread.kind][0]}</div>
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3 text-xs font-bold desk:h-9 desk:w-9">{kindTitle[thread.kind][0]}</div>
             )}
-            {/* In a narrow header (a phone) the name keeps about 56 px: the model control next to it gives way first. */}
-            <div className="min-w-0 flex-[1_1_3.5rem] desk:min-w-[7rem]">
+            {/* In a narrow header (a phone) the name keeps about 48 px: the model control next to it gives way first. */}
+            <div className="min-w-[3rem] flex-[1_1_3.5rem] desk:min-w-[7rem]">
               {agent && thread.kind !== 'room' ? (
                 <ThreadSwitcher agent={agent} thread={thread} onNew={newChat} />
               ) : (

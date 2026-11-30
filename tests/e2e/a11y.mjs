@@ -35,7 +35,7 @@ app.ctx.events.emit(owner.id, 'notification', { title: 'Ollama: 85% van je limie
 // Instellingen since 12 Nov: the rows of the list (AI-diensten, Telefoon, Taal en uiterlijk, Regels, Back-ups,
 // Vergrendeling, Teams), "Meer mogelijkheden" and its pages that are not a module page. The old links (appearance,
 // advanced, bots, apps) only open these pages now. The bot page has no tabs any more: one fold "Meer mogelijkheden".
-const pages = ['/', `/t/${th.id}`, '/agents', `/agents/${agent.id}`, '/agents/new', '/inbox', '/tasks', '/more', '/search', '/search?q=toe', '/settings',
+const pages = ['/', '/dashboard', '/dashboard/verbruik', `/t/${th.id}`, '/agents', `/agents/${agent.id}`, '/agents/new', '/inbox', '/tasks', '/more', '/search', '/search?q=toe', '/settings',
   '/settings/providers', '/settings/telefoon', '/settings/general', '/settings/regels', '/settings/veilig', '/settings/slot', '/settings/teams', '/settings/meer',
   '/settings/kant-en-klaar', '/settings/vanzelf', '/settings/bot-defaults', '/settings/ai-meer', '/settings/systeem', '/settings/security', '/settings/data', '/settings/backups', '/settings/usage',
   `/agents/${agent.id}?meer=1`,
@@ -52,8 +52,6 @@ const opened = {
   '/inbox': [
     { name: '/inbox (Ctrl+K-palet)', keys: ['Control+k', 't', 'o', 'e'], desktopOnly: true },
     { name: '/inbox (meldingen-bel)', click: `button[aria-label^="${lang.L('Meldingen')}"]`, desktopOnly: true },
-    // The usage meters in the sidebar footer (0.4.5): rings, and the popover with a bar and a sentence per line.
-    { name: '/inbox (gebruiksmeters)', click: 'nav button[data-usage-meter]', desktopOnly: true },
   ],
   // Apps & connectors › Importeren (plakken / van deze computer)
   '/m/mcp/': [{ name: '/m/mcp/ (importeren)', click: `button:has-text("${lang.L('Importeren')}")` }],

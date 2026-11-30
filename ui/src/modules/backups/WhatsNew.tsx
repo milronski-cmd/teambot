@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { ScrollText } from 'lucide-react';
 import { api } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { Button, Card, EmptyState, Page, PageHeader, Spinner } from '../../components/ui';
@@ -89,7 +89,7 @@ export function WhatsNewPage() {
               {v.whatsNew.length ? (
                 <WhatsNewList releases={v.whatsNew} />
               ) : (
-                <EmptyState icon={<Sparkles className="h-8 w-8" />} title="Geen wijzigingslog voor deze versie">
+                <EmptyState icon={<ScrollText className="h-8 w-8" />} title="Geen wijzigingslog voor deze versie">
                   Deze versie van TeamBot heeft geen beschrijving van wat er nieuw is.
                 </EmptyState>
               )}

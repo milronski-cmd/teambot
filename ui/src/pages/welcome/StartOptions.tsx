@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Copy, ExternalLink, Gift, KeyRound, LogIn, Sparkles, type LucideIcon } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Gift, KeyRound, LogIn, PenLine, type LucideIcon } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { navigate } from '../../lib/router';
@@ -235,7 +235,7 @@ function SubscriptionRow({ it, primary, mode, onChanged }: { it: SubscriptionIte
 export function SubscriptionCard({ view, err, primaryId, onChanged }: { view: SubscriptionsView | null; err: boolean; primaryId: string | null; onChanged(fresh?: string): Promise<SubscriptionsView | null> }) {
   return (
     <Card className="p-5" data-testid="start-subscription">
-      <StartHead icon={Sparkles} tile="orange" title="Ik heb Claude of ChatGPT">
+      <StartHead icon={PenLine} tile="orange" title="Ik heb Claude of ChatGPT">
         Je abonnement werkt ook hier, zonder extra kosten. <MoreInfo>Je logt in bij de maker zelf; TeamBot ziet je wachtwoord nooit.</MoreInfo>
       </StartHead>
       {!view && !err ? (

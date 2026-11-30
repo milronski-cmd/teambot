@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Bell, Bot, CircleCheck, CircleX, Copy, GitBranch, Hand, History, Pencil, Play, Plus, RotateCcw, Square, Trash2, Workflow as WorkflowIcon, LayoutTemplate, ListOrdered, Clock } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, Hand, History, LayoutTemplate, ListOrdered, Pencil, Play, Plus, RotateCcw, Square, Trash2, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
 import { Fold, Menu, Skeleton, SkeletonRows } from '../../components/overview';
 import { MoreInfo } from '../../components/MoreInfo';
 import { api } from '../../lib/api';
@@ -14,7 +14,7 @@ import { useDecide } from '../../shell/approvalDecide';
 import { DAY_NAMES, STATUS_TEXT, STATUS_TONE, TRIGGER_TEXT, newStepId, useRun, useWorkflows, type Run, type RunRow, type Schedule, type Step, type Template, type TraceItem, type Version, type Workflow } from './api';
 import { tText } from '../../lib/format';
 
-const KIND_ICON = { bot: Bot, condition: GitBranch, approval: Hand, notify: Bell } as const;
+const KIND_ICON = { bot: UserRound, condition: GitBranch, approval: Hand, notify: Bell } as const;
 const KIND_TEXT: Record<Step['kind'], string> = { bot: 'Een bot doet iets', condition: 'Controle', approval: 'Jouw akkoord', notify: 'Melding aan jou' };
 
 function scheduleText(s: Schedule): string {
@@ -587,7 +587,7 @@ export function WorkflowEditorPage({ params }: { params: string[] }) {
             <StepCard key={s.id} step={s} index={i} steps={steps} onChange={(n) => setSteps((all) => all.map((x) => (x.id === s.id ? n : x)))} onMove={(d) => move(i, d)} onRemove={() => setSteps((all) => all.filter((x) => x.id !== s.id))} />
           ))}
           <div className="flex flex-wrap gap-2">
-            <Button icon={<Bot className="h-4 w-4" />} onClick={() => add('bot')} disabled={!agents.length}>
+            <Button icon={<UserRound className="h-4 w-4" />} onClick={() => add('bot')} disabled={!agents.length}>
               Bot
             </Button>
             <Button icon={<GitBranch className="h-4 w-4" />} onClick={() => add('condition')}>

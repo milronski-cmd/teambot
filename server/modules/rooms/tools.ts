@@ -6,9 +6,24 @@ import { DELEGATION_LABEL } from './orchestration.js';
 import type { RoomService } from './service.js';
 import { colleagues } from './prompt.js';
 import { isNotice, leaveNote } from './notes.js';
+import { runFromOwner, runTainted } from '../memory/pipeline.js';
 import { words } from '../../../shared/i18n-core.js';
 
 const s120 = (v: any) => String(v ?? '').replace(/\s+/g, ' ').slice(0, 120);
+
+/** "team", "iedereen", "allen", "everyone", "all": a note for every colleague of the bot's own team. */
+const TEAM_WORD = /^(team|het team|iedereen|allen|alle bots|everyone|all|all bots)$/i;
+
+/** The other active bots of this bot's home team (with teams), or all the owner's other bots (without). */
+function teamMates(s: RoomService, agent: Agent): Agent[] {
+  const teams = (s.ctx.services as any).teams;
+  const home = teams?.teamOf?.(agent.id) ?? null;
+  const ids: string[] = home && teams?.botsOf ? teams.botsOf(home) : s.ctx.store.all<any>('SELECT id FROM agents WHERE user_id = ? AND archived = 0', agent.user_id).map((r: any) => r.id);
+  return ids
+    .filter((id) => id !== agent.id)
+    .map((id) => s.ctx.store.agent(id))
+    .filter((a): a is Agent => !!a && !a.archived && a.user_id === agent.user_id);
+}
 
 /** Names models use for the owner field ("assignee", "eigenaar"): read as `owner`, so the owner is never lost. */
 const OWNER_ALIASES = ['assignee', 'assigned_to', 'assign_to', 'assignedTo', 'eigenaar', 'owner_name', 'ownerName', 'responsible'];
@@ -132,22 +147,25 @@ export function teamTools(s: RoomService, board: Board): ToolDef[] {
       risk: 'write',
       internal: true,
       description:
-        'Laat een melding achter voor collega-bots: iets dat zij alleen hoeven te weten (ter info, een stand, wat je live zette, een correctie, een bedankje). Start geen beurt en krijgt geen antwoord: de collega leest het bij zijn volgende beurt. Gebruik dit in plaats van ask_bot of broadcast zodra je geen antwoord nodig hebt.',
+        'Laat een melding achter voor collega-bots: iets dat zij alleen hoeven te weten (ter info, een stand, wat je live zette, een correctie, een bedankje). Start geen beurt en krijgt geen antwoord: de collega leest het bij zijn volgende beurt. Gebruik dit in plaats van ask_bot of broadcast zodra je geen antwoord nodig hebt. Een besluit of vaste afspraak van de eigenaar voor het team: bots ["team"] en decision=true; dan komt het ook met datum in het Overzicht van je team (dat elke bot elke beurt leest).',
       parameters: {
         type: 'object',
         properties: {
-          bots: { type: 'array', items: { type: 'string' }, description: 'Namen (of id’s) van de bots' },
+          bots: { type: 'array', items: { type: 'string' }, description: 'Namen (of id’s) van de bots, of ["team"] voor iedereen in je team' },
           note: { type: 'string', description: 'Wat ze moeten weten, kort, met waar het staat (map, link, taak)' },
+          decision: { type: 'boolean', description: 'true = een besluit of afspraak van de eigenaar: ook vastleggen in het Overzicht (één zelfstandige zin)' },
         },
         required: ['bots', 'note'],
       },
-      summarize: (a) => words('Melding voor {0}: {1}', (Array.isArray(a.bots) ? a.bots : [a.bots]).join(', '), s120(a.note)),
+      summarize: (a) => words(a.decision ? 'Besluit voor {0}: {1}' : 'Melding voor {0}: {1}', (Array.isArray(a.bots) ? a.bots : [a.bots]).join(', '), s120(a.note)),
       run: async (a, t): Promise<ToolOutput> => {
         const note = String(a?.note ?? a?.message ?? '').trim();
         if (!note) return toolError('De melding is leeg.');
-        const refs: any[] = (Array.isArray(a?.bots) ? a.bots : [a?.bots ?? a?.bot]).filter(Boolean).slice(0, 30);
+        let refs: any[] = (Array.isArray(a?.bots) ? a.bots : [a?.bots ?? a?.bot]).filter(Boolean).slice(0, 30);
         if (!refs.length) return toolError('Noem de bots voor wie de melding is.');
         const room = s.roomForThread(t.thread);
+        // 4.23.0: "team" / "iedereen" = every colleague of the bot's own team.
+        if (!room && refs.some((r) => TEAM_WORD.test(String(r).trim()))) refs = [...refs.filter((r) => !TEAM_WORD.test(String(r).trim())), ...teamMates(s, t.agent).map((x) => x.id)];
         const done: string[] = [];
         const unknown: string[] = [];
         for (const ref of refs) {
@@ -158,8 +176,17 @@ export function teamTools(s: RoomService, board: Board): ToolDef[] {
             done.push(target.name);
           }
         }
-        if (!done.length) return toolError(`Onbekende bot: ${unknown.join(', ')}.`);
-        return { text: `Melding achtergelaten voor ${done.join(', ')}: zij lezen hem aan het begin van hun volgende beurt. Er start geen beurt en er komt geen antwoord.${unknown.length ? ` Niet gevonden: ${unknown.join(', ')}.` : ''}` };
+        // 4.23.0: a decision of the owner is also kept, dated, in the team's Overzicht (memory teamDecision).
+        let kept = '';
+        if (a?.decision === true || a?.decision === 'true') {
+          const mem = (s.ctx.services as any).memory;
+          const fromOwner = !!mem?.svc && !!t.run && runFromOwner(mem.svc, t.run, t.thread) && !runTainted(mem.svc, t.run);
+          const r = mem?.teamDecision ? mem.teamDecision(t.agent.id, note, { guard: !fromOwner }) : { ok: false, message: 'Het geheugen is niet beschikbaar.' };
+          kept = r.ok ? ' Vastgelegd in het Overzicht van je team, onder de besluiten van de eigenaar.' : ` Niet vastgelegd in het Overzicht: ${r.message}`;
+        }
+        if (!done.length && !kept) return toolError(`Onbekende bot: ${unknown.join(', ')}.`);
+        if (!done.length) return { text: kept.trim() };
+        return { text: `Melding achtergelaten voor ${done.join(', ')}: zij lezen hem aan het begin van hun volgende beurt. Er start geen beurt en er komt geen antwoord.${unknown.length ? ` Niet gevonden: ${unknown.join(', ')}.` : ''}${kept}` };
       },
     },
     {

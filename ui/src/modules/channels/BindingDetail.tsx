@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bot, Copy, ExternalLink, Globe, Headset, Info, KeyRound, Mail, MessageSquare, Pause, Play, Plug, PlugZap, Plus, Reply, ShieldCheck, Trash2, Undo2, UserCheck, UserPlus } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Copy, ExternalLink, Globe, Headset, Info, KeyRound, Mail, MessageSquare, Pause, Play, Plug, PlugZap, Plus, Reply, ShieldCheck, Trash2, Undo2, UserCheck, UserPlus, UserRound } from 'lucide-react';
 import { api, on } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { navigate } from '../../lib/router';
@@ -158,7 +158,7 @@ function Overview({ b, info, reload, onSettings }: { b: BindingDetail; info: Ada
         </Card>
       )}
       <Card className="space-y-3 p-4">
-        <CardHead icon={Bot} tone="teal" title="Wie antwoordt via dit kanaal?" />
+        <CardHead icon={UserRound} tone="teal" title="Wie antwoordt via dit kanaal?" />
         <Field label={<span className="sr-only">Wie antwoordt via dit kanaal?</span>} hint={b.room_id ? 'Een groep: de bots in die groep antwoorden volgens de werkwijze van de groep.' : 'Wissel je van bot, dan beginnen nieuwe gesprekken in een nieuw gesprek.'}>
           <TargetSelect value={targetValue(b)} onChange={setTarget} rooms={rooms} />
         </Field>

@@ -145,7 +145,7 @@ try {
       }
     }
     const sidebar = await p.evaluate(() => {
-      const a = document.querySelector('aside');
+      const a = document.querySelector('[data-testid="navrail"], aside');
       return !!a && a.getBoundingClientRect().width > 0;
     });
     await p.evaluate((x) => (location.hash = x), `#/t/${threadId}`);

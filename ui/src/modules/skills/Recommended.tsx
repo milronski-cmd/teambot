@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
 import { Button, EmptyState } from '../../components/ui';
 import { Skeleton } from '../../components/overview';
 import { BotAvatar } from '../../components/BotFace';
@@ -97,7 +96,7 @@ export function RecommendedTab() {
   return (
     <div className="space-y-6">
       {!bots.length && !starter.length ? (
-        <EmptyState icon={<Sparkles />} title="Nog geen bots" action={<Button onClick={() => navigate('/m/skills/skills')}>Alle skills bekijken</Button>}>
+        <EmptyState title="Nog geen bots" action={<Button onClick={() => navigate('/m/skills/skills')}>Alle skills bekijken</Button>}>
           Maak eerst een bot. Daarna zie je hier wat bij zijn werk past.
         </EmptyState>
       ) : !bots.length ? null : !lists.length && allAdded ? (

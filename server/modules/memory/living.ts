@@ -41,7 +41,7 @@ export const growAdvice = (d: { core?: string | null }): string =>
     ? 'herschrijf het korter (mode rewrite): voeg regels samen en haal weg wat niet meer geldt'
     : 'splits het: zet een deelonderwerp in een eigen dossier (dossier_write met een nieuwe titel), verhuis die regels daarheen en laat hier één regel staan die ernaar verwijst. Haal alleen weg wat niet meer klopt; wat je weet kort je niet in';
 
-export const BODY_LIMITS: Record<CoreKind | 'subject', number> = { owner: 5000, overview: 6000, lessons: 3000, notes: 6000, subject: 8000 };
+export const BODY_LIMITS: Record<CoreKind | 'subject', number> = { owner: 6000, overview: 8000, lessons: 4000, notes: 6000, subject: 8000 }; // 4.23.0: owner, overview and lessons bigger (decisions no longer pushed out)
 /** From this share of the limit the bot is told to make the dossier shorter with its next change. */
 export const NEARLY_FULL = 0.8;
 /** Titles of other dossiers listed in the prompt. */
@@ -377,10 +377,19 @@ export interface Added {
  * about the same thing with another value takes the place of the older line (which goes to the archive on writing),
  * the rest comes under `section` (a heading, made when missing) or at the end. Null: everything was there already.
  */
-export function addToBody(body: string, text: string, section?: string | null, key?: string | null): Added | null {
+export function addToBody(body: string, text: string, section?: string | null, key?: string | null, o: { move?: boolean } = {}): Added | null {
   const lines = body.split('\n');
   const fresh: string[] = [];
   let replaced = 0;
+  // 4.23.0 (`move`): a line that belongs under `section` (an owner's decision) and replaces or repeats a line elsewhere
+  // goes under that heading; the old line leaves the text (writeBody keeps it in the archive).
+  const head0 = String(section || '').replace(/^#+\s*/, '').trim();
+  const headingOf = (i: number) => {
+    for (let j = i; j >= 0; j--) if (/^#{1,6}\s/.test(lines[j])) return lines[j];
+    return '';
+  };
+  const elsewhere = (i: number) => !!o.move && !!head0 && i < lines.length && normalize(headingOf(i)) !== normalize(head0);
+  const gone = new Set<number>();
   for (const l of tidyBody(text).split('\n')) {
     const heading = /^#{1,6}\s/.test(l.trim());
     if (!l.trim() || heading) {
@@ -389,6 +398,12 @@ export function addToBody(body: string, text: string, section?: string | null, k
       continue;
     }
     const hit = findIn(l, [...lines, ...fresh], key);
+    if ((hit.verdict === 'same' || hit.verdict === 'replaces') && elsewhere(hit.index)) {
+      gone.add(hit.index);
+      if (hit.verdict === 'replaces') replaced++;
+      fresh.push(l);
+      continue;
+    }
     if (hit.verdict === 'same') continue;
     if (hit.verdict === 'replaces' && hit.index < lines.length) {
       // In place, with the list mark the old line had.
@@ -399,6 +414,7 @@ export function addToBody(body: string, text: string, section?: string | null, k
     }
     fresh.push(l);
   }
+  if (gone.size) lines.splice(0, lines.length, ...lines.filter((_, i) => !gone.has(i)));
   const add = fresh.join('\n').trim();
   if (!fresh.some((l) => lineKey(l) && !/^#{1,6}\s/.test(l.trim()))) return replaced ? { body: tidyBody(lines.join('\n')), added: 0, replaced } : null;
   const added = fresh.filter((l) => lineKey(l) && !/^#{1,6}\s/.test(l.trim())).length;

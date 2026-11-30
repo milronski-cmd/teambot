@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Bot, CircleStop, Eye, EyeOff, Hand, Monitor, PictureInPicture2, Play, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { CircleStop, Eye, EyeOff, Hand, Monitor, PictureInPicture2, Play, RefreshCw, ShieldCheck, UserRound, X } from 'lucide-react';
 import { authUrl } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { Badge, Button, EmptyState, Modal, Spinner, Tabs, toast } from '../../components/ui';
@@ -102,7 +102,7 @@ export function DesktopPanel({ agentId, compact = false }: { agentId: string; co
 
       <div className="flex flex-wrap gap-2">
         {s.mine ? (
-          <Button size="sm" variant="primary" icon={<Bot className="h-4 w-4" />} loading={busy} onClick={() => act(() => screen.resume(agentId), 'De bot gaat verder')}>
+          <Button size="sm" variant="primary" icon={<UserRound className="h-4 w-4" />} loading={busy} onClick={() => act(() => screen.resume(agentId), 'De bot gaat verder')}>
             Geef terug aan bot
           </Button>
         ) : (

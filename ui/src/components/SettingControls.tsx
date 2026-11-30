@@ -102,7 +102,7 @@ export function SettingsSection({
   ...rest
 }: {
   title: React.ReactNode;
-  /** The icon of the card, shown in a soft coloured tile (`tone`). Every section has one. */
+  /** Accepted for older callers; not drawn any more (30 Nov 2026: the title alone, no icon tile). */
   icon?: LucideIcon;
   tone?: Tone;
   hint?: React.ReactNode;
@@ -132,9 +132,8 @@ export function SettingsSection({
       <Card className={cx('px-5 pb-2 pt-4', className)} id={id} {...(rest as React.HTMLAttributes<HTMLDivElement>)}>
         <section aria-labelledby={titleId}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {Icon && <IconTile icon={Icon} tone={tone} />}
             <div className="min-w-0 flex-1">
-              <h2 id={titleId} className="text-[15px] font-bold leading-snug tracking-tight">
+              <h2 id={titleId} className="text-[15px] font-semibold leading-snug tracking-tight">
                 {title}
               </h2>
               {(hint || info) && (

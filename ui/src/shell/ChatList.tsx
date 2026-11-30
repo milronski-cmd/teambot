@@ -101,9 +101,10 @@ function CountBadge({ n, tone, label, size }: { n: number; tone: 'warn' | 'neutr
   return (
     <span
       className={cx(
-        'absolute -end-1 -top-1 flex h-[19px] min-w-[19px] items-center justify-center rounded-full border-2 px-1 text-[11px] font-bold tabular-nums',
+        'absolute -end-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 px-1 text-[10.5px] font-semibold tabular-nums',
         size === 'phone' ? ROW_EDGE_PHONE : ROW_EDGE_DESK,
-        tone === 'warn' ? 'bg-warn-strong text-warn-fg' : 'bg-surface-3 text-fg',
+        // Calm (30 Nov 2026): one quiet grey count; the words say what it means (sr-only label, tooltip).
+        'bg-surface-3 text-fg',
       )}
     >
       <span aria-hidden>{n}</span>
@@ -225,9 +226,9 @@ function BotRow({ agent, thread, active, size, onNavigate }: { agent: Agent; thr
   // does now, with one signal at the end. The sidebar row is a little smaller.
   // 4.18.15, the owner: the menu must be simpler. The sidebar row is one line: the face, the name, the one signal.
   const row = desk ? (
-    <a href={href} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={deskTip(mood, text, { approvals, firstApproval, live, last, agent })} className="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] px-2 py-1">
-      <LiveBotAvatar bot={agent} size={44} />
-      <span className={cx('min-w-0 flex-1 truncate text-[14.5px] text-fg', unread ? 'font-semibold' : 'font-medium')} translate="no">
+    <a href={href} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={deskTip(mood, text, { approvals, firstApproval, live, last, agent })} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[inherit] px-2 py-1.5">
+      <LiveBotAvatar bot={agent} size={30} />
+      <span className={cx('min-w-0 flex-1 truncate text-[14px]', unread ? 'font-medium text-fg' : 'font-normal text-fg/90')} translate="no">
         {agent.name}
       </span>
       <span className={cx('flex shrink-0 items-center pe-1', room)}>{signal}</span>
@@ -278,7 +279,7 @@ function BotRow({ agent, thread, active, size, onNavigate }: { agent: Agent; thr
 }
 
 /**
- * The ONE signal at the end of a row: how many questions wait for you (amber count), else that the bot works (a green
+ * The ONE signal at the end of a row: how many questions wait for you (a quiet grey count), else that the bot works (a green
  * pulse), else that something went wrong or a limit was hit, else that there is something unread (a dot). Calm: nothing.
  * `data-status` always says working / waiting / idle, also when nothing shows.
  */
@@ -287,7 +288,7 @@ function Signal({ state, approvals, unread, problem }: { state: DotState; approv
   return (
     <span data-status={state} className="flex shrink-0 items-center justify-center">
       {approvals > 0 ? (
-        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn-strong px-1 text-[11px] font-bold tabular-nums text-warn-fg">
+        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-3 px-1.5 text-[11px] font-medium tabular-nums text-fg">
           <span aria-hidden>{approvals}</span>
           <span className="sr-only">{approvals === 1 ? t('1 wacht op jou') : t('{0} wachten op jou', approvals)}</span>
         </span>
@@ -440,8 +441,8 @@ function PinTile({ agent, thread, active, onNavigate, size }: { agent: Agent; th
       data-status={dotState(mood)}
       aria-label={size === 'rail' ? agent.name : undefined}
       className={cx(
-        'flex flex-col items-center gap-1 rounded-2xl border text-center transition-[background-color,border-color,transform,box-shadow] duration-150 hover:-translate-y-0.5',
-        active ? 'border-brand/40' : 'border-line/70 bg-surface-2/40 hover:border-line-strong hover:shadow-sm',
+        'flex flex-col items-center gap-1 rounded-2xl border text-center transition-[background-color,border-color] duration-150',
+        active ? 'border-transparent' : 'border-transparent bg-surface-2/40',
         size === 'rail' ? 'size-14 justify-center' : 'px-1.5 pb-2 pt-2.5',
         size === 'phone' ? 'min-w-0 flex-1' : size === 'desk' && 'w-[84px] flex-none',
         rowBg(active),
@@ -501,12 +502,12 @@ function TeamSection({ id, name, color, children }: { id: string; name: string; 
   const section = useSection('team:' + (id || 'none'));
   return (
     <li>
-      <button type="button" aria-expanded={!section.closed} onClick={section.toggle} className="flex h-7 w-full items-center gap-1.5 rounded-md px-1 text-start text-[11px] font-semibold uppercase tracking-wider text-muted transition-colors hover:text-fg">
-        <ChevronDown className={cx('h-3.5 w-3.5 shrink-0 transition-transform duration-150', section.closed && '-rotate-90 rtl:rotate-90')} aria-hidden />
-        {color && <TeamDot color={color} size={8} />}
+      <button type="button" aria-expanded={!section.closed} onClick={section.toggle} className="mt-2 flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-start text-[12px] font-medium text-muted transition-colors hover:text-fg">
+        {color && <TeamDot color={color} size={6} />}
         <span className="min-w-0 truncate" translate={id ? 'no' : undefined}>
           {name}
         </span>
+        <ChevronDown className={cx('h-3 w-3 shrink-0 opacity-70 transition-transform duration-150', section.closed && '-rotate-90 rtl:rotate-90')} aria-hidden />
       </button>
       {!section.closed && <ul className="space-y-0.5">{children}</ul>}
     </li>
@@ -525,7 +526,7 @@ function OrderMenu({ mode, onMode, onReorder, onNewFolder, size, section }: { mo
       {section ? (
         <span />
       ) : (
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted" data-i18n="label">
+        <span className="text-[12px] font-medium text-muted" data-i18n="label">
           {mode === 'manual' ? 'Eigen volgorde' : 'Recent'}
         </span>
       )}
@@ -740,11 +741,11 @@ function RailFace({ agent, thread, active }: { agent: Agent; thread?: Thread; ac
       aria-label={tip}
       data-tip={tip}
       data-status={dotState(mood)}
-      className={cx('tb-tip tb-tip-start relative mx-auto flex size-12 items-center justify-center rounded-2xl transition-colors', active ? 'bg-surface-2' : 'hover:bg-surface-2/70')}
+      className={cx('tb-tip tb-tip-start relative mx-auto flex size-11 items-center justify-center rounded-xl transition-colors', active ? 'bg-surface-2' : 'hover:bg-surface-2/70')}
     >
-      {active && <span className="absolute -start-2.5 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-e-full bg-brand" aria-hidden />}
+      {active && <span className="absolute -start-2.5 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-e-full bg-fg/60" aria-hidden />}
       <span className="relative">
-        <LiveBotAvatar bot={agent} size={38} />
+        <LiveBotAvatar bot={agent} size={34} />
         {approvals > 0 ? <CountBadge n={approvals} tone="warn" size="desk" label={approvals === 1 ? '1 wacht op jou' : `${approvals} wachten op jou`} /> : unread ? <CountBadge n={1} tone="neutral" size="desk" label="ongelezen" /> : mood !== 'idle' ? <StatusDot state={dotState(mood)} size="desk" /> : null}
       </span>
     </a>

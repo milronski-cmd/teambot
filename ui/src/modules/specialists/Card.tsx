@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, GraduationCap, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, Plus, Trash2 } from 'lucide-react';
 import { Badge, Button, Field, Input, Spinner, Toggle, toast, useAsync } from '../../components/ui';
 import { SelectBox as Select } from '../../components/Listbox';
 import { api } from '../../lib/api';
@@ -234,7 +234,7 @@ function SpecialistCard({ agentId, agentName }: { agentId: string; agentName: st
         )}
         {data.enabled && (
           <Button
-            icon={<GraduationCap className="h-4 w-4" />}
+            icon={<BookOpen className="h-4 w-4" />}
             loading={learn.busy}
             disabled={dirty() || !data.sources.some((s) => s.enabled)}
             title={dirty() ? 'Sla eerst op' : undefined}

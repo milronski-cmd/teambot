@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlarmClock, ArrowRight, Bot, CheckCircle2, ClipboardList, Info, RefreshCw, ShieldCheck, TriangleAlert, Upload } from 'lucide-react';
+import { AlarmClock, ArrowRight, CheckCircle2, ClipboardList, Info, RefreshCw, ShieldCheck, TriangleAlert, Upload, UserRound } from 'lucide-react';
 import { Badge, Button, Card, cx, toastError } from '../../components/ui';
 import { useApp } from '../../lib/store';
 import { navigate } from '../../lib/router';
@@ -234,7 +234,7 @@ export function AfterImport({ errors, attention, onAgain, next, undo }: { errors
         </Section>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" icon={<Bot className="h-4 w-4" />} onClick={() => navigate('/agents')}>
+        <Button variant="primary" icon={<UserRound className="h-4 w-4" />} onClick={() => navigate('/agents')}>
           Naar je bots
         </Button>
         {next}

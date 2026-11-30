@@ -202,7 +202,7 @@ export function Composer({ threadId, agentId, busy, disabled, replyTo, onCancelR
       {disabled && <div className="mb-2 rounded-xl bg-warn-soft px-3 py-2 text-xs font-medium text-warn">{disabled}</div>}
       <div
         data-composer
-        className="relative rounded-[28px] border border-line-strong bg-surface px-2.5 py-2 shadow-[0_0_0_1px_transparent] transition-colors focus-within:border-fg/25"
+        className="relative rounded-[24px] border border-line-strong/90 bg-surface px-2.5 py-2 shadow-[0_4px_20px_-6px_rgb(0_0_0/0.12)] transition-[border-color,box-shadow] duration-150 focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/15 dark:shadow-[0_8px_28px_-8px_rgb(0_0_0/0.55)]"
       >
         {slash.menu}
         {files.length > 0 && (

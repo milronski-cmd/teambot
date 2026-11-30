@@ -26,7 +26,7 @@ function Row({ it }: { it: Item }) {
         <Icon className="h-[18px] w-[18px]" />
       </span>
       <span className="min-w-0 flex-1 text-[15px] font-semibold">{it.title}</span>
-      {!!it.count && <span className="rounded-full bg-warn-strong px-2 py-0.5 text-xs font-bold text-warn-fg">{it.count}</span>}
+      {!!it.count && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-xs font-medium tabular-nums text-fg">{it.count}</span>}
       <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
     </a>
   );

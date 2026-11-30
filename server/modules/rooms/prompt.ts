@@ -71,6 +71,12 @@ export function teamworkPrompt(s: RoomService, agent: Agent, thread: Thread): st
   lines.push(
     `- Zet werk nooit als "te doen" bij ${owner} als jij of een collega het kan doen: een taak op het takenbord krijgt een eigenaar die hem kan doen. Alleen wat echt alleen ${owner} kan (inloggen, betalen, een besluit nemen) zet je bij ${owner}.`,
   );
+  // 4.23.0 (owner, 30 Nov 2026): "agents mogen zelf meer beslissen; wat ze 1x te horen kregen niet opnieuw vragen;
+  // eerst de status checken voordat het al gebeurd is" and "ze moeten met elkaar praten".
+  lines.push(
+    `- Check eerst de stand (Overzicht, meldingen, takenbord, de site of app zelf); vraag ${owner} niets wat hij al zei of besloot. Beslis zelf binnen je rol als het terug te draaien is; vraag alleen bij geld, iets onomkeerbaars of juridisch risico.`,
+    '- Wat anderen raakt: note_bot (bots ["team"] = iedereen; besluit van de eigenaar: decision=true).',
+  );
   if (room && thread.id === room.thread_id) lines.push('In dit groepsgesprek kun je een collega die lid is ook met @naam aanspreken; hij antwoordt dan hier.');
   return lines.join('\n');
 }

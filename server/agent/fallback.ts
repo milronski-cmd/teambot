@@ -27,8 +27,8 @@ export const DEFAULT_LIMIT_WAIT_MS = 30 * 60_000;
 
 const LIMIT = /usage limit|rate[ _-]?limit|limit reached|hit your (usage )?limit|out of extra usage|quota|too many requests|\b429\b|limiet bereikt|gebruikslimiet|insufficient_quota|credit balance is too low|resets? (at|in)\b/i;
 const AUTH = /niet \(meer\) ingelogd|not\s+logged\s+in|please\s+(run\s+)?\/?login|invalid api key|authentication[_ ](error|failed|required)|unauthori[sz]ed|\b401\b|oauth token (has )?expired|credentials? (not found|expired)|auth_required|log in again|vraagt om in te loggen/i;
-const OUTAGE = /overloaded|\b529\b|\b50[234]\b|service unavailable|internal server error|ECONN(RESET|REFUSED)|ETIMEDOUT|socket hang up|network error|fetch failed|timed? ?out|time-out/i;
-const UNAVAILABLE = /niet gevonden op deze computer|niet gevonden in PATH|start niet als ACP-agent|kon geen sessie starten|app-server start mislukt|Programma niet gevonden|stopte onverwacht|ENOENT/i;
+const OUTAGE = /overloaded|\b529\b|\b50[234]\b|service unavailable|internal server error|ECONN(RESET|REFUSED)|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|getaddrinfo|socket hang up|network error|fetch failed|timed? ?out|time-out/i;
+const UNAVAILABLE = /niet gevonden op deze computer|niet gevonden in PATH|start niet als ACP-agent|kon geen sessie starten|kon het model .{1,160} niet instellen|unknown[_ ]model|model[_ ]?not[_ ]?found|no such model|app-server start mislukt|Programma niet gevonden|stopte onverwacht|ENOENT/i;
 
 export function classifyEngineError(e: any): EngineErrorKind {
   // Provider errors carry a plain-language category (quota → limit, model gone → unavailable, ...).

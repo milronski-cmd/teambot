@@ -60,8 +60,8 @@ const pick = async (page, from, to) => (await box(page, from).click(), await pag
  * Meer mogelijkheden, that row first). By the links, so it works in every language.
  */
 async function walkTo(page, href, under) {
-  // 4.17.0: Instellingen is in the menu bar at the top (found by its link, so it works in every language).
-  const side = page.locator('[data-testid="topbar"] a[href="#/settings"]').first();
+  // 4.18.14: Instellingen is at the bottom of the single sidebar (found by its link, so it works in every language).
+  const side = page.locator('[data-testid="navrail"] a[href="#/settings"]').first();
   await side.waitFor({ timeout: 15_000 });
   await side.click();
   if (under) await page.locator(`#inhoud a[href="${under}"]`).first().click();

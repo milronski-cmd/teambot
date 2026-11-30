@@ -1,4 +1,4 @@
-import { GraduationCap } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { Button } from '../../components/ui';
 import { navigate } from '../../lib/router';
 import { t } from '../../lib/i18n';
@@ -16,7 +16,7 @@ function KennisbankButton({ agentId }: { threadId: string; agentId: string | nul
   const label = waiting ? t('Kennisbank van {0} ({1} wacht op jou)', s.agentName, waiting) : t('Kennisbank van {0}', s.agentName);
   return (
     <Button variant="ghost" size="icon" aria-label={label} title={label} className="relative" onClick={() => navigate(`/m/specialists/${s.agentId}${s.counts.review ? '/controleren' : ''}`)}>
-      <GraduationCap className="h-4 w-4" />
+      <BookOpen className="h-4 w-4" />
       {waiting > 0 && <span aria-hidden className="absolute end-1.5 top-1.5 h-2 w-2 rounded-full bg-warn" />}
     </Button>
   );
@@ -31,7 +31,7 @@ function KennisbankButton({ agentId }: { threadId: string; agentId: string | nul
 const mod: UIModule = {
   id: 'specialists',
   label: 'Specialisten',
-  pages: [{ path: '', title: 'Kennisbanken', icon: GraduationCap, component: KennisbankPage }],
+  pages: [{ path: '', title: 'Kennisbanken', icon: BookOpen, component: KennisbankPage }],
   agentSections: [{ id: 'specialist', title: 'Specialisme', component: SpecialistSection }],
   chatHeaderActions: [KennisbankButton],
 };

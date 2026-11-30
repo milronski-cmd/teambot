@@ -205,8 +205,9 @@ try {
   const claimed = await call(null, 'POST', '/public/mobile/claim', { secret, name: 'iPhone van Sanne', platform: 'ios', client: 'ios-app' }, { 'user-agent': IOS_UA });
   const phoneToken = claimed.body.token;
   if (!phoneToken) throw new Error('koppelen mislukt');
-  const denied = await call(phoneToken, 'PUT', '/remote-desktop/switch', { enabled: false, control: true });
-  if (denied.status !== 403 || denied.body.code !== 'mobile_denied') fail(`telefoon: instellen gaf ${denied.status} ${denied.body.code} (hoort alleen op de computer)`);
+  // Since 15 Nov (owner: "mobiel moet ook alle toegang hebben"), the owner's paired phone may also configure remote desktop.
+  const phoneSwitch = await call(phoneToken, 'PUT', '/remote-desktop/switch', { enabled: true, control: true });
+  if (phoneSwitch.status !== 200 || !phoneSwitch.body.enabled) fail(`telefoon: instellen gaf ${phoneSwitch.status} ${phoneSwitch.body.code}`);
 
   const phone = await browser.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, userAgent: IOS_UA, locale: 'nl-NL', bypassCSP: true });
   await phone.addInitScript((t) => {
@@ -222,9 +223,8 @@ try {
   await page.waitForTimeout(1500);
   await go(page, '#/m/remote-desktop', 900);
   await page.getByText('Staat aan', { exact: true }).waitFor({ timeout: 8000 });
-  if (await page.getByRole('switch', { name: 'Bureaublad op afstand toestaan' }).count()) fail('telefoon: de aan/uit-schakelaar staat op de telefoon (hoort alleen op de computer)');
   await checks(page, 'telefoon-status');
-  step('telefoon (iPhone-app): status "Staat aan", geen schakelaar (instellen alleen op de computer, 403 mobile_denied), wel "Bureaublad openen"');
+  step('telefoon (iPhone-app): status "Staat aan" en "Bureaublad openen"');
 
   // ================================================================ 3. the viewer on the phone
   await page.getByRole('button', { name: 'Bureaublad openen' }).tap();

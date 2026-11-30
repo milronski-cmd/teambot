@@ -28,7 +28,8 @@ const FAKE_CLAUDE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fix
  * (teambot_find, teambot_do and its job): about 3,960 and 3,840 (was 21,400 and 6,250). A new line or tool that does
  * not fit: say it shorter, or put the tool on demand.
  */
-const MAX = { tools: 3500, system: 2560, mainTools: 4120, mainSystem: 3950, apiTools: 4400, apiSystem: 2410 };
+const MAX = { tools: 3500, system: 2700, // 4.23.0: +~90 for the owner's teamwork rules (check first, don't ask twice, decide within your role, note_bot to the team)
+  mainTools: 4120, mainSystem: 4100 /* 4.23.0: + teamwork rules and the leader line */, apiTools: 4400, apiSystem: 2500 /* 4.23.0: + teamwork rules */ };
 
 const md = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nDoe het stap voor stap.\n`;
 const count = (text: string, part: string) => text.split(part).length - 1;

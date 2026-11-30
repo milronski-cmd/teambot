@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, TerminalSquare } from 'lucide-react';
+import { Blocks, TerminalSquare } from 'lucide-react';
 import { api } from '../lib/api';
 import { cx } from '../components/ui';
 import { type MenuItem, type SlashToken, applyPick, filterItems, slashToken } from './slash';
@@ -150,7 +150,7 @@ export function useSlashMenu(o: { threadId: string; text: string; setText(t: str
         onClick={() => pick(it)}
         className={cx('flex cursor-pointer items-start gap-2.5 rounded-xl px-2.5 py-2 text-sm coarse:py-3', i === active ? 'bg-surface-3' : 'hover:bg-surface-2')}
       >
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center text-muted">{it.kind === 'skill' ? <Sparkles className="h-4 w-4 text-accent" /> : (it as CommandItem).icon || <TerminalSquare className="h-4 w-4" />}</span>
+        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center text-muted">{it.kind === 'skill' ? <Blocks className="h-4 w-4 text-accent" /> : (it as CommandItem).icon || <TerminalSquare className="h-4 w-4" />}</span>
         <span className="min-w-0 flex-1">
           <span className={cx('block truncate font-semibold', it.kind === 'skill' && 'font-mono text-[13px]')} translate={it.kind === 'skill' ? 'no' : undefined}>
             {it.kind === 'skill' ? `${token?.trigger}${it.label}` : it.label}

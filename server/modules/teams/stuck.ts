@@ -1,5 +1,6 @@
 import type { Ctx, Thread } from '../../core/types.js';
 import { oneLine } from '../../core/util.js';
+import { approvalPlainTitle } from '../../../shared/approvalLabels.js';
 import { now } from '../../core/db.js';
 import { bad, notFound } from '../../core/http.js';
 import { trUser } from '../../core/i18n.js';
@@ -85,10 +86,10 @@ export function collectStuck(ctx: Ctx, svc: TeamsService, userId: string, at = D
 
   // Approvals and questions that have waited too long.
   const waitCut = new Date(at - WAIT_MINUTES * 60_000).toISOString();
-  for (const r of store.all<any>("SELECT id, agent_id, thread_id, kind, summary, created_at FROM approvals WHERE user_id = ? AND status = 'pending' AND created_at <= ? AND created_at >= ? ORDER BY created_at LIMIT 50", userId, waitCut, since)) {
+  for (const r of store.all<any>("SELECT id, agent_id, thread_id, kind, tool, input, risk, summary, created_at FROM approvals WHERE user_id = ? AND status = 'pending' AND created_at <= ? AND created_at >= ? ORDER BY created_at LIMIT 50", userId, waitCut, since)) {
     if (r.thread_id && mainThreads.has(r.thread_id)) continue;
     const question = r.kind === 'question';
-    out.push({ ref: `apr:${r.id}`, kind: question ? 'question' : 'approval', agentId: r.agent_id, bot: name(r.agent_id) || 'Een bot', team: teamName(r.agent_id), title: oneLine(r.summary, 140) || (question ? 'Vraag' : 'Toestemming gevraagd'), since: r.created_at, link: '#/inbox', threadId: r.thread_id || null, retry: false });
+    out.push({ ref: `apr:${r.id}`, kind: question ? 'question' : 'approval', agentId: r.agent_id, bot: name(r.agent_id) || 'Een bot', team: teamName(r.agent_id), title: oneLine(approvalPlainTitle(r), 140) || (question ? 'Vraag' : 'Toestemming gevraagd'), since: r.created_at, link: '#/inbox', threadId: r.thread_id || null, retry: false });
   }
 
   // Broken or cut-off tasks nobody picked up again.

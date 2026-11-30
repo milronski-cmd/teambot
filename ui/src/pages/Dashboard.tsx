@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, BarChart3, TrendingDown, TrendingUp } from 'lucide-react';
 import { Card, EmptyState, Page, PageHeader, SectionTitle, cx, timeAgo } from '../components/ui';
-import { t } from '../lib/i18n';
+import { t, uiLocale } from '../lib/i18n';
 import { useIsDesktop } from '../lib/media';
 import { useRoute } from '../lib/router';
 import { useApp } from '../lib/store';
@@ -44,11 +44,20 @@ const APPS: { id: AppId; label: string }[] = [
 /** The parts as sleek flat segmented tabs. */
 function Tabs({ active }: { active: AppId }) {
   return (
-    <nav aria-label={t('Onderdelen van het dashboard')} className="scroll-thin inline-flex max-w-full gap-1 overflow-x-auto rounded-lg border border-line bg-surface-2/70 p-0.5" data-testid="dashboard-dock">
+    <nav aria-label={t('Onderdelen van het dashboard')} className="scroll-thin inline-flex max-w-full gap-1 overflow-x-auto rounded-xl border border-line bg-surface-2/80 p-1" data-testid="dashboard-dock">
       {APPS.map((a) => {
         const on = a.id === active;
         return (
-          <a key={a.id || 'home'} href={a.id ? `#/dashboard/${a.id}` : '#/dashboard'} aria-current={on ? 'page' : undefined} className={cx('shrink-0 rounded-md px-3 py-1.5 text-[13px] transition-colors', on ? 'bg-surface font-semibold text-fg' : 'font-medium text-muted hover:text-fg')} data-testid={`dashboard-app-${a.id || 'home'}`}>
+          <a
+            key={a.id || 'home'}
+            href={a.id ? `#/dashboard/${a.id}` : '#/dashboard'}
+            aria-current={on ? 'page' : undefined}
+            className={cx(
+              'shrink-0 rounded-lg px-3 py-1.5 text-[13px] transition-[background-color,color,box-shadow] duration-150',
+              on ? 'bg-surface font-semibold text-fg shadow-[0_1px_2px_rgb(0_0_0/0.08)] ring-1 ring-line/80' : 'font-medium text-muted hover:text-fg',
+            )}
+            data-testid={`dashboard-app-${a.id || 'home'}`}
+          >
             {t(a.label)}
           </a>
         );
@@ -63,14 +72,17 @@ function Widget({ className, children }: { className?: string; children: React.R
 }
 
 /** One number on the overview: a label, the number, and where it leads. */
-function Stat({ label, value, href, tone, testid }: { label: string; value: string; href: string; tone?: 'warn'; testid: string }) {
+function Stat({ label, value, href, tone, dot, testid }: { label: string; value: string; href: string; tone?: 'warn'; dot?: 'ok' | 'warn'; testid: string }) {
   return (
-    <a href={href} className="tb-glass group block rounded-[20px] px-5 py-4 transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-md" data-testid={testid}>
-      <div className="flex items-center justify-between gap-2 text-[13px] text-muted">
-        <span>{label}</span>
-        <ArrowUpRight className="size-3.5 opacity-0 transition-opacity duration-150 group-hover:opacity-70" aria-hidden />
+    <a href={href} className="group block rounded-card border border-line bg-surface px-5 py-4 transition-colors duration-150 hover:border-line-strong" data-testid={testid}>
+      <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-muted">
+        <span className="flex items-center gap-1.5">
+          {dot && <span className={cx('size-1.5 rounded-full', dot === 'ok' ? 'bg-ok' : 'bg-warn-strong')} aria-hidden />}
+          {label}
+        </span>
+        <ArrowUpRight className="size-3.5 text-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100" aria-hidden />
       </div>
-      <div className={cx('mt-1.5 text-[34px] font-bold leading-none tabular-nums tracking-tight', tone === 'warn' && 'text-brand')}>{value}</div>
+      <div className="mt-2 text-[28px] font-semibold leading-none tabular-nums tracking-tight">{value}</div>
     </a>
   );
 }
@@ -88,18 +100,29 @@ function Greeting({ apps }: { apps: AppRow[] | null }) {
   const ok = (apps || []).filter((a) => appState(a).tone === 'ok').length;
   const used = worst ? new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 0 }).format((worst.usedPercent || 0) / 100) : '–';
   return (
-    <div className="tb-hero space-y-5 rounded-[28px] border border-line p-6 sm:p-8" data-testid="dashboard-hero">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-[32px] font-bold leading-tight tracking-tight" translate="no">
-          {first ? `${hello}, ${first}` : hello}
-        </h1>
-        <span className="text-xs font-medium text-muted">
-          {now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
-        </span>
+    <div className="space-y-5 pt-2" data-testid="dashboard-hero">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[26px] font-semibold leading-tight tracking-tight sm:text-[28px]" translate="no">
+            {first ? `${hello}, ${first}` : hello}
+          </h1>
+          <div className="mt-1 text-[13px] text-muted">
+            {now.toLocaleDateString(uiLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}
+          </div>
+        </div>
+        {agents.length > 0 && (
+          <a
+            href="#/dashboard/team"
+            className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            <span className={cx('size-2 rounded-full', busy.length > 0 ? 'tb-pulse bg-ok' : 'bg-muted/50')} aria-hidden />
+            {busy.length > 0 ? t('{0, plural, one {# bot aan het werk} other {# bots aan het werk}}', busy.length) : t('Team staat klaar')}
+          </a>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="dashboard-status">
-        <Stat label={t('Wacht op jou')} value={String(waiting)} href="#/inbox" tone={waiting ? 'warn' : undefined} testid="dashboard-stat-waiting" />
-        <Stat label={t('Aan het werk')} value={t('{0} van {1}', busy.length, agents.length)} href="#/dashboard/team" testid="dashboard-stat-team" />
+        <Stat label={t('Wacht op jou')} value={String(waiting)} href="#/inbox" tone={waiting ? 'warn' : undefined} dot={waiting ? 'warn' : undefined} testid="dashboard-stat-waiting" />
+        <Stat label={t('Aan het werk')} value={t('{0} van {1}', busy.length, agents.length)} href="#/dashboard/team" dot={busy.length > 0 ? 'ok' : undefined} testid="dashboard-stat-team" />
         <Stat label={t('Verbruik')} value={used} href="#/dashboard/verbruik" testid="dashboard-stat-usage" />
         <Stat label={t('Apps werken')} value={apps === null ? '…' : t('{0} van {1}', ok, apps.length)} href="#/m/mcp/" testid="dashboard-stat-apps" />
       </div>
@@ -241,12 +264,12 @@ function NumbersBlock({ rows, numbers, err }: { rows: Tile[] | null; numbers: Ti
       {first.length > 0 && (
         <div className="grid grid-cols-1 gap-3 p-4 pt-1 min-[460px]:grid-cols-2 sm:grid-cols-3">
           {first.map((r) => (
-            <a key={`${r.team || ''}:${r.id}`} href="#/dashboard/cijfers" className="group flex flex-col rounded-2xl bg-fg/[0.05] p-3 transition-colors hover:bg-fg/[0.09]" data-testid="dashboard-kpi">
+            <a key={`${r.team || ''}:${r.id}`} href="#/dashboard/cijfers" className="group flex flex-col rounded-2xl bg-surface-2/60 p-3.5 transition-colors duration-150 hover:bg-surface-2" data-testid="dashboard-kpi">
               <div className="line-clamp-2 min-h-8 text-[12px] font-medium leading-4 text-muted" translate="no" title={r.titel}>
                 {r.titel}
               </div>
               <div className="mt-1 flex min-w-0 items-baseline gap-1.5" translate="no">
-                <span className="truncate text-2xl font-bold leading-tight tracking-tight">{r.waarde ?? '–'}</span>
+                <span className="truncate text-2xl font-semibold leading-tight tracking-tight">{r.waarde ?? '–'}</span>
                 {r.eenheid ? <span className="truncate text-xs text-muted">{r.eenheid}</span> : null}
               </div>
               <TileCourse r={r} small />
@@ -272,10 +295,9 @@ function NumbersApp({ rows, numbers, err, several }: { rows: Tile[] | null; numb
       {rows && !numbers.length && !err && <Card className="tb-widget-card p-4 text-sm text-muted">{t(EMPTY_NUMBERS)}</Card>}
       {[...groups].map(([g, list]) => (
         <div key={g} className="space-y-2" data-testid="dashboard-group">
-          <h3 className="flex items-center gap-2 px-1 text-[13px] font-semibold uppercase tracking-wide text-muted" translate="no">
-            <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+          <h3 className="flex items-center gap-2 px-1 text-[13px] font-medium text-muted" translate="no">
             {g}
-            <span className="font-normal normal-case tracking-normal">{list.length}</span>
+            <span className="font-normal">{list.length}</span>
           </h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {list.map((r) => (
@@ -330,7 +352,7 @@ function TileCard({ r, team }: { r: Tile; team?: string }) {
         {linked && <ArrowUpRight className="h-4 w-4 shrink-0 transition-colors group-hover:text-fg" aria-label={t('Openen')} />}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1" translate="no">
-        <span className="text-3xl font-bold leading-tight tracking-tight">{r.waarde ?? '–'}</span>
+        <span className="text-[28px] font-semibold leading-tight tracking-tight">{r.waarde ?? '–'}</span>
         {r.eenheid ? <span className="text-sm font-semibold text-muted">{r.eenheid}</span> : null}
         {diff !== 0 && (
           <span className="ms-auto inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-[12px] font-semibold tabular-nums text-fg" data-testid="dashboard-trend">
@@ -369,13 +391,13 @@ function TileCard({ r, team }: { r: Tile; team?: string }) {
   );
   if (/^https?:\/\//i.test(link))
     return (
-      <a href={link} target="_blank" rel="noreferrer" className="group block rounded-card transition-transform hover:-translate-y-0.5">
+      <a href={link} target="_blank" rel="noreferrer" className="group block rounded-card">
         {card}
       </a>
     );
   if (link.startsWith('#/'))
     return (
-      <a href={link} className="group block rounded-card transition-transform hover:-translate-y-0.5">
+      <a href={link} className="group block rounded-card">
         {card}
       </a>
     );

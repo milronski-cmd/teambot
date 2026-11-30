@@ -1,4 +1,4 @@
-import { RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import { RefreshCw, RotateCcw, ScrollText } from 'lucide-react';
 import { t } from '../../lib/i18n';
 import { formatBytes, formatDateTime } from '../../lib/format';
 import { askConfirm, Badge, Button, Card, CardHead, toast, useAsync } from '../../components/ui';
@@ -60,7 +60,7 @@ export function UpdatesCard({ v, onChanged, showNewsLink, live }: { v: UpdatesVi
       <div className="flex flex-wrap gap-2">
         {showNewsLink && v.whatsNew.length > 0 && (
           <a href="#/m/backups/nieuw">
-            <Button icon={<Sparkles className="h-4 w-4" />}>
+            <Button icon={<ScrollText className="h-4 w-4" />}>
               Wat is er nieuw
               {!v.seen && <Badge tone="accent" className="ms-1">nieuw</Badge>}
             </Button>

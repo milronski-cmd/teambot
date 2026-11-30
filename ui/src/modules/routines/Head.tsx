@@ -1,4 +1,4 @@
-import { Lightbulb, ListChecks, Repeat } from 'lucide-react';
+import { ListChecks, Repeat, TrendingUp } from 'lucide-react';
 import { t } from '../../lib/i18n';
 import { MoreInfo } from '../../components/MoreInfo';
 import { PageLinks } from '../../components/overview';
@@ -16,7 +16,7 @@ export function TaskLinks({ current }: { current: 'tasks' | 'auto' | 'kansen' })
       items={[
         { href: '#/tasks', label: 'Taken', icon: <ListChecks aria-hidden />, current: current === 'tasks' },
         { href: '#/m/routines/', label: 'Automatisch', icon: <Repeat aria-hidden />, current: current === 'auto' },
-        { href: '#/m/routines/werk/kansen', label: 'Kansen', icon: <Lightbulb aria-hidden />, current: current === 'kansen' },
+        { href: '#/m/routines/werk/kansen', label: 'Kansen', icon: <TrendingUp aria-hidden />, current: current === 'kansen' },
       ]}
     />
   );

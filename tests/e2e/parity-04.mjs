@@ -459,9 +459,8 @@ try {
       return (b.engines || []).find((e) => /claude/i.test(e.kind || e.id || e.label)) ? b : null;
     }, 25_000, 500);
     check('3.6', 'gebruiksbalk: Claude 5 uur met resettijd, na een beurt van Claude Code', !!bar?.engines?.find((e) => (e.windows || []).some((w) => w.resetsAt)), JSON.stringify(bar?.engines?.map((e) => e.label)));
-    await goTo(page, `#/t/${bth}`, 1500);
-    const side = page.getByRole('navigation', { name: 'Hoofdmenu' });
-    check('3.6', 'het gebruik staat onderin de zijbalk: een ring per abonnement en de link naar Gebruik en limieten', (await side.getByRole('group', { name: 'Gebruik' }).locator('button[data-usage-meter]').count()) > 0 && (await side.getByRole('link', { name: 'Gebruik en limieten' }).count()) === 1);
+    await goTo(page, '#/dashboard', 1200);
+    check('3.6', 'het verbruik staat op het dashboard (tegel Verbruik) en opent het overzicht', (await page.getByTestId('dashboard-stat-usage').count()) === 1);
     await textOf(page, '#/m/usage/');
     // "Verbruik per bot" shows the five biggest users first; Baas (one Claude Code turn) can be behind "Alle N tonen".
     const allRows = page.locator('#inhoud').getByRole('button', { name: /^Alle \d+ tonen$/ });
@@ -939,7 +938,7 @@ try {
     check('12.1', 'zonder spraakmodel: een eerlijke melding (eerst downloaden), geen stille fout', tr.status === 409 && /download|model/i.test(trj.error || ''), `${tr.status} ${trj.error || ''}`);
     check('12.2', 'voorlezen standaard lokaal (stemmen in 10 talen), snelheid instelbaar', vs.settings?.tts?.engine === 'local' && /Voorlezen/.test(await textOf(page, '#/settings/voice-spraak')) && /Snelheid/.test(await mainText(page)));
     await openChat(page, 'Ada');
-    await page.getByRole('button', { name: 'Live praten' }).click();
+    await page.getByRole('button', { name: 'Bellen' }).click();
     const call = page.getByRole('dialog', { name: /Praten met Ada/ });
     // 0.4.4: the free choice is the live call on the pc ("Live gesprek, gratis"); "Gratis gesprek, om de beurt" joins it
     // once speech recognition is ready.
@@ -967,8 +966,9 @@ try {
     await phone.page.getByRole('button', { name: 'Versturen' }).click();
     check('13.6', 'telefoon: chatten met een bot', await seeMessage(phone.page, 'Hoi vanaf je telefoon.'));
     check('13.6', 'telefoon: geen horizontaal scrollen in de chat (390 px)', (await overflow(phone.page)) <= 1);
-    const secrets = await phone.device('GET', '/secrets');
-    check('13.6', 'telefoon: geheimen bekijken blijft op de computer (403 met uitleg)', secrets.status === 403 && /computer/.test(secrets.body.error || ''));
+    // Since 15 Nov (owner: "alles, maar koppelen blijft pc"): pairing, other devices and login sessions stay computer-only.
+    const sessions = await phone.device('GET', '/sessions');
+    check('13.6', 'telefoon: inlogsessies en koppelen blijven op de computer (403 met uitleg)', sessions.status === 403 && /computer/.test(sessions.body.error || ''));
     const push = await phone.device('GET', '/mobile/push');
     check('13.3', 'push: Web Push op de telefoon (via https of Tailscale) en APNs voor de iPhone-app', push.status === 200 && 'publicKey' in push.body);
     const reach = await tb.api('GET', '/mobile/reachability');
@@ -1071,8 +1071,8 @@ try {
     const st = (await side.innerText().catch(() => '')) || '';
     // 0.4.2 (simpler desktop): Wacht op jou, Taken and Instellingen; Routines live on Taken, Geheugen and Marktplaats
     // under Instellingen › Bots en teams.
-    check('18.1', 'zijbalk: de bots met gezicht en status, Wacht op jou, Taken en Instellingen', ['Wacht op jou', 'Taken', 'Instellingen'].every((x) => st.includes(x)));
-    check('18.1', 'eigen volgorde en vastzetten (bovenaan)', (await page.getByRole('button', { name: 'Volgorde van de bots' }).count()) > 0);
+    check('18.1', 'zijbalk: de bots met gezicht en status, Dashboard, Wacht, Taken en Instellingen', ['Dashboard', 'Wacht', 'Taken', 'Instellingen'].every((x) => st.includes(x)));
+    check('18.1', 'vastzetten bovenaan en nieuwe bot/groep/team', (await side.getByRole('button', { name: 'Nieuw', exact: true }).count()) > 0);
     await goTo(page, '#/settings/appearance', 1000);
     await page.getByRole('radio', { name: 'Donker' }).click();
     await page.waitForTimeout(300);

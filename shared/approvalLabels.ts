@@ -159,7 +159,17 @@ function teambotAction(name: string, input: any, risk: string): ApprovalAction |
 function appAction(name: string, risk: string): ApprovalAction | null {
   const m = name.match(/^mcp__([^_].*?)__(.+)$/) || name.match(/^mcp_([a-z0-9-]+)_(.+)$/i);
   if (!m) return null;
-  const app = m[1].replace(/[-_]+/g, ' ').trim() || 'een app';
+  const raw = m[1].replace(/[-_]+/g, ' ').trim();
+  const app = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'een app';
+  // 4.23.0: say what the bot does, from the tool's own name ("gmail_send" → een mail versturen), not "iets in google".
+  const t = m[2].toLowerCase();
+  const tone = risk === 'danger' ? 'danger' : 'warn';
+  if (/(^|_)(send|reply|forward)(_|$)|send_message|whatsapp_send/.test(t)) return a(`wil een bericht versturen via ${app}`, 'Versturen', 'Gaat naar iemand buiten je team. Lees het bericht na.', tone);
+  if (/(^|_)(draft)(_|$)/.test(t)) return a(`wil een concept maken in ${app}`, 'Concept', 'Wordt nog niet verstuurd.', 'neutral');
+  if (/(^|_)(delete|trash|remove)(_|$)/.test(t)) return a(`wil iets verwijderen in ${app}`, 'Verwijderen', DANGER_TEXT, 'danger');
+  if (/budget|payment|refund|charge|payout|transfer/.test(t)) return a(`wil iets met geld doen in ${app}`, 'Geld', 'Kan geld kosten of terugbetalen.', 'danger');
+  if (/(^|_)(pause|status|enable|disable)(_|$)/.test(t)) return a(`wil iets aan- of uitzetten in ${app}`, 'Aan/uit', `Via de koppeling met ${app}.`, tone);
+  if (/(^|_)(create|add|insert|publish|upload)(_|$)/.test(t)) return a(`wil iets toevoegen in ${app}`, 'Toevoegen', `Via de koppeling met ${app}.`, tone);
   return risk === 'danger'
     ? a(`wil iets doen in ${app}`, 'App', DANGER_TEXT, 'danger')
     : risk === 'read'
@@ -226,4 +236,27 @@ export function approvalToolName(x: ApprovalLike & { kind?: string }): string {
 export function approvalEngine(tool: string): string {
   const m = String(tool || '').match(/^([a-z0-9-]+):/i);
   return m ? ENGINES[m[1]] || '' : '';
+}
+
+/**
+ * One request in plain words for a list or a message (4.23.0): "een bericht versturen via Google aan simone@… (Je
+ * aanvraag bij KozijnRadar)" instead of the raw "Google · gmail_send: to: … · subject: … · body: …".
+ */
+export function approvalPlainTitle(x: ApprovalLike & { summary?: string | null; kind?: string }): string {
+  let input: any = (x as any).input;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      input = null;
+    }
+  }
+  const i = input && typeof input === 'object' ? input : {};
+  const to = i.to || i.recipient || i.email || i.phone || '';
+  const subject = i.subject || '';
+  if (x.kind !== 'question' && (to || subject)) {
+    const what = approvalWhat(x);
+    return `${what}${to ? ` aan ${Array.isArray(to) ? to.join(', ') : to}` : ''}${subject ? ` (${subject})` : ''}`;
+  }
+  return String(x.summary || '').replace(/^[^·:]{1,40}·\s*[a-z0-9_]+:\s*/i, '');
 }

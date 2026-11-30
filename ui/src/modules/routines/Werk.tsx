@@ -593,7 +593,7 @@ export function WerkPage({ params }: { params: string[] }) {
         {tab === 'kansen' && (
           <div className="space-y-3">
             {kansen.length === 0 ? (
-              <EmptyState title="Nog geen kansen" icon={<Lightbulb className="h-6 w-6" />}>
+              <EmptyState title="Nog geen kansen">
                 Vraag een bot om kansen te zoeken. Wat hij vindt, komt hier te staan.
               </EmptyState>
             ) : (

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Brain, Check, ChevronDown, ExternalLink, RefreshCw, Undo2 } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ExternalLink, RefreshCw, Undo2 } from 'lucide-react';
 import { api, on } from '../../lib/api';
 import { t } from '../../lib/i18n';
 import { stripRefs } from '../../lib/preview';
@@ -31,7 +31,7 @@ export function MemoryInspector({ threadId, agentId }: { threadId: string; agent
     <Button
       size="sm"
       variant="ghost"
-      icon={<Brain className="h-3.5 w-3.5" />}
+      icon={<BookOpen className="h-3.5 w-3.5" />}
       loading={busy}
       onClick={() =>
         run(async () => {
@@ -343,7 +343,7 @@ export function MemoryMessageExtra({ message }: { message: Message }) {
   const learnedLines = items.length ? (
     <details className="group mt-1 text-xs" open={items.length <= 2}>
       <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
-        <Brain className="h-3 w-3" aria-hidden />
+        <BookOpen className="h-3 w-3" aria-hidden />
         {items.length - toReview > 0 && t('{0, plural, one {# ding onthouden} other {# dingen onthouden}}', items.length - toReview)}
         {items.length - toReview > 0 && toReview > 0 && ' · '}
         {toReview > 0 && <span className="text-warn">{t('{0, plural, one {# voorstel om te beoordelen} other {# voorstellen om te beoordelen}}', toReview)}</span>}
@@ -352,7 +352,7 @@ export function MemoryMessageExtra({ message }: { message: Message }) {
       <div className="mt-1 space-y-1">
       {items.map((i: any) => (
         <div key={i.id} className={cx('flex flex-wrap items-center gap-1.5 rounded-lg px-2 py-1', i.status === 'superseded' ? 'bg-surface-2 text-muted' : 'bg-accent-soft text-accent')}>
-          <Brain className="h-3 w-3" aria-hidden />
+          <BookOpen className="h-3 w-3" aria-hidden />
           <span className="min-w-0 flex-1">
             {i.learned_from === 'tool' ? <span className="opacity-80">Gevonden met een tool · </span> : i.learned_from === 'bot' ? <span className="opacity-80">Uit dit antwoord · </span> : null}
             {i.status === 'proposed' ? (i.conflict ? 'Botst met wat er al staat — eerst beoordelen' : 'Voorstel') : i.status === 'superseded' ? 'Inmiddels vervangen' : i.replaced ? 'Bijgewerkt' : 'Onthouden'} ({i.line ? <bdi translate="no">{i.dossier_title}</bdi> : SCOPE_LABEL[i.scope]}): <span translate="no">{i.content}</span>
@@ -397,7 +397,7 @@ export function MemoryMessageExtra({ message }: { message: Message }) {
       <>
         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
           <span className="inline-flex items-center gap-1 text-muted">
-            <Brain className="h-3 w-3" /> Bronnen:
+            <BookOpen className="h-3 w-3" /> Bronnen:
           </span>
           {cites.map((c) => (
             <a
@@ -423,7 +423,7 @@ export function MemoryMessageExtra({ message }: { message: Message }) {
       <div className="mt-1 space-y-1 text-xs">
         {outcomes.map((o: any, k: number) => (
           <div key={k} className="rounded-lg bg-surface-2 px-2 py-1 text-muted">
-            <Brain className="me-1 inline h-3 w-3" />
+            <BookOpen className="me-1 inline h-3 w-3" />
             {/* "Stond al in het geheugen [m:xk5un3]." — the code is for the bot; the owner reads the sentence. */}
             {stripRefs(String(o.message || '').replace(/\s*\(vervangt \[m:[a-z0-9]+\]\)/i, ''))}
           </div>

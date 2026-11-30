@@ -262,7 +262,6 @@ function TeamCard({ team, depth, teams, onEdit, onSub }: { team: TeamView; depth
   return (
     <Card className="space-y-3 p-4" style={{ marginInlineStart: Math.min(depth, 4) * 24 }}>
       <div className="flex flex-wrap items-start gap-2">
-        <IconTile icon={Building2} tone="teal" />
         <div className="min-w-0 flex-1">
           <h2 className="font-semibold">{team.name}</h2>
           <div className="text-xs text-muted">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Copy, LayoutTemplate, Plus, Trash2, Users, Bot } from 'lucide-react';
+import { Copy, LayoutTemplate, Plus, Trash2, UserRound, Users } from 'lucide-react';
 import { askConfirm, Badge, Button, Card, EmptyState, Field, Input, Modal, Page, PageHeader, Select, Spinner, Textarea, cx, toast, toastError, useAsync, CardHead } from '../../components/ui';
 import { BotAvatar } from '../../components/BotFace';
 import { on } from '../../lib/api';
@@ -374,7 +374,7 @@ function TeamBots({ team, multi, reload }: { team: Team; multi: boolean; reload(
   const move = useAsync();
   return (
     <Card className="space-y-3 p-5">
-      <CardHead icon={Bot} tone="teal" title="Bots van dit team" />
+      <CardHead icon={UserRound} tone="teal" title="Bots van dit team" />
       {team.bots.length ? (
         <ul className="-mx-2 grid gap-x-2 sm:grid-cols-2">
           {team.bots.map((b) => (

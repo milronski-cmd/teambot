@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Archive, Brain, Check, FolderOpen, GitMerge, Link2, ListChecks, MessageSquare, Pencil, Pin, PinOff, Play, RefreshCw, ShieldAlert, Sparkles, Undo2, User, X } from 'lucide-react';
+import { Archive, BookOpen, Check, FolderOpen, GitMerge, Link2, ListChecks, MessageSquare, Pencil, PenLine, Pin, PinOff, Play, RefreshCw, ShieldAlert, Undo2, User, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { navigate } from '../../lib/router';
 import { Badge, Button, Card, EmptyState, Input, cx, timeAgo, toast, useAsync, CardHead, IconTile } from '../../components/ui';
@@ -42,7 +42,7 @@ const LINE_ICON: Record<string, React.ReactNode> = {
   consolidate: <GitMerge className="h-3.5 w-3.5" />,
   trash: <Archive className="h-3.5 w-3.5" />,
   dossier: <FolderOpen className="h-3.5 w-3.5" />,
-  size: <Brain className="h-3.5 w-3.5" />,
+  size: <BookOpen className="h-3.5 w-3.5" />,
 };
 
 const MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
@@ -89,7 +89,6 @@ export function ReportCard({ monthly = false }: { monthly?: boolean }) {
   return (
     <Card className="p-4">
       <div className="flex flex-wrap items-start gap-2">
-        <IconTile icon={Sparkles} tone="violet" />
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold">{r ? reportTitle(r) : 'Geheugen-onderhoud'}</h2>
           <p className="text-xs text-muted">
@@ -135,7 +134,7 @@ export function ReportCard({ monthly = false }: { monthly?: boolean }) {
           {shown.map((l, i) => (
             <li key={i} className={cx('flex items-start gap-2 px-3 py-2 text-sm', l.undone && 'text-muted line-through')}>
               <span className="mt-0.5 text-muted" aria-hidden>
-                {LINE_ICON[l.op] || <Brain className="h-3.5 w-3.5" />}
+                {LINE_ICON[l.op] || <BookOpen className="h-3.5 w-3.5" />}
               </span>
               <span className="min-w-0 flex-1 break-words">
                 {l.text}
@@ -236,7 +235,7 @@ export function RecentLearned({ limit = 12 }: { limit?: number }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <CardHead className="min-w-0 flex-1" icon={Brain} tone="violet" title="Recent geleerd" />
+        <CardHead className="min-w-0 flex-1" icon={BookOpen} tone="violet" title="Recent geleerd" />
         {!!r.data?.pending.length && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted">
             <RefreshCw className="h-3 w-3" aria-hidden />
@@ -255,7 +254,7 @@ export function RecentLearned({ limit = 12 }: { limit?: number }) {
       ) : (
       <Card className="overflow-hidden">
         {r.data.items.length === 0 ? (
-          <EmptyState icon={<Brain />} title="Nog niets geleerd" action={<Button onClick={() => navigate('/')}>Naar je chats</Button>}>
+          <EmptyState icon={<BookOpen />} title="Nog niets geleerd" action={<Button onClick={() => navigate('/')}>Naar je chats</Button>}>
             Vertel je bots wat ze moeten weten; na het gesprek onthouden ze het.
           </EmptyState>
         ) : (

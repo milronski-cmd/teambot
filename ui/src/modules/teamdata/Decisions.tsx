@@ -176,18 +176,16 @@ function useOpenDecisions() {
   return { list, setList: (fn: (l: Decision[]) => Decision[]) => setList((l) => fn(l || [])) };
 }
 
-/** Section in "Wacht op jou": open decisions plus a pointer to tasks that wait for the owner. */
+/** Section in "Wacht op jou": open decisions (the tasks that wait for the owner have their own section, ForYou.tsx). */
 export function DecisionsInbox() {
   const { list, setList } = useOpenDecisions();
-  const waiting = useTeamSummary((s) => s.s?.waitingTasks || 0);
-  if (list === null) return null;
-  if (!list.length && !waiting) return null;
+  if (list === null || !list.length) return null;
   return (
     <section aria-labelledby="inbox-decisions" className="space-y-3">
       {list.length > 0 && (
         <div className="flex items-end justify-between gap-3 pt-2">
-          <h2 id="inbox-decisions" className="flex items-center gap-2 text-[15px] font-bold tracking-tight">
-            <Scale className="h-4 w-4 text-muted" aria-hidden /> Beslissingen <span className="font-semibold text-muted tabular-nums">{list.length}</span>
+          <h2 id="inbox-decisions" className="text-[15px] font-semibold tracking-tight">
+            Beslissingen <span className="font-normal text-muted tabular-nums">{list.length}</span>
           </h2>
           <a href="#/m/teamdata/beslissingen" className="text-[13px] font-semibold text-muted underline-offset-2 hover:text-fg hover:underline">
             Alle beslissingen
@@ -195,20 +193,6 @@ export function DecisionsInbox() {
         </div>
       )}
       {list.length > 0 && <DecisionList list={list} setList={setList} />}
-      {waiting > 0 && (
-        <a href="#/tasks?status=wacht" className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 hover:bg-surface-2">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-warn-soft text-warn">
-            <ListChecks className="h-[18px] w-[18px]" aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-semibold">
-              {waiting} {waiting === 1 ? 'taak wacht' : 'taken wachten'} op jou
-            </span>
-            <span className="block text-[13px] text-muted">Op het takenbord onder Taken</span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-        </a>
-      )}
     </section>
   );
 }

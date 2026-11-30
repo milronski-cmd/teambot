@@ -41,7 +41,7 @@ export function TeamSwitcher({ size = 'desk', className, onNavigate, compact }: 
   }, [open]);
   useDismiss(open, wrap, () => setOpen(false), btn);
 
-  if (!multi) return compact ? <span className={cx('px-2 text-[12px] font-semibold uppercase tracking-wider text-muted', className)}>{t('Gesprekken')}</span> : null;
+  if (!multi) return compact ? <span className={cx('px-2 text-[12px] font-medium text-muted', className)}>{t('Gesprekken')}</span> : null;
 
   const choose = (id: string) => {
     setActiveTeam(id);
@@ -74,10 +74,10 @@ export function TeamSwitcher({ size = 'desk', className, onNavigate, compact }: 
           'flex w-full min-w-0 items-center text-start font-semibold transition-colors',
           // The sidebar's header row: quiet, like the app name it stands in for; the phone keeps the bordered field.
           // Tight padding: "Alle teams" has to fit next to the three header buttons without being cut off.
-          phone ? 'h-11 gap-2.5 rounded-control border border-line bg-surface-2 px-2.5 text-[15px] hover:bg-surface-3' : compact ? 'h-8 gap-2 rounded-full px-2 text-[12px] uppercase tracking-wider text-muted hover:bg-surface-2 hover:text-fg aria-expanded:bg-surface-2' : 'h-10 gap-2.5 rounded-full border border-line-strong bg-surface px-4 text-[13.5px] font-medium hover:border-fg/25 aria-expanded:border-fg/25 coarse:h-11',
+          phone ? 'h-11 gap-2.5 rounded-control border border-line bg-surface-2 px-2.5 text-[15px] hover:bg-surface-3' : compact ? 'h-8 gap-2 rounded-lg px-2 text-[12.5px] font-medium text-muted hover:bg-surface-2 hover:text-fg aria-expanded:bg-surface-2' : 'h-10 gap-2.5 rounded-full border border-line-strong bg-surface px-4 text-[13.5px] font-medium hover:border-fg/25 aria-expanded:border-fg/25 coarse:h-11',
         )}
       >
-        {active ? <TeamDot color={active.color} size={phone ? 12 : 10} /> : <AllDots teams={teams} size={phone ? 12 : 10} />}
+        {active ? <TeamDot color={active.color} size={phone ? 12 : compact ? 8 : 10} /> : !compact && <AllDots teams={teams} size={phone ? 12 : 10} />}
         <span className="min-w-0 flex-1 truncate" translate={active ? 'no' : undefined}>
           <span className="sr-only">Team: </span>
           {active ? active.name : 'Alle teams'}

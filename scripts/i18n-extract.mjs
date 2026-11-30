@@ -82,8 +82,8 @@ function looksUser(s) {
   // Media queries, user agents, MIME headers, schema ids, e-mail addresses, CLI flags and app paths.
   if (/^\((min|max)-(width|height):/.test(t) || /^Mozilla\/\d/.test(t) || /^attachment;/.test(t) || /^[\w.-]+\/v\d+$/.test(t)) return false;
   if (/^[\w.+-]+@[\w-]+\.[\w.]+$/.test(t) || /^--?[a-z][\w-]*\.?$/.test(t) || /^\/[\w{}/.?=&-]+$/.test(t)) return false;
-  // TypeScript fragments that a quote-to-quote match picked up ("React.ReactNode[]; fields: …", "T | undefined, ):").
-  if (/\w\[\];|\|\s*undefined\b|\bstatic async\b|\.toLocale\w+\(|\(\(\w+\)|: Promise\b/.test(t)) return false;
+  // TypeScript fragments that a quote-to-quote match picked up ("React.ReactNode[]; fields: …", "T | undefined, ):", "(FACE_LABELS[k] as Record", "PAD.left + (days.length") and comma-separated API field lists ("nameservers,contacts").
+  if (/\w\[\];|\|\s*undefined\b|\bstatic async\b|\.toLocale\w+\(|\(\(\w+\)|: Promise\b|\bas Record\b|^[A-Z_]+\.[a-z]+\s*\+\s*\(|^[a-zA-Z_][\w$]*(?:,[a-zA-Z_][\w$]*)+$/.test(t)) return false;
   // A condition between two JSX branches ("NAMED.has(p.kind) ?"): a method call followed by the "?" of a choice.
   if (/^[\w.]+\.\w+\([\w.,\s]*\)\s*\?$/.test(t)) return false;
   // Class fields ("null = null; private stream: MediaStream | null = null; …") and type helpers ("ReturnType").

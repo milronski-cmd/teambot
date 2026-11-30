@@ -376,7 +376,7 @@ function BotsTab() {
           <LoadingCards n={6} />
         </div>
       ) : !data.items.length ? (
-        <EmptyState icon={<Bot />} title="Geen bots gevonden" action={filtered && <Button onClick={() => (setQ(''), setCategory(''), setSource(''), setSignedOnly(false))}>Alles tonen</Button>}>
+        <EmptyState title="Geen bots gevonden" action={filtered && <Button onClick={() => (setQ(''), setCategory(''), setSource(''), setSignedOnly(false))}>Alles tonen</Button>}>
           Probeer een ander zoekwoord.
         </EmptyState>
       ) : grouped ? (

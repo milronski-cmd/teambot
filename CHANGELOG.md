@@ -1,5 +1,43 @@
 # Changelog
 
+## [4.23.1] — 2026-11-30
+
+### Hersteld
+- **Besluiten komen altijd onder het eigen kopje.** Leek een nieuw besluit op een oudere regel elders in het Overzicht, dan verving TeamBot die regel op zijn oude plek. Nu verhuist het besluit naar "Besluiten en afspraken van de eigenaar", waar het nooit uitvalt, met de datum van jouw eigen klok.
+
+## [4.23.0] — 2026-11-30
+
+### Verbeterd
+- **Wacht op jou laat echt alles zien.** Naast toestemmingen en beslissingen staan er nu ook de taken die op jou wachten (met "Meer info" en "Open taak") en alles wat je bots geleerd hebben en wat jouw akkoord nodig heeft ("Klopt", "Weg" of "Alles goedkeuren" per groep). Bovenaan staat één regel met wat er wacht, waarmee je direct naar dat deel springt.
+- **Leesbare verzoeken.** Een verzoek om een mail te versturen staat er nu als "Aan simone@… · Je aanvraag bij KozijnRadar" met het begin van de mail, en Milronski's meldingen over wachtend werk zeggen het ook zo, in plaats van de technische opdracht.
+- **Rustiger overal.** Geen gele kaarten meer, het menu is een gewone lijst (Zoeken, Dashboard, Wacht op jou, Taken, Meer), grijze tellers in plaats van oranje bolletjes, geen "AI-achtige" pictogrammen, vlakke kaarten zonder schaduw en een rustiger dashboard.
+- **Nieuw app-icoon:** dezelfde oranje bot, groter en met een warme glans.
+- **Het team weet het van elkaar.**
+  - Elke bot leest nu de kennisbanken van de specialisten in zijn eigen team; alleen de specialist zelf schrijft erin.
+  - Een bot kan een melding aan het hele team sturen.
+  - Een besluit van jou wordt met datum vastgelegd in het Overzicht onder "Besluiten en afspraken van de eigenaar". Dat deel leest elke bot bij elke beurt en het valt er nooit uit.
+  - Het Overzicht en de Lessen zijn groter geworden.
+- **Milronski leidt het team.** Wat je hem doorgeeft voor het team, legt hij vast en geeft hij aan iedereen door.
+- **Bots werken zelfstandiger.** Ze kijken eerst wat de stand is, vragen niet opnieuw wat je al hebt gezegd en beslissen zelf binnen hun rol als iets terug te draaien is. Bij geld, iets onomkeerbaars of juridische risico's vragen ze het nog steeds aan jou.
+
+## [4.22.3] — 2026-11-29
+
+### Hersteld
+- **Chat-menu's weer altijd klikbaar.** De chat-header ligt nu boven de berichtenstroom, zodat alle menu's bovenaan de chat (Meer opties, gesprek- en modelkiezer) nergens meer geblokkeerd worden.
+- **Toegankelijkheid (WCAG 2.2 AA) helemaal schoon.** Zoekbalk, Wacht-tegel, mobiele bot-browser en smalle weergave (tot 320 px) voldoen volledig aan de toegankelijkheidsregels (0 bevindingen in `a11y`).
+- **Alle 10 talen 100% bijgewerkt.** De ontbrekende vertalingen uit recente updates zijn aangevuld in alle 10 talen (`en`, `de`, `fr`, `es`, `it`, `pt`, `pl`, `tr`, `uk`, `ar`), en de datum op het dashboard volgt nu de gekozen taal van de app.
+
+## [4.22.2] — 2026-11-29
+
+### Verbeterd
+- **Opgefrist design.** Het hoofdvenster op desktop ligt nu als een afgerond werkblad naast de zijbalk, met een rustigere dashboard-hero (inclusief live teamstatus), scherpere tabbalk en kaarten, een strakkere zijbalk en een zwevende chat-invoerbalk met nettere Markdown-codeblokken en tabellen.
+
+### Hersteld
+- **Antigravity en reserve-engines.** Wanneer een CLI-engine zoals Google Antigravity een model tijdelijk weigert (`Unknown model ID`), probeert TeamBot het eerst nog één keer opnieuw en schakelt anders automatisch door naar de reserve-engine in plaats van de taak af te breken.
+- **Korte internet- of DNS-storingen.** Tijdelijke DNS-fouten (`ENOTFOUND`, `EAI_AGAIN`) gelden nu als storing in plaats van onbekende fout, zodat belangrijk werk netjes wacht of doorschakelt.
+- **Dashboard-stijl en menu-animaties.** Een botsende CSS-regel op het dashboard in donkere modus en een kapotte dubbele pop-in animatie voor menu's zijn opgelost.
+- **Wachter (watchdog) bij actief proces.** De wachter controleert nu eerst of TeamBot nog draait en antwoordt voordat hij een oudere hartslag aanziet voor een herstart van de pc.
+
 ## [4.22.1] — 2026-11-29
 
 ### Hersteld

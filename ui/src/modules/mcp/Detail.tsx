@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, Bot as BotIcon, ChevronLeft, FlaskConical, PackageCheck, Settings as SettingsIcon, Wrench, Zap, LogIn, LogOut, Pencil, Power, RefreshCw, ScrollText, Square, TriangleAlert, Unplug } from 'lucide-react';
+import { Activity, ChevronLeft, FlaskConical, LogIn, LogOut, PackageCheck, Pencil, Play, Power, RefreshCw, ScrollText, Settings as SettingsIcon, Square, TriangleAlert, Unplug, UserRound as BotIcon, Wrench } from 'lucide-react';
 import { api, on, request } from '../../lib/api';
 import { navigate } from '../../lib/router';
 import { MoreOptions } from '../../components/MoreOptions';
@@ -322,7 +322,7 @@ export function DetailPage({ id }: { id: string }) {
 
         <Card className="space-y-3 p-4">
           <CardHead
-            icon={Zap}
+            icon={Play}
             tone="blue"
             title="Acties"
             hint="Uit = bots gebruiken alleen leestools van deze app."

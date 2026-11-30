@@ -2,6 +2,7 @@ import { SquareKanban } from 'lucide-react';
 import type { UIModule } from '../types';
 import { TeamworkPage } from './Page';
 import { DecisionsInbox } from './Decisions';
+import { TasksForYou, useTasksForYouCount } from './ForYou';
 import { initTeamSummary, useTeamSummary } from './api';
 
 /**
@@ -14,8 +15,14 @@ const mod: UIModule = {
   label: 'Teamwerk',
   pages: [{ path: '', title: 'Teamwerk', icon: SquareKanban, nav: true, component: TeamworkPage }],
   inbox: {
-    useCount: () => useTeamSummary((s) => s.s?.openDecisions || 0),
-    component: DecisionsInbox,
+    // 4.23.0: the tasks that wait for the owner are in Wacht op jou themselves (ForYou.tsx), counted in the badge.
+    useCount: () => useTeamSummary((s) => s.s?.openDecisions || 0) + useTasksForYouCount(),
+    component: () => (
+      <>
+        <TasksForYou />
+        <DecisionsInbox />
+      </>
+    ),
   },
   init: () => initTeamSummary(),
 };

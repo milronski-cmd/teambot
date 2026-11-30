@@ -555,13 +555,28 @@ export async function runAcp(s: RunScope, d: AcpDeps): Promise<AgentRunResult> {
     unlockStart();
     s.emit({ type: 'session', sessionId: sessionId! });
     // The bot's model, for a CLI that chooses it per session (Antigravity: Gemini 4 Neon, Carbon, … 25 Nov 2026).
+    // Retry once after a brief pause when the CLI rejects the model right after startup (e.g. remote catalog not yet loaded).
     if (d.def.acpSetModel && d.model && d.model !== 'default' && /^[\w.:/@+-]{1,120}$/.test(d.model)) {
-      try {
-        await peer.request('session/set_model', { sessionId, modelId: d.model }, 30_000);
-        s.activity('session', `Model ingesteld: ${d.model}`);
-      } catch (e: any) {
-        return fail(`${d.def.label} kon het model "${d.model}" niet instellen: ${errorText(e)}`);
+      let setErr: any = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await peer.request('session/set_model', { sessionId, modelId: d.model }, 30_000);
+          s.activity('session', `Model ingesteld: ${d.model}`);
+          setErr = null;
+          break;
+        } catch (e: any) {
+          setErr = e;
+          if (attempt === 0 && !s.signal.aborted && !isAuth(e)) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 1500);
+              s.signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+            });
+            if (!s.signal.aborted) continue;
+          }
+          break;
+        }
       }
+      if (setErr) return fail(`${d.def.label} kon het model "${d.model}" niet instellen: ${errorText(setErr)}`);
     }
     const pm = pickAcpMode(agent.access_mode, modes?.currentModeId, modes?.availableModes || []);
     if (pm.refuse) return fail(pm.refuse);

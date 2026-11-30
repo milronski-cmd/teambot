@@ -1,4 +1,4 @@
-import { Brain } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { on } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { toast } from '../../components/ui';
@@ -15,7 +15,7 @@ const mod: UIModule = {
   label: 'Geheugen & dossiers',
   pages: [
     // The page opens on what TeamBot knows about you; 'over-jou' is the same view under its own (older) address.
-    { path: '', title: 'Geheugen & dossiers', icon: Brain, nav: true, component: AboutYouPage },
+    { path: '', title: 'Geheugen & dossiers', icon: BookOpen, nav: true, component: AboutYouPage },
     { path: 'over-jou', title: 'Over jou', component: AboutYouPage },
     { path: 'bots', title: 'Bots', component: BotsPage },
     { path: 'dossiers', title: 'Dossiers', component: DossiersPage },

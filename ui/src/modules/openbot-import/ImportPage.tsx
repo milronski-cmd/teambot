@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlarmClock, ArrowRight, Bot, Brain, CheckCircle2, ChevronDown, ClipboardList, FolderOpen, Info, MessageCircle, Puzzle, SquareKanban, Upload, Users } from 'lucide-react';
+import { AlarmClock, ArrowRight, BookOpen, CheckCircle2, ChevronDown, ClipboardList, FolderOpen, Info, MessageCircle, Puzzle, SquareKanban, Upload, UserRound, Users } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Page, PageHeader, Select, Spinner, Tabs, cx } from '../../components/ui';
 import { BotAvatar } from '../../components/BotFace';
 import { useApp } from '../../lib/store';
@@ -260,7 +260,7 @@ function GrokNote() {
           <p className="text-muted">Een Grok-bot nadoen? Maak een nieuwe bot en plak je instructies erin.</p>
         </div>
       </div>
-      <Button icon={<Bot className="h-4 w-4" />} onClick={() => navigate('/agents/new')}>
+      <Button icon={<UserRound className="h-4 w-4" />} onClick={() => navigate('/agents/new')}>
         Nieuwe bot maken
       </Button>
     </Card>
@@ -428,7 +428,7 @@ function OpenBotImport() {
 
             <RolesSection plan={plan} roles={roles} onRoles={setRoles} selected={selectedBots} team={team} />
 
-            <Section icon={<Bot className="h-4 w-4" />} title="Bots" count={`${selectedBots.size} van ${plan.bots.length}`} actions={<AllNone onAll={() => setBots((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, { ...v, selected: !plan.bots.find((x) => x.key === k)?.existing }])))} onNone={() => setBots((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, { ...v, selected: false }])))} />}>
+            <Section icon={<UserRound className="h-4 w-4" />} title="Bots" count={`${selectedBots.size} van ${plan.bots.length}`} actions={<AllNone onAll={() => setBots((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, { ...v, selected: !plan.bots.find((x) => x.key === k)?.existing }])))} onNone={() => setBots((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, { ...v, selected: false }])))} />}>
               <Card className="divide-y divide-line">
                 {plan.bots.map((b) => (
                   <BotRow
@@ -535,7 +535,7 @@ function OpenBotImport() {
             </Section>
 
             {plan.memories.total > 0 && (
-              <Section icon={<Brain className="h-4 w-4" />} title="Herinneringen">
+              <Section icon={<BookOpen className="h-4 w-4" />} title="Herinneringen">
                 <Card className="space-y-2 px-4 py-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <span className="text-sm">

@@ -1,34 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import {
-  AlarmClock,
-  AppWindow,
-  Bell,
-  Bot,
-  Brain,
-  CheckCheck,
-  CornerDownLeft,
-  Ellipsis,
-  File,
-  Folder,
-  History,
-  Inbox,
-  ListChecks,
-  LogOut,
-  MessageCircle,
-  MessageSquare,
-  MessagesSquare,
-  Moon,
-  Plus,
-  Search,
-  Settings,
-  SlidersHorizontal,
-  Sparkles,
-  Square,
-  Store,
-  Sun,
-  Users,
-} from 'lucide-react';
+import { Blocks, AlarmClock, AppWindow, Bell, BookOpen, CheckCheck, CornerDownLeft, Ellipsis, File, Folder, History, Inbox, ListChecks, LogOut, MessageCircle, MessageSquare, MessagesSquare, Moon, Plus, Search, Settings, SlidersHorizontal, Square, Store, Sun, UserRound, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../lib/api';
 import { t } from '../lib/i18n';
@@ -108,16 +80,16 @@ const KIND_ICON: Partial<Record<PaletteKind, LucideIcon>> = {
   group: Users,
   chat: MessageSquare,
   channel: MessagesSquare,
-  skill: Sparkles,
+  skill: Blocks,
   app: AppWindow,
   routine: AlarmClock,
   task: ListChecks,
   file: File,
-  memory: Brain,
+  memory: BookOpen,
   message: MessageSquare,
   recent: History,
 };
-const NAMED_ICON: Record<string, LucideIcon> = { MessageCircle, Inbox, Bot, Ellipsis, Settings, Plus, Square, AlarmClock, MessagesSquare, AppWindow, Store, Bell, CheckCheck, Moon, Sun, LogOut, Folder, Search, ListChecks, SlidersHorizontal };
+const NAMED_ICON: Record<string, LucideIcon> = { MessageCircle, Inbox, Bot: UserRound, Ellipsis, Settings, Plus, Square, AlarmClock, MessagesSquare, AppWindow, Store, Bell, CheckCheck, Moon, Sun, LogOut, Folder, Search, ListChecks, SlidersHorizontal };
 
 function iconFor(it: PaletteItem): LucideIcon {
   if (it.icon?.startsWith('page:')) {

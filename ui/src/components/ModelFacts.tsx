@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Brain, Eye, Gauge, MemoryStick, Wallet, Wrench } from 'lucide-react';
+import { AlertTriangle, Eye, Gauge, MemoryStick, SlidersHorizontal, Wallet, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { t, translate, uiLocale } from '../lib/i18n';
@@ -125,7 +125,7 @@ function factsOf(m: ModelInfo | undefined, provider: ProviderView) {
       // A server that fixes its window at start (llama.cpp -c): TeamBot cannot make it bigger, so say when it is too small.
       note: !m?.loadedContext ? undefined : m.contextFixed && m.loadedContext < RECOMMENDED ? t('nu geladen met {0}: te klein voor de instructies en tools van een bot. Start de server met -c {1}.', fmtTokens(m.loadedContext), RECOMMENDED) : `nu geladen met ${fmtTokens(m.loadedContext)}`,
     },
-    { icon: <Brain className="h-3.5 w-3.5" />, label: 'Denkniveaus', value: !m || !Array.isArray(m.reasoningLevels) ? '' : m.reasoningLevels.length ? m.reasoningLevels.map((l) => translate(REASONING_LABELS[l] || l).replace(/ \(.*\)$/, '').toLocaleLowerCase(uiLocale())).join(', ') : '' },
+    { icon: <SlidersHorizontal className="h-3.5 w-3.5" />, label: 'Denkniveaus', value: !m || !Array.isArray(m.reasoningLevels) ? '' : m.reasoningLevels.length ? m.reasoningLevels.map((l) => translate(REASONING_LABELS[l] || l).replace(/ \(.*\)$/, '').toLocaleLowerCase(uiLocale())).join(', ') : '' },
     { icon: <Wallet className="h-3.5 w-3.5" />, label: 'Prijs', value: price, note: priceSrc || undefined },
   ];
   const from = m?.capSource ? (/^https?:/.test(m.capSource) ? translate('documentatie van de maker') : m.capSource) : '';

@@ -38,14 +38,14 @@ function Place({ href, label, icon: Icon, active, count, iconOnly }: { href: str
       )}
       data-tip={iconOnly ? label : undefined}
     >
-      <Icon className={cx('size-[16px]', active ? 'stroke-[2.2] text-brand' : 'stroke-[1.8]')} aria-hidden />
+      <Icon className="size-[16px] stroke-[1.75]" aria-hidden />
       {!iconOnly && (
         <span data-i18n="label" className="max-lg:sr-only">
           {label}
         </span>
       )}
       {!!count && (
-        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn-strong px-1 text-[11px] font-bold tabular-nums text-warn-fg">
+        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-surface-3 px-1.5 text-[11px] font-medium tabular-nums text-fg">
           {count}
           <span className="sr-only"> open</span>
         </span>
