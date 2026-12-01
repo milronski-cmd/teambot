@@ -79,6 +79,8 @@ function closeTeamBot() {
  * with the build (release/win-unpacked); a file that differs is copied again. Returns the files it could not repair.
  */
 function verifyInstall() {
+  // With Smart App Control on, a copied file would not be allowed to run: a broken file is a reason to roll back.
+  const SAC = smartAppControl();
   const from = path.join(root, 'release', 'win-unpacked');
   const to = path.dirname(EXE);
   if (!fs.existsSync(from)) return [];
@@ -100,6 +102,10 @@ function verifyInstall() {
         }
       };
       if (same()) continue;
+      if (SAC) {
+        bad.push(rel);
+        continue;
+      }
       log(`kapot na installeren, opnieuw gezet: ${rel}`);
       try {
         fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -115,7 +121,26 @@ function verifyInstall() {
 }
 
 const startTeamBot = () => spawn(EXE, [], { detached: true, stdio: 'ignore' }).unref();
-const install = (exe) => spawnSync(`"${exe}"`, ['/S', '/currentuser'], { stdio: 'inherit', shell: true }).status === 0;
+/**
+ * The silent installer. 1 Dec 2026: 4.26.2 failed twice with no word why; now its exit code is logged, and on a
+ * failure whatever still runs from the install folder (a helper of a bot, the voice helper …) is closed, and it is
+ * tried once more.
+ */
+const install = (exe) => {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const r = spawnSync(`"${exe}"`, ['/S', '/currentuser'], { stdio: 'inherit', shell: true });
+    if (r.status === 0) return true;
+    log(`installer stopte met code ${r.status ?? r.signal ?? r.error?.message}${attempt === 1 ? '; alles uit de installatiemap sluiten en nog één keer' : ''}`);
+    if (attempt === 1) {
+      closeTeamBot();
+      const dir = path.dirname(EXE).replace(/'/g, "''");
+      const ps = `Get-CimInstance Win32_Process | Where-Object { ($_.ExecutablePath -and $_.ExecutablePath.StartsWith('${dir}', 'OrdinalIgnoreCase')) -or ($_.CommandLine -and $_.CommandLine.Contains('${dir}')) } | ForEach-Object { Write-Output ('nog open: ' + $_.Name + ' ' + $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 3`;
+      const out = spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8' }).stdout || '';
+      for (const l of out.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) log(l);
+    }
+  }
+  return false;
+};
 /** robocopy: exit codes below 8 are success. */
 const mirror = (from, to) => (spawnSync('robocopy', [from, to, '/MIR', '/R:2', '/W:2', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], { stdio: 'inherit' }).status ?? 16) < 8;
 
@@ -234,8 +259,54 @@ async function check() {
   return `apps werken niet meer: ${broken.map((r) => `${r.name} (${r.error})`).join('; ')}`;
 }
 
+/**
+ * 1 Dec 2026: Smart App Control (Windows 11) blocks the old version's uninstaller, which the installer copies to a
+ * temporary folder and starts; that copy is unsigned and unknown, so the installer stops with code 2 (Code Integrity
+ * log, events 3033/3077). It cannot be allowed per app and turning it off needs a reinstall of Windows. Smart App
+ * Control does trust what the installer itself writes, but not a copied file (also not the same TeamBot.exe copied
+ * back: "geblokkeerd door een beleid voor toepassingsbeheer"). So: the old version is moved aside (a move keeps that
+ * trust) and its entry under Apps is kept, and the installer installs as on a clean pc, without an old uninstaller.
+ * A rollback moves the old folder back.
+ */
+const INSTDIR = path.dirname(EXE);
+const appAside = path.join(path.dirname(INSTDIR), `teambot-voor-${version}`);
+const UNINSTALL_KEYS = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall';
+const keyAside = 'HKCU:/Software/TeamBot-update';
+let movedAside = false;
+const ps1 = (cmd) => spawnSync('powershell', ['-NoProfile', '-Command', cmd], { encoding: 'utf8' });
+const freshInstall = (exe) => {
+  closeTeamBot();
+  fs.rmSync(appAside, { recursive: true, force: true });
+  try {
+    fs.renameSync(INSTDIR, appAside);
+  } catch (e) {
+    log(`oude versie kon niet opzij: ${e.message}`);
+    return false;
+  }
+  movedAside = true;
+  ps1(`Remove-Item '${keyAside}' -Recurse -Force -ErrorAction SilentlyContinue; New-Item '${keyAside}' -Force | Out-Null; Get-ChildItem '${UNINSTALL_KEYS}' | ForEach-Object { if ((Get-ItemProperty $_.PSPath).DisplayName -like 'TeamBot*') { Copy-Item $_.PSPath -Destination '${keyAside}' -Recurse -Force; Remove-Item $_.PSPath -Recurse -Force } }`);
+  return spawnSync(`"${exe}"`, ['/S', '/currentuser'], { stdio: 'inherit', shell: true }).status === 0;
+};
+/** Back to the old version after freshInstall: its folder back in place and its entry under Apps. */
+const putBackAside = () => {
+  closeTeamBot();
+  fs.rmSync(INSTDIR, { recursive: true, force: true });
+  try {
+    fs.renameSync(appAside, INSTDIR);
+  } catch {
+    return false;
+  }
+  ps1(`Get-ChildItem '${UNINSTALL_KEYS}' | ForEach-Object { if ((Get-ItemProperty $_.PSPath).DisplayName -like 'TeamBot*') { Remove-Item $_.PSPath -Recurse -Force } }; if (Test-Path '${keyAside}') { Get-ChildItem '${keyAside}' | ForEach-Object { Copy-Item $_.PSPath -Destination '${UNINSTALL_KEYS}' -Recurse -Force }; Remove-Item '${keyAside}' -Recurse -Force }`);
+  return true;
+};
+const smartAppControl = () => /^\s*On\s*$/m.test(ps1('(Get-MpComputerStatus).SmartAppControlState').stdout || '');
+
 log(`installeren: ${path.basename(setup)}…`);
-let problem = install(setup) ? null : 'installer gaf een fout';
+let problem;
+if (smartAppControl()) {
+  log('Smart App Control staat aan (de oude verwijderaar mag niet starten): de oude versie gaat opzij en de nieuwe wordt schoon geïnstalleerd');
+  problem = freshInstall(setup) ? null : 'schone installatie gaf een fout';
+} else problem = install(setup) ? null : 'installer gaf een fout';
 if (!problem) {
   // The installer may start TeamBot by itself: closed, so no file is in use while it is checked.
   closeTeamBot();
@@ -247,6 +318,10 @@ if (!problem) {
   problem = await check();
 }
 if (!problem) {
+  if (movedAside) {
+    fs.rmSync(appAside, { recursive: true, force: true });
+    ps1(`Remove-Item '${keyAside}' -Recurse -Force -ErrorAction SilentlyContinue`);
+  }
   log(`KLAAR: TeamBot ${version} draait, alle apps werken.`);
   process.exit(0);
 }
@@ -255,7 +330,8 @@ if (!problem) {
 log(`PROBLEEM: ${problem}`);
 log(`terugzetten naar ${before}…`);
 closeTeamBot();
-const reinstalled = install(prev);
+// After a clean install the old version's folder goes back in place; otherwise the old installer.
+const reinstalled = movedAside ? putBackAside() : install(prev);
 // The installer may start TeamBot by itself: closed again, so no data file is open while the backup goes back.
 closeTeamBot();
 const restored = mirror(backup, DATA);

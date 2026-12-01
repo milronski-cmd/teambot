@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.26.2] — 2026-12-01
+
+### Nieuw
+- **Overzicht van het team op het dashboard.** Het laatste overzicht van Milronski (wat er gedaan is, wat er veranderde en wat op jou wacht) staat nu bovenaan het dashboard, één regel per punt. *Hele overzicht* toont alles.
+- **Klanten in één oogopslag.** De kaart Klanten laat zien hoeveel klanten deze week door je bots beantwoord zijn, hoeveel er nog op antwoord wachten en hoeveel bij jou liggen.
+
+### Verbeterd
+- **Geen achterhaalde vragen meer in Wacht op jou.** Hield een regel een bot tegen en vroeg die bot je daarom iets, dan beantwoordt TeamBot die vraag nu zelf zodra de regel is aangepast of weggehaald, en werkt de bot verder. De vier vragen over de regel "site die niet meer in beheer is" (gerepareerd in 4.25.0) zijn zo afgehandeld; de bot die RideParts wilde bijwerken, gaat daarmee verder.
+- **Bijwerken werkt weer met Smart App Control van Windows.** Windows 11 hield de oude verwijderaar van TeamBot tegen, waardoor een update mislukte (en eerder bestanden leeg bleven). TeamBot zet bij het bijwerken de oude versie nu opzij en installeert de nieuwe schoon; lukt dat niet, dan gaat de oude versie gewoon terug.
+- **Haperingen opsporen.** TeamBot kan nu een meting maken van waar de tijd heen gaat als hij heel even hapert (vaak wanneer een bot begint). Daarmee wordt de volgende versie sneller.
+
 ## [4.26.1] — 2026-12-01
 
 ### Verbeterd

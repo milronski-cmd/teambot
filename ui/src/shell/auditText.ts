@@ -353,6 +353,10 @@ const EXACT: Record<string, Fn> = {
       ? you(tpl`{h} een eigen regel voor alle bots van een team weggehaald: ${ruleText(d.text) || 'zonder tekst'}`, { category: 'access', tone: d.effect === 'allow' ? undefined : 'warn' })
       : you(tpl`{h} een eigen regel voor ${x.bot} weggehaald: ${ruleText(d.text) || 'zonder tekst'}`, { category: 'access', tone: d.effect === 'allow' ? undefined : 'warn' }),
 
+  // 1 Dec 2026: a question a rule made, answered by TeamBot once that rule was changed or removed.
+  'botrules.question_answered': (d) =>
+    sys(tpl`TeamBot beantwoordde een vraag over de regel ${ruleText(d.rule) || 'zonder tekst'}: die regel is ${d.how === 'removed' ? 'weggehaald' : 'aangepast'}, de bot werkt verder`, { category: 'access' }),
+
   // ---- access and security
   'secret.set': (d) => you(tpl`{h} het geheim ${q(d.name, 40) || 'zonder naam'} opgeslagen (de waarde staat versleuteld op de server)`, { category: 'access' }),
   'secret.deleted': (d) => you(tpl`{h} het geheim ${q(d.name, 40) || 'zonder naam'} gewist`, { category: 'access', tone: 'warn' }),
@@ -504,6 +508,7 @@ const EXACT: Record<string, Fn> = {
   // The main bot comes to the owner by itself (teams/proactive.ts): in the morning, or when something needs him.
   'teams.checkin': (d) => sys(d.result === 'said' ? tpl`{h} zich bij je gemeld` : tpl`{h} gekeken of er iets te melden was; er was niets`),
   'teams.checkin_settings': (d) => you(d.enabled === false ? tpl`{h} het dagelijkse melden van je hoofdbot uitgezet` : tpl`{h} ingesteld wanneer je hoofdbot zich meldt${d.time ? ` (${String(d.time)})` : ''}`),
+  'health.profile': () => you(tpl`{h} een meting gestart van waar TeamBot zijn tijd aan besteedt`),
   'health.watchdog': (d) => you(d.notify === false ? '{h} de melding van de wachter buiten de app uitgezet' : '{h} de melding van de wachter buiten de app aangezet'),
   'routine.not_run': (d) => sys(tpl`{h} gemeld dat een geplande routine-run niet draaide${colon(clean(d.reason, 100))}`, { category: 'routines', tone: 'warn' }),
   'routine.stop_all': (d) => you(tpl`{h} met Alles stoppen ook wachtende routine-runs gestopt${d.cancelled !== undefined ? ` (${plural(num(d.cancelled), 'run', 'runs')})` : ''}`, { category: 'routines' }),

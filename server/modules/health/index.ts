@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { Ctx, Module } from '../../core/types.js';
-import { ah, requireRole, str } from '../../core/http.js';
+import { HttpError, ah, requireRole, str } from '../../core/http.js';
+import { cpuProfile, profiling } from './profile.js';
 import { StallMeter, type MeterOptions } from './meter.js';
 import { healthVerdict, lastHour } from './verdict.js';
 import { HeartbeatWriter, markStopped, readFinding, WATCH_SETTING, watchNotify } from './heartbeat.js';
@@ -43,6 +44,7 @@ export function createHealthModule(o: MeterOptions & { persist?: boolean } = {})
     label: 'Status van TeamBot',
     init(ctx) {
       const heart = new HeartbeatWriter(ctx);
+      let lastProfile: any = { running: false };
       const meter = new StallMeter({
         ...o,
         file: o.persist === false ? null : (o.file ?? path.join(ctx.config.dataDir, 'health', 'samples.jsonl')),
@@ -76,6 +78,31 @@ export function createHealthModule(o: MeterOptions & { persist?: boolean } = {})
           heart.beat();
           ctx.audit(u.id, 'health.watchdog', { notify: req.body?.notify !== false });
           return { notify: watchNotify(ctx) };
+        }),
+      );
+      // A CPU profile of N seconds, to find what makes the server stall (profile.ts). Owner only; computer only.
+      ctx.api.post(
+        '/health/profile',
+        ah(async (req) => {
+          const u = requireRole(req, 'owner');
+          if ((req as any).session?.id === 'bot') throw new HttpError(403, 'Een meting start je op je computer.', 'mobile_denied');
+          if (profiling()) throw new HttpError(409, 'Er loopt al een meting.', 'profile_running');
+          const seconds = Number(req.body?.seconds) || 60;
+          ctx.audit(u.id, 'health.profile', { seconds });
+          // Runs in the background (longer than an HTTP request may take); the result is read with GET.
+          lastProfile = { running: true, startedAt: new Date().toISOString(), seconds };
+          cpuProfile(ctx.config.dataDir, seconds).then(
+            (r) => (lastProfile = { running: false, startedAt: lastProfile.startedAt, ...r, stalls: meter.stalls(lastProfile.startedAt) }),
+            (e) => (lastProfile = { running: false, startedAt: lastProfile.startedAt, error: String(e?.message || e) }),
+          );
+          return lastProfile;
+        }),
+      );
+      ctx.api.get(
+        '/health/profile',
+        ah(async (req) => {
+          requireRole(req, 'owner');
+          return lastProfile;
         }),
       );
       ctx.api.get(

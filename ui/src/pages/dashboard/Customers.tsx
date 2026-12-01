@@ -189,14 +189,48 @@ export function CustomersSection({ compact, quiet, open }: { compact?: boolean; 
         ) : !rows.length ? (
           <div className="p-4 text-sm text-muted">{t('Nog geen klantgesprekken.')}</div>
         ) : (
+          <>
+            {compact && <Tally rows={rows} />}
           <ul className="divide-y divide-line" data-testid="customers-list">
             {(compact ? rows.slice(0, 4) : rows).map((r) => (
               <Row key={r.key} r={r} team={!compact && multi} />
             ))}
           </ul>
+          </>
         )}
       </Card>
     </section>
+  );
+}
+
+/**
+ * The card on the overview at a glance (1 Dec 2026): of the customers who wrote this week, how many the bots
+ * answered themselves, how many still wait for an answer and how many are with the owner. So he sees whether the
+ * customer service works without opening every conversation.
+ */
+function Tally({ rows }: { rows: CustomerRow[] }) {
+  const since = Date.now() - 7 * 24 * 3_600_000;
+  const week = rows.filter((r) => r.last && Date.parse(r.last.at) >= since);
+  if (!week.length) return null;
+  const byBots = week.filter((r) => r.status === 'answered' && r.last?.who === 'bot').length;
+  const byYou = week.filter((r) => r.status === 'answered' && r.last?.who === 'owner').length;
+  const waiting = week.filter((r) => r.status === 'waiting').length;
+  const mine = week.filter((r) => r.status === 'owner').length;
+  const parts: { n: number; label: string; tone?: 'warn' }[] = [
+    { n: byBots, label: t('door je bots beantwoord') },
+    ...(byYou ? [{ n: byYou, label: t('door jou beantwoord') }] : []),
+    { n: waiting, label: t('wacht op antwoord'), tone: waiting ? ('warn' as const) : undefined },
+    { n: mine, label: t('bij jou'), tone: mine ? ('warn' as const) : undefined },
+  ];
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line px-4 py-2.5 text-[13px]" data-testid="customers-tally">
+      <span className="text-muted">{t('Deze week')}</span>
+      {parts.map((p) => (
+        <span key={p.label} className="text-muted">
+          <span className={cx('font-semibold tabular-nums', p.tone === 'warn' ? 'text-warn-strong' : 'text-fg')}>{p.n}</span> {p.label}
+        </span>
+      ))}
+    </div>
   );
 }
 

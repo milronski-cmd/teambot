@@ -481,6 +481,7 @@ export const RULES: Record<string, Rule> = {
   'POST /folders/trash/empty': r('totals', { before: allTeamsOnly('de prullenbak van alle mappen legen') }),
   'GET /health': r('totals', { before: allTeamsOnly('hoe het met TeamBot gaat') }),
   'GET /health/history': r('totals', { before: allTeamsOnly('hoe het met TeamBot ging') }),
+  'GET /health/profile': r('totals', { before: allTeamsOnly('waar TeamBot zijn tijd aan besteedde') }),
   'GET /selfcheck': r('totals', { before: allTeamsOnly('de zelfcheck van TeamBot') }),
   'POST /selfcheck/run': r('totals', { before: allTeamsOnly('de zelfcheck van TeamBot') }),
 
@@ -1194,6 +1195,7 @@ POST   /specialists/:agentId/goals                             team
 GET    /specialists/:agentId/reports                           team
 POST   /specialists/:agentId/report                            team
 PUT    /health/watchdog                                        shared
+POST   /health/profile                                         shared
 GET    /chat-folders                                           team
 PUT    /chat-folders/items                                     team
 PATCH  /chat-folders/:id                                       team

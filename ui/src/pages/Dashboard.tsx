@@ -20,6 +20,7 @@ import { AdsSection } from './dashboard/Ads';
 import { MoneySection } from './dashboard/Money';
 import { OpenApp, TasksBlock } from './dashboard/parts';
 import { TeamSection } from './dashboard/Team';
+import { BriefingCard } from './dashboard/Briefing';
 import { UsageSection, isUsageTile, type MeterTile } from './dashboard/Usage';
 
 type Tile = { id: number; sleutel: string; groep?: string | null; titel: string; waarde?: string | null; eenheid?: string | null; toelichting?: string | null; link?: string | null; bot?: string | null; history?: { v: number; at: string }[]; bijgewerkt?: string | null; team?: string; maximum?: string | null; meter?: { value: number; max: number } | null };
@@ -224,6 +225,7 @@ export function DashboardPage() {
         {app === '' ? (
           <div className="space-y-5" data-testid="dashboard-home">
             <Greeting apps={apps} />
+            {hasBots && <BriefingCard />}
             <BusinessSection />
             {numbers.length > 0 && (
               <Widget>

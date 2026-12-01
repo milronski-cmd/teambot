@@ -6,6 +6,7 @@ import { impactOf } from '../../tools/broker.js';
 import { APPS, isParseError, parseRule, type ParsedRule } from './parse.js';
 import { applyRules, ruleMatches, type CallInfo, type StoredRule } from './match.js';
 import { reviewRulesFor } from './review.js';
+import { answerStale } from './stale.js';
 
 /**
  * Own rules in plain words (docs/modules/botrules.md, package P6). The owner writes a rule per bot or per team; it is
@@ -19,6 +20,8 @@ import { reviewRulesFor } from './review.js';
 defineTable('bot_rules', { json: ['match'], bool: ['review'] });
 
 const MAX_RULES = 50;
+/** Set once the questions of rules repaired before 4.26.2 were answered. */
+const STALE_ONCE = 'botrules.staleQuestions.v1';
 
 type Scope = { agentId: string; teamId?: undefined } | { teamId: string; agentId?: undefined };
 
@@ -101,6 +104,8 @@ export class BotRules {
     this.ctx.store.remove('bot_rules', rule.id);
     this.ctx.audit(userId, 'botrules.removed', { text: rule.text, effect: rule.effect, teamId: rule.team_id ?? undefined }, rule.agent_id);
     this.touch(userId);
+    // A question this rule stopped is moot now: the bot gets its answer and goes on.
+    if (rule.effect !== 'allow') answerStale(this.ctx, userId, rule, 'removed');
   }
 
   get(userId: string, id: string): StoredRule {
@@ -242,16 +247,37 @@ const mod: Module = {
     instances.set(ctx, svc);
     // A rule saved before 4.25.0 whose condition got lost ("Maak nooit taken … over een site die niet meer in beheer
     // is" became "nooit iets veranderen" and stopped every bot of the team): read again, it is weighed per step.
+    const reweighed: { user_id: string; text: string }[] = [];
     try {
       for (const r of ctx.store.all<any>('SELECT id, user_id, text, effect FROM bot_rules WHERE review = 0 AND effect != ?', 'allow')) {
         const p = svc.parse(r.user_id, r.text);
         if (!isParseError(p) && p.review) {
           ctx.store.exec('UPDATE bot_rules SET review = 1, match = ? WHERE id = ?', JSON.stringify(p.match), r.id);
           ctx.log.info(`[botrules] regel ${r.id} wordt voortaan per stap gewogen (voorwaarde in de tekst)`);
+          reweighed.push(r);
         }
+      }
+      // Once: the questions that rules repaired in 4.25.0 made before that repair still waited in Wacht op jou.
+      for (const u of ctx.store.all<{ user_id: string }>('SELECT DISTINCT user_id FROM bot_rules WHERE review = 1 AND effect = ?', 'deny')) {
+        if (ctx.store.getSetting(u.user_id, STALE_ONCE, false)) continue;
+        for (const r of ctx.store.all<any>('SELECT text FROM bot_rules WHERE user_id = ? AND review = 1 AND effect = ?', u.user_id, 'deny')) if (!reweighed.some((x) => x.text === r.text)) reweighed.push({ user_id: u.user_id, text: r.text });
+        ctx.store.setSetting(u.user_id, STALE_ONCE, true);
       }
     } catch (e: any) {
       ctx.log.warn('[botrules] regels opnieuw lezen', e?.message || e);
+    }
+    // Answered once the broker and the queue run, so a parked bot is woken with the answer.
+    if (reweighed.length) {
+      const started = now();
+      setTimeout(() => {
+        for (const r of reweighed) {
+          try {
+            answerStale(ctx, r.user_id, r, 'reweighed', started);
+          } catch (e: any) {
+            ctx.log.warn('[botrules] vragen over een aangepaste regel', e?.message || e);
+          }
+        }
+      }, 15_000).unref?.();
     }
     const api = ctx.api;
     const loosenMsg = 'Een regel die de bot meer laat doen, of een regel weghalen, doe je op je computer.';
