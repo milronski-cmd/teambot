@@ -94,6 +94,14 @@ test('the history is written to the data folder, survives a restart and stays bo
     third.start();
     await third.stop();
     assert.ok(third.history().length >= 1);
+
+    // NUL bytes left by a crash before the next sample (seen 1 Dec 2026) do not cost that sample.
+    const last = { ...m.history().at(-1)!, at: '2026-12-01T00:48:38.252Z' };
+    fs.appendFileSync(file, '\n' + '\0'.repeat(300) + JSON.stringify(last) + '\n');
+    const fourth = new StallMeter({ file, maxSamples: 10 });
+    fourth.start();
+    await fourth.stop();
+    assert.ok(fourth.history().some((s) => s.at === last.at), 'the sample after the NUL bytes is read');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

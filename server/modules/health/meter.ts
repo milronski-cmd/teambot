@@ -291,7 +291,9 @@ export class StallMeter {
       fs.readSync(fd, buf, 0, len, st.size - len);
       fs.closeSync(fd);
       const out: HealthSample[] = [];
-      for (const line of buf.toString('utf8').split('\n')) {
+      // A crash or power cut can leave NUL bytes before the next line (seen 1 Dec 2026); they are dropped, the sample kept.
+      for (const raw of buf.toString('utf8').split('\n')) {
+        const line = raw.replace(/\0+/g, '');
         if (!line.trim()) continue;
         try {
           const s = JSON.parse(line);

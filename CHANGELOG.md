@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.26.3] — 2026-12-01
+
+### Verbeterd
+- **Grotere icoontjes.** De icoontjes van het menu (Dashboard, Wacht, Taken, Meer) en de knoppen bovenin zijn weer groter, net als de gezichtjes van je bots in de lijst met gesprekken. Zo zie je in één oogopslag wie wie is.
+
+### Hersteld
+- **Geen meetpunten meer kwijt na een crash.** Viel TeamBot of de computer weg terwijl hij een meting wegschreef, dan ging de eerstvolgende meting van de gezondheidsgeschiedenis verloren. Die wordt nu gewoon gelezen.
+
 ## [4.26.2] — 2026-12-01
 
 ### Nieuw

@@ -32,13 +32,13 @@ function Place({ href, label, icon: Icon, active, count, iconOnly }: { href: str
       aria-label={iconOnly ? (count ? `${label}, ${count} open` : label) : undefined}
       aria-current={active ? 'page' : undefined}
       className={cx(
-        'tb-place group relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg text-[13px] font-medium transition-colors',
-        iconOnly ? 'tb-tip w-8 justify-center' : 'px-2.5',
+        'tb-place group relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg text-[13px] font-medium transition-colors',
+        iconOnly ? 'tb-tip w-9 justify-center' : 'px-2.5',
         active ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2/60 hover:text-fg',
       )}
       data-tip={iconOnly ? label : undefined}
     >
-      <Icon className="size-[16px] stroke-[1.75]" aria-hidden />
+      <Icon className="size-[19px] stroke-[1.75]" aria-hidden />
       {!iconOnly && (
         <span data-i18n="label" className="max-lg:sr-only">
           {label}

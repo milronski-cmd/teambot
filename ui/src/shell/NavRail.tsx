@@ -135,10 +135,10 @@ export function NavRail({ route }: { route: string[] }) {
                 className={cx('group flex flex-col items-center gap-1 rounded-2xl py-2 transition-colors', active ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2/70 hover:text-fg')}
               >
                 <span className="relative">
-                  <Icon className={cx('size-[21px]', active ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
+                  <Icon className={cx('size-6', active ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
                   {!!count && <span className="absolute -end-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold tabular-nums text-black">{count}</span>}
                 </span>
-                <span className="max-w-full truncate px-0.5 text-[11px] font-medium">{t(id === 'inbox' ? 'Wacht' : dest.label)}</span>
+                <span className="max-w-full truncate px-0.5 text-[12px] font-medium">{t(id === 'inbox' ? 'Wacht' : dest.label)}</span>
               </a>
             );
           })}
@@ -150,8 +150,8 @@ export function NavRail({ route }: { route: string[] }) {
               aria-haspopup="menu"
               className={cx('flex w-full flex-col items-center gap-1 rounded-2xl py-2 transition-colors', more || moreActive ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2/70 hover:text-fg')}
             >
-              <Ellipsis className={cx('size-[21px]', moreActive ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
-              <span className="text-[11px] font-medium">{t('Meer')}</span>
+              <Ellipsis className={cx('size-6', moreActive ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
+              <span className="text-[12px] font-medium">{t('Meer')}</span>
             </button>
             {more && (
               <>
@@ -238,14 +238,14 @@ export function NavRail({ route }: { route: string[] }) {
           const name = t(id === 'inbox' ? 'Wacht' : dest.label);
           return (
             <a key={id} href={dest.href} data-testid={`nav-${id}`} aria-current={active ? 'page' : undefined} aria-label={count ? `${name}, ${count}` : name} data-tip={name} className={cx(icon, active && 'bg-surface-2 text-fg')}>
-              <Icon className={cx('size-[20px]', active ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
+              <Icon className={cx('size-[22px]', active ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
               {!!count && <span className="absolute -end-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold tabular-nums text-black ring-2 ring-rail">{count}</span>}
             </a>
           );
         })}
         <div className="relative">
           <button type="button" onClick={toggleMore} aria-expanded={more} aria-haspopup="menu" aria-label={t('Meer')} data-tip={more ? undefined : t('Meer')} className={cx(icon, (more || moreActive) && 'bg-surface-2 text-fg')}>
-            <Ellipsis className={cx('size-[20px]', moreActive ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
+            <Ellipsis className={cx('size-[22px]', moreActive ? 'text-brand stroke-[2.2]' : 'stroke-[1.8]')} aria-hidden />
           </button>
           {more && (
             <>

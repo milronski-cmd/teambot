@@ -226,9 +226,9 @@ function BotRow({ agent, thread, active, size, onNavigate }: { agent: Agent; thr
   // does now, with one signal at the end. The sidebar row is a little smaller.
   // 4.18.15, the owner: the menu must be simpler. The sidebar row is one line: the face, the name, the one signal.
   const row = desk ? (
-    <a href={href} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={deskTip(mood, text, { approvals, firstApproval, live, last, agent })} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[inherit] px-2 py-1">
-      <LiveBotAvatar bot={agent} size={26} />
-      <span className={cx('min-w-0 flex-1 truncate text-[13.5px]', unread ? 'font-medium text-fg' : 'font-normal text-fg/90')} translate="no">
+    <a href={href} onClick={onNavigate} aria-current={active ? 'page' : undefined} title={deskTip(mood, text, { approvals, firstApproval, live, last, agent })} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[inherit] px-2 py-1.5">
+      <LiveBotAvatar bot={agent} size={32} />
+      <span className={cx('min-w-0 flex-1 truncate text-[14px]', unread ? 'font-medium text-fg' : 'font-normal text-fg/90')} translate="no">
         {agent.name}
       </span>
       <span className={cx('flex shrink-0 items-center pe-1', room)}>{signal}</span>
