@@ -125,7 +125,7 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   r.on("decide", ({ params, body, principal }) => {
     const a = need(s, "approvals");
     const pending = a.pending().find((x) => x.id === params.id);
-    if (!pending) throw notPendingOrMissing();
+    if (!pending) throw new HttpError(409, "approval-not-pending");
     return a.decide(params.id!, body.approve, body.scope, viaOf(principal));
   });
   r.on("decisions", () => {
@@ -287,10 +287,6 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     g.revokeDevice(params.id!);
     return { ok: true as const };
   });
-}
-
-function notPendingOrMissing(): HttpError {
-  return new HttpError(409, "approval-not-pending");
 }
 
 /** `hasKey` always reflects the vault, never what a client sent. */

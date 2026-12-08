@@ -57,6 +57,8 @@ export interface RouteOptions {
   localOnly?: boolean;
 }
 
+const READ_ONLY_POSTS = new Set<Key>(["memorySearch", "draftAgent"]);
+
 /** Registry of contract routes; createApp checks every key of Api is registered. */
 export class Router {
   readonly registered = new Set<Key>();
@@ -81,7 +83,7 @@ export class Router {
       const params = c.req.param() as Record<string, string>;
       const result = await handler({ c, params, body: body as BodyOf<K>, query: query as QueryOf<K>, principal });
       const out = this.check(key, result);
-      if (route.method !== "GET") this.onMutation?.(key, principal, params);
+      if (route.method !== "GET" && !READ_ONLY_POSTS.has(key)) this.onMutation?.(key, principal, params);
       return c.json(out as object);
     });
   }
