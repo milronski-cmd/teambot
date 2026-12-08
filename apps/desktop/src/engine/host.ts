@@ -28,6 +28,21 @@ export interface EngineHandle {
 
 export type EngineStart = (opts: EngineStartOptions) => unknown;
 
+/**
+ * What a start function resolved to: a handle, a wrapped one ({ ok: true, engine }), or a refusal
+ * ({ ok: false, reason }, e.g. "already-running" or "port-in-use"), which must not count as started.
+ */
+export function unwrapStartResult(result: unknown): { handle?: EngineHandle } | { refused: string } {
+  if (!result || typeof result !== "object") return {};
+  const r = result as { ok?: unknown; reason?: unknown; port?: unknown; engine?: unknown };
+  if (r.ok === false) {
+    const reason = typeof r.reason === "string" ? r.reason : "refused";
+    return { refused: `engine refused to start: ${reason}${typeof r.port === "number" ? ` (port ${r.port})` : ""}` };
+  }
+  if (r.ok === true && r.engine && typeof r.engine === "object") return { handle: r.engine as EngineHandle };
+  return { handle: result as EngineHandle };
+}
+
 export const START_EXPORTS = ["startEngine", "start", "main"] as const;
 
 export type HostToShell =
@@ -120,8 +135,13 @@ export async function runEngineHost(deps: EngineHostDeps): Promise<void> {
   deps.port.postMessage({ type: "engine.loaded", module: spec, start: start?.name ?? null, exports: Object.keys(mod).sort() } satisfies HostToShell);
   if (!start || stopping) return;
   try {
-    const result = await start.fn(startOptionsFromEnv(deps.env, ctl.signal));
-    if (result && typeof result === "object") handle = result as EngineHandle;
+    const result = unwrapStartResult(await start.fn(startOptionsFromEnv(deps.env, ctl.signal)));
+    if ("refused" in result) {
+      deps.port.postMessage({ type: "engine.failed", error: result.refused } satisfies HostToShell);
+      deps.exit(1);
+      return;
+    }
+    handle = result.handle;
     const msg: HostToShell = { type: "engine.started", via: start.name };
     if (typeof handle?.url === "string") msg.url = handle.url;
     deps.port.postMessage(msg);

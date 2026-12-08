@@ -51,6 +51,23 @@ describe("runEngineHost", () => {
     await expect(createEngineClient({ baseUrl: engine!.url }).health(500)).resolves.toBeUndefined();
   });
 
+  it("accepts a wrapped handle ({ ok: true, engine }) and reports a refusal ({ ok: false, reason }) as a failure", async () => {
+    const a = fakePort();
+    const stop = vi.fn(async () => {});
+    const exitA = vi.fn();
+    await runEngineHost({ port: a.port, env: {}, importModule: async () => ({ startEngine: async () => ({ ok: true, engine: { url: "http://127.0.0.1:1", stop } }) }), exit: exitA });
+    expect(a.sent.at(-1)).toEqual({ type: "engine.started", via: "startEngine", url: "http://127.0.0.1:1" });
+    a.send({ type: "engine.stop" });
+    await vi.waitFor(() => expect(exitA).toHaveBeenCalledWith(0));
+    expect(stop).toHaveBeenCalledOnce();
+
+    const b = fakePort();
+    const exitB = vi.fn();
+    await runEngineHost({ port: b.port, env: {}, importModule: async () => ({ startEngine: async () => ({ ok: false, reason: "port-in-use", port: 8790 }) }), exit: exitB });
+    expect(b.sent.at(-1)).toEqual({ type: "engine.failed", error: "engine refused to start: port-in-use (port 8790)" });
+    expect(exitB).toHaveBeenCalledWith(1);
+  });
+
   it("reports a module without a start export (today's apps/server) instead of pretending", async () => {
     const p = fakePort();
     const exit = vi.fn();

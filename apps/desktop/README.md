@@ -107,7 +107,7 @@ telemetrie. Geen code uit Bloks of OpenBot. De schil heeft geen prompts (geen mo
 
 ## Tests
 
-`pnpm vitest run apps/desktop`: 85 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
+`pnpm vitest run apps/desktop`: 86 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
 tijdelijke `TEAMBOT_HOME`. Op Windows registreert één test echt een obscure sneltoets (Ctrl+Alt+Shift+F23) via
 `RegisterHotKey` en geeft hem meteen weer vrij. "Niets doen is goed"-gevallen: agents die alleen browser-/shell-/
 MCP-tools gebruiken geven geen lampje; samenvattingen, info en gewone wijzigingen geven geen melding.

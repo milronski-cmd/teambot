@@ -6,7 +6,7 @@ export { createDesktopApp, SHELL_EVENT_TYPES, type DesktopApp, type DesktopAppDe
 export { createEngineSupervisor, type EngineSupervisor, type EngineSupervisorDeps, type EngineState, type EngineChild } from "./engine/supervisor.ts";
 export { createEngineClient, StopAllResult, EngineHttpError, type EngineClient, type EngineClientDeps, type EngineHealth } from "./engine/client.ts";
 export { createEventStream, createSseParser, parseWireEvent, type EventStream, type EventStreamDeps, type WireEvent, type SseMessage } from "./engine/events.ts";
-export { runEngineHost, pickStart, startOptionsFromEnv, START_EXPORTS, type EngineHostDeps, type EngineStartOptions, type EngineHandle, type EngineStart, type HostToShell, type ShellToHost } from "./engine/host.ts";
+export { runEngineHost, pickStart, startOptionsFromEnv, unwrapStartResult, START_EXPORTS, type EngineHostDeps, type EngineStartOptions, type EngineHandle, type EngineStart, type HostToShell, type ShellToHost } from "./engine/host.ts";
 export { createStatusModel, engineLine, STATUS_EVENT_TYPES, type StatusModel, type StatusModelDeps, type StatusView, type TrayLevel } from "./status.ts";
 export { createPcControlTracker, HOST_CONTROL_EVENT, HOST_READ_TOOLS, isHostTool, PC_CONTROL_EVENT_TYPES, type PcControlTracker, type PcControlState } from "./pc-control.ts";
 export { createNeedsYouNotifier, NOTIFICATION_EVENT_TYPES, type NeedsYouNotifier, type NeedsYouNotifierDeps, type DesktopNotice } from "./notifications.ts";
