@@ -1,3 +1,4 @@
+// Adapted from OpenMausBot server/secret-vault.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 export const REDACTED = "[redacted]";
 
 const SECRET_KEY = /pass(word|phrase)?|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key/i;

@@ -101,6 +101,8 @@ const MIGRATIONS = [
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TAINTED_SCOPES = 2000;
 const TAINT: Capability[] = ["reads-untrusted", "sensitive-data"];
+/** A decision on one exact call is reused (approved once, or denied) only this long; after that the person is asked again. */
+const DECISION_REUSE_MS = 24 * 60 * 60 * 1000;
 
 type Gate = ToolResult["gate"];
 type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string; costUsd?: number };
@@ -299,6 +301,10 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     for (const ask of db.all<AskRow>("SELECT * FROM security_gate_asks WHERE fingerprint = ? AND consumed_at IS NULL ORDER BY created_at DESC", [fingerprint])) {
       const a = await approvalStatus(ask.approval_id);
       if (!a || a.status === "expired") continue;
+      if (a.decidedAt && Date.now() - Date.parse(a.decidedAt) > DECISION_REUSE_MS) {
+        db.run("UPDATE security_gate_asks SET consumed_at = ? WHERE approval_id = ?", [new Date().toISOString(), a.id]);
+        continue;
+      }
       if (a.status === "denied") {
         state.approvalId = a.id;
         return { gate: "denied", ok: false, error: "the person denied this exact call; change the approach or ask them" };
