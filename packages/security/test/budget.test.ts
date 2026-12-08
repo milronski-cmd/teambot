@@ -73,3 +73,18 @@ describe("budget service", () => {
     expect(budget.spent({ period: "day" })).toBe(2);
   });
 });
+
+describe("budget announcements", () => {
+  it("announces a crossed daily limit again on the next day, once", () => {
+    const { db, bus, seen } = makeBus();
+    let now = new Date(2026, 11, 8, 12, 0);
+    const agent = makeAgent({ budget: { usdPerDay: 1 } });
+    const budget = createBudgetService({ db, events: bus, agents: registry([agent]), now: () => now });
+    budget.record(agent.id, usage(2));
+    budget.record(agent.id, usage(1));
+    now = new Date(2026, 11, 9, 12, 0);
+    budget.record(agent.id, usage(2));
+    budget.record(agent.id, usage(1));
+    expect(seen.filter((e) => e.type === "budget.limit")).toHaveLength(2);
+  });
+});

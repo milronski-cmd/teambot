@@ -68,3 +68,12 @@ describe("audit log", () => {
     expect(verifyChain([entries[1]!, entries[0]!])).toEqual({ ok: false, brokenAt: 1 });
   });
 });
+
+describe("audit log redaction", () => {
+  it("keeps token counters readable and masks secret-keyed values of any shape", () => {
+    const log = createAuditLog({ db: Db.memory() });
+    const e = log.append("system", "usage", undefined, { inputTokens: 1200, tokens: 1500, cookies: ["sid=abcdef"], credentials: { user: "a", pass: "b" }, accessToken: "tok-123456" });
+    expect(e.data).toMatchObject({ inputTokens: 1200, tokens: 1500, cookies: "[redacted]", credentials: "[redacted]", accessToken: "[redacted]" });
+    expect(log.verify()).toEqual({ ok: true });
+  });
+});

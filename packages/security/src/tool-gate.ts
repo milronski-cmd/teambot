@@ -99,6 +99,8 @@ const MIGRATIONS = [
 ];
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+/** setTimeout fires at once for delays above 2^31-1 ms, which would time out every call. */
+const MAX_TIMER_MS = 2_147_483_647;
 const MAX_TAINTED_SCOPES = 2000;
 const TAINT: Capability[] = ["reads-untrusted", "sensitive-data"];
 /** A decision on one exact call is reused (approved once, or denied) only this long; after that the person is asked again. */
@@ -142,7 +144,8 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
   const policy = (): GlobalPolicy => (typeof deps.policy === "function" ? deps.policy() : deps.policy) ?? {};
   const timeoutFor = (d: ToolDescriptor): number => {
     const v = typeof deps.timeoutMs === "function" ? deps.timeoutMs(d) : deps.timeoutMs;
-    return v !== undefined && v > 0 ? v : DEFAULT_TIMEOUT_MS;
+    if (v === undefined || Number.isNaN(v) || v <= 0) return DEFAULT_TIMEOUT_MS;
+    return Math.min(v, MAX_TIMER_MS);
   };
   const scopeKeyOf = (c: { taskId?: string | undefined; runId: string }): string => c.taskId ?? c.runId;
 
@@ -298,11 +301,13 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
 
     const fingerprint = sha256(canonicalJson({ agentId: agent.id, toolId: d.id, input: call.input, scope: scopeKey, changeProposalId: call.changeProposalId }));
     let approvalId: string | undefined;
+    const retire = (id: string): void => {
+      db.run("UPDATE security_gate_asks SET consumed_at = ? WHERE approval_id = ? AND consumed_at IS NULL", [new Date().toISOString(), id]);
+    };
     for (const ask of db.all<AskRow>("SELECT * FROM security_gate_asks WHERE fingerprint = ? AND consumed_at IS NULL ORDER BY created_at DESC", [fingerprint])) {
       const a = await approvalStatus(ask.approval_id);
-      if (!a || a.status === "expired") continue;
-      if (a.decidedAt && Date.now() - Date.parse(a.decidedAt) > DECISION_REUSE_MS) {
-        db.run("UPDATE security_gate_asks SET consumed_at = ? WHERE approval_id = ?", [new Date().toISOString(), a.id]);
+      if (!a || a.status === "expired" || (a.decidedAt && Date.now() - Date.parse(a.decidedAt) > DECISION_REUSE_MS)) {
+        retire(ask.approval_id);
         continue;
       }
       if (a.status === "denied") {
@@ -314,6 +319,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     }
 
     if (!approvalId) {
+      if (signal.aborted) throw abortKind(signal);
       const lang = agent.language;
       const whyKeys = [
         ...(state.reasons.some((r) => r.startsWith("autonomy-1")) ? ["why.autonomy"] : []),
@@ -612,7 +618,11 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     resumeAll() {
       if (!holding) return;
       holding = false;
-      audit.append("user", "gate.resume-all", undefined, {});
+      try {
+        audit.append("user", "gate.resume-all", undefined, {});
+      } catch (err) {
+        console.error("[security] audit append failed", err);
+      }
       publish(() => events.publish({ type: "system", data: { level: "info", message: "kill switch released: tool calls allowed again" } }));
     },
 
@@ -647,7 +657,13 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
 
     revokeGrant(id) {
       const removed = db.run("DELETE FROM security_grants WHERE id = ?", [id]).changes > 0;
-      if (removed) audit.append("user", "grant.revoked", id, {});
+      if (removed) {
+        try {
+          audit.append("user", "grant.revoked", id, {});
+        } catch (err) {
+          console.error("[security] audit append failed", err);
+        }
+      }
       return removed;
     },
 

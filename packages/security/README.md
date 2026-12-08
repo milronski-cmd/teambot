@@ -46,7 +46,7 @@ Wiring sketch (apps/server): `audit → approvals(audit, events, scheduler) → 
    waits (abortable by `ctx.signal` and `stopAll`); `"return"` answers `pending-approval` with `{ approvalId }` at once
    and lets the identical call through once it is approved.
 10. run: credentials from the vault go only into `ctx.credentials` of the handler; output and errors are scrubbed of
-    those values before they reach the model, events or audit. Time limit per call (abort signal is passed to the
+    those values (also their JSON-, HTML-, URL- and form-encoded forms) before they reach the model, events or audit. Time limit per call (abort signal is passed to the
     handler). Handlers can call `ctx.reportCost(usd)` (see `GateToolContext`); cost is booked in the budget and in
     `ToolResult.costUsd`.
 
@@ -96,5 +96,11 @@ period when a USD limit is crossed. Extras: `usage(scope)` (USD + tokens), `bloc
 - Rule-of-Two memory is in-process: after a restart a resumed task starts clean.
 - Audit log has no external anchor (tail truncation is not detected) and no signatures.
 - No grant-list cap, no UI-facing "security checkup".
+- A `proposed` ChangeRecord becomes `applied` after the first successful call, and an `applied` record stays valid for
+  further calls by the same agent (multi-step changes); the gate does not tie the record's `resource` to the tool input.
+- No retention for `security_approvals`, `security_gate_asks`, task-scoped grants and `security_usage` (they grow
+  with use; small rows, but a cleanup routine is still to be wired).
+- Two processes creating the vault's first master key at the same moment could race (last rename wins); the
+  composition root should create the vault once.
 - Vault: no key rotation, no export/backup of secrets, DPAPI scope is CurrentUser only (a Windows service running as
   another account cannot read the key — install the service under the user's account or re-wrap).

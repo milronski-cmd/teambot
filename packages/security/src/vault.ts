@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { Login, nowIso, type AuditLog, type EventBus, type Vault } from "@teambot/contracts";
 import { paths, type Db } from "@teambot/store";
+import { canonicalJson } from "./canonical.ts";
 import { defaultProtector, readKeyFile, writeKeyFile, type KeyProtector } from "./key-protector.ts";
 
 export interface VaultDeps {
@@ -83,9 +84,12 @@ export function createVault(deps: VaultDeps): SecurityVault {
         "INSERT INTO security_logins (id, service, json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET service = excluded.service, json = excluded.json, updated_at = excluded.updated_at",
         [l.id, l.service, JSON.stringify(l), nowIso()],
       );
-      deps.audit?.append("system", prev ? "login.updated" : "login.created", l.id, {
-        service: l.service, kind: l.kind, status: l.status, allowedAgentIds: l.allowedAgentIds,
-      });
+      const sameApartFromCheck = prev !== undefined && canonicalJson({ ...prev, lastCheckedAt: undefined }) === canonicalJson({ ...l, lastCheckedAt: undefined });
+      if (!sameApartFromCheck) {
+        deps.audit?.append("system", prev ? "login.updated" : "login.created", l.id, {
+          service: l.service, kind: l.kind, status: l.status, allowedAgentIds: l.allowedAgentIds,
+        });
+      }
       if (!prev || prev.status !== l.status) deps.events?.publish({ type: "login.status", data: { loginId: l.id, status: l.status } });
       return l;
     },

@@ -130,3 +130,20 @@ describe.runIf(process.platform === "win32")("vault (Windows DPAPI)", () => {
     }
   }, 30_000);
 });
+
+describe("vault audit", () => {
+  it("does not log a routine login check that changes nothing but lastCheckedAt", () => {
+    const dir = tempDir();
+    try {
+      const db = Db.memory();
+      const audit = createAuditLog({ db });
+      const vault = createVault({ db, dir, protector: fileProtector(), audit });
+      const l = vault.upsertLogin(login());
+      vault.upsertLogin({ ...l, lastCheckedAt: nowIso() });
+      vault.upsertLogin({ ...l, lastCheckedAt: nowIso(), status: "expired" });
+      expect(audit.list().map((e) => e.action)).toEqual(["login.created", "login.updated"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

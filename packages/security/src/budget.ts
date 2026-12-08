@@ -103,6 +103,7 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
     if (!deps.events) return;
     const day = periodStart("day", now()).toISOString();
     const month = periodStart("month", now()).toISOString();
+    for (const key of announced) if (!key.endsWith(`@${day}`) && !key.endsWith(`@${month}`)) announced.delete(key);
     for (const b of blockers(agentId)) {
       if (b.unit !== "usd") continue;
       const key = `${b.scope}@${b.scope.endsWith(":day") ? day : month}`;

@@ -4,6 +4,7 @@
 | Our file | Source | Licence |
 |---|---|---|
 | `src/redact.ts` (`redactValues`: mask held secret values in one pass, longest form first, escaped literally) | OpenMausBot `server/secret-vault.ts` (`scrub`) | Apache-2.0, Copyright Milind Soni and OpenMausBot contributors |
+| `src/redact.ts` (`secretForms`: also mask JSON-, HTML-, URL- and form-encoded forms of a secret) | OpenMausBot `server/vault-store.ts` (`secretForms`, `htmlEscaped`) | Apache-2.0, Copyright Milind Soni and OpenMausBot contributors |
 
 ## Designs used as reference (no code copied)
 - OpenMausBot (Apache-2.0): `server/vault-store.ts` (vault sealed under its own key, AES-256-GCM),

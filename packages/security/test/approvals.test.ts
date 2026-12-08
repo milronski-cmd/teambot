@@ -73,3 +73,38 @@ describe("approval service", () => {
     expect(svc.get(a.id)?.status).toBe("pending");
   });
 });
+
+describe("approval service robustness", () => {
+  it("a failing scheduler or audit does not undo the decision or strand waiters", async () => {
+    const db = Db.memory();
+    const svc = createApprovalService({ db, scheduler: { signal: () => { throw new Error("scheduler down"); } } });
+    const a = svc.request(req);
+    const waiting = svc.waitFor(a.id);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(svc.decide(a.id, true, "once", "phone").status).toBe("approved");
+      await expect(waiting).resolves.toMatchObject({ status: "approved" });
+      expect(svc.get(a.id)?.status).toBe("approved");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a waiter on another instance settles at the deadline even when the approval was decided elsewhere", async () => {
+    const db = Db.memory();
+    const first = createApprovalService({ db, ttlMs: 40 });
+    const second = createApprovalService({ db, ttlMs: 40 });
+    const a = first.request(req);
+    const waiting = first.waitFor(a.id);
+    second.decide(a.id, true, "task", "dashboard");
+    await expect(waiting).resolves.toMatchObject({ status: "approved", scope: "task" });
+  });
+
+  it("ignores decision fields smuggled into a request", () => {
+    const svc = createApprovalService({ db: Db.memory() });
+    const a = svc.request({ ...req, scope: "always-for-agent", decidedVia: "policy", decidedAt: "2026-01-01T00:00:00.000Z" });
+    expect(a).toMatchObject({ status: "pending" });
+    expect(a.scope).toBeUndefined();
+    expect(a.decidedVia).toBeUndefined();
+  });
+});

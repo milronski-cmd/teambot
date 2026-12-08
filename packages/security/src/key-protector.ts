@@ -54,6 +54,7 @@ export function dpapiProtector(opts: { entropy?: string; timeoutMs?: number } = 
         if (code === 0 && /^[A-Za-z0-9+/=]+$/.test(text)) resolve(text);
         else reject(new Error(`DPAPI ${mode} failed (exit ${code}): ${err.replace(/#< CLIXML[\s\S]*$/, "").trim().slice(0, 200) || "no output"}`));
       });
+      child.stdin.on("error", () => undefined);
       child.stdin.end(input);
     });
 

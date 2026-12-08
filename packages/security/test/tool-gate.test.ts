@@ -337,21 +337,23 @@ describe("tool gate: budget, change proposals, credentials", () => {
     const audit = createAuditLog({ db });
     const vault = createVault({ db, dir, protector: fileProtector() });
     vault.upsertLogin({ id: "lgn_wp", label: "WordPress", service: "wordpress", kind: "api-key", status: "ok", allowedAgentIds: [], sites: [], concurrency: "parallel", createdAt: nowIso() });
-    await vault.setSecret("lgn_wp", { apiKey: "wp-key-1234567890" });
+    await vault.setSecret("lgn_wp", { apiKey: "wp-key-1234567890", refresh: "1//refresh token+x/y" });
     const gate = createToolGate({ db, events: bus, audit, approvals: createApprovalService({ db }), vault });
     let seenByHandler: Record<string, string> | undefined;
     gate.register(tool("wp_stats", { requiresLogin: "wordpress" }), async (_input, ctx) => {
       seenByHandler = ctx.credentials;
-      return { debug: `called with key ${ctx.credentials?.apiKey}` };
+      return { debug: `called with key ${ctx.credentials?.apiKey}`, url: `https://api.example/?t=${encodeURIComponent(ctx.credentials?.refresh ?? "")}`, json: JSON.stringify(ctx.credentials) };
     });
     const stranger = makeAgent();
     expect(await gate.call(callOf(stranger, "wp_stats"), ctxOf(stranger))).toMatchObject({ gate: "denied" });
 
     const agent = makeAgent({ access: { tools: ["*"], logins: ["lgn_wp"] } });
     const res = await gate.call(callOf(agent, "wp_stats"), ctxOf(agent));
-    expect(seenByHandler).toEqual({ apiKey: "wp-key-1234567890" });
+    expect(seenByHandler).toEqual({ apiKey: "wp-key-1234567890", refresh: "1//refresh token+x/y" });
     expect(res.ok).toBe(true);
     expect(JSON.stringify(res)).not.toContain("wp-key-1234567890");
+    expect(JSON.stringify(res)).not.toContain(encodeURIComponent("1//refresh token+x/y"));
+    expect(JSON.stringify(res)).not.toContain("refresh token");
     expect(JSON.stringify(seen)).not.toContain("wp-key-1234567890");
     expect(JSON.stringify(audit.list())).not.toContain("wp-key-1234567890");
     expect(audit.list().at(-1)?.data).toMatchObject({ loginId: "lgn_wp" });
@@ -395,6 +397,23 @@ describe("tool gate: timeouts and kill switch", () => {
     expect(await gate.call(callOf(agent, "read"), ctxOf(agent))).toMatchObject({ ok: true });
     expect(audit.list().map((e) => e.action)).toContain("gate.stop-all");
     expect(audit.verify()).toEqual({ ok: true });
+  });
+
+  it("an unbounded timeout does not overflow into an instant timeout", async () => {
+    const { gate } = setup({ extra: { timeoutMs: Number.POSITIVE_INFINITY } });
+    gate.register(tool("short"), () => new Promise((resolve) => setTimeout(() => resolve("done"), 20)));
+    const agent = makeAgent();
+    expect(await gate.call(callOf(agent, "short"), ctxOf(agent))).toMatchObject({ ok: true, output: "done" });
+  });
+
+  it("an already aborted call does not put an approval card in front of the person", async () => {
+    const { gate, approvals } = setup();
+    gate.register(tool("write_file", { action: "write" }), ok);
+    const agent = makeAgent();
+    const ctl = new AbortController();
+    ctl.abort();
+    expect(await gate.call(callOf(agent, "write_file"), ctxOf(agent, { signal: ctl.signal }))).toMatchObject({ ok: false, gate: "denied" });
+    expect(approvals.pending()).toHaveLength(0);
   });
 
   it("respects the caller's abort signal", async () => {

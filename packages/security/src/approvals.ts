@@ -59,15 +59,24 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
     db.run("UPDATE security_approvals SET status = ?, json = ? WHERE id = ?", [a.status, JSON.stringify(a), a.id]);
   };
 
+  /** Side effects after a committed change: a failing listener must not undo the decision or strand waiters. */
+  const safely = (what: string, fn: () => void): void => {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[security] approval ${what} failed`, err);
+    }
+  };
+
   const settle = (a: Approval): void => {
-    deps.events?.publish({ type: "approval.resolved", agentId: a.agentId, ...(a.runId ? { runId: a.runId } : {}), ...(a.taskId ? { taskId: a.taskId } : {}), data: a });
-    deps.audit?.append(a.decidedVia === "policy" || a.status === "expired" ? "system" : `user:${a.decidedVia ?? "unknown"}`, `approval.${a.status}`, a.id, {
-      kind: a.kind, agentId: a.agentId, scope: a.scope, via: a.decidedVia, title: a.title,
-    });
-    deps.scheduler?.signal(approvalSignal(a.id), { status: a.status, ...(a.scope ? { scope: a.scope } : {}) });
     const set = waiters.get(a.id);
     waiters.delete(a.id);
     for (const resolve of set ?? []) resolve(a);
+    safely("event", () => deps.events?.publish({ type: "approval.resolved", agentId: a.agentId, ...(a.runId ? { runId: a.runId } : {}), ...(a.taskId ? { taskId: a.taskId } : {}), data: a }));
+    safely("audit", () => deps.audit?.append(a.decidedVia === "policy" || a.status === "expired" ? "system" : `user:${a.decidedVia ?? "unknown"}`, `approval.${a.status}`, a.id, {
+      kind: a.kind, agentId: a.agentId, scope: a.scope, via: a.decidedVia, title: a.title,
+    }));
+    safely("signal", () => deps.scheduler?.signal(approvalSignal(a.id), { status: a.status, ...(a.scope ? { scope: a.scope } : {}) }));
   };
 
   const expire = (id: string): Approval | undefined => {
@@ -92,14 +101,15 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
   return {
     request(input) {
       const at = now();
-      const a = Approval.parse({ ...input, id: newId("apr"), status: "pending", createdAt: at.toISOString() });
+      const { scope: _scope, decidedVia: _via, decidedAt: _at, ...rest } = input;
+      const a = Approval.parse({ ...rest, id: newId("apr"), status: "pending", createdAt: at.toISOString() });
       const expiresAt = new Date(at.getTime() + ttlFor(a.kind)).toISOString();
       db.run(
         "INSERT INTO security_approvals (id, status, agent_id, kind, created_at, expires_at, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
         [a.id, a.status, a.agentId, a.kind, a.createdAt, expiresAt, JSON.stringify(a)],
       );
-      deps.events?.publish({ type: "approval.requested", agentId: a.agentId, ...(a.runId ? { runId: a.runId } : {}), ...(a.taskId ? { taskId: a.taskId } : {}), data: a });
-      deps.audit?.append(`agent:${a.agentId}`, "approval.requested", a.id, { kind: a.kind, title: a.title, runId: a.runId, taskId: a.taskId });
+      safely("event", () => deps.events?.publish({ type: "approval.requested", agentId: a.agentId, ...(a.runId ? { runId: a.runId } : {}), ...(a.taskId ? { taskId: a.taskId } : {}), data: a }));
+      safely("audit", () => deps.audit?.append(`agent:${a.agentId}`, "approval.requested", a.id, { kind: a.kind, title: a.title, runId: a.runId, taskId: a.taskId }));
       return a;
     },
 
@@ -137,10 +147,13 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
         let timer: ReturnType<typeof setTimeout> | undefined;
         const arm = (): void => {
           const left = Date.parse(cur.expiresAt) - now().getTime();
-          timer = setTimeout(() => (left <= MAX_TIMER_MS ? expire(id) : arm()), Math.max(0, Math.min(left, MAX_TIMER_MS)));
+          timer = setTimeout(() => {
+            if (left > MAX_TIMER_MS) return arm();
+            const a = expire(id);
+            if (a && a.status !== "pending") done(a);
+          }, Math.max(0, Math.min(left, MAX_TIMER_MS)));
           timer.unref?.();
         };
-        arm();
         const onAbort = (): void => {
           cleanup();
           reject(signal?.reason ?? new DOMException("aborted", "AbortError"));
@@ -158,6 +171,7 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
         let set = waiters.get(id);
         if (!set) waiters.set(id, (set = new Set()));
         set.add(done);
+        arm();
       });
     },
 
