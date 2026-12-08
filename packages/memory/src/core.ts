@@ -166,6 +166,7 @@ export class MemoryCore {
   private entityCache: CachedEntity[] | undefined;
   private embedRunning: Promise<void> | undefined;
   private embedFailedAt = 0;
+  private embedDown = false;
   private embedModel: string | undefined;
   private queryCache = new Map<string, number[]>();
 
@@ -397,6 +398,21 @@ export class MemoryCore {
     if (!e) throw new MemoryError("not-found", `Journal entry ${journalId} not found.`);
     if (e.undone) throw new MemoryError("conflict", "This change was already undone.");
     if (e.op === "forget") throw new MemoryError("cannot-undo", "Forgotten memory is deleted for real and cannot be restored.");
+    if (e.op === "create") {
+      // Undoing the creation of a superseding item undoes the supersede, so the old item comes back too.
+      const prior = this.repo.precedingEntry(e.id);
+      if (prior?.op === "supersede" && !prior.undone && prior.after?.supersededBy === e.itemId) {
+        const succ = this.repo.byId(e.itemId);
+        if (succ?.file) this.syncFile(succ.file);
+        const now = this.repo.byId(e.itemId);
+        if (now && (!e.after || canonical(now.item) !== canonical(e.after))) {
+          throw new MemoryError("conflict", "The memory item changed after this journal entry; undo the later change first.");
+        }
+        this.undo(prior.id, actor);
+        this.repo.markUndone(e.id);
+        return;
+      }
+    }
     const files = new Set<string>();
     const touch = (s?: StoredItem, item?: MemoryItem) => {
       if (s?.file) files.add(s.file);
@@ -459,7 +475,7 @@ export class MemoryCore {
     let undone = 0;
     const failed: { id: string; error: string }[] = [];
     for (const e of this.repo.journalBatch(batch)) {
-      if (e.undone || e.op === "forget") continue;
+      if (e.op === "forget" || this.repo.journalEntry(e.id)?.undone) continue;
       try {
         this.undo(e.id, actor);
         undone++;
@@ -742,14 +758,23 @@ export class MemoryCore {
     return Date.now() - this.embedFailedAt < EMBED_RETRY_MS;
   }
 
+  /** Warns once per outage, not on every retry. */
+  private embedFailed(message: string, err?: unknown): void {
+    this.embedFailedAt = Date.now();
+    if (!this.embedDown) this.log("warn", `${message}; search uses keywords only until embedding works again`, err === undefined ? undefined : { error: String(err) });
+    this.embedDown = true;
+  }
+
+  private embedWorks(): void {
+    if (this.embedDown) this.log("info", "embedding works again");
+    this.embedDown = false;
+  }
+
   scheduleEmbeddings(): void {
     if (!this.models || this.embedRunning) return;
     if (this.embedBackoff()) return;
     this.embedRunning = this.runEmbeddings()
-      .catch((err: unknown) => {
-        this.embedFailedAt = Date.now();
-        this.log("warn", "embedding run failed", { error: String(err) });
-      })
+      .catch((err: unknown) => this.embedFailed("embedding run failed", err))
       .finally(() => {
         this.embedRunning = undefined;
       });
@@ -768,15 +793,14 @@ export class MemoryCore {
       try {
         vecs = await withDeadline(models.embed(rows.map((r) => r.text)), this.limits.embedTimeoutMs, "embedding");
       } catch (err) {
-        this.embedFailedAt = Date.now();
-        this.log("warn", "embedding failed; search falls back to keywords until it works again", { error: String(err) });
+        this.embedFailed("embedding failed", err);
         return;
       }
       if (vecs.length !== rows.length) {
-        this.embedFailedAt = Date.now();
-        this.log("warn", "embedding returned the wrong number of vectors");
+        this.embedFailed("embedding returned the wrong number of vectors");
         return;
       }
+      this.embedWorks();
       this.db.tx(() => rows.forEach((r, i) => this.repo.putVector(r.rid, model, r.textHash, vecs[i]!)));
     }
   }
@@ -797,12 +821,12 @@ export class MemoryCore {
     try {
       const [vec] = await withDeadline(this.models.embed([text]), this.limits.embedTimeoutMs, "query embedding");
       if (!vec || vec.length === 0) return undefined;
+      this.embedWorks();
       if (this.queryCache.size >= 256) this.queryCache.delete(this.queryCache.keys().next().value!);
       this.queryCache.set(key, vec);
       return vec;
     } catch (err) {
-      this.embedFailedAt = Date.now();
-      this.log("warn", "query embedding failed; keyword search only", { error: String(err) });
+      this.embedFailed("query embedding failed", err);
       return undefined;
     }
   }

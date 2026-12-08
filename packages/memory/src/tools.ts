@@ -43,7 +43,10 @@ function failure(err: unknown): Record<string, unknown> {
 }
 
 function scopeFor(level: "private" | "team" | "global", ctx: ToolContext): MemoryScope {
-  if (level === "team" && ctx.agent.teamId) return { level: "team", teamId: ctx.agent.teamId };
+  if (level === "team") {
+    if (!ctx.agent.teamId) throw new MemoryError("invalid", "You are not in a team; use scope 'private' or 'global'.");
+    return { level: "team", teamId: ctx.agent.teamId };
+  }
   if (level === "global") return { level: "global" };
   return { level: "private", agentId: ctx.agent.id };
 }
@@ -115,6 +118,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       const args = SaveInput.parse(input);
       const at = new Date().toISOString();
       const until = args.validUntil ? Date.parse(args.validUntil) : Number.NaN;
+      if (args.validUntil && !(until > Date.now())) return { success: false, code: "invalid", error: "validUntil must be a date in the future (ISO 8601)." };
       const item = memory.write(
         {
           kind: args.kind,

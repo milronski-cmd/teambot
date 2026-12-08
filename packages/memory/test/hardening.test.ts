@@ -118,6 +118,20 @@ describe("capture", () => {
   });
 });
 
+describe("undo", () => {
+  it("undoing the creation of a superseding fact brings the old fact back", () => {
+    env = makeEnv();
+    const old = env.memory.write(fact("Hosting: TransIP."), "user");
+    const next = env.memory.supersede(old.id, fact("Hosting: Vimexx."), "user");
+    const create = env.memory.journal(5).find((j) => j.op === "create" && j.itemId === next.id)!;
+    env.memory.undo(create.id, "user");
+    expect(env.memory.get(next.id)).toBeUndefined();
+    expect(env.memory.get(old.id)).toMatchObject({ content: "Hosting: TransIP." });
+    expect(env.memory.get(old.id)?.supersededBy).toBeUndefined();
+    expect(env.memory.journal(20).find((j) => j.id === create.id)?.undone).toBe(true);
+  });
+});
+
 describe("forget after dream", () => {
   it("forgetting a fact also deletes the duplicates dream() merged into it", async () => {
     env = makeEnv({ models: fakeModels() });
@@ -153,6 +167,15 @@ describe("tools", () => {
     expect(res).toMatchObject({ success: true, results: [] });
   });
 
+  it("memory_save refuses what it could not store as asked instead of saving something else", async () => {
+    env = makeEnv();
+    const call = toolCaller(env);
+    expect(await call("memory_save", { kind: "fact", content: "Team rapporteert op vrijdag.", scope: "team" })).toMatchObject({ success: false, code: "invalid" });
+    expect(await call("memory_save", { kind: "fact", content: "Actie loopt deze week.", validUntil: "2001-01-01" })).toMatchObject({ success: false, code: "invalid" });
+    expect(await call("memory_save", { kind: "fact", content: "Actie loopt deze week.", validUntil: "volgende week" })).toMatchObject({ success: false, code: "invalid" });
+    expect(env.db.get("SELECT COUNT(*) AS n FROM memory_items")).toEqual({ n: 0 });
+  });
+
   it("memory_source does not show team memory to an agent without a team", async () => {
     env = makeEnv();
     const t = env.memory.write(fact("Team note.", { scope: { level: "team" } }), "user");
@@ -161,12 +184,13 @@ describe("tools", () => {
 });
 
 describe("embedding outages", () => {
-  it("a hanging embedding model delays search at most once, then keyword search carries on", async () => {
+  it("a hanging embedding model delays search at most once, then keyword search carries on (one warning)", async () => {
     const models = fakeModels();
+    const warnings: string[] = [];
     let hang = false;
     const embed = models.embed.bind(models);
     models.embed = (texts) => (hang ? new Promise<number[][]>(() => {}) : embed(texts));
-    env = makeEnv({ models, limits: { embedTimeoutMs: 200 } });
+    env = makeEnv({ models, limits: { embedTimeoutMs: 200 }, log: (level, message) => void (level === "warn" && warnings.push(message)) });
     hang = true;
     env.memory.write(fact("De prijs van een warmtepomp is gestegen."), "user");
     const t0 = Date.now();
@@ -175,6 +199,7 @@ describe("embedding outages", () => {
     const t1 = Date.now();
     expect(await env.memory.contextFor(agent(), "warmtepomp prijs")).toHaveLength(1);
     expect(Date.now() - t1).toBeLessThan(150);
+    expect(warnings).toHaveLength(1);
   });
 });
 

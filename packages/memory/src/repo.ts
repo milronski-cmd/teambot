@@ -391,6 +391,11 @@ export class Repo {
     return r ? this.entry(r) : undefined;
   }
 
+  precedingEntry(journalId: string): MemoryJournalEntry | undefined {
+    const r = this.db.get<JournalRow>("SELECT j.* FROM memory_journal j WHERE j.seq = (SELECT seq - 1 FROM memory_journal WHERE id = ?)", [journalId]);
+    return r ? this.entry(r) : undefined;
+  }
+
   journalBatch(batch: string): MemoryJournalEntry[] {
     return this.db.all<JournalRow>("SELECT * FROM memory_journal WHERE batch = ? ORDER BY seq DESC", [batch]).map((r) => this.entry(r));
   }
