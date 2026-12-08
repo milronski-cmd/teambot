@@ -1,0 +1,36 @@
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
+}
+
+/** Pages the shell renders itself are data: URLs with scripts disabled; links to these URLs are its only actions. */
+export const SHELL_ACTION = {
+  stop: "teambot-shell://stop",
+  retry: "teambot-shell://retry",
+} as const;
+
+export const dataUrl = (html: string): string => `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+
+export function placeholderPage(input: { title: string; body: string; action?: { href: string; label: string }; lang: string }): string {
+  const action = input.action ? `<p><a class="btn" href="${escapeHtml(input.action.href)}">${escapeHtml(input.action.label)}</a></p>` : "";
+  return `<!doctype html><html lang="${escapeHtml(input.lang)}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>${escapeHtml(input.title)}</title><style>
+:root{color-scheme:light dark}body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;display:grid;place-items:center;height:100vh;background:Canvas;color:CanvasText}
+main{max-width:34rem;padding:2rem}h1{font-size:1.35rem;margin:0 0 .5rem}p{margin:.5rem 0;opacity:.85;white-space:pre-wrap;overflow-wrap:anywhere}
+.btn{display:inline-block;margin-top:.75rem;padding:.45rem 1rem;border-radius:.4rem;background:#2563eb;color:#fff;text-decoration:none}
+</style></head><body><main><h1>${escapeHtml(input.title)}</h1><p>${escapeHtml(input.body)}</p>${action}</main></body></html>`;
+}
+
+export function indicatorPage(input: { text: string; stop: string; hint?: string; lang: string }): string {
+  const hint = input.hint ? `<span class="hint">${escapeHtml(input.hint)}</span>` : "";
+  return `<!doctype html><html lang="${escapeHtml(input.lang)}"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#b91c1c;color:#fff;font:600 13px/1 "Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+body{display:flex;align-items:center;gap:10px;padding:0 6px 0 12px;box-sizing:border-box;-webkit-app-region:drag}
+.dot{width:10px;height:10px;border-radius:50%;background:#fff;flex:none}
+.text{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hint{font-weight:400;opacity:.85;white-space:nowrap}
+a{-webkit-app-region:no-drag;color:#b91c1c;background:#fff;text-decoration:none;padding:6px 14px;border-radius:5px;font-weight:700;flex:none}
+</style></head><body><span class="dot"></span><span class="text">${escapeHtml(input.text)}</span>${hint}<a href="${SHELL_ACTION.stop}">${escapeHtml(input.stop)}</a></body></html>`;
+}

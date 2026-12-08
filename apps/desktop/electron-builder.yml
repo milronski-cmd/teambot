@@ -1,0 +1,64 @@
+# Adapted from OpenMausBot electron-builder.yml (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
+# Side by side with an installed TeamBot 4 (appId app.teambot.desktop, folder Programs\teambot): own appId,
+# install folder (from extraMetadata.name) and shortcut name until the switch-over in phase 3.
+appId: app.teambot.v5
+productName: TeamBot
+artifactName: TeamBot-${version}-${arch}.${ext}
+
+directories:
+  buildResources: build
+  output: release
+
+# The app ships three ESM bundles (scripts/bundle.ts); nothing needs node_modules at runtime.
+extraMetadata:
+  name: teambot-5
+  main: dist/main.mjs
+  dependencies: {}
+files:
+  - dist/**
+  - "!dist/**/*.map"
+  - i18n/**
+  - package.json
+  - "!**/node_modules/**"
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+
+extraResources:
+  # PowerShell must read the hotkey helper from disk, so it lives outside the asar.
+  - from: resources/win-hotkey.ps1
+    to: win-hotkey.ps1
+  - from: ../web/dist
+    to: web
+  - from: ../../prompts
+    to: prompts
+  - from: ../../templates
+    to: templates
+  - from: ../../LICENSE
+    to: licenses/TeamBot-LICENSE.txt
+  - from: ../../NOTICE
+    to: licenses/TeamBot-NOTICE.txt
+  - from: THIRD_PARTY_NOTICES.md
+    to: licenses/desktop-THIRD_PARTY_NOTICES.md
+
+# No auto-update yet: OpenMausBot's Windows updater broke repeatedly (#4353, #6532). Updates come as a new
+# installer until builds are signed; see README "Ondertekenen en updates".
+publish: null
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: build/icon.png
+  # Unsigned for now: SmartScreen shows "unknown publisher". Never set publisherName without real signing.
+
+nsis:
+  oneClick: true
+  # Per user under %LOCALAPPDATA%\Programs\TeamBot: no admin rights, no UAC prompt.
+  perMachine: false
+  allowElevation: false
+  shortcutName: TeamBot 5
+  artifactName: TeamBot-${version}-setup.${ext}
+  # User data lives in %USERPROFILE%\.teambot (TEAMBOT_HOME), never in the install folder; uninstall keeps it.
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
