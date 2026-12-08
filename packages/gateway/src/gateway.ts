@@ -301,7 +301,10 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
     if (!sender) {
       if (code) {
-        if (senderCodeFails.blocked(key)) return reply(adapter, env.replyTo, t("pair.blocked"));
+        if (senderCodeFails.blocked(key)) {
+          if (slowNotices.hit(key) && allHints.hit(channel)) await reply(adapter, env.replyTo, t("pair.blocked"));
+          return;
+        }
         const ok = store.consume(code, "channel-sender");
         if (!ok) {
           senderCodeFails.hit(key);

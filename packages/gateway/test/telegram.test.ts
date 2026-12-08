@@ -113,14 +113,17 @@ describe("Telegram channel", () => {
 
   it("refuses a wrong code and blocks guessing", async () => {
     const s = await setup();
-    for (let i = 0; i < 6; i++) s.tg.text(STRANGER, "/pair ZZZZZZZZ");
+    for (let i = 0; i < 9; i++) s.tg.text(STRANGER, "/pair ZZZZZZZZ");
     await until(() => s.tg.sent().length === 6);
+    const { code } = s.gw.createPairingCode("channel-sender");
+    s.tg.text(STRANGER, `/pair ${code}`);
+    const polls = () => s.tg.calls.filter((c) => c.method === "getUpdates").length;
+    const before = polls();
+    await until(() => polls() > before + 2);
     const texts = s.tg.sent().map((m) => String(m.text));
     expect(texts.filter((t) => t.startsWith("Die koppelcode werkt niet"))).toHaveLength(5);
     expect(texts[5]).toMatch(/^Te veel foute koppelcodes/);
-    const { code } = s.gw.createPairingCode("channel-sender");
-    s.tg.text(STRANGER, `/pair ${code}`);
-    await until(() => s.tg.sent().length === 7);
+    expect(texts).toHaveLength(6);
     expect(s.gw.senders()).toEqual([]);
   });
 
