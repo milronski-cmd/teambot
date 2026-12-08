@@ -189,7 +189,8 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     }
     if (s.transport.kind === "stdio") {
       const { command, args, env } = s.transport;
-      return [{ make: () => new StdioClientTransport({ command, args: args ?? [], env: env ?? {}, stderr: "pipe", ...(s.cwd ? { cwd: s.cwd } : {}) }) }];
+      const childEnv = { ...platformEnv(), ...env };
+      return [{ make: () => new StdioClientTransport({ command, args: args ?? [], env: childEnv, stderr: "pipe", ...(s.cwd ? { cwd: s.cwd } : {}) }) }];
     }
     const url = new URL(s.transport.url);
     const requestInit: RequestInit = { headers: s.transport.headers ?? {} };
@@ -407,6 +408,21 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     },
   };
   return hub;
+}
+
+/**
+ * Stdio servers get the SDK's minimal inherited environment plus these non-secret Windows variables that npx/uvx
+ * launchers need; the engine's own keys and tokens are never passed on.
+ */
+const WINDOWS_ENV = ["PATHEXT", "COMSPEC", "WINDIR", "PROGRAMDATA", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "OS", "TMP"];
+
+function platformEnv(): Record<string, string> {
+  if (process.platform !== "win32") return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && WINDOWS_ENV.includes(key.toUpperCase())) out[key] = value;
+  }
+  return out;
 }
 
 function limiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {

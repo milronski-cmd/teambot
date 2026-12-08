@@ -1,3 +1,4 @@
+// Adapted from OpenMausBot server/vault/mcp-keys.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { Db } from "@teambot/store";
 import { expandEnvRefs, isSecretEntry, pointer, POINTER_PREFIX, type SecretStore } from "./secrets.ts";

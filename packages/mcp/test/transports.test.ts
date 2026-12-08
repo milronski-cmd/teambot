@@ -2,6 +2,7 @@ import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Db } from "@teambot/store";
 import { createMcpHub, type TeamBotMcpHub } from "../src/index.ts";
@@ -36,10 +37,15 @@ describe("stdio servers", () => {
     expect(vault.secrets.get("mcp_fixture")).toEqual({ "env.FIXTURE_TOKEN": "tok-1234567890" });
     expect(hub.servers()[0]!.transport).toMatchObject({ env: { FIXTURE_TOKEN: "vault:env.FIXTURE_TOKEN" } });
 
-    await hub.connectAll(gate);
+    process.env.TEAMBOT_TEST_ENGINE_SECRET = "engine-only";
+    try {
+      await hub.connectAll(gate);
+    } finally {
+      delete process.env.TEAMBOT_TEST_ENGINE_SECRET;
+    }
     expect(hub.status("fixture")[0]!.state).toBe("connected");
     const env = await gate.invoke("mcp:fixture:env");
-    expect(JSON.parse((env.output as { text: string }).text)).toEqual({ token: "tok-1234567890", mode: "test" });
+    expect(JSON.parse((env.output as { text: string }).text)).toEqual({ token: "tok-1234567890", mode: "test", leak: null, hasPath: true });
     await waitFor(() => (hub.status("fixture")[0]?.stderr ?? "").includes("fixture started"), 3_000, "stderr");
     expect(hub.status("fixture")[0]!.stderr).toContain("token ***");
     expect(hub.status("fixture")[0]!.stderr).not.toContain("tok-1234567890");
@@ -108,6 +114,32 @@ describe("Streamable HTTP servers", () => {
     expect(hub.status("remote")[0]!.state).toBe("connected");
     const res = await gate.invoke("mcp:remote:lookup", { text: "q" });
     expect(res.output).toEqual({ text: 'lookup:{"text":"q"}' });
+  });
+
+  it("falls back to the older SSE transport when the server does not speak Streamable HTTP", async () => {
+    const sessions = new Map<string, SSEServerTransport>();
+    const http = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/sse") {
+        const transport = new SSEServerTransport("/messages", res);
+        sessions.set(transport.sessionId, transport);
+        await makeServer([{ name: "legacy", readOnly: true }]).connect(transport);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/messages") {
+        const t = sessions.get(url.searchParams.get("sessionId") ?? "");
+        if (t) return t.handlePostMessage(req, res);
+      }
+      res.writeHead(405).end();
+    });
+    httpServers.push(http);
+    await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/sse`;
+    const { hub, gate } = hubWith();
+    await hub.upsert({ id: "legacy", label: "Legacy", enabled: true, transport: { kind: "http", url }, oauth: false });
+    await hub.connectAll(gate);
+    expect(hub.status("legacy")[0]!.state).toBe("connected");
+    expect((await gate.invoke("mcp:legacy:legacy", { text: "x" })).output).toEqual({ text: 'legacy:{"text":"x"}' });
   });
 
   it("marks an unreachable URL as failed and keeps retrying in the background", async () => {

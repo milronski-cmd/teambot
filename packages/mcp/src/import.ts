@@ -1,3 +1,4 @@
+// Adapted from OpenMausBot server/setup-import.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

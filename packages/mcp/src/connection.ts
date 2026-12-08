@@ -1,3 +1,4 @@
+// Adapted from OpenMausBot server/drivers/chat-direct-mcp.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
