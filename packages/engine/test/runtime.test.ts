@@ -294,6 +294,20 @@ describe("models", () => {
     expect(run.error).toContain("provider down");
   });
 
+  it("survives odd provider output: fractional usage and a stream without finish", async () => {
+    const h = harness([
+      [{ type: "text", delta: "a" }, { type: "finish", reason: "stop", usage: { inputTokens: 10.6, outputTokens: -3, cachedInputTokens: 0, costUsd: Number.NaN }, model: "m:x" }],
+    ]);
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(run.status).toBe("succeeded");
+    expect(run.usage).toEqual({ inputTokens: 11, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 });
+
+    const h2 = harness([[{ type: "text", delta: "no finish" }]]);
+    const run2 = await h2.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(run2.status).toBe("succeeded");
+    expect(run2.usage.inputTokens).toBe(0);
+  });
+
   it("refuses disabled agents", async () => {
     const h = harness([]);
     await expect(h.runtime.run({ agent: makeAgent({ enabled: false }), input: "x" })).rejects.toThrow(/disabled/);

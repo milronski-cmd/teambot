@@ -10,6 +10,7 @@ import type {
 } from "@teambot/contracts";
 import { nowIso } from "@teambot/contracts";
 import { LoopGuard } from "./loop-guard.ts";
+import { errorMessage } from "./util.ts";
 import type { RunStore } from "./run-store.ts";
 import type { EngineDeps, EngineLimits, TaskReport } from "./types.ts";
 
@@ -72,9 +73,18 @@ export class EngineCtx {
     this.store = store;
   }
 
+  /** Publishes a run event. A rejected event (invalid payload) is reported, never allowed to break the run. */
   emit<T extends TeamBotEventType>(st: ActiveRun, type: T, data: EventOf<T>["data"]): void {
-    const event = { type, data, agentId: st.agent.id, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}) };
-    this.deps.bus.publish(event as unknown as NewEvent<T>);
+    const scope = { agentId: st.agent.id, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}) };
+    try {
+      this.deps.bus.publish({ type, data, ...scope } as unknown as NewEvent<T>);
+    } catch (err) {
+      try {
+        this.deps.bus.publish({ type: "system", ...scope, data: { level: "error", message: `event ${type} rejected: ${errorMessage(err)}` } });
+      } catch {
+        // The bus itself is failing; the run record still captures the outcome.
+      }
+    }
   }
 
   persist(st: ActiveRun): void {

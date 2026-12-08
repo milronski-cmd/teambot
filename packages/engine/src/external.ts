@@ -5,7 +5,7 @@ import { paths } from "@teambot/store";
 import { budgetAllows, escalate } from "./native.ts";
 import type { Prompts } from "./prompts.ts";
 import type { ActiveRun, EngineCtx } from "./state.ts";
-import { addUsage, capOutput, errorMessage } from "./util.ts";
+import { addUsage, capOutput, errorMessage, normalizeUsage } from "./util.ts";
 
 /** Environment variables the TeamBot MCP server reads to attribute calls to an agent and run. */
 export const MCP_ENV = { agentId: "TEAMBOT_AGENT_ID", runId: "TEAMBOT_RUN_ID", taskId: "TEAMBOT_TASK_ID" } as const;
@@ -128,11 +128,12 @@ class TurnRecorder {
         if (this.tool.length) this.flushTool();
         this.flushText();
         const id = e.callId.length >= 3 ? e.callId : newId("tcl");
-        this.calls.set(e.callId, { id, toolId: e.toolId, input: e.input });
-        this.assistant.push({ type: "tool-call", callId: e.callId, toolId: e.toolId, input: e.input });
+        const input = e.input ?? {};
+        this.calls.set(e.callId, { id, toolId: e.toolId, input });
+        this.assistant.push({ type: "tool-call", callId: e.callId, toolId: e.toolId, input });
         st.toolCalls++;
-        ctx.emit(st, "run.tool.call", { id, runId: st.run.id, agentId: st.agent.id, ...(st.task ? { taskId: st.task.id } : {}), toolId: e.toolId, input: e.input, at: nowIso() });
-        const pre = st.guard.beforeCall(e.toolId, e.input);
+        ctx.emit(st, "run.tool.call", { id, runId: st.run.id, agentId: st.agent.id, ...(st.task ? { taskId: st.task.id } : {}), toolId: e.toolId, input, at: nowIso() });
+        const pre = st.guard.beforeCall(e.toolId, input);
         if (pre.kind === "loop") this.loop(pre.toolId, pre.count, false);
         break;
       }
@@ -167,7 +168,7 @@ class TurnRecorder {
   addUsage(usage: Parameters<typeof addUsage>[1]): void {
     const { ctx, st } = this;
     if (!usage) return;
-    const u = addUsage({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, usage);
+    const u = normalizeUsage(usage);
     st.run.usage = addUsage(st.run.usage, u);
     ctx.emit(st, "run.usage", u);
     ctx.deps.budget?.record(st.agent.id, u, st.run.id);

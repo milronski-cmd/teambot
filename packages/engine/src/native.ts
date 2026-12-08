@@ -3,7 +3,7 @@ import type { LoopVerdict } from "./loop-guard.ts";
 import type { Prompts, ToolDoc } from "./prompts.ts";
 import type { ActiveRun, EngineCtx } from "./state.ts";
 import { buildToolOffer, executeToolCall, type ToolOffer } from "./tools.ts";
-import { addUsage, emptyUsage, errorMessage } from "./util.ts";
+import { addUsage, errorMessage, normalizeUsage } from "./util.ts";
 
 class ModelCallError extends Error {
   constructor(message: string) {
@@ -140,7 +140,7 @@ async function modelStep(ctx: EngineCtx, st: ActiveRun, system: string, offer: T
     }
   }
   if (finish?.reason === "error") throw new ModelCallError(`Model ${model} returned an error.`);
-  return { text, calls, usage: { ...emptyUsage(), ...finish?.usage }, model: finish?.model ?? model };
+  return { text, calls, usage: normalizeUsage(finish?.usage), model: finish?.model ?? model };
 }
 
 function drainSteers(st: ActiveRun): void {

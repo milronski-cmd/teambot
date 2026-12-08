@@ -24,13 +24,21 @@ export function emptyUsage(): Usage {
   return { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
 }
 
+const tokens = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+const usd = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
+
+/** Usage as the contract requires it (non-negative integer tokens), whatever a provider reported. */
+export function normalizeUsage(u: Partial<Usage> | undefined): Usage {
+  return { inputTokens: tokens(u?.inputTokens), outputTokens: tokens(u?.outputTokens), cachedInputTokens: tokens(u?.cachedInputTokens), costUsd: usd(u?.costUsd) };
+}
+
 export function addUsage(total: Usage, add: Partial<Usage> | undefined): Usage {
-  if (!add) return total;
+  const a = normalizeUsage(add);
   return {
-    inputTokens: total.inputTokens + (add.inputTokens ?? 0),
-    outputTokens: total.outputTokens + (add.outputTokens ?? 0),
-    cachedInputTokens: total.cachedInputTokens + (add.cachedInputTokens ?? 0),
-    costUsd: total.costUsd + (add.costUsd ?? 0),
+    inputTokens: total.inputTokens + a.inputTokens,
+    outputTokens: total.outputTokens + a.outputTokens,
+    cachedInputTokens: total.cachedInputTokens + a.cachedInputTokens,
+    costUsd: total.costUsd + a.costUsd,
   };
 }
 

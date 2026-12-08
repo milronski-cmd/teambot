@@ -43,14 +43,17 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       startedAt: nowIso(),
     };
     const st = new ActiveRun(run, agent, req.task, req.threadId, req.input, limits);
-    ctx.active.set(runId, st);
-    if (req.signal) {
-      if (req.signal.aborted) st.controller.abort(req.signal.reason);
-      else req.signal.addEventListener("abort", () => st.controller.abort(req.signal?.reason), { once: true });
-    }
     ctx.persist(st);
+    ctx.active.set(runId, st);
+    const callerSignal = req.signal;
+    const onCallerAbort = () => st.controller.abort(callerSignal?.reason);
+    if (callerSignal?.aborted) onCallerAbort();
+    else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
     ctx.emit(st, "run.started", structuredClone(st.run));
-    const done = execute(st, req).finally(() => ctx.active.delete(runId));
+    const done = execute(st, req).finally(() => {
+      ctx.active.delete(runId);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    });
     return { runId, done };
   }
 

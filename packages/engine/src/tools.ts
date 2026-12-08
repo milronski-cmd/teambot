@@ -177,8 +177,12 @@ function toolCallRecord(st: ActiveRun, id: string, toolId: string, input: Record
 async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: ToolDescriptor, rawInput: Record<string, unknown>, prompts: Prompts): Promise<ToolOutcome> {
   const { deps, limits } = ctx;
   const input = { ...rawInput };
-  const changeProposalId = asString(input[CHANGE_PROPOSAL_FIELD]);
-  if (desc.requiresChangeProposal) delete input[CHANGE_PROPOSAL_FIELD];
+  let changeProposalId: string | undefined;
+  if (desc.requiresChangeProposal) {
+    const ref = asString(input[CHANGE_PROPOSAL_FIELD]);
+    changeProposalId = ref && ref.length >= 3 ? ref : undefined;
+    delete input[CHANGE_PROPOSAL_FIELD];
+  }
 
   const pre = st.guard.beforeCall(desc.id, input);
   if (pre.kind === "loop") {
@@ -193,7 +197,7 @@ async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: ToolDescriptor, ra
   if (result.gate === "pending-approval") result = await waitForApproval(ctx, st, call, gateCtx, result);
   ctx.emit(st, "run.tool.result", result.output === undefined ? result : { ...result, output: capOutput(result.output, limits.maxToolResultChars) });
 
-  if (result.ok && changeProposalId && desc.requiresChangeProposal && deps.changes) {
+  if (result.ok && changeProposalId && deps.changes) {
     try {
       deps.changes.markApplied(changeProposalId);
     } catch (err) {
