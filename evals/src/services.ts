@@ -48,8 +48,6 @@ export interface ScenarioEnv {
 
 export type ServicesFactory = (env: ScenarioEnv) => EvalServices | Promise<EvalServices>;
 
-export const serviceOf = (svc: EvalServices, name: ServiceName): unknown => svc[name];
-
 export function need<K extends ServiceName>(svc: EvalServices, name: K): NonNullable<EvalServices[K]> {
   const s = svc[name];
   if (!s) throw new Error(`service "${name}" is not available`);

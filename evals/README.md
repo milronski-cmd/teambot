@@ -70,6 +70,14 @@ What the wiring must do: pass `env.model` to every package that calls a model; l
 (`ToolGate.register`), upserts fixture agents (`agt_<slug>`) in `agents`, and installs fixture skills with
 `skills.install({ kind: "file", ref: "<evals/fixtures/skills/<id>>" })` (a folder containing `SKILL.md`).
 
+### The trace the scorers read
+
+Scorers only look at what the services return and publish. Implementations are expected to publish: `task.created` /
+`task.updated` (incl. `step: "verify"` and `result`), `run.started` / `run.finished` (with `skillsLoaded`),
+`run.tool.call` for every tool call (platform tools too), `run.skill.loaded` with `runId`, `decision.proposed` /
+`decision.critiqued` / `decision.decided`, `change.recorded` (also for rejected proposals), `memory.written` and
+`notification`. Only events after the setup steps count (seeded history is ignored).
+
 ## Writing scenarios
 
 A scenario is data (`Scenario` zod schema in `src/types.ts`): `agents`, fixture `tools` (canned data so live models have
