@@ -1,0 +1,10 @@
+{
+  "rollback.title": "Skill {{skill}} rolled back",
+  "rollback.body": "Version {{version}} did worse ({{rate}}% of runs succeeded, {{baseline}}% before). Version {{previous}} is active again.",
+  "regression.pinned.title": "Pinned skill {{skill}} is doing worse",
+  "regression.pinned.body": "Version {{version}} succeeds in {{rate}}% of runs ({{baseline}}% before). It is pinned, so nothing was changed automatically.",
+  "review.title": "Skill change waits for your review",
+  "review.body": "A proposed version of {{skill}} has security findings and was not tested automatically. Review the change before activating it.",
+  "curate.title": "Skill maintenance",
+  "curate.body": "{{archived}} unused skills archived, {{proposals}} new proposals waiting for your review."
+}
