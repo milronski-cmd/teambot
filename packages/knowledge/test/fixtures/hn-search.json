@@ -1,0 +1,88 @@
+{
+  "hits": [
+    {
+      "objectID": "50815784",
+      "title": "Show HN: I built a hyper-realistic Santa Tracker",
+      "url": "https://stowaway.live/santa-tracker/",
+      "author": "jheising",
+      "points": 1,
+      "num_comments": 0,
+      "story_text": "When I was a kid, I&#x27;d look up at airplanes flying overhead and imagine what it would be like to magically transport myself into a window seat and look down at the world below.<p>After decades of modern air travel, I&#x27;d become somewhat jaded with flying. So I started building Stowaway (<a href=\"https:&#x2F;&#x2F;stowaway.live\" rel=\"nofollow\">https:&#x2F;&#x2F;stowaway.live</a>), a browser-based experience that lets you virtually hitch a ride on real aircraft flying around the world. In the process, I rediscovered much of what made flying so exciting to me as a kid.<p>Recently, I realized I&#x27;d become a little jaded with Christmas in much the same way. So I decided to do something about that, too.<p>What could be cooler than magically transporting yourself into a window seat on a",
+      "created_at": "2026-12-08T22:46:15Z",
+      "created_at_i": 1796769975,
+      "_tags": [
+        "story",
+        "author_jheising",
+        "story_50815784",
+        "show_hn"
+      ]
+    },
+    {
+      "objectID": "50815767",
+      "title": "Pilot who dropped leaflets over cuba livestreams as authorities continue search",
+      "url": "https://www.cbc.ca/player/play/video/9.7451999",
+      "author": "alibosworth",
+      "points": 1,
+      "num_comments": 0,
+      "story_text": null,
+      "created_at": "2026-12-08T22:45:01Z",
+      "created_at_i": 1796769901,
+      "_tags": [
+        "story",
+        "author_alibosworth",
+        "story_50815767"
+      ]
+    },
+    {
+      "objectID": "50815748",
+      "title": "Slashbooks, open-source bookkeeping your AI agent runs",
+      "url": "https://github.com/giltotherescue/slashbooks",
+      "author": "giltotherescue",
+      "points": 1,
+      "num_comments": 0,
+      "story_text": null,
+      "created_at": "2026-12-08T22:43:23Z",
+      "created_at_i": 1796769803,
+      "_tags": [
+        "story",
+        "author_giltotherescue",
+        "story_50815748"
+      ]
+    },
+    {
+      "objectID": "50815741",
+      "title": "The steady state of human math – Steven Strogatz",
+      "url": "https://twitter.com/stevenstrogatz/status/2130004376160743450",
+      "author": "sendes",
+      "points": 2,
+      "num_comments": 0,
+      "story_text": null,
+      "created_at": "2026-12-08T22:42:31Z",
+      "created_at_i": 1796769751,
+      "_tags": [
+        "story",
+        "author_sendes",
+        "story_50815741"
+      ]
+    },
+    {
+      "objectID": "50815738",
+      "title": "Lilly's next-gen weight loss drug tops current best seller in head-to-head trial",
+      "url": "https://www.nbcnews.com/health/health-news/lillys-retatrutide-drug-tops-current-best-seller-zepbound-head-head-tr-rcna613271",
+      "author": "gmays",
+      "points": 1,
+      "num_comments": 0,
+      "story_text": null,
+      "created_at": "2026-12-08T22:42:12Z",
+      "created_at_i": 1796769732,
+      "_tags": [
+        "story",
+        "author_gmays",
+        "story_50815738"
+      ]
+    }
+  ],
+  "nbHits": 203454,
+  "page": 0,
+  "hitsPerPage": 5
+}

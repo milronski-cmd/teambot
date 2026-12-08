@@ -1,0 +1,4 @@
+{
+  "forwarded.fetchFailed": "I could not read {url} ({error}), so I cannot judge whether it adds anything.",
+  "forwarded.empty": "{url} has (almost) no readable text, so I cannot judge whether it adds anything."
+}

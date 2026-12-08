@@ -1,0 +1,42 @@
+{
+  "total_count": 184798,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 1489097670,
+      "full_name": "agucorrea/skills",
+      "html_url": "https://github.com/agucorrea/skills",
+      "description": "Skills de marketing en formato Agent Skills",
+      "stargazers_count": 0,
+      "language": "HTML",
+      "topics": [],
+      "created_at": "2026-12-08T22:21:17Z",
+      "pushed_at": "2026-12-08T22:54:16Z",
+      "updated_at": "2026-12-08T22:21:26Z"
+    },
+    {
+      "id": 1229098261,
+      "full_name": "vitor11001/ai-dev-workflows",
+      "html_url": "https://github.com/vitor11001/ai-dev-workflows",
+      "description": "Workflows, agentes, skills e scripts auxiliares pessoais para usar com Codex e outras ferramentas de IA para desenvolvimento.",
+      "stargazers_count": 0,
+      "language": "Python",
+      "topics": [],
+      "created_at": "2026-05-04T17:41:54Z",
+      "pushed_at": "2026-12-08T22:53:56Z",
+      "updated_at": "2026-12-07T13:54:11Z"
+    },
+    {
+      "id": 1289509944,
+      "full_name": "usedevanity/skills",
+      "html_url": "https://github.com/usedevanity/skills",
+      "description": "A catalog of Agent Skills",
+      "stargazers_count": 2,
+      "language": "JavaScript",
+      "topics": [],
+      "created_at": "2026-07-04T21:03:25Z",
+      "pushed_at": "2026-12-08T22:53:40Z",
+      "updated_at": "2026-11-03T18:06:32Z"
+    }
+  ]
+}
