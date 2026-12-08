@@ -1,0 +1,147 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import type { Context } from "hono";
+import type { Device } from "@teambot/contracts";
+import type { Principal } from "./http.ts";
+
+export const SESSION_COOKIE = "tb_session";
+
+/** A fresh local session token per engine start, readable by the user's own processes (desktop shell, CLI). */
+export function createSessionToken(deps: { home: string; fileName?: string }): { token: string; path: string } {
+  const token = randomBytes(32).toString("base64url");
+  const path = join(deps.home, deps.fileName ?? "session-token");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, token, { encoding: "utf8", mode: 0o600 });
+  return { token, path };
+}
+
+export function sameToken(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return false;
+  const a = addr.startsWith("::ffff:") ? addr.slice(7) : addr;
+  return a === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a);
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h === "[::1]" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/**
+ * Host header check against DNS rebinding: a page on attacker.example that resolves to 127.0.0.1 is
+ * same-origin for the browser, so only the Host header gives it away.
+ */
+export function isLoopbackHost(host: string | undefined): boolean {
+  if (!host) return false;
+  try {
+    return isLoopbackHostname(new URL(`http://${host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isLoopbackOrigin(origin: string | undefined, extra: readonly string[] = []): boolean {
+  if (!origin) return false;
+  if (extra.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHostname(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function defaultRemoteAddress(c: Context): string | undefined {
+  try {
+    return getConnInfo(c).remote.address;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return undefined;
+}
+
+export interface AuthInput {
+  authorization?: string;
+  cookie?: string;
+  queryToken?: string;
+  remoteAddress?: string;
+  host?: string;
+  origin?: string;
+}
+
+export interface Authenticator {
+  sessionToken: string;
+  verifyDeviceToken?: (token: string) => Device | undefined;
+  extraOrigins?: readonly string[];
+}
+
+export type AuthResult = { ok: true; principal: Principal } | { ok: false; status: 401 | 403; code: string };
+
+/**
+ * Session token: only from loopback connections with a loopback Host. Cookie auth additionally needs a
+ * loopback (or absent) Origin, because browsers attach cookies automatically (CSRF). Device tokens are
+ * bearer tokens that browsers never attach on their own, so they work from any network.
+ */
+export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
+  const bearer = req.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  const cookie = readCookie(req.cookie, SESSION_COOKIE);
+  const via = bearer ? "bearer" : cookie ? "cookie" : req.queryToken ? "query" : undefined;
+  const token = bearer ?? cookie ?? req.queryToken;
+  if (!token || !via) return { ok: false, status: 401, code: "unauthenticated" };
+
+  if (sameToken(token, a.sessionToken)) {
+    if (!isLoopbackAddress(req.remoteAddress) || !isLoopbackHost(req.host)) return { ok: false, status: 403, code: "session-token-loopback-only" };
+    if (via === "cookie" && req.origin && !isLoopbackOrigin(req.origin, a.extraOrigins) && !isSameOrigin(req.origin, req.host)) {
+      return { ok: false, status: 403, code: "origin-not-allowed" };
+    }
+    return { ok: true, principal: { kind: "local", via } };
+  }
+  if (via === "cookie") return { ok: false, status: 401, code: "unauthenticated" };
+  const device = a.verifyDeviceToken?.(token);
+  if (device && !device.revoked) return { ok: true, principal: { kind: "device", device, via } };
+  return { ok: false, status: 401, code: "unauthenticated" };
+}
+
+function isSameOrigin(origin: string, host: string | undefined): boolean {
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** Fixed-window limiter for unauthenticated endpoints (pairing-code guessing). */
+export function createRateLimiter(opts: { max: number; windowMs: number; now?: () => number }) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  const now = opts.now ?? Date.now;
+  return {
+    allow(key: string): boolean {
+      const t = now();
+      const h = hits.get(key);
+      if (!h || h.resetAt <= t) {
+        if (hits.size > 10_000) hits.clear();
+        hits.set(key, { count: 1, resetAt: t + opts.windowMs });
+        return true;
+      }
+      h.count++;
+      return h.count <= opts.max;
+    },
+  };
+}
