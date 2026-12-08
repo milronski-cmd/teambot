@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { nowIso, type Device, type Vault } from "@teambot/contracts";
 import type { PushMessage, PushResult, PushSender } from "../types.ts";
+import { fitPayload } from "./fit.ts";
 
 /**
  * Minimal Web Push on node:crypto only:
@@ -166,12 +167,20 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
   const loginId = deps.config.loginId ?? "gateway-webpush-vapid";
   const extra = deps.config.extraHosts ?? [];
   const fetchFn = deps.fetch ?? fetch;
-  let keys: VapidKeys | undefined;
+  let keys: Promise<VapidKeys> | undefined;
 
-  async function vapid(): Promise<VapidKeys> {
-    if (keys) return keys;
+  /** One load at a time: two first pushes at once must not create two key pairs (the PWA subscribes with one). */
+  function vapid(): Promise<VapidKeys> {
+    keys ??= loadVapid().catch((err: unknown) => {
+      keys = undefined;
+      throw err;
+    });
+    return keys;
+  }
+
+  async function loadVapid(): Promise<VapidKeys> {
     const s = await deps.vault.getSecret(loginId);
-    if (s?.publicKey && s.privateKey) return (keys = { publicKey: s.publicKey, privateKey: s.privateKey });
+    if (s?.publicKey && s.privateKey) return { publicKey: s.publicKey, privateKey: s.privateKey };
     const fresh = generateVapidKeys();
     deps.vault.upsertLogin({
       id: loginId,
@@ -185,7 +194,7 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
       createdAt: nowIso(),
     });
     await deps.vault.setSecret(loginId, { publicKey: fresh.publicKey, privateKey: fresh.privateKey });
-    return (keys = fresh);
+    return fresh;
   }
 
   return {
@@ -204,9 +213,9 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
       try {
         const sub = parseSubscription(d.pushToken ?? "", extra);
         const k = await vapid();
-        const body = { title: msg.title, body: msg.body, link: msg.link, tag: msg.tag, kind: msg.kind, approvalId: msg.approvalId };
-        let payload = Buffer.from(JSON.stringify(body));
-        if (payload.length > MAX_PAYLOAD) payload = Buffer.from(JSON.stringify({ ...body, body: msg.body.slice(0, 1000) }));
+        const make = (text: string) =>
+          JSON.stringify({ title: msg.title.slice(0, 200), body: text, link: msg.link, tag: msg.tag, kind: msg.kind, approvalId: msg.approvalId });
+        const payload = Buffer.from(fitPayload(make, msg.body, MAX_PAYLOAD));
         const res = await fetchFn(sub.endpoint, {
           method: "POST",
           headers: {

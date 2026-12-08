@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import http2 from "node:http2";
 import type { Device, Vault } from "@teambot/contracts";
 import type { PushMessage, PushResult, PushSender } from "../types.ts";
+import { fitPayload } from "./fit.ts";
 
 /**
  * Apple Push Notification service for the iPhone app: token-based auth (ES256 JWT signed with the app maker's .p8
@@ -34,6 +35,7 @@ export interface ApnsSender extends PushSender {
 }
 
 const TOKEN = /^(sandbox:)?([0-9a-f]{32,200})$/i;
+const APNS_MAX_PAYLOAD = 4096;
 /** Apple rejects provider tokens older than an hour and throttles refreshes more often than every 20 minutes. */
 const JWT_REFRESH_MS = 40 * 60_000;
 
@@ -128,18 +130,23 @@ export function createApnsSender(deps: ApnsSenderDeps): ApnsSender {
       const sandbox = !!m[1] || deps.config.environment === "sandbox";
       const origin = deps.config.origin ?? (sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
       const tag = msg.tag.slice(0, 64);
-      const body = JSON.stringify({
-        aps: {
-          alert: { title: msg.title, body: msg.body },
-          sound: "default",
-          "thread-id": tag,
-          "interruption-level": msg.urgent ? "time-sensitive" : "active",
-          ...(msg.approvalId ? { category: "TEAMBOT_APPROVAL" } : {}),
-        },
-        kind: msg.kind,
-        ...(msg.link ? { link: msg.link } : {}),
-        ...(msg.approvalId ? { approvalId: msg.approvalId } : {}),
-      });
+      const body = fitPayload(
+        (text) =>
+          JSON.stringify({
+            aps: {
+              alert: { title: msg.title.slice(0, 200), body: text },
+              sound: "default",
+              "thread-id": tag,
+              "interruption-level": msg.urgent ? "time-sensitive" : "active",
+              ...(msg.approvalId ? { category: "TEAMBOT_APPROVAL" } : {}),
+            },
+            kind: msg.kind,
+            ...(msg.link ? { link: msg.link } : {}),
+            ...(msg.approvalId ? { approvalId: msg.approvalId } : {}),
+          }),
+        msg.body,
+        APNS_MAX_PAYLOAD,
+      );
       const headers = (fresh: boolean) => ({
         authorization: `bearer ${bearer(c, fresh)}`,
         "apns-topic": c.topic,

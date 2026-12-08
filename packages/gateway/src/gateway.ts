@@ -157,6 +157,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
   const running = new Set<ChannelKind>();
   const queues = new Map<string, Promise<void>>();
+  const outQueues = new Map<string, Promise<void>>();
   const delivered = new Set<string>();
   const unbound = new Map<string, { m: Message; at: number }[]>();
   let unsubscribe: (() => void) | undefined;
@@ -169,6 +170,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     opts: { actions?: { id: string; label: string }[]; group?: string; priority?: OutboundMessage["priority"] } = {},
   ): Promise<void> {
     const buttons = adapter.supportsActions ? (opts.actions ?? []).map((a) => ({ ...a, token: newActionToken() })) : [];
+    if (!adapter.supportsActions && opts.actions?.length) text = `${text}\n\n${t("email.decideElsewhere")}`;
     const at = now().toISOString();
     for (const b of buttons) {
       db.run(
@@ -206,7 +208,9 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
   function withAttachments(m: InboundMessage): string {
     if (!m.attachments.length) return m.text;
     const list = m.attachments.map((a) => `- ${a.name} (${a.mime}): ${a.path}`).join("\n");
-    return loadPrompt(promptsDir, "inbound-attachments").replace("{{text}}", m.text).replace("{{list}}", list).trim();
+    return loadPrompt(promptsDir, "inbound-attachments")
+      .replace(/\{\{(text|list)\}\}/g, (_, k: string) => (k === "text" ? m.text : list))
+      .trim();
   }
 
   function bindThread(sender: ChannelSender, threadId: string | undefined): void {
@@ -214,25 +218,27 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     store.setThread(sender.channel, sender.senderId, threadId);
     const waiting = unbound.get(threadId);
     unbound.delete(threadId);
-    for (const w of waiting ?? []) void forward(w.m);
+    for (const w of waiting ?? []) forwardInOrder(w.m);
   }
 
   async function route(adapter: GatewayAdapter, env: InboundEnvelope, queued: ChannelSender): Promise<void> {
     const sender = store.activeSender(queued.channel, queued.senderId);
     if (!sender) return;
-    const attachments = env.loadAttachments ? await env.loadAttachments() : [];
-    const text = env.message.text.trim();
-    if (!text && !attachments.length) return;
-    const msg: InboundMessage = { ...env.message, paired: true, text, attachments, ...(sender.threadId ? { threadId: sender.threadId } : {}) };
     try {
+      const attachments = env.loadAttachments ? await env.loadAttachments() : [];
+      const text = env.message.text.trim();
+      if (!text && !attachments.length) return;
+      const msg: InboundMessage = { ...env.message, paired: true, text, attachments, ...(sender.threadId ? { threadId: sender.threadId } : {}) };
       let threadId: string | undefined;
       if (deps.onInbound) threadId = (await deps.onInbound(msg))?.threadId;
       else if (deps.orchestrator) {
         const res = await deps.orchestrator.chat({ text: withAttachments(msg), ...(msg.threadId ? { threadId: msg.threadId } : {}), channel: msg.channel });
         threadId = res.threadId;
-      } else if (!warnedNoRoute) {
+      } else {
+        if (!warnedNoRoute) log.warn("no orchestrator or onInbound: channel messages are not routed anywhere");
         warnedNoRoute = true;
-        log.warn("no orchestrator or onInbound: channel messages are not routed anywhere");
+        await reply(adapter, env.replyTo, t("error.generic"));
+        return;
       }
       bindThread(sender, threadId);
     } catch (err) {
@@ -342,6 +348,18 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     }
   }
 
+  /** Replies of one thread go out one after another, so a long first reply is never overtaken by the next. */
+  function forwardInOrder(m: Message): void {
+    const key = `thread:${m.threadId}`;
+    const next = (outQueues.get(key) ?? Promise.resolve()).then(() => forward(m));
+    const tail = next
+      .catch((err: unknown) => log.warn("forwarding agent reply failed", { error: err instanceof Error ? err.message : String(err) }))
+      .finally(() => {
+        if (outQueues.get(key) === tail) outQueues.delete(key);
+      });
+    outQueues.set(key, tail);
+  }
+
   const baseUrl = () => (typeof deps.pairingBaseUrl === "function" ? deps.pairingBaseUrl() : deps.pairingBaseUrl);
 
   const gateway: TeamBotGateway = {
@@ -435,7 +453,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       if (deps.bus && !unsubscribe) {
         unsubscribe = deps.bus.subscribe(
           (e) => {
-            if (e.type === "message.created" && e.data.role === "agent" && e.data.text.trim()) void forward(e.data);
+            if (e.type === "message.created" && e.data.role === "agent" && e.data.text.trim()) forwardInOrder(e.data);
           },
           (e) => e.type === "message.created",
         );
@@ -443,7 +461,11 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       for (const adapter of adapters.values()) {
         if (running.has(adapter.kind)) continue;
         try {
-          await adapter.start((env) => handleInbound(adapter, env));
+          await adapter.start((env) =>
+            handleInbound(adapter, env).catch((err: unknown) =>
+              log.error(`${adapter.kind}: inbound handling failed`, { error: err instanceof Error ? err.message : String(err) }),
+            ),
+          );
           running.add(adapter.kind);
           startErrors.delete(adapter.kind);
         } catch (err) {
@@ -460,7 +482,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       unsubscribe = undefined;
       await Promise.all([...adapters.values()].filter((a) => running.has(a.kind)).map((a) => a.stop().catch(() => undefined)));
       running.clear();
-      await Promise.race([Promise.all([...queues.values()]), new Promise((r) => setTimeout(r, 5000).unref())]);
+      await Promise.race([Promise.all([...queues.values(), ...outQueues.values()]), new Promise((r) => setTimeout(r, 5000).unref())]);
     },
   };
   return gateway;

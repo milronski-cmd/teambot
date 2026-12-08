@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Approval, InboundMessage } from "@teambot/contracts";
+import type { Approval, InboundMessage, Orchestrator } from "@teambot/contracts";
 import { Db } from "@teambot/store";
 import { chunkText, createChannelGateway, createNotifier, createTelegramAdapter, type TeamBotGateway, type TeamBotNotifier } from "../src/index.ts";
 import { agentMessage, approval, fakeTelegram, fakeVault, memoryBus, quietLog, tempDir, until } from "./helpers.ts";
@@ -14,7 +14,9 @@ afterEach(async () => {
   stops = [];
 });
 
-async function setup(opts: { inbound?: (m: InboundMessage) => Promise<{ threadId?: string } | void>; db?: Db; tg?: ReturnType<typeof fakeTelegram> } = {}) {
+async function setup(
+  opts: { inbound?: (m: InboundMessage) => Promise<{ threadId?: string } | void>; orchestrator?: Pick<Orchestrator, "chat">; db?: Db; tg?: ReturnType<typeof fakeTelegram> } = {},
+) {
   const { db, bus } = memoryBus(opts.db);
   const tg = opts.tg ?? fakeTelegram();
   const vault = fakeVault({ "tg-login": { token: tg.token } });
@@ -37,12 +39,16 @@ async function setup(opts: { inbound?: (m: InboundMessage) => Promise<{ threadId
     adapters: [adapter],
     log: quietLog,
     locale: () => "nl",
-    onInbound:
-      opts.inbound ??
-      (async (m) => {
-        inbound.push(m);
-        return { threadId: m.threadId ?? "thr_one" };
-      }),
+    ...(opts.orchestrator
+      ? { orchestrator: opts.orchestrator }
+      : {
+          onInbound:
+            opts.inbound ??
+            (async (m: InboundMessage) => {
+              inbound.push(m);
+              return { threadId: m.threadId ?? "thr_one" };
+            }),
+        }),
   });
   const notifier: TeamBotNotifier = createNotifier({ db, bus, gateway: gw, log: quietLog, locale: () => "nl", pushSenders: [] });
   await gw.start();
@@ -140,6 +146,21 @@ describe("Telegram channel", () => {
     expect(readFileSync(att.path, "utf8")).toBe("OggS-fake-audio");
   });
 
+  it("lists attachments for the orchestrator through the prompt file and keeps the person's text as written", async () => {
+    const chats: { text: string; threadId?: string }[] = [];
+    const s = await setup({ orchestrator: { chat: async (input) => (chats.push(input), { run: {} as never, threadId: "thr_orc" }) } });
+    await pair(s);
+    s.tg.addFile("doc-1", "documents/file_1.pdf", Buffer.from("%PDF"));
+    s.tg.text(ME, "", {
+      text: undefined,
+      caption: "Kosten: $& en {{list}}",
+      document: { file_id: "doc-1", file_unique_id: "d1", file_name: "offerte.pdf", mime_type: "application/pdf", file_size: 4 },
+    });
+    await until(() => chats.length === 1);
+    expect(chats[0]!.text.startsWith("Kosten: $& en {{list}}\n")).toBe(true);
+    expect(chats[0]!.text).toMatch(/^- offerte\.pdf \(application\/pdf\): .+\.pdf$/m);
+  });
+
   it("does not download media from unknown senders", async () => {
     const s = await setup();
     s.tg.addFile("voice-2", "voice/file_2.oga", Buffer.from("x"));
@@ -184,6 +205,22 @@ describe("Telegram channel", () => {
     s.bus.publish({ type: "approval.resolved", data: { ...a, status: "denied", decidedVia: "dashboard" } });
     await until(() => s.tg.calls.some((c) => c.method === "editMessageText"));
     expect(String(s.tg.calls.find((c) => c.method === "editMessageText")!.body.text)).toContain("Afgewezen via het dashboard");
+  });
+
+  it("closes the buttons on the part of a long message that carries them", async () => {
+    const s = await setup();
+    await pair(s);
+    const a = approval({ explanation: "lange uitleg ".repeat(500) });
+    s.bus.publish({ type: "approval.requested", data: a });
+    await until(() => s.tg.sent().some((m) => m.reply_markup !== undefined));
+    const parts = s.tg.sent().filter((m) => m.chat_id === String(ME) && !String(m.text).startsWith("Gekoppeld"));
+    expect(parts).toHaveLength(2);
+    expect(parts[0]!.reply_markup).toBeUndefined();
+    s.bus.publish({ type: "approval.resolved", data: { ...a, status: "approved", decidedVia: "dashboard" } });
+    await until(() => s.tg.calls.some((c) => c.method === "editMessageText"));
+    const edit = String(s.tg.calls.find((c) => c.method === "editMessageText")!.body.text);
+    expect(edit).not.toContain("Publish page /pricing");
+    expect(edit.endsWith("Goedgekeurd via het dashboard")).toBe(true);
   });
 
   it("does not let a member or a stranger press approval buttons", async () => {

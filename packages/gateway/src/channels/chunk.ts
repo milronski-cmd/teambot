@@ -1,3 +1,4 @@
+// Design ported from Hermes Agent gateway/platforms (Telegram message chunking), MIT, Copyright (c) 2025 Nous Research.
 /**
  * Splits text into pieces of at most `max` UTF-16 code units (Telegram counts message length that way), preferring
  * paragraph, then line, then word boundaries, and never splitting a surrogate pair.

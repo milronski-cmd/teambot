@@ -14,6 +14,7 @@ import {
   type Logger,
   type NotificationInput,
   type PushMessage,
+  type PushResult,
   type PushSender,
   type SummaryItem,
   type TeamBotGateway,
@@ -67,6 +68,8 @@ interface Alert {
 const HOLD_MS = 30 * 60_000;
 const DEDUPE_MS = 15 * 60_000;
 const SUMMARY_LINES = 30;
+const HELD_CHECK_MS = 30_000;
+const SUMMARY_KEEP_MS = 30 * 86_400_000;
 
 export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   const { db } = deps;
@@ -82,6 +85,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   const pending = new Set<Promise<void>>();
   let held: (Alert & { at: number })[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let heldTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
   let apns: ApnsSender | undefined;
@@ -104,6 +108,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   }
 
   function queueSummary(n: NotificationInput): void {
+    db.run("DELETE FROM gateway_summary WHERE at < ?", [new Date(clock() - SUMMARY_KEEP_MS).toISOString()]);
     db.run("INSERT INTO gateway_summary (id, at, title, body, priority, reason, link) VALUES (?, ?, ?, ?, ?, ?, ?)", [
       newId("ntf"),
       now().toISOString(),
@@ -130,7 +135,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
       for (const device of deps.gateway.pushTargets()) {
         const sender = senders.find((s) => s.accepts(device));
         if (!sender) continue;
-        const res = await sender.send(device, msg);
+        const res: PushResult = await sender.send(device, msg).catch((err: unknown) => ({ ok: false, gone: false, error: err instanceof Error ? err.message : String(err) }));
         if (res.ok) continue;
         if (res.gone) deps.gateway.setPushToken(device.id, undefined);
         log.warn(`${sender.kind}: push failed`, { device: device.id, error: res.error });
@@ -158,11 +163,28 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     const due = db.all<{ id: string; json: string }>("SELECT id, json FROM gateway_deferred WHERE deliver_after <= ? ORDER BY at", [now().toISOString()]);
     for (const row of due) db.run("DELETE FROM gateway_deferred WHERE id = ?", [row.id]);
     schedule();
-    for (const row of due) {
-      const a = JSON.parse(row.json) as Alert;
-      if (presence.where() === "pc" && !settings().alwaysPhone) continue;
-      await pushOut(a);
-    }
+    for (const row of due) route(JSON.parse(row.json) as Alert);
+  }
+
+  /** The desktop app stops reporting when the PC sleeps or the app closes: a held alert must not wait forever. */
+  function watchHeld(): void {
+    if (heldTimer || closed) return;
+    heldTimer = setTimeout(() => {
+      heldTimer = undefined;
+      held = held.filter((h) => clock() - h.at < HOLD_MS);
+      if (!held.length) return;
+      if (presence.where() === "pc") watchHeld();
+      else releaseHeld();
+    }, HELD_CHECK_MS);
+    heldTimer.unref?.();
+  }
+
+  function releaseHeld(): void {
+    if (heldTimer) clearTimeout(heldTimer);
+    heldTimer = undefined;
+    const list = held.filter((h) => clock() - h.at < HOLD_MS);
+    held = [];
+    for (const { at: _at, ...a } of list) route(a);
   }
 
   function defer(a: Alert, until: Date): void {
@@ -174,7 +196,10 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   function route(a: Alert): void {
     const s = settings();
     if (presence.where() === "pc" && !s.alwaysPhone) {
-      if (a.reason === "needs-you") held = [...held.filter((h) => clock() - h.at < HOLD_MS).slice(-49), { ...a, at: clock() }];
+      if (a.reason === "needs-you") {
+        held = [...held.filter((h) => clock() - h.at < HOLD_MS).slice(-49), { ...a, at: clock() }];
+        watchHeld();
+      }
       return;
     }
     const quiet = parseQuietHours(s.quietHours);
@@ -194,11 +219,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     route(a);
   }
 
-  presence.onAway(() => {
-    const list = held.filter((h) => clock() - h.at < HOLD_MS);
-    held = [];
-    for (const { at: _at, ...a } of list) route(a);
-  });
+  presence.onAway(releaseHeld);
 
   const unsubscribe = deps.bus?.subscribe(
     (e) => {
@@ -275,7 +296,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
       const at = now().toISOString();
       db.tx(() => {
         for (const i of items) db.run("UPDATE gateway_summary SET delivered_at = ? WHERE id = ?", [at, i.id]);
-        db.run("DELETE FROM gateway_summary WHERE delivered_at IS NOT NULL AND delivered_at < ?", [new Date(clock() - 30 * 86_400_000).toISOString()]);
+        db.run("DELETE FROM gateway_summary WHERE delivered_at IS NOT NULL AND delivered_at < ?", [new Date(clock() - SUMMARY_KEEP_MS).toISOString()]);
       });
       deps.bus?.publish({ type: "notification", data: { title: t("summary.title"), body: text, priority: "low", reason: "summary" } });
       if (settings().summaryToChannels && deps.gateway) await deps.gateway.sendToOwners({ text: `${t("summary.title")}\n\n${text}`, priority: "low" });
@@ -291,6 +312,8 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     close() {
       closed = true;
       if (timer) clearTimeout(timer);
+      if (heldTimer) clearTimeout(heldTimer);
+      heldTimer = undefined;
       unsubscribe?.();
       apns?.close();
     },

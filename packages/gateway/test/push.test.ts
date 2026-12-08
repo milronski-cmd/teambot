@@ -65,6 +65,30 @@ describe("Web Push", () => {
     expect(await sender.send(device, msg)).toMatchObject({ ok: false, gone: true });
   });
 
+  it("shortens a long body to fit one record and creates one key pair for concurrent first pushes", async () => {
+    const vault = fakeVault();
+    const b = browserSubscription();
+    const bodies: Buffer[] = [];
+    const auths: string[] = [];
+    const sender = createWebPushSender({
+      vault,
+      config: { subject: "mailto:owner@example.com" },
+      fetch: (async (_url: string, init: RequestInit) => {
+        bodies.push(Buffer.from(init.body as Uint8Array));
+        auths.push((init.headers as Record<string, string>).authorization!);
+        return new Response(null, { status: 201 });
+      }) as typeof fetch,
+    });
+    const device: Device = { id: "dev_pwa", name: "PWA", platform: "web", pairedAt: "", revoked: false, pushToken: JSON.stringify({ endpoint: "https://web.push.apple.com/abc", keys: { p256dh: b.p256dh, auth: b.auth } }) };
+    const long = { ...msg, body: "€".repeat(3000) };
+    expect(await Promise.all([sender.send(device, long), sender.send(device, msg)])).toEqual([{ ok: true }, { ok: true }]);
+    const plain = JSON.parse(decryptPayload(bodies[0]!, b.ecdh.getPrivateKey(), b.p256dh, b.auth).toString()) as { body: string };
+    expect(plain.body.endsWith("…")).toBe(true);
+    const keys = auths.map((a) => /k=(.+)$/.exec(a)![1]);
+    expect(keys[0]).toBe(keys[1]);
+    expect(vault.secrets.get("gateway-webpush-vapid")?.publicKey).toBe(keys[0]);
+  });
+
   it("refuses subscriptions on unknown hosts (SSRF guard)", () => {
     const b = browserSubscription();
     const sender = createWebPushSender({ vault: fakeVault(), config: { subject: "mailto:x@example.com" } });
@@ -127,6 +151,15 @@ describe("APNs", () => {
     expect(apple.seen[0]!.headers.authorization).not.toBe(apple.seen[1]!.headers.authorization);
     expect(await sender.send(device, msg)).toEqual({ ok: false, gone: true, error: "APNs: Unregistered" });
     sender.close();
+  });
+
+  it("shortens a long body to Apple's 4096-byte payload limit", async () => {
+    const apple = await fakeApns(() => ({ status: 200 }));
+    const sender = createApnsSender({ vault: fakeVault({ apns: { key: p8, keyId: "ABC123DEFG", teamId: "TEAM123456", topic: "app.x" } }), config: { loginId: "apns", origin: apple.origin } });
+    expect(await sender.send(device, { ...msg, body: "é".repeat(4000) })).toEqual({ ok: true });
+    sender.close();
+    expect(Buffer.byteLength(apple.seen[0]!.body)).toBeLessThanOrEqual(4096);
+    expect((JSON.parse(apple.seen[0]!.body) as { aps: { alert: { body: string } } }).aps.alert.body.endsWith("…")).toBe(true);
   });
 
   it("stays off without a key in the vault", async () => {

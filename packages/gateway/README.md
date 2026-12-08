@@ -29,12 +29,14 @@ Channels and the phone: implements `ChannelGateway` and `Notifier` from `@teambo
 - **Notifier — quiet unless useful.** `info` and `summary` are never pushed: they go to the daily summary.
   `needs-you` and `important-change` publish a `notification` event (dashboard, desktop notification) and then:
   at the PC (desktop app reports input in the last 3 minutes and the screen is unlocked) nothing more, but a
-  `needs-you` is held and pushed when the user walks away within 30 minutes, if it still waits; away or unknown
-  presence → phone push (APNs/Web Push) + paired channel owners (Telegram, with buttons for approvals). Quiet hours
-  (`"22:00-07:00"`) defer everything except `urgent` to their end (stored, survives restarts). Identical
-  notifications within 15 minutes are dropped; `important-change` pushes are capped per hour (overflow → summary).
+  `needs-you` is held and pushed when the user walks away within 30 minutes (or the desktop app stops reporting,
+  e.g. the PC sleeps), if it still waits; away or unknown presence → phone push (APNs/Web Push) + paired channel
+  owners (Telegram, with buttons for approvals). Quiet hours (`"22:00-07:00"`) defer everything except `urgent` to
+  their end (stored, survives restarts); at their end the same presence rules apply. Identical notifications within
+  15 minutes are dropped; `important-change` pushes are capped per hour (overflow → summary). Push bodies are
+  shortened to fit APNs/Web Push payload limits.
   `approval.requested` events become `needs-you` alerts with buttons; `approval.resolved` closes them everywhere.
-  `flushSummary()` sends nothing when there is nothing to say.
+  `flushSummary()` sends nothing when there is nothing to say; summary items older than 30 days are dropped.
 
 ## Factories and deps
 

@@ -6,7 +6,7 @@ import { approval, quietLog } from "./helpers.ts";
 
 const iphone = (): Device => ({ id: "dev_phone", name: "iPhone", platform: "ios", pushToken: "ab".repeat(32), pairedAt: "2026-12-01T00:00:00Z", revoked: false });
 
-function setup(opts: { settings?: Partial<NotifierSettings>; pending?: Approval[]; result?: PushResult; db?: Db; maxChange?: number } = {}) {
+function setup(opts: { settings?: Partial<NotifierSettings>; pending?: Approval[]; result?: PushResult; db?: Db; maxChange?: number; throws?: boolean } = {}) {
   const db = opts.db ?? Db.memory();
   const bus = new EventLog(db);
   const devices = [iphone()];
@@ -16,7 +16,10 @@ function setup(opts: { settings?: Partial<NotifierSettings>; pending?: Approval[
   const sender: PushSender = {
     kind: "apns",
     accepts: (d) => d.platform === "ios",
-    send: async (_d, msg) => (pushed.push(msg), opts.result ?? { ok: true }),
+    send: async (_d, msg) => {
+      if (opts.throws) throw new Error("bad key");
+      return (pushed.push(msg), opts.result ?? { ok: true });
+    },
   };
   const pending = opts.pending;
   const notifier = createNotifier({
@@ -185,6 +188,50 @@ describe("Notifier: quiet unless useful", () => {
     s.notifier.notify(needsYou);
     await s.notifier.idle();
     expect(s.devices[0]?.pushToken).toBeUndefined();
+  });
+
+  it("a held needs-you still reaches the phone when the desktop app stops reporting (PC asleep)", async () => {
+    const s = setup();
+    s.notifier.reportPresence({ idleSeconds: 0, locked: false });
+    s.notifier.notify(needsYou);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await s.notifier.idle();
+    expect(s.pushed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await s.notifier.idle();
+    expect(s.notifier.where()).toBe("unknown");
+    expect(s.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
+    s.notifier.close();
+  });
+
+  it("a needs-you held back by quiet hours waits at the PC instead of being dropped", async () => {
+    vi.setSystemTime(new Date("2026-12-08T23:00:00Z"));
+    const s = setup({ settings: { phone: true, quietHours: "22:00-07:00" } });
+    s.notifier.notify(needsYou);
+    await vi.advanceTimersByTimeAsync(8 * 3_600_000 - 20_000);
+    s.notifier.reportPresence({ idleSeconds: 0, locked: false });
+    await vi.advanceTimersByTimeAsync(25_000);
+    await s.notifier.idle();
+    expect(s.pushed).toEqual([]);
+    s.notifier.reportPresence({ idleSeconds: 0, locked: true });
+    await s.notifier.idle();
+    expect(s.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
+    s.notifier.close();
+  });
+
+  it("a failing push sender does not stop delivery to paired channel owners", async () => {
+    const s = setup({ throws: true });
+    s.notifier.notify(needsYou);
+    await s.notifier.idle();
+    expect(s.owners).toHaveLength(1);
+  });
+
+  it("drops summary items nobody summarised within 30 days", async () => {
+    const s = setup();
+    s.notifier.notify({ title: "Oud", body: "", priority: "low", reason: "info" });
+    vi.setSystemTime(new Date("2027-01-09T12:00:00Z"));
+    s.notifier.notify({ title: "Nieuw", body: "", priority: "low", reason: "info" });
+    expect(s.notifier.pendingSummary().map((i) => i.title)).toEqual(["Nieuw"]);
   });
 
   it("with phone pushes off, still reaches paired channel owners", async () => {

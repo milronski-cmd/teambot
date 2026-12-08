@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import { simpleParser } from "mailparser";
 import { newId, type Vault } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import { getState, setState } from "../db.ts";
+import { deleteState, getState, migrate, setState } from "../db.ts";
 import type { Translate } from "../i18n.ts";
 import { consoleLogger, type AdapterOutbound, type Attachment, type GatewayAdapter, type InboundEnvelope, type Logger } from "../types.ts";
 
@@ -41,6 +41,7 @@ export interface MailTransport {
 
 /** Seam over imapflow: one connection per poll. */
 export interface Mailbox {
+  /** Oversized messages come back with an empty source, so they are marked seen without being downloaded. */
   fetchUnseen(limit: number): Promise<{ uid: number; source: Buffer }[]>;
   markSeen(uids: number[]): Promise<void>;
   close(): Promise<void>;
@@ -93,12 +94,13 @@ async function imapflowMailbox(vault: Pick<Vault, "getSecret">, imap: NonNullabl
     async fetchUnseen(limit) {
       const lock = await client.getMailboxLock(mailbox);
       try {
-        const out: { uid: number; source: Buffer }[] = [];
-        for await (const msg of client.fetch({ seen: false }, { uid: true, source: true }, { uid: true })) {
-          if (msg.source) out.push({ uid: msg.uid, source: msg.source });
-          if (out.length >= limit) break;
-        }
-        return out;
+        const uids = ((await client.search({ seen: false }, { uid: true })) || []).slice(0, limit);
+        if (!uids.length) return [];
+        const sized = await client.fetchAll(uids, { uid: true, size: true }, { uid: true });
+        const small = sized.filter((m) => (m.size ?? 0) <= MAX_SOURCE_BYTES).map((m) => m.uid);
+        const big = sized.filter((m) => (m.size ?? 0) > MAX_SOURCE_BYTES).map((m) => ({ uid: m.uid, source: Buffer.alloc(0) }));
+        const full = small.length ? await client.fetchAll(small, { uid: true, source: true }, { uid: true }) : [];
+        return [...full.filter((m) => m.source).map((m) => ({ uid: m.uid, source: m.source! })), ...big];
       } finally {
         lock.release();
       }
@@ -199,6 +201,7 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
  */
 export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
   const log = deps.log ?? consoleLogger;
+  migrate(deps.db);
   const cfg = deps.config;
   const own = cfg.address.toLowerCase();
   let transport = deps.transport;
@@ -206,6 +209,13 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
   let loop: Promise<void> | undefined;
   let state: "stopped" | "running" | "error" = "stopped";
   let lastError: string | undefined;
+
+  /**
+   * Threading state (subject, Message-ID) comes only from verified mail and is kept only for paired senders: a forged
+   * From must not set the subject of our replies, and strangers must not grow the state table.
+   */
+  const pairedSender = (address: string): boolean =>
+    !!deps.db.get("SELECT 1 FROM gateway_senders WHERE channel = 'email' AND sender_id = ? AND revoked = 0", [address]);
 
   async function saveAttachments(list: ParsedInbound["attachments"]): Promise<Attachment[]> {
     const out: Attachment[] = [];
@@ -228,10 +238,12 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
       const items = await box.fetchUnseen(MAX_PER_POLL);
       await box.markSeen(items.map((i) => i.uid));
       for (const item of items) {
-        if (item.source.length > MAX_SOURCE_BYTES) continue;
+        if (!item.source.length || item.source.length > MAX_SOURCE_BYTES) continue;
         const mail = await parseInbound(item.source, cfg).catch(() => undefined);
         if (!mail || mail.automated || mail.from === own) continue;
-        setState(deps.db, `email:last:${mail.from}`, JSON.stringify({ subject: mail.subject, messageId: mail.messageId }));
+        const unauthenticated = (cfg.requireAuthenticatedSender ?? true) && !mail.authenticated;
+        const threadKey = `email:last:${mail.from}`;
+        if (!unauthenticated) setState(deps.db, threadKey, JSON.stringify({ subject: mail.subject, messageId: mail.messageId }));
         const env: InboundEnvelope = {
           message: {
             id: newId("inb"),
@@ -244,13 +256,14 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
           },
           replyTo: mail.from,
           ...(mail.attachments.length ? { loadAttachments: () => saveAttachments(mail.attachments) } : {}),
-          ...((cfg.requireAuthenticatedSender ?? true) && !mail.authenticated ? { unauthenticated: true } : {}),
+          ...(unauthenticated ? { unauthenticated: true } : {}),
         };
         try {
           await onInbound(env);
         } catch (err) {
           log.error("email: inbound handler failed", { error: err instanceof Error ? err.message : String(err) });
         }
+        if (!pairedSender(mail.from)) deleteState(deps.db, threadKey);
       }
     } finally {
       await box.close().catch(() => undefined);

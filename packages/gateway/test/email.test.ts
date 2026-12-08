@@ -111,7 +111,7 @@ describe("e-mail channel", () => {
     await gw.start();
     stop = () => gw.stop();
     await until(() => seen.size === items.length);
-    return { gw, sent, inbound, mediaDir };
+    return { gw, sent, inbound, mediaDir, db };
   }
 
   it("never answers unknown or unverified senders and does not pair them", async () => {
@@ -139,6 +139,19 @@ describe("e-mail channel", () => {
     await s.gw.send({ channel: "email", to: "ronnie@example.com", text: "12 nieuwe leads deze week.", actions: [], priority: "normal" });
     expect(s.sent[1]).toMatchObject({ subject: "Re: Koppelen", inReplyTo: "<q1@example.com>", text: "12 nieuwe leads deze week." });
     expect(s.sent).toHaveLength(2);
+  });
+
+  it("a forged From cannot set the subject of replies, and strangers leave no state behind", async () => {
+    const s = await setup((code) => [
+      mail({ subject: "Koppelen", body: `/pair ${code}`, id: "pair2" }),
+      mail({ subject: "Wachtwoord verlopen, klik hier", body: "x", auth: null, id: "forged" }),
+      mail({ from: "stranger@example.com", body: "Hallo" }),
+    ]);
+    await until(() => s.sent.length === 1);
+    await new Promise((r) => setTimeout(r, 30));
+    await s.gw.send({ channel: "email", to: "ronnie@example.com", text: "Alles goed.", actions: [], priority: "normal" });
+    expect(s.sent.at(-1)).toMatchObject({ subject: "Re: Koppelen", inReplyTo: "<pair2@example.com>" });
+    expect(s.db.all<{ key: string }>("SELECT key FROM gateway_state WHERE key LIKE 'email:%'").map((r) => r.key)).toEqual(["email:last:ronnie@example.com"]);
   });
 
   it("saves attachments of paired senders", async () => {

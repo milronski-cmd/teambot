@@ -34,6 +34,10 @@ export function getState(db: Db, key: string): string | undefined {
   return db.get<{ value: string }>("SELECT value FROM gateway_state WHERE key = ?", [key])?.value;
 }
 
+export function deleteState(db: Db, key: string): void {
+  db.run("DELETE FROM gateway_state WHERE key = ?", [key]);
+}
+
 export function setState(db: Db, key: string, value: string): void {
   db.run("INSERT INTO gateway_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, value]);
 }

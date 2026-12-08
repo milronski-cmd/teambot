@@ -4,13 +4,15 @@ import { Api, GrammyError } from "grammy";
 import type { Message, Update } from "grammy/types";
 import { newId, type Vault } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import { getState, setState } from "../db.ts";
+import { getState, migrate, setState } from "../db.ts";
 import { consoleLogger, type AdapterOutbound, type Attachment, type GatewayAdapter, type InboundEnvelope, type Logger } from "../types.ts";
 import { chunkText } from "./chunk.ts";
 
 export const TELEGRAM_MAX_TEXT = 4096;
 /** Bot API getFile limit. */
 const DEFAULT_MAX_DOWNLOAD = 20 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+const INIT_TIMEOUT_MS = 20_000;
 
 export interface TelegramConfig {
   /** Vault login holding the bot token from BotFather, in secret field `token`. */
@@ -76,6 +78,7 @@ const safeExt = (name: string): string => {
  */
 export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter {
   const log = deps.log ?? consoleLogger;
+  migrate(deps.db);
   const apiRoot = deps.config.apiRoot ?? "https://api.telegram.org";
   const fetchFn = deps.fetch ?? fetch;
   const maxDownload = deps.config.maxDownloadBytes ?? DEFAULT_MAX_DOWNLOAD;
@@ -106,7 +109,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       try {
         const file = await call(() => api!.getFile(f.fileId));
         if (!file.file_path) continue;
-        const res = await fetchFn(`${apiRoot}/file/bot${token}/${file.file_path}`);
+        const res = await fetchFn(`${apiRoot}/file/bot${token}/${file.file_path}`, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]) });
         if (!res.ok) throw new Error(`file download HTTP ${res.status}`);
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.length > maxDownload) continue;
@@ -221,9 +224,10 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       abort = new AbortController();
       const signal = abort.signal;
       const init = async () => {
-        const me = await api!.getMe();
+        const limit = () => AbortSignal.any([signal, AbortSignal.timeout(INIT_TIMEOUT_MS)]) as never;
+        const me = await api!.getMe(limit());
         username = me.username;
-        await api!.deleteWebhook();
+        await api!.deleteWebhook(undefined, limit());
         state = "running";
         lastError = undefined;
         return me.id;
@@ -289,7 +293,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
     async closeActions(to, ref, text) {
       if (!api) return;
       try {
-        await call(() => api!.editMessageText(to, Number(ref), chunkText(text, TELEGRAM_MAX_TEXT)[0] ?? "…", { reply_markup: { inline_keyboard: [] } }));
+        await call(() => api!.editMessageText(to, Number(ref), chunkText(text, TELEGRAM_MAX_TEXT).at(-1) ?? "…", { reply_markup: { inline_keyboard: [] } }));
       } catch (err) {
         if (err instanceof GrammyError && /not modified|not found/i.test(err.description)) return;
         throw err;
