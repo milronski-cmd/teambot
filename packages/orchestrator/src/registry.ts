@@ -35,6 +35,7 @@ export interface SyncReport {
   errors: { file: string; error: string }[];
 }
 
+/** CONTRACT-PROPOSAL: templates(), installTemplate() and draftAgent() on AgentRegistry (the API has /templates and /agents/draft). */
 export interface AgentRegistryImpl extends AgentRegistry {
   /** Re-reads the agents folder; files are the source of truth. */
   sync(): SyncReport;

@@ -42,6 +42,7 @@ export interface GoalServiceImpl extends GoalService {
 
 export const goalRoutineId = (goalId: string): string => `rtn_goal_${goalId}`;
 export const goalMarker = (goalId: string): string => `[goal:${goalId}]`;
+/** CONTRACT-PROPOSAL: Routine.goalId; until then the goal id travels in the routine instruction as [goal:<id>]. */
 export const GOAL_MARKER = /\[goal:([A-Za-z0-9_-]{3,})\]/;
 
 /** Readings without improvement in a row before a KPI counts as off track. */

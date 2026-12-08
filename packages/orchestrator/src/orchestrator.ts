@@ -89,6 +89,7 @@ export interface OrchestratorDeps {
 /** CONTRACT-PROPOSAL: Run.output (final assistant text) so callers need not rebuild it from run.text events. */
 type RunWithOutput = Run & { output?: string };
 
+/** CONTRACT-PROPOSAL: Orchestrator.submit(assignment, from, opts?) with Assignment.threadId for results that report back in a chat. */
 export interface SubmitOptions {
   threadId?: string;
   parentTaskId?: string;
@@ -98,6 +99,7 @@ export interface SubmitOptions {
 
 export type ClaimResult = { ok: true } | { ok: false; resource: string; heldByTaskId: string; heldByAgentId: string };
 
+/** CONTRACT-PROPOSAL: start/recover, answer, claim, steps and tools() on the Orchestrator interface (the API needs answer and steps). */
 export interface OrchestratorImpl extends Orchestrator {
   goals: GoalServiceImpl;
   submit(assignment: Assignment, from: "user" | string, opts?: SubmitOptions): Promise<Task>;
