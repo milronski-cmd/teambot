@@ -120,6 +120,7 @@ export function makeEnv(deps: Partial<MemoryDeps> = {}): Env {
   const events = new EventLog(db);
   const clock = { now: new Date("2026-12-08T10:00:00.000Z") };
   const memory = createMemoryService({ db, events, memoryDir: join(dir, "memory"), now: () => clock.now, log: () => {}, ...deps });
+  let closed = false;
   return {
     db,
     dir,
@@ -127,6 +128,8 @@ export function makeEnv(deps: Partial<MemoryDeps> = {}): Env {
     memory,
     clock,
     cleanup() {
+      if (closed) return;
+      closed = true;
       db.close();
       rmSync(dir, { recursive: true, force: true });
     },
