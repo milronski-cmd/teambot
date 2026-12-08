@@ -5,7 +5,7 @@ import type { ToolDoc } from "./prompts.ts";
 /** Evidence as the model writes it; turned into contract Evidence by toEvidence. */
 export const EvidenceInput = z.object({
   claim: z.string().min(1),
-  value: z.union([z.string(), z.number()]).optional(),
+  value: z.string().optional(),
   source: z.string().min(1),
   sourceKind: z.enum(["user", "agent", "tool", "web", "api", "document"]).optional(),
   trust: Trust.optional(),
@@ -16,7 +16,7 @@ export function toEvidence(e: EvidenceInput): Evidence {
   const isUrl = /^https?:\/\//i.test(e.source);
   return {
     claim: e.claim,
-    ...(e.value !== undefined ? { value: String(e.value) } : {}),
+    ...(e.value !== undefined ? { value: e.value } : {}),
     source: { kind: e.sourceKind ?? (isUrl ? "web" : "tool"), ...(isUrl ? { url: e.source } : { ref: e.source }), at: nowIso() },
     trust: e.trust ?? "unverified",
   };
@@ -95,8 +95,17 @@ export function jsonSchemaFor(schema: z.ZodType, doc: ToolDoc | undefined): Reco
   return js;
 }
 
+/** Models often send evidence values as numbers; the schema asks for strings. */
+function normalizeEvidenceValues(input: unknown): unknown {
+  if (!input || typeof input !== "object" || !Array.isArray((input as Record<string, unknown>)["evidence"])) return input;
+  const evidence = ((input as Record<string, unknown>)["evidence"] as unknown[]).map((e) =>
+    e && typeof e === "object" && typeof (e as Record<string, unknown>)["value"] === "number" ? { ...e, value: String((e as Record<string, unknown>)["value"]) } : e,
+  );
+  return { ...input, evidence };
+}
+
 export function parseInput<T>(schema: z.ZodType<T>, input: unknown, toolId: string): T {
-  const res = schema.safeParse(input);
+  const res = schema.safeParse(normalizeEvidenceValues(input));
   if (!res.success) throw new Error(`Invalid input for ${toolId}: ${z.prettifyError(res.error)}`);
   return res.data;
 }

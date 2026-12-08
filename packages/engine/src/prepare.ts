@@ -32,7 +32,7 @@ export async function prepareSystem(ctx: EngineCtx, st: ActiveRun, prompts: Prom
       name: agent.name,
       role: agent.role,
       description: agent.description,
-      date: new Date().toISOString().slice(0, 10),
+      date: new Date().toLocaleDateString("sv-SE"),
       language: LANGUAGE_NAMES[agent.language] ?? agent.language,
       autonomy,
     }),

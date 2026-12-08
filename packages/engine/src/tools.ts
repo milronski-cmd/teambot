@@ -191,7 +191,7 @@ async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: ToolDescriptor, ra
   const gateCtx = { agent: st.agent, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}), signal: st.signal };
   let result = await callGate(ctx, call, gateCtx);
   if (result.gate === "pending-approval") result = await waitForApproval(ctx, st, call, gateCtx, result);
-  ctx.emit(st, "run.tool.result", result);
+  ctx.emit(st, "run.tool.result", result.output === undefined ? result : { ...result, output: capOutput(result.output, limits.maxToolResultChars) });
 
   if (result.ok && changeProposalId && desc.requiresChangeProposal && deps.changes) {
     try {
