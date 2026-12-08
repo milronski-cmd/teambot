@@ -47,7 +47,8 @@ export function parseCron(expr: string): CronSpec | null {
   const hour = field(h, 0, 23);
   const domSet = field(dom, 1, 31);
   const month = field(mo, 1, 12);
-  const dowSet = field(dow.replace(/\b7\b/g, "0"), 0, 6);
+  const dowSet = field(dow, 0, 7);
+  if (dowSet?.delete(7)) dowSet.add(0);
   if (!minute || !hour || !domSet || !month || !dowSet) return null;
   return { minute, hour, dom: domSet, month, dow: dowSet, domAny: dom === "*", dowAny: dow === "*" };
 }

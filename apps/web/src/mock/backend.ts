@@ -196,7 +196,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
     getRun: (req) => {
       const run = s.runs.find((r) => r.id === param(req, "id"));
       if (!run) throw notFound(req.key, "run");
-      const live = bus.since(0).filter((e: TeamBotEvent) => e.runId === run.id);
+      const live = bus.since(0, Number.MAX_SAFE_INTEGER).filter((e: TeamBotEvent) => e.runId === run.id);
       return { run, events: [...(s.runEvents[run.id] ?? []), ...live] };
     },
 

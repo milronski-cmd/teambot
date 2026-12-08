@@ -5,6 +5,7 @@ import { goalProgress, kpiProgress } from "../src/lib/kpi.ts";
 import { orgLayout } from "../src/lib/org-layout.ts";
 import { splitMarkdownBlocks } from "../src/lib/markdown-stream-blocks.ts";
 import { runSteps } from "../src/lib/run-steps.ts";
+import { webHref } from "../src/lib/web-href.ts";
 import { auditLinked } from "../src/screens/settings.tsx";
 
 describe("cron", () => {
@@ -28,6 +29,8 @@ describe("cron", () => {
     expect(sundays.map((d) => d.getDate())).toEqual([6, 13, 20, 27]);
     const both = cronTimes("0 12 1 * 1", new Date(2026, 11, 1), new Date(2026, 11, 15));
     expect(both.map((d) => d.getDate())).toEqual([1, 7, 14]);
+    const weekend = cronTimes("0 10 * * 5-7", new Date(2026, 11, 7), new Date(2026, 11, 14));
+    expect(weekend.map((d) => d.getDay())).toEqual([5, 6, 0]);
   });
 
   it("respects the limit", () => {
@@ -41,6 +44,19 @@ describe("cron", () => {
     expect(describeCron("*/15 * * * *")).toEqual({ kind: "every-minutes", minutes: 15 });
     expect(describeCron("5 */2 * * *")).toEqual({ kind: "every-hours", hours: 2 });
     expect(describeCron("0 9 1 * *")).toEqual({ kind: "custom" });
+  });
+});
+
+describe("webHref", () => {
+  it("only lets http(s) links from agent or web content through", () => {
+    expect(webHref("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
+    expect(webHref("http://127.0.0.1:6080/x")).toBe("http://127.0.0.1:6080/x");
+    expect(webHref("javascript:alert(1)")).toBeUndefined();
+    expect(webHref(" JaVaScRiPt:alert(1)")).toBeUndefined();
+    expect(webHref("data:text/html,<b>x</b>")).toBeUndefined();
+    expect(webHref("file:///C:/Users")).toBeUndefined();
+    expect(webHref("not a url")).toBeUndefined();
+    expect(webHref(undefined)).toBeUndefined();
   });
 });
 

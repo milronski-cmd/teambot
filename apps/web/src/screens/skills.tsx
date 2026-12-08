@@ -5,6 +5,7 @@ import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
 import { cn } from "../lib/cn.ts";
+import { webHref } from "../lib/web-href.ts";
 import { EmptyState, ErrorState, LoadingRows, PageHeader, Section, TrustBadge } from "../components/common.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
@@ -225,7 +226,7 @@ function KnowledgeTab() {
                 <Badge tone="outline">{t(`watcherKind.${k.sourceKind}`)}</Badge>
                 {k.confirmations.length ? <span className="text-xs text-ink-3">{t("knowledge.confirmations", { count: k.confirmations.length })}</span> : null}
               </div>
-              <a href={k.url} target="_blank" rel="noreferrer noopener" className="mt-2 block text-sm font-medium text-ink hover:text-accent-text hover:underline">
+              <a href={webHref(k.url)} target="_blank" rel="noreferrer noopener" className="mt-2 block text-sm font-medium text-ink hover:text-accent-text hover:underline">
                 {k.title}
               </a>
               <p className="mt-1 text-[13px] text-ink-2">{k.summary}</p>
@@ -278,7 +279,7 @@ function WeekTab() {
             {read.map((k) => (
               <li key={k.id} className="flex items-center gap-2 text-[13px]">
                 <TrustBadge trust={k.trust} />
-                <a href={k.url} target="_blank" rel="noreferrer noopener" className="text-ink hover:underline">
+                <a href={webHref(k.url)} target="_blank" rel="noreferrer noopener" className="text-ink hover:underline">
                   {k.title}
                 </a>
               </li>

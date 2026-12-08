@@ -53,7 +53,8 @@ createMockBackend(deps?: { now?: () => Date; latencyMs?: number; streamDelayMs?:
   the route's response schema, so drift between server and contract fails loudly (`ApiError` kind `contract`).
 - `createSseEvents` reads `GET /api/v1/events?since=<seq>` over `fetch` (so it can send `Authorization: Bearer`), parses
   `text/event-stream`, validates each `data:` line as a `TeamBotEvent`, drops duplicates by `seq`, reconnects with
-  exponential backoff and resumes from the last seq. After a reconnect it fires `onResync`: the dashboard then marks
+  exponential backoff and resumes from the last seq. The first connection is live-only (no `?since=`, unless `since` is
+  given), because the server replays its whole log for `?since=0`. After a reconnect it fires `onResync`: the dashboard then marks
   open streamed replies as incomplete (`run.text` is not persisted) and refetches everything.
 - `createMockBackend` implements the whole `Api` table in memory on the same contract types and event semantics, with
   fictional Dutch demo data (`src/mock/seed.ts`). It never touches the network or real user data.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import QRCode from "qrcode";
 import { CheckCircle2, Cpu, Laptop, Link2, Monitor, ShieldCheck, Smartphone, TriangleAlert } from "lucide-react";
@@ -39,7 +39,16 @@ function GeneralTab({ settings }: { settings: Settings }) {
     onSuccess: () => toast({ title: t("settings.saved"), tone: "success" }),
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
-  const persist = (patch: Partial<Settings>) => save.mutate({ body: { ...settings, ...patch } });
+  const latest = useRef(settings);
+  const saving = save.isPending;
+  useEffect(() => {
+    if (!saving) latest.current = settings;
+  }, [settings, saving]);
+  const persist = (patch: Partial<Settings>) => {
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
+    save.mutate({ body: next });
+  };
   return (
     <div className="max-w-2xl divide-y divide-line">
       <Row label={t("settings.language")} htmlFor="set-lang">
@@ -82,7 +91,7 @@ function GeneralTab({ settings }: { settings: Settings }) {
           checked={phone}
           onCheckedChange={(v) => {
             setPhone(v);
-            persist({ notifications: { ...settings.notifications, phone: v } });
+            persist({ notifications: { ...latest.current.notifications, phone: v } });
           }}
         />
       </Row>
@@ -91,7 +100,7 @@ function GeneralTab({ settings }: { settings: Settings }) {
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            const n = { ...settings.notifications, phone };
+            const n = { ...latest.current.notifications, phone };
             if (quiet.trim()) n.quietHours = quiet.trim();
             else delete n.quietHours;
             persist({ notifications: n });

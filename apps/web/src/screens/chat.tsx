@@ -107,7 +107,7 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
     const body: { text: string; threadId?: string; agentId?: string } = { text: value };
     if (threadId) body.threadId = threadId;
     else if (target && target !== chiefId) body.agentId = target;
-    chat.mutate({ body });
+    chat.mutate({ body }, { onError: () => setText((cur) => cur || value) });
     setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {

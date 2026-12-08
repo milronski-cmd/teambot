@@ -55,6 +55,12 @@ describe("createApiClient", () => {
 
   it("resolvePath encodes values", () => {
     expect(resolvePath("skillAction", "/skills/:id/:action", { id: "a b", action: "pin" })).toBe("/skills/a%20b/pin");
+    expect(resolvePath("getAgent", "/agents/:id", { id: "../x" })).toBe("/agents/..%2Fx");
+  });
+
+  it("refuses dot segments that would make the URL leave its route", () => {
+    expect(() => resolvePath("taskAction", "/tasks/:id/:action", { id: "..", action: "cancel" })).toThrow(ApiError);
+    expect(() => resolvePath("getAgent", "/agents/:id", { id: "." })).toThrow(ApiError);
   });
 });
 

@@ -16,6 +16,7 @@ export interface LiveReply {
 }
 
 const EMPTY: readonly LiveReply[] = [];
+const MAX_TRACKED = 2000;
 
 export class LiveReplies {
   private byThread = new Map<string, readonly LiveReply[]>();
@@ -28,13 +29,17 @@ export class LiveReplies {
   /** Links a run to its thread (from the chat response or a run.started event). */
   bindRun(runId: string, threadId: string): void {
     this.runThread.set(runId, threadId);
+    if (this.runThread.size > MAX_TRACKED) this.runThread.delete(this.runThread.keys().next().value!);
   }
 
   note(e: TeamBotEvent): void {
     switch (e.type) {
       case "run.started":
         if (e.data.threadId) this.bindRun(e.data.id, e.data.threadId);
-        if (this.gapActive) this.startedSinceGap.add(e.data.id);
+        if (this.gapActive) {
+          this.startedSinceGap.add(e.data.id);
+          if (this.startedSinceGap.size > MAX_TRACKED) this.startedSinceGap.delete(this.startedSinceGap.values().next().value!);
+        }
         return;
       case "run.text": {
         const runId = e.runId;
@@ -56,6 +61,8 @@ export class LiveReplies {
       }
       case "run.finished": {
         const threadId = this.runThread.get(e.data.id) ?? e.data.threadId;
+        this.runThread.delete(e.data.id);
+        this.startedSinceGap.delete(e.data.id);
         if (!threadId) return;
         const items = this.byThread.get(threadId) ?? EMPTY;
         if (items.some((i) => i.runId === e.data.id && !i.done)) {
@@ -74,7 +81,7 @@ export class LiveReplies {
   /** The saved message replaced the streamed one. */
   settle(threadId: string, messageId: string): void {
     this.saved.add(messageId);
-    if (this.saved.size > 2000) this.saved.delete(this.saved.values().next().value!);
+    if (this.saved.size > MAX_TRACKED) this.saved.delete(this.saved.values().next().value!);
     const items = this.byThread.get(threadId);
     if (items?.some((i) => i.messageId === messageId)) this.put(threadId, items.filter((i) => i.messageId !== messageId));
   }

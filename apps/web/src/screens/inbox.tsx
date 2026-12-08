@@ -102,12 +102,14 @@ export function InboxScreen() {
   const decided = approvals.data?.filter((a) => a.status !== "pending").slice(0, 5) ?? [];
   const questions = today.data?.questions ?? [];
   const proposals = learning.data?.filter((p) => p.status === "proposed") ?? [];
-  const nothing = !approvals.isLoading && !learning.isLoading && !today.isLoading && pending.length + questions.length + proposals.length === 0;
+  const settled = approvals.isSuccess && learning.isSuccess && today.isSuccess;
+  const failed = [approvals, today, learning].find((q) => q.isError);
+  const nothing = settled && pending.length + questions.length + proposals.length === 0;
 
   return (
     <Page>
       <PageHeader title={t("inbox.title")} description={t("inbox.description")} />
-      {approvals.isError ? <ErrorState error={approvals.error} onRetry={() => void approvals.refetch()} /> : null}
+      {failed ? <ErrorState error={failed.error} onRetry={() => void Promise.all([approvals, today, learning].filter((q) => q.isError).map((q) => q.refetch()))} /> : null}
       {nothing ? <EmptyState icon={CheckCircle2} title={t("inbox.empty")} body={t("inbox.emptyBody")} className="mb-10" /> : null}
       <div className="space-y-10">
         {approvals.isLoading ? <LoadingRows rows={3} /> : null}

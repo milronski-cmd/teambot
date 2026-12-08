@@ -71,7 +71,7 @@ describe("createSseEvents", () => {
     live.onResync(resync);
     live.start();
     await vi.waitFor(() => expect(seen).toEqual([1, 2, 3]));
-    expect(urls).toEqual(["http://x/api/v1/events?since=0", "http://x/api/v1/events?since=2"]);
+    expect(urls).toEqual(["http://x/api/v1/events", "http://x/api/v1/events?since=2"]);
     expect(headers[0]!.authorization).toBe("Bearer tok");
     expect(resync).toHaveBeenCalledTimes(1);
     expect(sleeps).toEqual([10]);
@@ -98,6 +98,7 @@ describe("createSseEvents", () => {
     await vi.waitFor(() => expect(sleeps.length).toBeGreaterThanOrEqual(5));
     live.stop();
     expect(sleeps.slice(0, 5)).toEqual([100, 200, 400, 500, 500]);
+    for (const [url] of fetch.mock.calls as unknown as [string][]) expect(url).toBe("/api/v1/events");
   });
 
   it("starts after a given seq when resuming a previous session", async () => {

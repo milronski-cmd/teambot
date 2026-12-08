@@ -66,7 +66,11 @@ export interface SseEventsDeps {
   baseUrl?: string;
   token?: string | (() => string | undefined);
   fetch?: typeof fetch;
-  /** Resume point; events with seq <= since are not delivered. */
+  /**
+   * Resume point; events with seq <= since are not delivered. Without it the first connection is live-only (no
+   * `?since=`), because the server replays its whole durable log for `?since=0`; later reconnects resume from the
+   * last seq seen.
+   */
   since?: number;
   /** Reconnect backoff bounds in ms. */
   minRetryMs?: number;
@@ -98,6 +102,7 @@ export function createSseEvents(deps: SseEventsDeps = {}): LiveEvents {
   const sleep = deps.sleep ?? defaultSleep;
   const validate = deps.validate ?? true;
   let lastSeq = deps.since ?? 0;
+  let resumable = deps.since !== undefined;
   let state: ConnectionState = "stopped";
   let controller: AbortController | null = null;
 
@@ -122,6 +127,7 @@ export function createSseEvents(deps: SseEventsDeps = {}): LiveEvents {
     } else e = raw as TeamBotEvent;
     if (e.seq <= lastSeq) return;
     lastSeq = e.seq;
+    resumable = true;
     fan.emit(e);
   };
 
@@ -134,7 +140,7 @@ export function createSseEvents(deps: SseEventsDeps = {}): LiveEvents {
         const headers: Record<string, string> = { accept: "text/event-stream" };
         const token = typeof deps.token === "function" ? deps.token() : deps.token;
         if (token) headers.authorization = `Bearer ${token}`;
-        const res = await doFetch(`${base}${API_PREFIX}/events?since=${lastSeq}`, { headers, signal });
+        const res = await doFetch(`${base}${API_PREFIX}/events${resumable ? `?since=${lastSeq}` : ""}`, { headers, signal });
         if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
         setState("live");
         if (connectedBefore) fan.resync();

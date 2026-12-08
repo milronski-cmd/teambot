@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, type LucideIcon } from "lucide-react";
 import type { AgentDefinition, AgentStatus, Evidence, Provenance, Task, TaskOutcome, Trust } from "@teambot/contracts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { cn } from "../lib/cn.ts";
+import { webHref } from "../lib/web-href.ts";
 import { Badge, type BadgeTone } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { Skeleton } from "./ui/skeleton.tsx";
@@ -165,12 +166,13 @@ export function TaskStatusBadge({ status }: { status: Task["status"] }) {
 export function SourceLine({ source, className }: { source: Provenance; className?: string }) {
   const { t, fmt } = useI18n();
   const label = source.title ?? source.ref ?? t(`sourceKind.${source.kind}`);
+  const href = webHref(source.url);
   return (
     <span className={cn("inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-ink-3", className)}>
       <span>{t(`sourceKind.${source.kind}`)}</span>
       <span aria-hidden="true">·</span>
-      {source.url ? (
-        <a href={source.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 truncate text-accent-text hover:underline">
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 truncate text-accent-text hover:underline">
           {label}
           <ExternalLink className="size-3" aria-hidden="true" />
         </a>

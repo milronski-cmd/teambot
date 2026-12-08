@@ -53,6 +53,16 @@ describe("LiveReplies", () => {
     bus.publish({ type: "run.text", runId: "run_3", data: { delta: "Nieuw", messageId: "msg_3" } });
     expect(replies.replies("thr_1").map((r) => r.messageId)).toEqual(["msg_1", "msg_3"]);
   });
+
+  it("forgets a run once it finished, so late deltas for it are ignored", () => {
+    const replies = new LiveReplies();
+    const bus = new MemoryBus();
+    bus.subscribe((e) => replies.note(e));
+    bus.publish({ type: "run.started", runId: "run_1", data: run("run_1", "thr_1") });
+    bus.publish({ type: "run.finished", runId: "run_1", data: run("run_1", "thr_1", "failed") });
+    bus.publish({ type: "run.text", runId: "run_1", data: { delta: "na afloop", messageId: "msg_9" } });
+    expect(replies.replies("thr_1")).toEqual([]);
+  });
 });
 
 describe("connectLive", () => {

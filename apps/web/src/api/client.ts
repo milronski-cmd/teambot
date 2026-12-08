@@ -51,6 +51,7 @@ export function resolvePath(key: ApiKey, template: string, params: Record<string
   return template.replace(/:([A-Za-z_]+)/g, (_, name: string) => {
     const value = params[name];
     if (value === undefined || value === "") throw new ApiError(key, "input", 0, `missing path parameter "${name}"`);
+    if (value === "." || value === "..") throw new ApiError(key, "input", 0, `invalid path parameter "${name}"`);
     return encodeURIComponent(value);
   });
 }
