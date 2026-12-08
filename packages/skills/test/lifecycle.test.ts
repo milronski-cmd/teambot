@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { nowIso, Routine } from "@teambot/contracts";
@@ -113,7 +113,7 @@ describe("install", () => {
     expect(meta).toMatchObject({ id: "lead-finder", status: "active", trust: "unverified", source: { kind: "file" } });
     expect(meta!.source.pin).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(existsSync(join(home, "skills", "lead-finder", "references", "registers.md"))).toBe(true);
-    expect(existsSync(join(home, "skills", ".staging"))).toBe(true);
+    expect(readdirSync(join(home, "skills", ".staging"))).toEqual([]);
     expect((await skills.load("lead-finder", "run_i")).references).toEqual(["references/registers.md"]);
   });
 
@@ -211,6 +211,8 @@ describe("curate", () => {
     let routines = [routine("Every week run routine-helper on the blog")];
     const agents = [agent(["agent-helper"])];
     const ctx = await withUserSkills({ deps: { scheduler: { routines: () => routines }, agents: { list: () => agents } } });
+    writeSkill(join(ctx.home, "skills"), "my-own", { description: "A skill the user wrote by hand.", body: "# Mine" });
+    ctx.skills.refresh();
     ctx.clock.advance(90 * DAY);
     await ctx.skills.create({ name: "fresh-helper", description: "made today", body: "# new" }, "agt_x");
     await ctx.skills.load("used-helper", "run_recent");
@@ -223,6 +225,7 @@ describe("curate", () => {
     expect(status("routine-helper")).toBe("active");
     expect(status("agent-helper")).toBe("active");
     expect(status("fresh-helper")).toBe("active");
+    expect(status("my-own")).toBe("active");
     expect(status("seo-audit")).toBe("active");
     expect(status("weekly-report")).toBe("active");
     routines = [];

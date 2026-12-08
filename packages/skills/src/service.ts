@@ -601,7 +601,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       if (deps.scheduler && deps.agents) {
         const protectedIds = new Set<string>();
         for (const r of active) {
-          if (r.meta.pinned || r.source.kind === "builtin" || r.meta.requiredForTaskTypes.length || r.probation || rowWithStatus(r.id, "shadow")) protectedIds.add(r.id);
+          const managed = r.source.kind !== "builtin" && r.source.kind !== "user";
+          if (!managed || r.meta.pinned || r.meta.requiredForTaskTypes.length || r.probation || rowWithStatus(r.id, "shadow")) protectedIds.add(r.id);
         }
         for (const a of deps.agents.list()) for (const s of a.skills) {
           const r = resolveRecord(s);
@@ -747,7 +748,12 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
 
     update(skillId, patch) {
       const rec = getRec(skillId);
-      const valid = SkillMeta.pick({ pinned: true, status: true, requiredForTaskTypes: true, requiresTools: true }).partial().parse(patch);
+      // Field by field: zod 4 applies .default() inside .partial(), which would reset fields the patch leaves out.
+      const valid: MetaPatch = {};
+      if (patch.pinned !== undefined) valid.pinned = SkillMeta.shape.pinned.parse(patch.pinned);
+      if (patch.status !== undefined) valid.status = SkillMeta.shape.status.parse(patch.status);
+      if (patch.requiredForTaskTypes !== undefined) valid.requiredForTaskTypes = SkillMeta.shape.requiredForTaskTypes.parse(patch.requiredForTaskTypes);
+      if (patch.requiresTools !== undefined) valid.requiresTools = SkillMeta.shape.requiresTools.parse(patch.requiresTools);
       rec.overrides = { ...rec.overrides, ...valid };
       if (valid.status && valid.status !== "archived") delete rec.supersededBy;
       rebuild(rec);

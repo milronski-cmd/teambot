@@ -133,6 +133,13 @@ describe("load and enforcement", () => {
     await expect(skills.readReference("seo-audit", "SKILL.md")).rejects.toThrow();
   });
 
+  it("updates only the fields a patch names", () => {
+    const { skills } = setup();
+    skills.update("seo-audit", { pinned: true });
+    expect(skills.get("seo-audit")).toMatchObject({ pinned: true, status: "active", requiredForTaskTypes: ["seo-audit"] });
+    expect(() => skills.update("seo-audit", { status: "gone" as never })).toThrow();
+  });
+
   it("does not load disabled skills and unknown ids fail loudly", async () => {
     const { skills } = setup();
     skills.update("weekly-report", { status: "disabled" });
