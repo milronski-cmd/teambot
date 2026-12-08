@@ -13,6 +13,7 @@ import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
 import { Input, Label, NativeSelect } from "../components/ui/input.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
+import type { SkillAction } from "../api/actions.ts";
 import { LearningItem } from "./inbox.tsx";
 
 const STATUS_TONE: Record<SkillMeta["status"], BadgeTone> = { active: "success", shadow: "accent", quarantine: "warning", disabled: "neutral", archived: "neutral" };
@@ -31,7 +32,7 @@ function SkillSheet({ id, onClose }: { id: string; onClose: () => void }) {
     onSuccess: (m) => toast({ title: t("skills.updated", { name: m.name }), tone: "success" }),
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
-  const run = (action: string) => act.mutate({ params: { id, action } });
+  const run = (action: SkillAction) => act.mutate({ params: { id, action } });
   const meta = q.data?.meta;
   return (
     <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>

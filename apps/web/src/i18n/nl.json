@@ -119,7 +119,7 @@
     "approve": "Goedkeuren",
     "deny": "Afwijzen",
     "scope": "Geldt voor",
-    "decidedVia": "via {via}"
+    "decidedVia": "via {via}, {when}"
   },
   "approvalKind": {
     "tool-call": "Actie",

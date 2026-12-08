@@ -119,7 +119,7 @@
     "approve": "Approve",
     "deny": "Deny",
     "scope": "Applies to",
-    "decidedVia": "via {via}"
+    "decidedVia": "via {via}, {when}"
   },
   "approvalKind": {
     "tool-call": "Action",

@@ -5,13 +5,13 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   type RouterHistory,
 } from "@tanstack/react-router";
 import { AppShell } from "./shell.tsx";
 import { TodayScreen } from "../screens/today.tsx";
 import { ChatScreen } from "../screens/chat.tsx";
 import { InboxScreen } from "../screens/inbox.tsx";
-import { TeamScreen } from "../screens/team.tsx";
 import { GoalsScreen } from "../screens/goals.tsx";
 import { RunsScreen } from "../screens/runs.tsx";
 import { DecisionsScreen } from "../screens/decisions.tsx";
@@ -19,7 +19,6 @@ import { SkillsScreen } from "../screens/skills.tsx";
 import { MemoryScreen } from "../screens/memory.tsx";
 import { RoutinesScreen } from "../screens/routines.tsx";
 import { LoginsScreen } from "../screens/logins.tsx";
-import { SettingsScreen } from "../screens/settings.tsx";
 import { NotFound } from "../screens/not-found.tsx";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
@@ -38,7 +37,7 @@ const routes = [
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/team",
-    component: TeamScreen,
+    component: lazyRouteComponent(() => import("../screens/team.tsx"), "TeamScreen"),
     validateSearch: (s: Record<string, unknown>): { agent?: string; create?: boolean; view?: "chart" | "list" } => ({
       agent: str(s.agent),
       create: s.create === true || s.create === "true" ? true : undefined,
@@ -60,7 +59,7 @@ const routes = [
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings",
-    component: SettingsScreen,
+    component: lazyRouteComponent(() => import("../screens/settings.tsx"), "SettingsScreen"),
     validateSearch: (s: Record<string, unknown>): { tab?: string } => ({ tab: str(s.tab) }),
   }),
 ] as const;

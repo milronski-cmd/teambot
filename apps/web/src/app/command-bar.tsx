@@ -82,23 +82,6 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
       />
       <Command.List className="max-h-[60vh] overflow-y-auto">
         <Command.Empty className="px-4 py-6 text-center text-sm text-ink-3">{t("command.empty")}</Command.Empty>
-        {trimmed ? (
-          <Command.Group heading={t("command.ask")} className={groupClass} forceMount>
-            <Command.Item value={`__ask ${trimmed}`} forceMount className={itemClass} onSelect={go(() => chat.mutate({ body: { text: trimmed } }))}>
-              <MessageSquare aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">
-                {t("command.askChief", { name: chief?.name ?? t("command.chief") })} <span className="text-ink">“{trimmed}”</span>
-              </span>
-              <ArrowRight aria-hidden="true" />
-            </Command.Item>
-            <Command.Item value={`__task ${trimmed}`} forceMount className={itemClass} onSelect={go(() => submit.mutate({ body: { text: trimmed, attachments: [] } }))}>
-              <ListPlus aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">
-                {t("command.newTask")} <span className="text-ink">“{trimmed}”</span>
-              </span>
-            </Command.Item>
-          </Command.Group>
-        ) : null}
         <Command.Group heading={t("command.goTo")} className={groupClass}>
           {NAV.map((n) => (
             <Command.Item key={n.to} value={t(n.label)} className={itemClass} onSelect={go(() => void navigate({ to: n.to }))}>
@@ -137,6 +120,23 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
             {t("language.switch")}
           </Command.Item>
         </Command.Group>
+        {trimmed ? (
+          <Command.Group heading={t("command.ask")} className={groupClass} forceMount>
+            <Command.Item value="__ask" forceMount className={itemClass} onSelect={go(() => chat.mutate({ body: { text: trimmed } }))}>
+              <MessageSquare aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">
+                {t("command.askChief", { name: chief?.name ?? t("command.chief") })} <span className="text-ink">“{trimmed}”</span>
+              </span>
+              <ArrowRight aria-hidden="true" />
+            </Command.Item>
+            <Command.Item value="__task" forceMount className={itemClass} onSelect={go(() => submit.mutate({ body: { text: trimmed, attachments: [] } }))}>
+              <ListPlus aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">
+                {t("command.newTask")} <span className="text-ink">“{trimmed}”</span>
+              </span>
+            </Command.Item>
+          </Command.Group>
+        ) : null}
       </Command.List>
     </Command.Dialog>
   );

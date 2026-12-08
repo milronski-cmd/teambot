@@ -12,7 +12,9 @@ export type RunStep =
   | { kind: "message"; at: string; text: string }
   | { kind: "finished"; at: string; status: string; error?: string };
 
-/** Parses the loosely typed events of GET /runs/:id and folds them into playback steps (tool call + result as one step). */
+// CONTRACT-PROPOSAL: GET /runs/:id returns `events: unknown[]`; proposed as `TeamBotEvent[]`. Until then the events are
+// parsed here and invalid ones are skipped.
+/** Folds a run's events into playback steps (a tool call and its result form one step). */
 export function runSteps(rawEvents: unknown[]): { steps: RunStep[]; usage?: Usage } {
   const events = rawEvents
     .map((e) => TeamBotEvent.safeParse(e))

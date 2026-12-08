@@ -12,6 +12,7 @@ import { Markdown } from "../components/markdown.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { toast } from "../components/toaster.tsx";
+import type { TaskAction } from "../api/actions.ts";
 
 const STEPS: TaskStep[] = ["understand", "research", "plan", "delegate", "verify", "report"];
 type Filter = "all" | "active" | "waiting" | "done";
@@ -230,6 +231,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
     invalidate: ["getTask", "listTasks", "today"],
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
+  const act = (a: TaskAction) => action.mutate({ params: { id: taskId, action: a } });
   if (q.isLoading) return <LoadingRows rows={5} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const { task, runs, subtasks } = q.data!;
@@ -257,11 +259,11 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
       {!terminal ? (
         <div className="flex gap-2">
           {task.status === "paused" ? (
-            <Button size="sm" onClick={() => action.mutate({ params: { id: task.id, action: "resume" } })}>{t("runs.resume")}</Button>
+            <Button size="sm" onClick={() => act("resume")}>{t("runs.resume")}</Button>
           ) : (
-            <Button size="sm" onClick={() => action.mutate({ params: { id: task.id, action: "pause" } })}>{t("runs.pauseTask")}</Button>
+            <Button size="sm" onClick={() => act("pause")}>{t("runs.pauseTask")}</Button>
           )}
-          <Button size="sm" variant="danger" onClick={() => action.mutate({ params: { id: task.id, action: "cancel" } })}>{t("runs.cancel")}</Button>
+          <Button size="sm" variant="danger" onClick={() => act("cancel")}>{t("runs.cancel")}</Button>
         </div>
       ) : null}
       {task.doneWhen.length || task.requiredEvidence.length ? (

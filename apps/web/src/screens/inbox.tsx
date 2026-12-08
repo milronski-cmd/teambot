@@ -10,6 +10,7 @@ import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { toast } from "../components/toaster.tsx";
+import type { LearningAction } from "../api/actions.ts";
 
 function QuestionItem({ q, agents }: { q: Message; agents: Parameters<typeof agentName>[0] }) {
   const { t, fmt } = useI18n();
@@ -59,6 +60,7 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
     onSuccess: (r) => toast({ title: t(`learningStatus.${r.status}`), body: r.title, tone: "success" }),
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
+  const send = (action: LearningAction) => act.mutate({ params: { id: p.id, action } });
   return (
     <article className="rounded-xl border border-line bg-surface p-4">
       <div className="flex items-start gap-3">
@@ -77,10 +79,10 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
           <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-xs text-ink-2">{p.diff}</pre>
           {actions && p.status === "proposed" ? (
             <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="primary" onClick={() => act.mutate({ params: { id: p.id, action: "accept" } })} disabled={act.isPending}>
+              <Button size="sm" variant="primary" onClick={() => send("accept")} disabled={act.isPending}>
                 {t("learning.accept")}
               </Button>
-              <Button size="sm" onClick={() => act.mutate({ params: { id: p.id, action: "reject" } })} disabled={act.isPending}>
+              <Button size="sm" onClick={() => send("reject")} disabled={act.isPending}>
                 {t("learning.reject")}
               </Button>
             </div>
