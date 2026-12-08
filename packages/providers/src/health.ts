@@ -109,7 +109,7 @@ export function windowsFromHeaders(headers: Record<string, string | undefined>, 
     const r = Number(remaining);
     if (!limit || !remaining || !Number.isFinite(l) || !Number.isFinite(r) || l <= 0) return;
     const resetsAt = resetToIso(reset, now);
-    out.push({ name, usedFraction: Math.min(1, Math.max(0, 1 - r / l)), ...(resetsAt ? { resetsAt } : {}) });
+    out.push({ name, usedFraction: Math.min(1, Math.max(0, (l - r) / l)), ...(resetsAt ? { resetsAt } : {}) });
   };
   for (const kind of ["requests", "tokens", "input-tokens", "output-tokens"]) {
     add(kind, h[`anthropic-ratelimit-${kind}-limit`], h[`anthropic-ratelimit-${kind}-remaining`], h[`anthropic-ratelimit-${kind}-reset`]);
