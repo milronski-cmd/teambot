@@ -207,6 +207,14 @@ describe("claude code driver", () => {
     expect(readLog(log).filter((e) => e.kind === "spawn")).toHaveLength(3);
   });
 
+  it("keeps no process warm with maxWarmProcesses 0, without throwing", async () => {
+    const { driver, log } = make({}, { claude: { maxWarmProcesses: 0 } });
+    const a = await driver.run(request().req);
+    expect(a.finish).toBe("stop");
+    expect((await driver.run(request({ resumeSessionId: a.sessionId! }).req)).finish).toBe("stop");
+    expect(readLog(log).filter((e) => e.kind === "spawn")).toHaveLength(2);
+  });
+
   it("resumes in a new process with the session's original system prompt when the warm one is gone", async () => {
     const db = Db.memory();
     const { driver, log } = make({}, { db, claude: { keepAliveMs: 0 } });

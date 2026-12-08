@@ -4,6 +4,11 @@ import type { UsageWindow } from "./types.ts";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
+/** A session unused this long is forgotten (its prompt cache expired long ago; Claude Code deletes transcripts after 30 days). */
+const SESSION_TTL_MS = 30 * 24 * 3_600_000;
+const PRUNE_EVERY_MS = 3_600_000;
+const MEMORY_MAX_SESSIONS = 1_000;
+
 interface SessionRow {
   /** The system prompt the session started with: its cached prefix. Never changed for the session's lifetime. */
   prefix: string;
@@ -19,6 +24,7 @@ export class DriverState {
   private db: Db | undefined;
   private sessions = new Map<string, SessionRow>();
   private windowsMem = new Map<string, UsageWindow[]>();
+  private prunedAt = 0;
 
   constructor(db?: Db) {
     this.db = db;
@@ -40,8 +46,19 @@ export class DriverState {
 
   saveSession(driver: string, sessionId: string, row: SessionRow): void {
     if (!this.db) {
-      this.sessions.set(`${driver}\u0000${sessionId}`, row);
+      const key = `${driver}\u0000${sessionId}`;
+      this.sessions.delete(key);
+      this.sessions.set(key, row);
+      for (const old of this.sessions.keys()) {
+        if (this.sessions.size <= MEMORY_MAX_SESSIONS) break;
+        this.sessions.delete(old);
+      }
       return;
+    }
+    const now = Date.now();
+    if (now - this.prunedAt > PRUNE_EVERY_MS) {
+      this.prunedAt = now;
+      this.db.run("DELETE FROM drivers_sessions WHERE updated_at < ?", [new Date(now - SESSION_TTL_MS).toISOString()]);
     }
     this.db.run(
       `INSERT INTO drivers_sessions (driver, session_id, prefix, current_hash, updated_at) VALUES (?, ?, ?, ?, ?)

@@ -95,6 +95,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         ...(process.env.FAKE_STEER === "request" ? { _meta: { steering: { supported: true } } } : {}),
       });
     case "session/new":
+      if (process.env.FAKE_SLOW_SESSION) await sleep(Number(process.env.FAKE_SLOW_SESSION));
       return reply({ sessionId: `acp-sess-${++sessions}` });
     case "session/load":
       if (p.sessionId !== "known-acp") return fail(-32002, `Session "${p.sessionId}" not found`);

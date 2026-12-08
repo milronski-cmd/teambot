@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
 import { acpMcpServers, acpPromptUsage, acpToolId, createAcpDriver } from "../src/acp.ts";
 import type { AcpAgentConfig, ManagedDriver } from "../src/types.ts";
-import { nodeLaunch, readLog, request, teambotMcp, tempDir } from "./helpers.ts";
+import { nodeLaunch, readLog, request, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
 const drivers: ManagedDriver[] = [];
 afterEach(async () => {
@@ -75,6 +75,28 @@ describe("acp driver", () => {
     const res = await driver.run(r.req);
     expect(res.finish).toBe("stopped");
     expect(inbound(log, "session/cancel")).toEqual([{ sessionId: "acp-sess-1" }]);
+  });
+
+  it("does not send the prompt when stopped while the session is being opened", async () => {
+    const { driver, log } = make({ FAKE_SLOW_SESSION: "400" });
+    const ac = new AbortController();
+    const r = request({ signal: ac.signal });
+    const run = driver.run(r.req);
+    expect(await waitUntil(() => inbound(log, "session/new").length > 0)).toBe(true);
+    ac.abort();
+    const res = await run;
+    expect(res.finish).toBe("stopped");
+    expect(inbound(log, "session/prompt")).toEqual([]);
+    expect(r.events).toEqual([]);
+  });
+
+  it("warns once, not on every turn, about an agent that cannot resume sessions", async () => {
+    const bus = new EventLog(Db.memory());
+    const { driver } = make({ FAKE_NO_LOAD: "1" }, {}, { bus });
+    const first = await driver.run(request().req);
+    const second = await driver.run(request({ resumeSessionId: first.sessionId! }).req);
+    await driver.run(request({ resumeSessionId: second.sessionId! }).req);
+    expect(bus.since(0).filter((e) => e.type === "system")).toHaveLength(1);
   });
 
   it("loads a known session without replaying its history and without repeating the instructions", async () => {

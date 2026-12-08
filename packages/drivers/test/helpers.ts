@@ -74,3 +74,21 @@ export function request(over: Partial<DriverRunRequestWithContext> = {}) {
     );
   return { req, events, permissions, text, usageSum };
 }
+
+export async function waitUntil(check: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (check()) return true;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return check();
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -97,6 +97,24 @@ describe("createDrivers", () => {
     expect(readLog(log)).toEqual([]);
   });
 
+  it("refuses a missing working folder instead of running the agent somewhere else", async () => {
+    const log = join(tempDir(), "log.jsonl");
+    const all = createDrivers({
+      env: { ...process.env, FAKE_LOG: log },
+      claude: { launch: nodeLaunch("fake-claude.mjs") },
+      codex: { launch: nodeLaunch("fake-codex.mjs") },
+      acpDefaults: false,
+      acp: [{ name: "fake", command: "fake", launch: nodeLaunch("fake-acp.mjs") }],
+    });
+    drivers.push(...all);
+    for (const d of all) {
+      const res = await d.run(request({ cwd: join(tempDir(), "does-not-exist") }).req);
+      expect(res.finish).toBe("error");
+      expect(res.error).toContain("working folder not found");
+    }
+    expect(readLog(log)).toEqual([]);
+  });
+
   it("reads usage windows without running a model turn", async () => {
     const log = join(tempDir(), "log.jsonl");
     const [claude, codex] = createDrivers({

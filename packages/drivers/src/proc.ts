@@ -1,5 +1,7 @@
+// Adapted from OpenMausBot server/env-path.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors): cmd-shim
+// parsing and the install folders a background service's PATH lacks.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -11,6 +13,14 @@ export interface Launch {
   args: string[];
   env?: Record<string, string>;
 }
+
+const isDir = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 const isFile = (p: string): boolean => {
   try {
@@ -127,9 +137,11 @@ export function childEnv(base: Env, opts: { keep?: readonly string[]; set?: Reco
   return { ...out, ...(opts.set ?? {}) };
 }
 
+/** Throws when the working folder is missing: running the agent somewhere else instead (its home folder) is never safe. */
 export function spawnCli(launch: Launch, extraArgs: string[], opts: { cwd: string; env: Record<string, string> }): ChildProcessWithoutNullStreams {
+  if (!isDir(opts.cwd)) throw new Error(`working folder not found: ${opts.cwd}`);
   return spawn(launch.command, [...launch.args, ...extraArgs], {
-    cwd: existsSync(opts.cwd) ? opts.cwd : homedir(),
+    cwd: opts.cwd,
     env: { ...opts.env, ...(launch.env ?? {}) },
     stdio: ["pipe", "pipe", "pipe"],
     shell: false,

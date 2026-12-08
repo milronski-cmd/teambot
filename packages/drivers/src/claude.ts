@@ -166,9 +166,9 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
     }
     p.idleSince = Date.now();
     p.idle = setTimeout(() => closeProc(p), keepAliveMs);
+    p.idle.unref();
     const idle = [...procs].filter((x) => !x.turn && !x.exited).sort((a, b) => a.idleSince - b.idleSince);
     for (const old of idle.slice(0, Math.max(0, idle.length - maxWarm))) closeProc(old);
-    p.idle.unref();
   };
 
   const onPermission = async (p: Proc, t: Turn, requestId: string, request: Record<string, unknown>): Promise<void> => {
@@ -192,7 +192,8 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
       const requestId = asString(o.request_id) ?? "";
       const request = asRecord(o.request);
       if (request.subtype === "can_use_tool" && t) {
-        void onPermission(p, t, requestId, request);
+        void onPermission(p, t, requestId, request).catch(() =>
+          write(p, { type: "control_response", response: { subtype: "success", request_id: requestId, response: { behavior: "deny", message: "" } } }));
       } else {
         write(p, { type: "control_response", response: { subtype: "error", request_id: requestId, error: `unsupported control request ${String(request.subtype)}` } });
       }
@@ -354,7 +355,6 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
         : { type: "http", url: t.url, headers: t.headers ?? {} };
     }
     const mcpFile = join(tmp, "mcp.json");
-    writeFileSync(mcpFile, JSON.stringify({ mcpServers }), { mode: 0o600 });
     const sessionId = req.resumeSessionId ?? randomUUID();
     const args = [
       "-p",
@@ -372,17 +372,24 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
       ...(req.model ? ["--model", req.model] : []),
       ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : ["--session-id", sessionId]),
     ];
-    if (system.trim()) {
-      if (system.length > ARGV_SYSTEM_MAX) {
-        const file = join(tmp, "system.md");
-        writeFileSync(file, system, { mode: 0o600 });
-        args.push("--append-system-prompt-file", file);
-      } else {
-        args.push("--append-system-prompt", system);
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      writeFileSync(mcpFile, JSON.stringify({ mcpServers }), { mode: 0o600 });
+      if (system.trim()) {
+        if (system.length > ARGV_SYSTEM_MAX) {
+          const file = join(tmp, "system.md");
+          writeFileSync(file, system, { mode: 0o600 });
+          args.push("--append-system-prompt-file", file);
+        } else {
+          args.push("--append-system-prompt", system);
+        }
       }
+      args.push(...(opts.extraArgs ?? []));
+      child = spawnCli(l, args, { cwd: req.cwd, env: env() });
+    } catch (err) {
+      rmSync(tmp, { recursive: true, force: true });
+      throw err;
     }
-    args.push(...(opts.extraArgs ?? []));
-    const child = spawnCli(l, args, { cwd: req.cwd, env: env() });
     const p: Proc = {
       child, key, sessionId, tmp, stderr: new Tail(),
       serverIds: new Map(named.map((n) => [n.name, n.server.id])),
@@ -454,7 +461,12 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
       if (req.signal?.aborted) return { usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, finish: "stopped" };
       const l = launch();
       if (!l) return errorResult("Claude Code (claude) not found on PATH");
-      const composed = composeTurn(shared, CLAUDE_DRIVER_ID, req, { systemChannel: true });
+      let composed: ReturnType<typeof composeTurn>;
+      try {
+        composed = composeTurn(shared, CLAUDE_DRIVER_ID, req, { systemChannel: true });
+      } catch (err) {
+        return errorResult(`Claude Code turn could not be prepared: ${(err as Error).message}`);
+      }
       const key = sha256(JSON.stringify({
         l, cwd: req.cwd, model: req.model ?? null, system: composed.system,
         mcp: mcpNames(req.mcpServers).map((n) => [n.name, n.server.transport]),

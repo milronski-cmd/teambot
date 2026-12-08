@@ -17,7 +17,7 @@ if (argv[0] === "login" && argv[1] === "status") {
   process.stdout.write(ok ? "Logged in using ChatGPT\n" : "Not logged in\n");
   process.exit(ok ? 0 : 1);
 }
-log({ kind: "spawn", argv, env: { OPENAI_API_KEY: process.env.OPENAI_API_KEY ?? null } });
+log({ kind: "spawn", pid: process.pid, argv, env: { OPENAI_API_KEY: process.env.OPENAI_API_KEY ?? null } });
 
 let nextId = 1000;
 const waiting = new Map();
@@ -105,10 +105,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const fail = (code, message) => send({ jsonrpc: "2.0", id: msg.id, error: { code, message } });
   switch (msg.method) {
     case "initialize":
+      if (process.env.FAKE_INIT_ERROR === "1") return fail(-32603, "initialize failed");
       return reply({ userAgent: "codex/9.9.9" });
     case "initialized":
       return;
     case "thread/start": {
+      if (process.env.FAKE_SLOW_SESSION) await sleep(Number(process.env.FAKE_SLOW_SESSION));
       const id = `thread-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
       threads.add(id);
       // Usage the process carried in before this turn must not count.

@@ -108,7 +108,12 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ManagedDriver {
       const t = setTimeout(() => killTree(child), 1_000);
       t.unref();
     };
-    await peer.request("initialize", { clientInfo: CLIENT_INFO }, INIT_TIMEOUT_MS);
+    try {
+      await peer.request("initialize", { clientInfo: CLIENT_INFO }, INIT_TIMEOUT_MS);
+    } catch (err) {
+      killTree(child);
+      throw err;
+    }
     peer.notify("initialized", {});
     return { child, peer, exited, close, stderr };
   };
@@ -277,6 +282,12 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ManagedDriver {
         }
       };
 
+      let composed: ReturnType<typeof composeTurn>;
+      try {
+        composed = composeTurn(shared, CODEX_DRIVER_ID, req, { systemChannel: true });
+      } catch (err) {
+        return errorResult(`Codex turn could not be prepared: ${(err as Error).message}`);
+      }
       let server: Awaited<ReturnType<typeof startServer>>;
       try {
         server = await startServer(l, req.cwd, { request: onRequest, notification: onNotification });
@@ -293,7 +304,6 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ManagedDriver {
         ...(Object.keys(config).length ? { config } : {}),
       });
 
-      let composed = composeTurn(shared, CODEX_DRIVER_ID, req, { systemChannel: true });
       const onAbort = () => {
         stopping = true;
         if (threadId && turnId) void peer.request("turn/interrupt", { threadId, turnId }, stopGraceMs).catch(() => {});
@@ -316,6 +326,10 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ManagedDriver {
           threadId = asString(asRecord(started.thread).id);
         }
         if (!threadId) throw new Error("Codex returned no thread id");
+        if (req.signal?.aborted) {
+          close();
+          return { sessionId: threadId, usage: meter.settle(), finish: "stopped" };
+        }
         active.set(threadId, { threadId, turnId: undefined, peer });
         notifySession(req, threadId);
         req.signal?.addEventListener("abort", onAbort, { once: true });

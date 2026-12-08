@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
 import { codexMcpConfig, codexWindows, createCodexDriver } from "../src/codex.ts";
 import type { ManagedDriver } from "../src/types.ts";
-import { nodeLaunch, readLog, request, teambotMcp, tempDir } from "./helpers.ts";
+import { alive, nodeLaunch, readLog, request, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
 const drivers: ManagedDriver[] = [];
 afterEach(async () => {
@@ -91,6 +91,26 @@ describe("codex driver", () => {
     const res = await driver.run(r.req);
     expect(res.finish).toBe("stopped");
     expect(inbound(log, "turn/interrupt")).toHaveLength(1);
+  });
+
+  it("does not start the turn when stopped while the thread is being opened", async () => {
+    const { driver, log } = make({ FAKE_SLOW_SESSION: "400" });
+    const ac = new AbortController();
+    const run = driver.run(request({ signal: ac.signal }).req);
+    expect(await waitUntil(() => inbound(log, "thread/start").length > 0)).toBe(true);
+    ac.abort();
+    const res = await run;
+    expect(res.finish).toBe("stopped");
+    expect(res.usage).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+    expect(inbound(log, "turn/start")).toEqual([]);
+  });
+
+  it("stops the app-server when the initialize handshake fails", async () => {
+    const { driver, log } = make({ FAKE_INIT_ERROR: "1" });
+    const res = await driver.run(request().req);
+    expect(res.finish).toBe("error");
+    const pid = readLog(log).find((e) => e.kind === "spawn")!.pid as number;
+    expect(await waitUntil(() => !alive(pid))).toBe(true);
   });
 
   it("steers with turn/steer once the session is known", async () => {

@@ -105,6 +105,12 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
   const stopGraceMs = cfg.stopGraceMs ?? 5_000;
   const active = new Map<string, Active>();
   const children = new Set<ReturnType<typeof spawnCli>>();
+  const warned = new Set<string>();
+  const warnOnce = (key: string, message: string): void => {
+    if (warned.has(key)) return;
+    warned.add(key);
+    warn(shared, message);
+  };
 
   const launch = (): Launch | undefined => cfg.launch ?? locateCli(cfg.cli ?? cfg.command, shared.env);
   const env = (): Record<string, string> => childEnv(shared.env, { keep: cfg.keepEnv ?? [], set: { ...(cfg.env ?? {}) } });
@@ -117,6 +123,7 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
       const l = launch();
       if (!l) return { ok: false, detail: `${label} (${cfg.command}) not found on PATH` };
       const version = await runCapture(l, ["--version"], { env: env(), timeoutMs: 15_000 });
+      if (version.code === null && version.error && version.error !== "timed out") return { ok: false, detail: version.error };
       return { ok: true, ...(version.code === 0 && version.stdout.trim() ? { detail: version.stdout.trim().split("\n")[0] } : {}) };
     },
 
@@ -132,6 +139,12 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
         }
       };
       const meter = new UsageMeter(emit);
+      let composed: ReturnType<typeof composeTurn>;
+      try {
+        composed = composeTurn(shared, id, req, { systemChannel: false });
+      } catch (err) {
+        return errorResult(`${label} turn could not be prepared: ${(err as Error).message}`);
+      }
       const modelArgs = req.model && cfg.modelArgs ? cfg.modelArgs.map((a) => a.replaceAll("{model}", req.model ?? "")) : [];
       let child: ReturnType<typeof spawnCli>;
       try {
@@ -250,7 +263,6 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
           ? { ...(sessionId ? { sessionId } : {}), usage: meter.settle(), finish: "stopped" }
           : { ...(sessionId ? { sessionId } : {}), usage: meter.settle(), finish: LIMIT_WORDS.test(message) ? "limit" : "error", error: message });
 
-      let composed = composeTurn(shared, id, req, { systemChannel: false });
       try {
         const init = asRecord(await Promise.race([
           peer.request("initialize", {
@@ -264,7 +276,7 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
         const caps = asRecord(init.agentCapabilities);
         const mcp = acpMcpServers(req.mcpServers, asRecord(caps.mcpCapabilities).http === true);
         names = mcp.names;
-        for (const s of mcp.skipped) warn(shared, `${label} cannot reach MCP server "${s}" (no HTTP MCP support); pass it as a stdio server`);
+        for (const s of mcp.skipped) warnOnce(`http:${s}`, `${label} cannot reach MCP server "${s}" (no HTTP MCP support); pass it as a stdio server`);
         if (req.resumeSessionId) {
           if (caps.loadSession === true) {
             try {
@@ -275,7 +287,7 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
               warn(shared, `${label} could not load session ${req.resumeSessionId} (${err.message}); starting a new one`);
             }
           } else {
-            warn(shared, `${label} cannot resume sessions; starting a new one`);
+            warnOnce("no-load", `${label} cannot resume sessions; each turn starts a new one`);
           }
           if (!sessionId) composed = composeTurn(shared, id, { ...req, resumeSessionId: undefined }, { systemChannel: false });
         }
@@ -297,8 +309,11 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ManagedDriver {
 
       state.sessionId = sessionId;
       active.set(sessionId, state);
+      if (stopping || req.signal?.aborted) {
+        stopping = true;
+        return finish({ sessionId, usage: meter.settle(), finish: "stopped" });
+      }
       notifySession(req, sessionId);
-      if (req.signal?.aborted) onAbort();
       promptSent = true;
       let result: Record<string, unknown>;
       try {

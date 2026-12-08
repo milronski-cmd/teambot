@@ -30,7 +30,7 @@ Single-driver factories: `createClaudeCodeDriver(deps)`, `createCodexDriver(deps
 
 | Field | Type | Used for |
 |---|---|---|
-| `db` | `Db` (`@teambot/store`) | Each CLI session's stable prefix and the last subscription usage windows (tables `drivers_sessions`, `drivers_usage_windows`, migration namespace `drivers`). Without it: in memory. |
+| `db` | `Db` (`@teambot/store`) | Each CLI session's stable prefix and the last subscription usage windows (tables `drivers_sessions`, `drivers_usage_windows`, migration namespace `drivers`). Without it: in memory (at most 1000 sessions). Sessions unused for 30 days are forgotten. |
 | `bus` | `EventBus` | `system` warnings: an MCP server a CLI could not start or reach, a session that could not be resumed. |
 | `env` | env record | Base environment for the CLIs (default `process.env`). |
 | `promptsDir` | string | Driver prompts (default `<repo>/prompts/drivers`). |
@@ -72,7 +72,8 @@ Single-driver factories: `createClaudeCodeDriver(deps)`, `createCodexDriver(deps
 - **Steering.** Claude: a user message on stdin during the turn (a steer the CLI runs as its next native turn is waited
   for). Codex: `turn/steer`. ACP: OpenCode's `_session/steering` request when `initialize` reports it, an advertised
   `/steer` command (Hermes), otherwise `steer()` rejects so the caller can queue the message.
-- **Stop.** `signal` abort: Claude `interrupt` control request, Codex `turn/interrupt`, ACP `session/cancel`; after
+- **Stop.** A run stopped before its prompt reaches the CLI (while the CLI starts or opens its session) sends no
+  prompt, so it spends no quota. `signal` abort during the turn: Claude `interrupt` control request, Codex `turn/interrupt`, ACP `session/cancel`; after
   `stopGraceMs` the process tree is killed (`taskkill /T /F` on Windows). Result `finish: "stopped"`.
 - **Limits.** A subscription/usage limit returns `finish: "limit"` (Claude `rate_limit_event` rejected or usage-limit
   error, Codex `usageLimitExceeded`, ACP quota errors), so the caller can use its fallback chain.
