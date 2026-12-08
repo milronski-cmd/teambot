@@ -18,6 +18,16 @@ export { createJudge, loadPrompt, DEFAULT_PROMPTS_DIR } from "./judge.ts";
 export { DEFAULT_FIXTURES_DIR, fixtureAgentId, fixtureToolOutput, registerFixtureTools, skillFixturePath } from "./fixtures.ts";
 export { resolveRefs } from "./refs.ts";
 export { fold } from "./text.ts";
-export { builtinScenarios, contradictionScenarios, delegationScenarios, doingNothingScenarios, memoryScenarios, skillUseScenarios } from "./scenarios/index.ts";
+export {
+  builtinScenarios,
+  contradictionScenarios,
+  delegationScenarios,
+  doingNothingScenarios,
+  memoryScenarios,
+  skillUseScenarios,
+  triggerScenario,
+  triggerScenariosFromSkills,
+} from "./scenarios/index.ts";
+export { contradictionScenario, doNothingScenario, agentTurns, type ContradictionSpec, type DoNothingSpec } from "./scenarios/common.ts";
 export { CONCEPTS } from "./scenarios/common.ts";
 export * from "./types.ts";

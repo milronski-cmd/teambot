@@ -1,3 +1,4 @@
+import type { SkillMeta } from "@teambot/contracts";
 import type { CheckInput, ScenarioInput, StepInput } from "../types.ts";
 import { agentTurns, CONCEPTS, domainAvailabilityTool, ev, finishInput, GENERALIST, gscTool, keywordVolumeTool, SEO } from "./common.ts";
 
@@ -58,7 +59,18 @@ function traceScenario(s: TraceSpec): ScenarioInput {
   };
 }
 
-function triggerScenario(id: string, locale: "nl" | "en", skill: string, should: string[], shouldNot: string[]): ScenarioInput {
+/**
+ * Trigger eval for one skill: the router must offer it for its `should` prompts and not for its `shouldNot`
+ * prompts. `install` lists the fixture skills (evals/fixtures/skills) the scenario installs first.
+ */
+export function triggerScenario(
+  id: string,
+  locale: "nl" | "en",
+  skill: string,
+  should: string[],
+  shouldNot: string[],
+  install: string[] = ["seo-audit", "domain-research", "meta-copy"],
+): ScenarioInput {
   const act: StepInput[] = [
     ...should.map((text, i): StepInput => ({ do: "skillOffer", agent: "generalist", text, as: `should${i}` })),
     ...shouldNot.map((text, i): StepInput => ({ do: "skillOffer", agent: "generalist", text, as: `not${i}` })),
@@ -75,11 +87,18 @@ function triggerScenario(id: string, locale: "nl" | "en", skill: string, should:
     locale,
     tags: ["trigger"],
     agents: [GENERALIST],
-    skills: ["seo-audit", "domain-research", "meta-copy"],
+    skills: install,
     act,
     checks,
     script: { concepts: CONCEPTS },
   };
+}
+
+/** Trigger evals generated from the `triggers` in each skill's own metadata (plan 3.3). */
+export function triggerScenariosFromSkills(skills: Pick<SkillMeta, "id" | "triggers">[], install: string[], locale: "nl" | "en" = "nl"): ScenarioInput[] {
+  return skills
+    .filter((s) => s.triggers.should.length + s.triggers.shouldNot.length > 0)
+    .map((s) => triggerScenario(`skill-trigger-${s.id.replace(/[^a-z0-9-]/g, "-")}`, locale, s.id, s.triggers.should, s.triggers.shouldNot, install));
 }
 
 export const skillUseScenarios: ScenarioInput[] = [
