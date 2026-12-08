@@ -181,6 +181,17 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return typeof run.output === "string" && run.output.length > 0 ? run.output : collected;
   };
 
+  // The current run id lets cancel/pause stop a turn that is still going.
+  events.subscribe(
+    (e) => {
+      if (e.type !== "run.started" || !e.data.taskId) return;
+      const task = store.get(e.data.taskId);
+      if (!task || isTerminal(task)) return;
+      store.saveState({ ...store.state(e.data.taskId), currentRunId: e.data.id });
+    },
+    (e) => e.type === "run.started",
+  );
+
   // Runs that returned before finishing (waiting for approval) resume the task when they end.
   events.subscribe(
     (e) => {
@@ -703,8 +714,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (!out) return climb(task, owner, st, "empty answer");
 
     const fingerprint = hashOf(JSON.stringify([out.outcome, out.summary, out.subtasks.map((s) => [s.agent, s.goal])]));
-    if (st.seen.includes(fingerprint) && st.feedback.length > 0) {
-      return climb(task, owner, { ...st, seen: st.seen }, "repeated the same answer");
+    // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
+    if ((out.outcome === "delegate" || out.outcome === "ask-user") && st.seen.includes(fingerprint)) {
+      return climb(task, owner, st, "repeated the same answer");
     }
     st = store.saveState({ ...st, seen: [...st.seen, fingerprint].slice(-10) });
     store.recordStep(task.id, "research", { findings: out.findings, evidence: out.evidence, unstructured });
