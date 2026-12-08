@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from "node:fs";
-import { newId, Routine, type JobHandler, type Notifier, type Task } from "@teambot/contracts";
+import { newId, Routine, type Notifier, type Task } from "@teambot/contracts";
 import { fromJson, toJson } from "@teambot/store";
 import { PermanentJobError, WaitRequest } from "./errors.ts";
 import { translator } from "./i18n.ts";
@@ -8,10 +8,10 @@ import { defaultPromptsDir } from "./prompts.ts";
 import { JobStore } from "./queue.ts";
 import { createRoutineHandler, isTerminalTask, ROUTINE_JOB_KIND, taskSignal } from "./routine-handler.ts";
 import { isPollTrigger, isTimeTrigger, normalizeWebhookPath, routineSlotSource, slotsUntil, validateTrigger, type ScheduleContext } from "./schedule.ts";
-import type { AutomationScheduler, FetchLike, JobControl, JobRecord, PauseScope, SchedulerDeps, SummaryEntry, WebhookResult } from "./types.ts";
+import type { AutomationJobHandler, AutomationScheduler, FetchLike, JobControl, JobRecord, PauseScope, SchedulerDeps, SummaryEntry, WebhookResult } from "./types.ts";
 import { diffSnapshots, fetchText, lineDiff, pageText, parseFeed, sha256, snapshotFolder, type FolderSnapshot } from "./watchers.ts";
 
-type Handler = (job: JobRecord, ctl: JobControl) => Promise<unknown>;
+type Handler = AutomationJobHandler;
 
 interface RunningJob {
   controller: AbortController;
@@ -60,7 +60,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   db.migrate("automation", MIGRATIONS);
   const store = new JobStore(db, clock);
   const owner = newId("wrk");
-  const handlers = new Map<string, Handler>();
+  const handlers = new Map<string, { fn: Handler; timeoutMs?: number }>();
   const running = new Map<string, RunningJob>();
   const polls = new Map<string, Promise<void>>();
   const folders = new Map<string, { watcher: FSWatcher; timer?: ReturnType<typeof setTimeout> }>();
@@ -295,11 +295,15 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   };
 
   const startPolls = () => {
-    const now = iso();
-    for (const r of allRoutines()) {
-      if (!r.enabled || !isPollTrigger(r.trigger) || polls.has(r.id) || isAgentPaused(r.agentId)) continue;
-      const w = getWatch(r.id);
-      if (w?.nextPollAt && w.nextPollAt > now) continue;
+    const due = db.all<{ json: string }>(
+      `SELECT r.json FROM automation_routines r LEFT JOIN automation_watch_state w ON w.routine_id = r.id
+       WHERE json_extract(r.json, '$.trigger.kind') IN ('feed', 'page-change', 'email') AND json_extract(r.json, '$.enabled') = 1
+         AND (w.next_poll_at IS NULL OR w.next_poll_at <= ?)`,
+      [iso()],
+    );
+    for (const row of due) {
+      const r = Routine.parse(JSON.parse(row.json));
+      if (!isPollTrigger(r.trigger) || polls.has(r.id) || isAgentPaused(r.agentId)) continue;
       const p = pollOnce(r).finally(() => polls.delete(r.id));
       polls.set(r.id, p);
     }
@@ -395,10 +399,18 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   // ── job runner ────────────────────────────────────────────────────────────────────────
   const limitFor = (queue: string) => o.queueConcurrency?.[queue] ?? (queue.startsWith("agent:") ? agentQueue : perQueue);
 
+  const failJob = (job: JobRecord, message: string, permanent: boolean) => {
+    const res = store.fail(job.id, owner, message, { permanent, backoffMs: backoff });
+    if (res !== "dead") return;
+    log.warn("job moved to dead letter", { jobId: job.id, kind: job.kind, error: message });
+    if (job.kind === ROUTINE_JOB_KIND) onRoutineFailed(store.get(job.id)!);
+  };
+
   const runJob = (job: JobRecord): Promise<void> => {
     const handler = handlers.get(job.kind)!;
     const controller = new AbortController();
     const entry: RunningJob = { controller, promise: Promise.resolve(), leaseUntil: nowMs() + leaseMs };
+    running.set(job.id, entry);
     const lose = () => {
       if (entry.reason) return;
       entry.reason = "lost";
@@ -427,7 +439,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
         try {
           parked = store.park(job.id, owner, entry.waitOn);
         } catch (err) {
-          store.fail(job.id, owner, err instanceof Error ? err.message : String(err), { permanent: true, backoffMs: backoff });
+          failJob(job, err instanceof Error ? err.message : String(err), true);
           return;
         }
         if (parked === "resumed") kick();
@@ -441,26 +453,31 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
         store.release(job.id, owner);
         return;
       }
-      const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
-      const res = store.fail(job.id, owner, message, { permanent: outcome.error instanceof PermanentJobError, backoffMs: backoff });
-      if (res === "dead") {
-        const dead = store.get(job.id)!;
-        log.warn("job moved to dead letter", { jobId: job.id, kind: job.kind, error: message });
-        if (job.kind === ROUTINE_JOB_KIND) onRoutineFailed(dead);
-      }
+      failJob(job, outcome.error instanceof Error ? outcome.error.message : String(outcome.error), outcome.error instanceof PermanentJobError);
     };
+    // Opt-in only: a job is never killed for running long unless its kind asked for a timeout (Hermes #100401).
+    const timer = handler.timeoutMs
+      ? setTimeout(() => {
+          if (entry.reason) return;
+          entry.reason = "lost";
+          controller.abort(new Error("job timed out"));
+          running.delete(job.id);
+          failJob(job, `timed out after ${handler.timeoutMs} ms`, false);
+          if (started) kick();
+        }, handler.timeoutMs)
+      : undefined;
     entry.promise = (async () => {
       try {
-        const result = await handler(job, ctl);
+        const result = await handler.fn(job, ctl);
         finish({ ok: true, result });
       } catch (error) {
         finish({ ok: false, error });
       } finally {
-        running.delete(job.id);
+        if (timer) clearTimeout(timer);
+        if (running.get(job.id) === entry) running.delete(job.id);
         if (started) kick();
       }
     })();
-    running.set(job.id, entry);
     return entry.promise;
   };
 
@@ -546,8 +563,8 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   };
 
   const api: AutomationScheduler = {
-    registerHandler(kind: string, handler: JobHandler | Handler) {
-      handlers.set(kind, handler as Handler);
+    registerHandler(kind: string, handler: Handler, opts: { timeoutMs?: number } = {}) {
+      handlers.set(kind, opts.timeoutMs ? { fn: handler, timeoutMs: opts.timeoutMs } : { fn: handler });
       kick();
     },
 

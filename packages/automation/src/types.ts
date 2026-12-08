@@ -1,4 +1,4 @@
-import type { EventBus, GoalService, Job, JobHandler, Notifier, Orchestrator, Routine, Scheduler } from "@teambot/contracts";
+import type { EventBus, GoalService, Job, Notifier, Orchestrator, Routine, Scheduler } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { WakeTimer } from "./wake.ts";
 
@@ -18,6 +18,9 @@ export interface JobControl {
   wait(on: string): never;
   checkpoint(patch: Record<string, unknown>): void;
 }
+
+/** Superset of the contract's JobHandler: every contract JobHandler is assignable to it. */
+export type AutomationJobHandler = (job: JobRecord, ctl: JobControl) => Promise<unknown>;
 
 export type PauseScope = { queue: string } | { agentId: string };
 
@@ -115,7 +118,8 @@ export interface SchedulerOptions {
 /** Scheduler plus the operations the dashboard and server need beyond the shared contract. */
 // CONTRACT-PROPOSAL: move these methods into the Scheduler interface in contracts/src/services.ts.
 export interface AutomationScheduler extends Scheduler {
-  registerHandler(kind: string, handler: JobHandler | ((job: JobRecord, ctl: JobControl) => Promise<unknown>)): void;
+  /** timeoutMs is opt-in; by default a job may run as long as it needs (its lease is renewed by the runner). */
+  registerHandler(kind: string, handler: AutomationJobHandler, opts?: { timeoutMs?: number }): void;
   getJob(id: string): JobRecord | undefined;
   jobs(filter?: { queue?: string; agentId?: string; routineId?: string; status?: Job["status"][]; limit?: number }): JobRecord[];
   cancel(jobId: string): boolean;
