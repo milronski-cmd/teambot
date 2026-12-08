@@ -17,7 +17,7 @@ const MIGRATIONS = [
    CREATE TABLE gateway_actions (
      token TEXT PRIMARY KEY, action_id TEXT NOT NULL, label TEXT NOT NULL, channel TEXT NOT NULL,
      chat_id TEXT NOT NULL, message_ref TEXT, text TEXT NOT NULL, group_key TEXT,
-     created_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+     created_at TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, note TEXT);
    CREATE INDEX gateway_actions_group ON gateway_actions(group_key);
    CREATE TABLE gateway_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
    CREATE TABLE gateway_summary (

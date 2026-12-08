@@ -171,9 +171,10 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       );
     }
     const res = await adapter.send({ to, text, buttons: buttons.map(({ token, label }) => ({ token, label })), priority: opts.priority ?? "normal" });
-    if (res.ref && buttons.length) {
-      for (const b of buttons) db.run("UPDATE gateway_actions SET message_ref = ? WHERE token = ?", [res.ref, b.token]);
-    }
+    if (!res.ref || !buttons.length) return;
+    for (const b of buttons) db.run("UPDATE gateway_actions SET message_ref = ? WHERE token = ?", [res.ref, b.token]);
+    const closedMeanwhile = db.get<{ note: string | null }>("SELECT note FROM gateway_actions WHERE token = ? AND done = 1", [buttons[0]!.token]);
+    if (closedMeanwhile) await adapter.closeActions?.(to, res.ref, `${text}\n\n${closedMeanwhile.note ?? ""}`.trim());
   }
 
   async function reply(adapter: GatewayAdapter, to: string, text: string): Promise<void> {
@@ -183,7 +184,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
   async function closeActions(group: string, note: string): Promise<void> {
     const rows = db.all<ActionRow>("SELECT * FROM gateway_actions WHERE group_key = ? AND done = 0", [group]);
     if (!rows.length) return;
-    db.run("UPDATE gateway_actions SET done = 1 WHERE group_key = ?", [group]);
+    db.run("UPDATE gateway_actions SET done = 1, note = ? WHERE group_key = ?", [note, group]);
     const seen = new Set<string>();
     for (const r of rows) {
       const key = `${r.channel}|${r.chat_id}|${r.message_ref}`;
@@ -422,6 +423,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     closeActions,
 
     async start() {
+      db.run("DELETE FROM gateway_actions WHERE created_at < ?", [new Date(clock() - 30 * 86_400_000).toISOString()]);
       if (deps.bus && !unsubscribe) {
         unsubscribe = deps.bus.subscribe(
           (e) => {
