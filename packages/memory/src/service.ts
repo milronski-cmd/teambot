@@ -166,5 +166,5 @@ function dropEmptySections(text: string): string {
     }
     out.push(line);
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\n+(<\/[\w-]+>)\s*$/, "\n$1");
 }
