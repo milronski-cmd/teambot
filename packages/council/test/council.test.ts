@@ -269,6 +269,33 @@ describe("DecisionCouncil", () => {
     expect(decision.warnings.some((w) => w.includes("dezelfde aanbieder"))).toBe(true);
   });
 
+  it("tries the next independent critic when the gateway substitutes the proposer's provider", async () => {
+    const models = new FakeModels({
+      criticRole: "google:gemini-3-pro",
+      replies: { "openai:gpt-5.5": [agreeingCritic], "google:gemini-3-pro": [agreeingCritic] },
+    });
+    models.actualModel["openai:gpt-5.5"] = "cli:claude-code";
+    const { council } = setup({ models });
+
+    const { critique, decision } = await council.deliberate(domainProposal());
+
+    expect(models.calls.map((c) => c.model)).toEqual(["openai:gpt-5.5", "google:gemini-3-pro"]);
+    expect(critique.criticModel).toBe("google:gemini-3-pro");
+    expect(decision.warnings).toEqual([]);
+  });
+
+  it("contradicts the user even when the agent left the user's idea out of the options", async () => {
+    const models = new FakeModels({ replies: { "openai:gpt-5.5": [agreeingCritic] } });
+    const { council } = setup({ models });
+    const p = domainProposal();
+    p.options = p.options.filter((o) => o.title !== "warmtepompenradar.nl");
+
+    const { decision } = await council.deliberate(p);
+
+    expect(decision.contradictsUser).toBe(true);
+    expect(decision.needsUserApproval).toBe(true);
+  });
+
   it("falls back to the next independent critic, and flags an unreviewed decision when all fail", async () => {
     const models = new FakeModels({
       criticRole: "google:gemini-3-pro",
@@ -325,6 +352,20 @@ describe("DecisionCouncil", () => {
     expect(after.decidedBy).toBe("user");
     expect(council.markExecuted(decision.id).status).toBe("executed");
     expect(events.since(0).filter((e) => e.type === "decision.decided")).toHaveLength(3);
+    council.close();
+  });
+
+  it("rejects the decision without attributing it to the user when the approval expires", async () => {
+    const models = new FakeModels({ replies: { "openai:gpt-5.5": [agreeingCritic] } });
+    const { council, events, approvals } = setup({ models });
+    const { decision } = await council.deliberate(domainProposal());
+    const approval = approvals.requests[0]!;
+
+    events.publish({ type: "approval.resolved", agentId: approval.agentId, data: { ...approval, status: "expired" } });
+
+    const after = council.get(decision.id)!.decision;
+    expect(after.status).toBe("rejected");
+    expect(after.decidedBy).toBe("council");
     council.close();
   });
 });

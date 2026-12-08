@@ -106,8 +106,9 @@ export type CriticRun<T> =
 
 /**
  * Runs a critic call on the first candidate from another provider than the proposer; falls back to
- * same-provider candidates only when no independent one works. `independent` reports what actually ran
- * (the gateway may substitute a fallback model).
+ * same-provider candidates only when no independent one works. `independent` reports what actually ran:
+ * when the gateway substitutes a model from the proposer's provider, the next independent candidate is tried
+ * and the substituted answer is kept only as the same-provider fallback.
  */
 export async function runCritic<T>(opts: {
   models: Pick<ModelGateway, "generate">;
@@ -125,7 +126,9 @@ export async function runCritic<T>(opts: {
   const errors: string[] = [];
   const tried: ModelRef[] = [];
   const messages: ChatMessage[] = [{ role: "user", parts: [{ type: "text", text: opts.user }] }];
+  let substituted: CriticRun<T> | undefined;
   for (const model of [...independent, ...fallback]) {
+    if (substituted && proposer && sameProvider(model, proposer)) break;
     tried.push(model);
     const req: GenerateRequest = { model, system: opts.system, messages, responseSchema: opts.jsonSchema, maxOutputTokens: 2000 };
     if (opts.agentId) req.agentId = opts.agentId;
@@ -138,10 +141,15 @@ export async function runCritic<T>(opts: {
         continue;
       }
       const used = res.model || model;
-      return { ok: true, value: parsed.data, model: used, independent: proposer ? !sameProvider(used, proposer) : false };
+      const run: CriticRun<T> = { ok: true, value: parsed.data, model: used, independent: proposer ? !sameProvider(used, proposer) : false };
+      if (proposer && !run.independent && !sameProvider(model, proposer)) {
+        substituted ??= run;
+        continue;
+      }
+      return run;
     } catch (err) {
       errors.push(`${model}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return { ok: false, errors, tried };
+  return substituted ?? { ok: false, errors, tried };
 }

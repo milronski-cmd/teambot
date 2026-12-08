@@ -47,7 +47,8 @@ How `deliberate` works:
    `criticModels`, then role `critic`. The first one whose vendor family (`providerFamily`, so
    `openrouter:anthropic/…` = `cli:claude-code` = `anthropic:…`) differs from the proposer's runs. When it fails, the
    next independent one runs. A same-provider critic runs only when no independent one works, and that adds a visible
-   warning. The model the gateway actually used is checked too. Warnings go into `decision.final`,
+   warning. The model the gateway actually used is checked too: when the gateway swapped in a model from the
+   proposer's provider, the next independent candidate runs first. Warnings go into `decision.final`,
    `critique.notes`, `CouncilDecision.warnings` and a `system` event, and they force user approval.
 3. **Structured critique** from `prompts/council/critic.*.md`: strongest counter-argument, flawed premises, missing
    data, necessity ("is doing nothing better?") and verdict. The output is validated with zod. If the critic
@@ -79,8 +80,8 @@ Extra methods besides the contract: `entries()` (shape of `GET /decisions`), `ge
 
 - `propose` runs the cheap checks first. It rejects (status `rejected`, `rejectionReason`, stored and counted) when
   there is no evidence (or only the agent's own claims), when the proposal is incomplete, during the cooldown
-  (`DEFAULT_COOLDOWN_DAYS` per kind, the same kind on the same resource, unless an evidence item is dated after the
-  last change), and when the necessity check says `not-needed`. If the necessity check itself fails, the change is
+  (`DEFAULT_COOLDOWN_DAYS` per kind, the same kind on the same resource, unless an evidence item from a data source,
+  not the agent's own claim, is dated after the last change and not in the future), and when the necessity check says `not-needed`. If the necessity check itself fails, the change is
   admitted with a `system` warning.
 - `markApplied` sets `appliedAt`, `measureAt`, `cooldownUntil` and the baseline, and schedules the measurement. The
   status is `measuring`, or `applied` without a scheduler.
@@ -94,7 +95,7 @@ Extra methods besides the contract: `entries()` (shape of `GET /decisions`), `ge
 
 ## Tests
 
-`pnpm vitest run packages/council`: 34 tests. They use scripted fake models, an in-memory `Db` with the real
+`pnpm vitest run packages/council`: 39 tests. They use scripted fake models, an in-memory `Db` with the real
 `EventLog` (so every event is checked against the contract schema), and no network. They cover the domain-name case
 (the user wants warmtepompenradar.nl at 0 searches/month, the data shows warmtepompkopen.nl at 2,400/month, so the
 decision contradicts the user and lists the other options), "doing nothing is best" in both the council and the
@@ -112,6 +113,8 @@ lessons, and the measurement job.
   then call `evaluate` with the value. There are no agent tools yet (`change_propose`, `council_deliberate`,
   `change_evaluate`); ToolGate/engine wiring is up to integration.
 - A "reverted" status means the rollback task was created, not that it has finished.
+- The cooldown is checked in `propose` against applied changes only. Two proposals for the same resource and kind
+  that are both accepted before either is applied can both be applied; the gate (or `markApplied`) must catch that.
 - The decision council does not yet look up lessons from memory, or earlier decisions on the same question.
 - Not linked to the ledger: a change of kind `pricing` / `site-structure` does not trigger a council decision by
   itself.

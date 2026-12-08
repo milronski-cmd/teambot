@@ -111,6 +111,28 @@ describe("ChangeLedger.propose", () => {
     expect(ledger.stats().rejectedCooldown).toBe(1);
   });
 
+  it("does not let the agent's own claim or future-dated evidence lift the cooldown", async () => {
+    const { ledger, clock } = setup();
+    const first = await ledger.propose("agt_seo", titleChange());
+    ledger.markApplied(first.id, 1.2);
+    clock.advanceDays(10);
+
+    const ownClaim = await ledger.propose(
+      "agt_seo",
+      titleChange({
+        evidence: [...titleChange().evidence, ev("De title is nog steeds saai", undefined, { kind: "agent", at: clock.now().toISOString() })],
+      }),
+    );
+    expect(ownClaim.status).toBe("rejected");
+
+    const futureDated = await ledger.propose(
+      "agt_seo",
+      titleChange({ evidence: [ev("CTR /kopen", "0,9%", { title: "Google Search Console", at: "2027-06-01T00:00:00.000Z" })] }),
+    );
+    expect(futureDated.status).toBe("rejected");
+    expect(ledger.stats().rejectedCooldown).toBe(2);
+  });
+
   it("doing nothing is the right answer: rejects a change the critic finds unnecessary", async () => {
     const models = new FakeModels({
       replies: {
@@ -241,6 +263,20 @@ describe("ChangeLedger.evaluate", () => {
     expect(done.verdict).toBe("inconclusive");
     expect(done.status).toBe("kept");
     expect(tasks.created).toHaveLength(0);
+  });
+
+  it("treats a non-finite measurement as no measurement", async () => {
+    const { ledger, events } = setup();
+    const r = await ledger.propose("agt_seo", titleChange());
+    ledger.markApplied(r.id, Number.NaN);
+    const done = await ledger.evaluate(r.id, Number.POSITIVE_INFINITY);
+
+    expect(done.verdict).toBe("inconclusive");
+    expect(done.baseline).toBeUndefined();
+    expect(done.result).toBeUndefined();
+    const stored = ledger.get(r.id)!;
+    expect(stored.result).toBeUndefined();
+    expect(events.since(0).filter((e) => e.type === "change.recorded").at(-1)?.data).toMatchObject({ id: r.id, status: "kept" });
   });
 
   it("measures and evaluates from the scheduled job", async () => {

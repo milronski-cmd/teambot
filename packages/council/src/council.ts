@@ -279,8 +279,7 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
     const userIdea = proposal.userIdea?.trim();
     const userIdx = userIdea ? optionIndexFor(proposal.options, userIdea) : -1;
     const contradictsUser =
-      !!userIdea &&
-      (doNothing || (recIdx >= 0 && userIdx >= 0 ? recIdx !== userIdx : !mentions(proposal.recommendation, userIdea)));
+      !!userIdea && (doNothing || (recIdx >= 0 ? recIdx !== userIdx : !mentions(proposal.recommendation, userIdea)));
     const criticObjects = crit.verdict === "disagree" || (crit.necessity === "not-needed" && !doNothing);
 
     const evidence = [...proposal.evidence, ...proposal.options.flatMap((o) => o.evidence)];
@@ -418,7 +417,8 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
       const id = e.data.payload["decisionId"];
       if (typeof id !== "string" || !get(id)) return;
       if (e.data.status !== "approved" && e.data.status !== "denied" && e.data.status !== "expired") return;
-      service.resolve(id, e.data.status === "approved", e.data.decidedVia === "policy" ? "council" : "user");
+      const byCouncil = e.data.status === "expired" || e.data.decidedVia === "policy";
+      service.resolve(id, e.data.status === "approved", byCouncil ? "council" : "user");
     },
     (e: TeamBotEvent) => e.type === "approval.resolved" && e.data.kind === "decision",
   );

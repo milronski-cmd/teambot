@@ -130,6 +130,9 @@ interface Row {
 
 const addDays = (d: Date, days: number): string => new Date(d.getTime() + days * 86_400_000).toISOString();
 
+/** NaN and Infinity serialise to null in JSON and would corrupt the stored record. */
+const finite = (n: number | undefined): number | undefined => (n !== undefined && Number.isFinite(n) ? n : undefined);
+
 export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService {
   migrate(deps.db);
   const clock = deps.now ?? (() => new Date());
@@ -275,7 +278,8 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     return insert(record, { rejectionCode: code, ...(necessity ? { necessity } : {}) });
   };
 
-  async function evaluate(id: string, result: number | undefined): Promise<ChangeRecord> {
+  async function evaluate(id: string, measured: number | undefined): Promise<ChangeRecord> {
+    const result = finite(measured);
     const r = get(id);
     if (!r) throw new Error(`change ${id} not found`);
     if (r.status === "kept" || r.status === "reverted") return r;
@@ -389,7 +393,10 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
       const last = lastApplied(proposal.resource, proposal.kind);
       if (last?.appliedAt && last.cooldownUntil && now.getTime() < Date.parse(last.cooldownUntil)) {
         const appliedAt = Date.parse(last.appliedAt);
-        const newData = proposal.evidence.some((e) => Date.parse(e.source.at) > appliedAt);
+        const newData = proposal.evidence.some((e) => {
+          const at = Date.parse(e.source.at);
+          return e.source.kind !== "agent" && at > appliedAt && at <= now.getTime();
+        });
         if (!newData) {
           return reject(
             base,
@@ -432,7 +439,8 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
       return insert({ ...proposal, ...base, status: "proposed" }, necessity ? { necessity } : {});
     },
 
-    markApplied(id, baseline) {
+    markApplied(id, measuredBaseline) {
+      const baseline = finite(measuredBaseline);
       const r = get(id);
       if (!r) throw new Error(`change ${id} not found`);
       if (r.status !== "proposed") throw new Error(`change ${id} is ${r.status}; only proposed changes can be applied`);
