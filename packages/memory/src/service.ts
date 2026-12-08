@@ -10,6 +10,8 @@ import { estimateTokens } from "./text.ts";
 const RECALL_KINDS: MemoryKind[] = ["fact", "entity", "episode", "lesson", "knowledge"];
 
 /** MemoryService plus the operations the dashboard, the memory tools and maintenance need. */
+// CONTRACT-PROPOSAL: move editCore, coreEntries, undoBatch, history, entities/upsertEntity into MemoryService, and give
+// contextFor an optional sessionId so the snapshot can be frozen per session instead of per agent + idle timeout.
 export interface TeamBotMemory extends MemoryService {
   write(item: ItemDraft, actor: string): MemoryItem;
   supersede(oldId: string, next: ItemDraft, actor: string): MemoryItem;

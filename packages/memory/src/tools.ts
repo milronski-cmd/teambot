@@ -1,3 +1,7 @@
+/*
+ * The "memory" tool contract (one target + an operations batch, errors returned as data the model can act on) is
+ * ported from Hermes Agent tools/memory_tool.py (MIT License, Copyright (c) 2025 Nous Research).
+ */
 import type { MemoryScope, ToolContext, ToolDescriptor, ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import type { CoreTarget } from "./core.ts";
@@ -154,6 +158,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
     }
   };
 
+  // CONTRACT-PROPOSAL: ActionKind has no kind for internal, journaled memory writes; "write" defaults to "ask".
   return [
     { descriptor: descriptor("memory", "Memory (core)", CoreOps, "write"), handler: editCore },
     { descriptor: descriptor("memory_search", "Search memory", SearchInput, "read"), handler: search },

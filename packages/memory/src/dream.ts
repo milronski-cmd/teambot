@@ -7,6 +7,7 @@ import type { StoredItem } from "./repo.ts";
 import { contentHash, jaccard, keywords, numberSignature } from "./text.ts";
 import { cosine, fromBlob } from "./vectors.ts";
 
+// CONTRACT-PROPOSAL: dream() returns batchId and MemoryJournalEntry gets an optional batchId (undo a whole night).
 export interface DreamResult {
   merged: number;
   promoted: number;

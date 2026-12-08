@@ -1,3 +1,7 @@
+/*
+ * editCore() is ported from Hermes Agent tools/memory_tool_store.py (MIT License, Copyright (c) 2025 Nous Research):
+ * an atomic add/patch/remove batch checked against the final char budget of a bounded memory file.
+ */
 import { existsSync, readdirSync } from "node:fs";
 import {
   Entity,
