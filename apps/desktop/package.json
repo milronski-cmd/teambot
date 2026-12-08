@@ -1,0 +1,28 @@
+{
+  "name": "@teambot/desktop",
+  "version": "5.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "description": "TeamBot desktop shell (Electron): runs the Engine in a utilityProcess, tray, stop hotkey, PC-control indicator.",
+  "main": "src/main.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "start": "electron .",
+    "pack": "electron-builder --dir --config electron-builder.yml",
+    "dist": "electron-builder --win nsis --config electron-builder.yml",
+    "smoke": "electron scripts/smoke-electron.ts"
+  },
+  "dependencies": {
+    "@teambot/contracts": "workspace:*",
+    "@teambot/server": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  }
+}
