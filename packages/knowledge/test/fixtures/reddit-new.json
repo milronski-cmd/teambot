@@ -1,0 +1,61 @@
+{
+  "kind": "Listing",
+  "data": {
+    "after": "t3_1pz0003",
+    "dist": 3,
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "subreddit": "SEO",
+          "selftext": "Since the December 2026 spam update started rolling out on Dec 8, three of our affiliate sites lost 30-40% of impressions in Search Console. Pages with scaled AI content were hit hardest; hand-written guides held steady.",
+          "title": "December spam update: scaled AI pages lost 30-40% impressions",
+          "name": "t3_1pz0001",
+          "id": "1pz0001",
+          "score": 87,
+          "num_comments": 41,
+          "is_self": true,
+          "over_18": false,
+          "stickied": false,
+          "permalink": "/r/SEO/comments/1pz0001/december_spam_update_scaled_ai_pages_lost_3040/",
+          "url": "https://www.reddit.com/r/SEO/comments/1pz0001/december_spam_update_scaled_ai_pages_lost_3040/",
+          "created_utc": 1796745600.0
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "subreddit": "SEO",
+          "selftext": "",
+          "title": "What is the best free rank tracker?",
+          "name": "t3_1pz0002",
+          "id": "1pz0002",
+          "score": 3,
+          "num_comments": 12,
+          "is_self": true,
+          "over_18": false,
+          "permalink": "/r/SEO/comments/1pz0002/what_is_the_best_free_rank_tracker/",
+          "url": "https://www.reddit.com/r/SEO/comments/1pz0002/what_is_the_best_free_rank_tracker/",
+          "created_utc": 1796742000.0
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "subreddit": "SEO",
+          "selftext": "",
+          "title": "Case study: internal links from top pages lifted rankings in 3 weeks",
+          "name": "t3_1pz0003",
+          "id": "1pz0003",
+          "score": 55,
+          "num_comments": 18,
+          "is_self": false,
+          "over_18": false,
+          "permalink": "/r/SEO/comments/1pz0003/case_study_internal_links_from_top_pages/",
+          "url": "https://example-seo-blog.com/internal-links-case-study",
+          "created_utc": 1796738400.0
+        }
+      }
+    ]
+  }
+}
