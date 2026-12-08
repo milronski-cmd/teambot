@@ -42,13 +42,17 @@ const run = await runtime.run({ agent, input: "Check the home page", task });
   task lists `requiredEvidence`. A task run that stops without a report gets one nudge. A successful
   report ends the run without another model call.
 - **skill_feedback** only for skills loaded in this run.
+- **Run-ending tools end the step:** calls after `task_report` or an unanswered `ask_user` in the same
+  step (or `tool_call` batch) are skipped, so nothing is done while the user is being asked.
+- **Core tools act only on the caller's own run:** a call naming a run of another agent is refused.
 - **delegate / ask_user** check `access.mayContact`; an agent cannot delegate to itself.
 - **Change proposals:** tools with `requiresChangeProposal` get a required `changeProposalId` parameter;
   the engine moves it onto `ToolCall.changeProposalId` and calls `ChangeLedger.markApplied` after a
   successful call.
 - **Approvals:** a `pending-approval` gate result with `output.approvalId` sets the run to
   `waiting-approval`, waits on `ApprovalService.waitFor`, and retries the call once approved.
-- Tool outputs above 40 000 characters are truncated (for the model and in events).
+- Tool outputs above 40 000 characters are truncated (for the model, in events and in the stored transcript,
+  also for CLI agents).
 
 ### Tools the engine registers in the ToolGate
 `skill_load`, `skill_feedback` (with SkillService), `memory_search`, `memory_write` (with MemoryService),

@@ -1,3 +1,7 @@
+/*
+ * The tool_search / tool_describe / tool_call bridge follows the design of Hermes Agent
+ * tools/deferral.py (MIT License, Copyright (c) 2025 Nous Research).
+ */
 import { newId, nowIso, type ToolCall, type ToolDescriptor, type ToolResult, type ToolSpec } from "@teambot/contracts";
 import type { LoopVerdict } from "./loop-guard.ts";
 import type { Prompts, ToolDoc } from "./prompts.ts";
@@ -135,6 +139,10 @@ async function bridgeCall(
   let loop: LoopVerdict | undefined;
   let anyError = false;
   for (const c of q.calls) {
+    if (st.end) {
+      results.push({ name: c.name, ok: false, error: "Skipped: the run is stopping." });
+      continue;
+    }
     const desc = offer.index.get(c.name);
     if (!desc || BRIDGE_TOOL_IDS.has(c.name)) {
       results.push({ name: c.name, ok: false, error: `Unknown tool "${c.name}". Find tools with tool_search first.` });
@@ -201,7 +209,7 @@ async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: ToolDescriptor, ra
     try {
       deps.changes.markApplied(changeProposalId);
     } catch (err) {
-      ctx.deps.bus.publish({ type: "system", runId: st.run.id, agentId: st.agent.id, data: { level: "warn", message: `change ${changeProposalId} not marked applied: ${errorMessage(err)}` } });
+      ctx.system(st, "warn", `change ${changeProposalId} not marked applied: ${errorMessage(err)}`);
     }
   }
 
@@ -242,7 +250,13 @@ async function waitForApproval(
   st.run.status = "waiting-approval";
   ctx.persist(st);
   try {
-    const decided = await approvals.waitFor(approvalId, st.signal);
+    let decided: Awaited<ReturnType<typeof approvals.waitFor>>;
+    try {
+      decided = await approvals.waitFor(approvalId, st.signal);
+    } catch (err) {
+      if (st.signal.aborted) throw err;
+      return { callId: call.id, ok: false, error: `Approval ${approvalId} could not be resolved: ${errorMessage(err)}`, gate: "denied", durationMs: 0, costUsd: 0 };
+    }
     if (decided.status !== "approved") {
       return { callId: call.id, ok: false, error: `Not approved (${decided.status}).`, gate: "denied", durationMs: 0, costUsd: 0 };
     }

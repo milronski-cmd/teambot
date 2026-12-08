@@ -92,7 +92,7 @@ export async function prepareSystem(ctx: EngineCtx, st: ActiveRun, prompts: Prom
       const text = recall.map((r) => r.trim()).filter(Boolean).join("\n\n");
       if (text) parts.push(prompts.render("memory", { memory: text }));
     } catch (err) {
-      deps.bus.publish({ type: "system", agentId: agent.id, runId: st.run.id, data: { level: "warn", message: `memory recall failed: ${errorMessage(err)}` } });
+      ctx.system(st, "warn", `memory recall failed: ${errorMessage(err)}`);
     }
   }
 

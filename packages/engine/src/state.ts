@@ -87,14 +87,21 @@ export class EngineCtx {
     }
   }
 
+  /** A "system" event about a run; never throws (a failing bus must not break a run or leave a rejected promise). */
+  system(st: ActiveRun, level: "info" | "warn" | "error", message: string): void {
+    this.emit(st, "system", { level, message });
+  }
+
   persist(st: ActiveRun): void {
     this.store.putRun(st.run);
     this.store.saveState(st.run, st.report, st.transcript);
   }
 
-  activeRun(runId: string): ActiveRun {
+  /** The active run a tool call belongs to; the caller's agent must own it (no acting on another agent's run). */
+  activeRun(runId: string, agentId: string): ActiveRun {
     const st = this.active.get(runId);
     if (!st) throw new Error(`Run ${runId} is not active in this engine`);
+    if (st.agent.id !== agentId) throw new Error(`Run ${runId} belongs to another agent`);
     return st;
   }
 }

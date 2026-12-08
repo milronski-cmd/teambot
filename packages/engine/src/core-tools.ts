@@ -234,7 +234,7 @@ export function coreTools(ctx: EngineCtx, docs: Map<string, ToolDoc>): { descrip
       requiresChangeProposal: false,
       deferred: false,
     };
-    const handler: ToolHandler = (input, tctx) => t.handler(ctx.activeRun(tctx.runId), input);
+    const handler: ToolHandler = (input, tctx) => t.handler(ctx.activeRun(tctx.runId, tctx.agent.id), input);
     return { descriptor, handler };
   });
 }

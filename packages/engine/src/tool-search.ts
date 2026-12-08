@@ -2,7 +2,7 @@
  * Ported from Hermes Agent tools/tool_search_catalog.py (MIT License,
  * Copyright (c) 2025 Nous Research). BM25 over name + source + description + parameter names,
  * with the rarest-token admission gate and the term-coverage floor. The Snowball stemmer is
- * replaced by a small suffix stripper for English and Dutch; the budgeted listing is simplified.
+ * replaced by a small English suffix stripper; the budgeted listing is simplified.
  */
 import type { ToolDescriptor } from "@teambot/contracts";
 

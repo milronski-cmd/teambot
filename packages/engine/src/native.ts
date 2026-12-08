@@ -54,7 +54,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
       if (st.signal.aborted) throw err;
       const next = models[modelIndex + 1];
       if (next && !st.agent.model.pauseInsteadOfWeakerFallback) {
-        deps.bus.publish({ type: "system", agentId: st.agent.id, runId: st.run.id, data: { level: "warn", message: `model ${model} failed (${errorMessage(err)}); falling back to ${next}` } });
+        ctx.system(st, "warn", `model ${model} failed (${errorMessage(err)}); falling back to ${next}`);
         modelIndex++;
         continue;
       }
@@ -90,7 +90,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
     const results: ChatPart[] = [];
     let loop: Extract<LoopVerdict, { kind: "loop" }> | undefined;
     for (const call of step.calls) {
-      if (loop || st.signal.aborted) {
+      if (loop || st.end || st.signal.aborted) {
         results.push({ type: "tool-result", callId: call.callId, toolId: call.toolId, output: { error: "Skipped: the run is stopping." }, isError: true });
         continue;
       }
@@ -162,7 +162,7 @@ export function budgetAllows(ctx: EngineCtx, st: ActiveRun): boolean {
     const spent = st.task.usage.costUsd + st.run.usage.costUsd;
     if (spent >= perTask) {
       st.end = { status: "paused", error: `Task budget of $${perTask} reached ($${spent.toFixed(4)} spent); the run is paused.` };
-      ctx.deps.bus.publish({ type: "budget.limit", agentId: st.agent.id, runId: st.run.id, taskId: st.task.id, data: { scope: `task:${st.task.id}`, limitUsd: perTask, spentUsd: spent } });
+      ctx.emit(st, "budget.limit", { scope: `task:${st.task.id}`, limitUsd: perTask, spentUsd: spent });
       return false;
     }
   }

@@ -5,7 +5,10 @@ import { paths } from "@teambot/store";
 import { budgetAllows, escalate } from "./native.ts";
 import type { Prompts } from "./prompts.ts";
 import type { ActiveRun, EngineCtx } from "./state.ts";
-import { addUsage, capOutput, errorMessage, normalizeUsage } from "./util.ts";
+import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage } from "./util.ts";
+
+/** Same rule as AgentDefinition.slug; the slug becomes a folder name under TEAMBOT_HOME. */
+const SAFE_SLUG = /^[a-z0-9-]+$/;
 
 /**
  * Environment variables the TeamBot MCP server reads to attribute calls to an agent and run.
@@ -29,6 +32,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
   const agent = st.agent;
   const resume = st.threadId ? store.cliSession(agent.id, st.threadId, driver.id) : undefined;
   st.external = { driver, ...(resume ? { sessionId: resume } : {}) };
+  if (!deps.workdirFor && !SAFE_SLUG.test(agent.slug)) throw new Error(`Agent slug "${agent.slug}" is not a valid folder name`);
   const cwd = deps.workdirFor?.(agent) ?? join(paths.agents(), agent.slug, "work");
   mkdirSync(cwd, { recursive: true });
   const mcpServers = await teambotMcp(ctx, st);
@@ -60,6 +64,9 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
         onEvent: (e) => recorder.onEvent(e),
         onPermission: (req) => permission(ctx, st, req),
       });
+    } catch (err) {
+      if (!(st.end && turn.signal.aborted && !st.signal.aborted)) throw err;
+      res = { usage: emptyUsage(), finish: "stopped" };
     } finally {
       st.signal.removeEventListener("abort", onAbort);
       recorder.flush();
@@ -145,7 +152,7 @@ class TurnRecorder {
         this.flushAssistant();
         const call = this.calls.get(e.callId);
         const toolId = call?.toolId ?? "unknown";
-        this.tool.push({ type: "tool-result", callId: e.callId, toolId, output: e.output, ...(e.isError ? { isError: true } : {}) });
+        this.tool.push({ type: "tool-result", callId: e.callId, toolId, output: capOutput(e.output, ctx.limits.maxToolResultChars), ...(e.isError ? { isError: true } : {}) });
         ctx.emit(st, "run.tool.result", {
           callId: call?.id ?? (e.callId.length >= 3 ? e.callId : newId("tcl")),
           ok: !e.isError,
@@ -208,8 +215,14 @@ class TurnRecorder {
 async function teambotMcp(ctx: EngineCtx, st: ActiveRun): Promise<McpServerConfig[]> {
   const mcp = ctx.deps.mcp;
   if (!mcp) return [];
-  ctx.served ??= mcp.serveTeamBotTools(ctx.deps.tools);
-  const served = await ctx.served;
+  const serving = (ctx.served ??= mcp.serveTeamBotTools(ctx.deps.tools));
+  let served: Awaited<typeof serving>;
+  try {
+    served = await serving;
+  } catch (err) {
+    if (ctx.served === serving) ctx.served = undefined;
+    throw new Error(`TeamBot's MCP server could not be started: ${errorMessage(err)}`);
+  }
   const [command, ...args] = served.stdioCommand;
   if (command) {
     const env: Record<string, string> = { [MCP_ENV.agentId]: st.agent.id, [MCP_ENV.runId]: st.run.id };
@@ -257,7 +270,7 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
     const decided = await approvals.waitFor(approval.id, st.signal);
     return decided.status === "approved";
   } catch (err) {
-    ctx.deps.bus.publish({ type: "system", agentId: st.agent.id, runId: st.run.id, data: { level: "warn", message: `approval for ${req.toolId} failed: ${errorMessage(err)}` } });
+    ctx.system(st, "warn", `approval for ${req.toolId} failed: ${errorMessage(err)}`);
     return false;
   } finally {
     if (st.run.status === "waiting-approval") {

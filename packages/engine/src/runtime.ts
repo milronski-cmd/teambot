@@ -76,6 +76,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     st.run.status = end.status;
     if (end.error) st.run.error = end.error;
     st.run.endedAt = nowIso();
+    ctx.active.delete(st.run.id);
     ctx.persist(st);
     ctx.emit(st, "run.finished", structuredClone(st.run));
     const result: EngineRun = { ...structuredClone(st.run), ...(st.report ? { report: structuredClone(st.report) } : {}) };
@@ -125,9 +126,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     if (!jobs.length) return;
     const work = Promise.allSettled(jobs.map((j) => Promise.resolve().then(j.job))).then((results) => {
       results.forEach((r, i) => {
-        if (r.status === "rejected") {
-          deps.bus.publish({ type: "system", agentId: run.agentId, runId: run.id, data: { level: "warn", message: `${jobs[i]?.name} after run failed: ${errorMessage(r.reason)}` } });
-        }
+        if (r.status === "rejected") ctx.system(st, "warn", `${jobs[i]?.name} after run failed: ${errorMessage(r.reason)}`);
       });
     });
     if (limits.afterRun === "await") return work;
