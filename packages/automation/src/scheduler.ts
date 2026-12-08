@@ -1,3 +1,5 @@
+// Catch-up of missed runs (count slots up to a cap, collapse them into one late run, book the misses as one line)
+// ports the design of Hermes Agent cron/missed_runs.py (MIT, Copyright (c) 2025 Nous Research).
 import { watch, type FSWatcher } from "node:fs";
 import { newId, Routine, type Notifier, type Task } from "@teambot/contracts";
 import { fromJson, toJson } from "@teambot/store";

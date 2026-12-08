@@ -1,3 +1,5 @@
+// Page-change detection (hash the fetched text, stay silent while unchanged, report a diff on change) ports the design
+// of Hermes Agent cron/monitor.py (MIT, Copyright (c) 2025 Nous Research).
 import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
