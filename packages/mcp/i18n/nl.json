@@ -1,0 +1,9 @@
+{
+  "oauth.done": "Je bent ingelogd bij {label}. Je kunt dit venster sluiten en teruggaan naar TeamBot.",
+  "oauth.failed": "Inloggen bij {label} is niet gelukt: {error}. Start het inloggen opnieuw vanuit TeamBot.",
+  "oauth.unknown": "Deze inloglink is niet (meer) geldig. Start het inloggen opnieuw vanuit TeamBot.",
+  "notify.needsAuth.title": "{label} wil dat je inlogt",
+  "notify.needsAuth.body": "TeamBot kan de tools van {label} pas gebruiken als je inlogt. Open de MCP-instellingen in de app om in te loggen.",
+  "event.serverFailed": "MCP-server {label} is niet bereikbaar: {error}. TeamBot probeert het op de achtergrond opnieuw.",
+  "event.serverRecovered": "MCP-server {label} is weer bereikbaar."
+}

@@ -3,9 +3,14 @@
   "version": "5.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@teambot/contracts": "workspace:*",
     "@teambot/store": "workspace:*",
     "zod": "^4.6.7"
