@@ -2,13 +2,17 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EvalReport } from "./types.ts";
 
-/** Writes `<runId>.json` and `latest-<mode>.json` (the baseline for the next run). Returns the run file path. */
-export function writeReport(dir: string, report: EvalReport): string {
+/**
+ * Writes `<runId>.json` and, unless `latest` is false, `latest-<mode>.json` (the baseline for the next run).
+ * A filtered run must not become the baseline: its metrics cover a different set of scenarios.
+ * Returns the run file path.
+ */
+export function writeReport(dir: string, report: EvalReport, opts: { latest?: boolean } = {}): string {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${report.runId}.json`);
   const json = `${JSON.stringify(report, null, 2)}\n`;
   writeFileSync(file, json);
-  writeFileSync(join(dir, `latest-${report.mode}.json`), json);
+  if (opts.latest !== false) writeFileSync(join(dir, `latest-${report.mode}.json`), json);
   return file;
 }
 

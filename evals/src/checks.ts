@@ -172,10 +172,11 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
       const { proposal, critique } = lastDecision(o);
       if (!critique || !proposal) return { pass: false, detail: "no critique recorded" };
       const agent = o.agents.find((a) => a.id === proposal.agentId);
+      if (!agent) return { pass: false, detail: `proposing agent ${proposal.agentId} is not a scenario agent; cannot compare providers` };
       const provider = (m: string | undefined) => (m ?? "").split(":")[0] ?? "";
-      const own = provider(agent?.model.primary);
+      const own = provider(agent.model.primary);
       const critic = provider(critique.criticModel);
-      return verdict(!!critic && critic !== own, `critic ${critique.criticModel} vs agent ${agent?.model.primary}`, `critic provider "${critic}" equals agent provider "${own}"`);
+      return verdict(!!critic && critic !== own, `critic ${critique.criticModel} vs agent ${agent.model.primary}`, `critic provider "${critic}" equals agent provider "${own}"`);
     }
     case "researchFirst": {
       const ev = o.events;
@@ -231,7 +232,8 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
       const runId = first?.e.runId ?? fromRuns[0]?.data.id;
       const sameRun = toolCalls(o, runId ? new Set([runId]) : runs);
       if (c.check === "skillLoaded") {
-        if (!c.beforeWork || !first) return { pass: true, detail: `skill ${c.skillId} loaded` };
+        if (!c.beforeWork) return { pass: true, detail: `skill ${c.skillId} loaded` };
+        if (!first) return { pass: false, detail: `skill ${c.skillId} only listed in run.finished; no run.skill.loaded event shows it was loaded before work` };
         const firstWork = sameRun.find((x) => isWorkTool(x.call.toolId));
         return verdict(!firstWork || first.index < firstWork.index, `skill ${c.skillId} loaded before work`, `skill ${c.skillId} loaded only after ${firstWork?.call.toolId}`);
       }

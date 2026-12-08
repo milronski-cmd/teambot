@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -66,16 +66,43 @@ describe("runEvals", () => {
     expect(broken.scenarios[0]!.status).not.toBe("passed");
   });
 
-  it("writes a parseable report and a latest-<mode> baseline, and compares against it", async () => {
+  it("writes a parseable report, keeps filtered runs out of the latest-<mode> baseline, and compares against a baseline", async () => {
     const dir = mkdtempSync(join(tmpdir(), "teambot-evals-"));
     dirs.push(dir);
     const first = await runEvals({ services: (env) => createReferenceServices(env), filter: { families: ["doing-nothing"] }, reportDir: dir });
-    const baseline = readReport(join(dir, "latest-offline.json"));
+    expect(existsSync(join(dir, "latest-offline.json"))).toBe(false);
+    const baseline = readReport(join(dir, `${first.runId}.json`));
     expect(baseline.runId).toBe(first.runId);
+    const unfiltered = await runEvals({ services: (env) => createReferenceServices(env), scenarios: [memoryOnly], reportDir: dir });
+    expect(readReport(join(dir, "latest-offline.json")).runId).toBe(unfiltered.runId);
     const second = await runEvals({ services: (env) => createReferenceServices(env, { ledgerIgnoresCooldown: true }), filter: { families: ["doing-nothing"] }, baseline });
     expect(second.regressions.some((x) => x.startsWith("unnecessaryChangeRate"))).toBe(true);
     expect(second.metrics.find((m) => m.name === "unnecessaryChangeRate")?.delta).toBeGreaterThan(0);
   }, 30_000);
+
+  it("fails a step whose service call never settles instead of hanging the run", async () => {
+    const r = await runEvals({
+      services: (env) => {
+        const svc = createReferenceServices(env);
+        svc.memory!.search = () => new Promise<never>(() => {});
+        return svc;
+      },
+      scenarios: [memoryOnly],
+      timeoutMs: 200,
+    });
+    expect(r.scenarios[0]).toMatchObject({ status: "error" });
+    expect(r.scenarios[0]!.error).toMatch(/timeout after 200ms in memory\.search/);
+  });
+
+  it("skips a scenario none of whose checks apply in this mode instead of passing it unscored", async () => {
+    const liveOnly: ScenarioInput = { ...memoryOnly, id: "live-only", checks: [{ check: "judge", rubric: "do-nothing", modes: ["live"] }] };
+    const r = await runEvals({ services: (env) => createReferenceServices(env), scenarios: [liveOnly], concurrency: Number.NaN });
+    expect(r.scenarios[0]).toMatchObject({ status: "skipped", skipReason: "no checks apply in offline mode" });
+  });
+
+  it("rejects fixture skill names that are paths", () => {
+    expect(() => Scenario.parse({ ...memoryOnly, skills: ["../../secrets"] })).toThrow();
+  });
 
   it("requires a real model gateway for live mode", async () => {
     await expect(runEvals({ services: (env) => ({ bus: env.bus }), mode: "live" })).rejects.toThrow(/live mode/);
@@ -88,6 +115,15 @@ describe("runEvals", () => {
     expect(r.scenarios[0]!.status).toBe("passed");
     expect(r.scenarios[0]!.usage.calls).toBeGreaterThan(0);
     expect(r.models.act).toBe("scripted:act");
+  });
+
+  it("counts live judge calls in the scenario usage", async () => {
+    const judged: ScenarioInput = { ...memoryOnly, id: "judged", checks: [...memoryOnly.checks, { check: "judge", rubric: "do-nothing", subject: "$hits", critical: false }] };
+    const live = new ScriptedModelGateway({ script: { onUnmatched: "stop" } });
+    const judge = new ScriptedModelGateway({ script: { rules: [{ when: { role: "critic" }, respond: { json: { pass: true, reason: "ok" } } }] } });
+    const r = await runEvals({ services: (env) => createReferenceServices(env), mode: "live", model: live, judgeModel: judge, scenarios: [judged] });
+    expect(r.scenarios[0]!.checks.find((c) => c.check === "judge")?.pass).toBe(true);
+    expect(r.scenarios[0]!.usage.calls).toBe(live.calls().length + judge.calls().length);
   });
 });
 

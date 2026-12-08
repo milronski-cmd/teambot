@@ -350,6 +350,7 @@ export class RecordingModelGateway implements LoggedModelGateway {
     const started = Date.now();
     let usage = zeroUsage();
     let model: string = req.model ?? req.role ?? "unknown";
+    let error: string | undefined;
     try {
       for await (const chunk of this.inner.stream(req)) {
         if (chunk.type === "finish") {
@@ -358,10 +359,11 @@ export class RecordingModelGateway implements LoggedModelGateway {
         }
         yield chunk;
       }
-      this.record("stream", req, model, usage, started);
     } catch (err) {
-      this.record("stream", req, model, usage, started, String(err));
+      error = String(err);
       throw err;
+    } finally {
+      this.record("stream", req, model, usage, started, error);
     }
   }
 
@@ -379,9 +381,14 @@ export class RecordingModelGateway implements LoggedModelGateway {
 
   async embed(texts: string[]): Promise<number[][]> {
     const started = Date.now();
-    const out = await this.inner.embed(texts);
-    this.record("embed", undefined, "embedding", zeroUsage(), started);
-    return out;
+    try {
+      const out = await this.inner.embed(texts);
+      this.record("embed", undefined, "embedding", zeroUsage(), started);
+      return out;
+    } catch (err) {
+      this.record("embed", undefined, "embedding", zeroUsage(), started, String(err));
+      throw err;
+    }
   }
 
   resolve(role: ModelRole): Promise<ModelRef> {

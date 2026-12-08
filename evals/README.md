@@ -38,8 +38,9 @@ console.log(renderSummary(report));
 
 CLI (plain node, no build): `node evals/src/cli.ts --wiring <module.ts> [--mode live] [--family memory] [--id x] [--tag t]
 [--report-dir d] [--baseline report.json] [--concurrency n]`. The wiring module exports `createEvalServices(env)` and, for
-live mode, `createModelGateway()`. Without `--baseline` the CLI compares with `latest-<mode>.json` in the report dir.
-Exit code 0 only when every threshold holds, nothing regressed and no scenario errored.
+live mode, `createModelGateway()`. Without `--baseline` an unfiltered run compares with `latest-<mode>.json` in the report
+dir; a filtered run (`--family`, `--id`, `--tag`) has no default baseline and does not replace it, because its metrics
+cover other scenarios. Exit code 0 only when every threshold holds, nothing regressed and no scenario errored.
 
 ### `runEvals(deps)`
 
@@ -53,8 +54,8 @@ Exit code 0 only when every threshold holds, nothing regressed and no scenario e
 | `filter` | `{ families?, ids?, tags? }` | |
 | `thresholds` | `ThresholdConfig` | Default `evals/thresholds.json` (offline: perfect; live: e.g. contradiction ≥ 80%, unnecessary change ≤ 10%). |
 | `baseline` | `EvalReport` | Metrics that move the wrong way by more than `maxDrift` become regressions and fail the run. |
-| `reportDir` | `string` | Writes `<runId>.json` and `latest-<mode>.json`. |
-| `timeoutMs`, `concurrency` | `number` | Defaults 15 s offline / 10 min live; 1. |
+| `reportDir` | `string` | Writes `<runId>.json` and, for unfiltered runs, `latest-<mode>.json`. |
+| `timeoutMs`, `concurrency` | `number` | Bound on every service call and on each wait for a task or run (a call that never settles fails its step); defaults 15 s offline / 10 min live; 1. |
 | `agentModel`, `criticModel` | `ModelChoice`, `string` | Live: models for the fixture agents (default: gateway roles `act` / `critic`). |
 | `fixturesDir`, `promptsDir` | `string` | Default `evals/fixtures`, `prompts/evals`. |
 | `bus` | `EventBus` | Optional: progress as `system` events (dashboard). |
@@ -63,7 +64,8 @@ Exit code 0 only when every threshold holds, nothing regressed and no scenario e
 `ScenarioEnv` = `{ mode, scenario, db: Db (in-memory), bus: EventLog on db, model: LoggedModelGateway, home: temp dir,
 fixturesDir, now }`. `EvalServices` = `{ bus (required), orchestrator?, council?, ledger?, memory?, skills?, agents?,
 tools?, close? }` (contract interfaces). A scenario whose services are missing is **skipped**, not failed, so the suite
-can run during partial integration.
+can run during partial integration. A scenario none of whose checks apply in the current mode (for example only `judge`
+checks offline) is skipped as well, never passed unscored.
 
 What the wiring must do: pass `env.model` to every package that calls a model; let all packages publish on one bus
 (`env.bus` or their own, returned as `bus`); the harness registers the scenario's fixture data tools in `tools`

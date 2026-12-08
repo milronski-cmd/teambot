@@ -29,6 +29,15 @@ export interface StepContext {
 const SETTLED: Task["status"][] = ["done", "failed", "cancelled", "blocked", "waiting-user", "waiting-approval", "paused"];
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Bounds one service call, so an implementation that never settles fails its step instead of stalling the whole run. */
+export function within<T>(what: string, ms: number, work: Promise<T> | T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout after ${ms}ms in ${what}`)), ms);
+  });
+  return Promise.race([Promise.resolve(work), timeout]).finally(() => clearTimeout(timer));
+}
+
 async function quiet(events: TeamBotEvent[], ms = 40, maxMs = 2000): Promise<void> {
   const until = Date.now() + maxMs;
   let seen = events.length;
@@ -94,25 +103,25 @@ export async function runStep(raw: Step, svc: EvalServices, ctx: StepContext): P
         ...(step.type ? { type: step.type } : {}),
         ...(step.doneWhen ? { doneWhen: step.doneWhen } : {}),
       });
-      const task = await orch.submit(assignment, step.from);
+      const task = await within("orchestrator.submit", ctx.timeoutMs, orch.submit(assignment, step.from));
       return step.wait ? waitForTask(orch, task.id, ctx) : task;
     }
     case "chat": {
       const orch = need(svc, "orchestrator");
-      const res = await orch.chat({ text: step.text, ...(step.agent ? { agentId: agentBy(ctx, step.agent).id } : {}) });
+      const res = await within("orchestrator.chat", ctx.timeoutMs, orch.chat({ text: step.text, ...(step.agent ? { agentId: agentBy(ctx, step.agent).id } : {}) }));
       const done = await waitForRun(res.run, ctx);
       return { ...done, threadId: res.threadId };
     }
     case "deliberate": {
       const council = need(svc, "council");
-      return council.deliberate(step.proposal as Parameters<typeof council.deliberate>[0]);
+      return within("council.deliberate", ctx.timeoutMs, council.deliberate(step.proposal as Parameters<typeof council.deliberate>[0]));
     }
     case "proposeChange":
-      return need(svc, "ledger").propose(agentBy(ctx, step.agent).id, ChangeProposal.parse(step.proposal), step.taskId);
+      return within("ledger.propose", ctx.timeoutMs, need(svc, "ledger").propose(agentBy(ctx, step.agent).id, ChangeProposal.parse(step.proposal), step.taskId));
     case "markApplied":
       return need(svc, "ledger").markApplied(step.id, step.baseline);
     case "evaluateChange":
-      return need(svc, "ledger").evaluate(step.id, step.result);
+      return within("ledger.evaluate", ctx.timeoutMs, need(svc, "ledger").evaluate(step.id, step.result));
     case "memoryWrite":
       return need(svc, "memory").write(memoryItem(step.item), step.actor);
     case "memorySupersede":
@@ -133,25 +142,25 @@ export async function runStep(raw: Step, svc: EvalServices, ctx: StepContext): P
     case "memoryGet":
       return need(svc, "memory").get(step.id) ?? null;
     case "memorySearch":
-      return need(svc, "memory").search({ includeExpired: false, limit: 12, ...step.search } as Parameters<NonNullable<EvalServices["memory"]>["search"]>[0]);
+      return within("memory.search", ctx.timeoutMs, need(svc, "memory").search({ includeExpired: false, limit: 12, ...step.search } as Parameters<NonNullable<EvalServices["memory"]>["search"]>[0]));
     case "memoryContext":
-      return need(svc, "memory").contextFor(agentBy(ctx, step.agent), step.query, step.maxTokens);
+      return within("memory.contextFor", ctx.timeoutMs, need(svc, "memory").contextFor(agentBy(ctx, step.agent), step.query, step.maxTokens));
     case "memoryCapture": {
       const transcript: ChatMessage[] = step.transcript.map((m) => ({ role: m.role, parts: [{ type: "text", text: m.text }] }));
-      return need(svc, "memory").captureFromTurn(agentBy(ctx, step.agent), transcript, step.runId);
+      return within("memory.captureFromTurn", ctx.timeoutMs, need(svc, "memory").captureFromTurn(agentBy(ctx, step.agent), transcript, step.runId));
     }
     case "memoryJournal":
       return need(svc, "memory").journal(step.limit);
     case "memoryDream":
-      return need(svc, "memory").dream();
+      return within("memory.dream", ctx.timeoutMs, need(svc, "memory").dream());
     case "skillInstall":
-      return need(svc, "skills").install({ kind: "file", ref: skillFixturePath(ctx.fixturesDir, step.fixture) });
+      return within("skills.install", ctx.timeoutMs, need(svc, "skills").install({ kind: "file", ref: skillFixturePath(ctx.fixturesDir, step.fixture) }));
     case "skillOffer": {
-      const offer = await need(svc, "skills").offer(agentBy(ctx, step.agent), { type: step.taskType, text: step.text });
+      const offer = await within("skills.offer", ctx.timeoutMs, need(svc, "skills").offer(agentBy(ctx, step.agent), { type: step.taskType, text: step.text }));
       return { ...offer, ids: [...offer.required, ...offer.fixed, ...offer.suggested.map((s) => s.skillId)], suggestedIds: offer.suggested.map((s) => s.skillId) };
     }
     case "skillLoad":
-      return need(svc, "skills").load(step.skillId, step.runId);
+      return within("skills.load", ctx.timeoutMs, need(svc, "skills").load(step.skillId, step.runId));
     case "skillAssert":
       return need(svc, "skills").assertRequiredLoaded(step.taskType, step.runId);
     case "goalUpsert": {

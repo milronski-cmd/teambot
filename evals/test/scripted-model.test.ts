@@ -96,4 +96,12 @@ describe("RecordingModelGateway", () => {
     expect(calls[0]!.usage.outputTokens).toBeGreaterThan(0);
     expect(calls[1]!.error).toBeTruthy();
   });
+
+  it("records a stream the consumer stops early", async () => {
+    const inner = new ScriptedModelGateway({ script: { rules: [{ when: { role: "act" }, respond: { text: "a longer answer" } }] } });
+    const rec = new RecordingModelGateway({ inner });
+    for await (const chunk of rec.stream({ role: "act", messages: [user("hoi")] })) if (chunk.type === "text") break;
+    expect(rec.calls()).toHaveLength(1);
+    expect(rec.calls()[0]).toMatchObject({ kind: "stream", role: "act" });
+  });
 });

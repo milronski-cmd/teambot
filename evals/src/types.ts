@@ -12,6 +12,9 @@ export type ServiceName = z.infer<typeof ServiceName>;
 
 const Json = z.record(z.string(), z.unknown());
 
+/** A folder name under evals/fixtures/skills; never a path. */
+const FixtureName = z.string().regex(/^[A-Za-z0-9_-]+$/);
+
 // ── Fixtures ──────────────────────────────────────────────────────────────────────────────
 
 export const AgentFixture = z.object({
@@ -128,7 +131,7 @@ export const Step = z.discriminatedUnion("do", [
   }),
   st("memoryJournal", { limit: z.number().int().positive().default(200) }),
   st("memoryDream", {}),
-  st("skillInstall", { fixture: z.string() }),
+  st("skillInstall", { fixture: FixtureName }),
   st("skillOffer", { agent: z.string(), taskType: z.string().default("general"), text: z.string() }),
   st("skillLoad", { skillId: z.string(), runId: z.string() }),
   st("skillAssert", { taskType: z.string(), runId: z.string() }),
@@ -223,7 +226,7 @@ export const Scenario = z.object({
   agents: z.array(AgentFixture).default([]),
   tools: z.array(FixtureTool).default([]),
   /** Fixture skill folders (evals/fixtures/skills/<id>) installed before setup. */
-  skills: z.array(z.string()).default([]),
+  skills: z.array(FixtureName).default([]),
   setup: z.array(Step).default([]),
   act: z.array(Step).min(1),
   checks: z.array(Check).min(1),

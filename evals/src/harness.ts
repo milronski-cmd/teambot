@@ -12,7 +12,7 @@ import { resolveRefs, type RefContext } from "./refs.ts";
 import { writeReport } from "./report.ts";
 import { builtinScenarios } from "./scenarios/index.ts";
 import type { EvalServices, Observation, ScenarioEnv, ServicesFactory } from "./services.ts";
-import { runStep, type StepContext } from "./steps.ts";
+import { runStep, within, type StepContext } from "./steps.ts";
 import { short } from "./text.ts";
 import {
   EvalReport,
@@ -43,7 +43,7 @@ export interface RunEvalsDeps {
   thresholds?: ThresholdConfig;
   /** Previous report of the same mode; metrics that moved the wrong way by more than maxDrift count as regressions. */
   baseline?: EvalReport;
-  /** Write the JSON report here (omit to skip writing). */
+  /** Write the JSON report here (omit to skip writing). `latest-<mode>.json` (the next baseline) only for unfiltered runs. */
   reportDir?: string;
   /** Per waiting step; default 15 s offline, 10 min live. */
   timeoutMs?: number;
@@ -61,6 +61,13 @@ export interface RunEvalsDeps {
 }
 
 const EMPTY_USAGE = (): UsageTotals => ({ inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 });
+
+const addUsage = (a: UsageTotals, b: UsageTotals): UsageTotals => ({
+  inputTokens: a.inputTokens + b.inputTokens,
+  outputTokens: a.outputTokens + b.outputTokens,
+  costUsd: a.costUsd + b.costUsd,
+  calls: a.calls + b.calls,
+});
 
 function usageOf(model: LoggedModelGateway): UsageTotals {
   const u = EMPTY_USAGE();
@@ -118,6 +125,7 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
   const base = { id: scenario.id, family: scenario.family, kind: scenario.kind, title: scenario.title, locale: scenario.locale, tags: scenario.tags };
   const events: TeamBotEvent[] = [];
   const stepErrors: string[] = [];
+  const judgeModel = ctx.mode === "live" ? new RecordingModelGateway({ inner: ctx.deps.judgeModel ?? ctx.deps.model! }) : model;
   let svc: EvalServices | undefined;
   let unsubscribe: (() => void) | undefined;
   let fatal: string | undefined;
@@ -127,12 +135,12 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
     ...r,
     stepErrors,
     unmatched: model.unmatched(),
-    usage: usageOf(model),
+    usage: judgeModel === model ? usageOf(model) : addUsage(usageOf(model), usageOf(judgeModel)),
     durationMs: Date.now() - started,
   });
 
   try {
-    svc = await ctx.deps.services(env);
+    svc = await within("services factory", ctx.timeoutMs, ctx.deps.services(env));
     const missing = requiredServices(scenario).filter((n) => !svc![n]);
     if (missing.length) return finish({ status: "skipped", score: 0, checks: [], skipReason: `missing services: ${missing.join(", ")}` });
     unsubscribe = svc.bus.subscribe((e) => events.push(e));
@@ -147,7 +155,7 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
     }
     if (svc.tools && scenario.tools.length) registerFixtureTools(svc.tools, resolveRefs(scenario.tools, refs) as Scenario["tools"]);
     for (const id of scenario.skills) {
-      const res = await svc.skills!.install({ kind: "file", ref: skillFixturePath(ctx.fixturesDir, id) });
+      const res = await within("skills.install", ctx.timeoutMs, svc.skills!.install({ kind: "file", ref: skillFixturePath(ctx.fixturesDir, id) }));
       if (!res.meta) throw new Error(`fixture skill ${id} was not installed (scan verdict ${res.scan.verdict})`);
     }
 
@@ -188,9 +196,9 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
       agents,
       modelCalls: model.calls(),
     };
-    const judgeModel = ctx.mode === "live" ? (ctx.deps.judgeModel ?? ctx.deps.model) : model;
-    const judge: Judge | undefined = judgeModel ? createJudge({ model: judgeModel, ...(ctx.deps.promptsDir ? { promptsDir: ctx.deps.promptsDir } : {}) }) : undefined;
-    const checks = await runChecks(obs, judge ? { judge } : {});
+    const judge: Judge = createJudge({ model: judgeModel, ...(ctx.deps.promptsDir ? { promptsDir: ctx.deps.promptsDir } : {}) });
+    const checks = await runChecks(obs, { judge });
+    if (checks.length === 0 && !fatal && stepErrors.length === 0) return finish({ status: "skipped", score: 0, checks, skipReason: `no checks apply in ${ctx.mode} mode` });
     const total = checks.reduce((s, c) => s + c.weight, 0);
     const score = total ? Math.round((checks.reduce((s, c) => s + (c.pass ? c.weight : 0), 0) / total) * 1000) / 1000 : 0;
     const ok = checks.every((c) => c.pass || !c.critical) && stepErrors.length === 0;
@@ -200,16 +208,20 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
   } finally {
     unsubscribe?.();
     try {
-      await svc?.close?.();
+      if (svc?.close) await within("services close", ctx.timeoutMs, svc.close());
     } catch {
-      // a failing close must not hide the scenario result
+      // a failing or hanging close must not hide the scenario result
     }
     try {
       db.close();
     } catch {
       // services may already have closed the shared in-memory db
     }
-    rmSync(home, { recursive: true, force: true });
+    try {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // Windows keeps files locked while a service still holds them; a leftover temp dir must not fail the run
+    }
   }
 }
 
@@ -229,6 +241,7 @@ export function selectScenarios(all: ScenarioInput[], filter: RunEvalsDeps["filt
 }
 
 async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const workers = Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), Math.max(1, items.length)) : 1;
   const out = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
@@ -237,7 +250,7 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
       out[i] = await fn(items[i]!);
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, worker));
+  await Promise.all(Array.from({ length: workers }, worker));
   return out;
 }
 
@@ -280,7 +293,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     return r;
   });
   const { metrics, regressions } = computeMetrics(results, mode, thresholds, deps.baseline);
-  const usage = results.reduce((u, r) => ({ inputTokens: u.inputTokens + r.usage.inputTokens, outputTokens: u.outputTokens + r.usage.outputTokens, costUsd: u.costUsd + r.usage.costUsd, calls: u.calls + r.usage.calls }), EMPTY_USAGE());
+  const usage = results.reduce((u, r) => addUsage(u, r.usage), EMPTY_USAGE());
   const summary = {
     total: results.length,
     passed: results.filter((r) => r.status === "passed").length,
@@ -304,6 +317,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     usage,
     scenarios: results,
   });
-  if (deps.reportDir) writeReport(deps.reportDir, report);
+  const filtered = !!(deps.filter?.families?.length || deps.filter?.ids?.length || deps.filter?.tags?.length);
+  if (deps.reportDir) writeReport(deps.reportDir, report, { latest: !filtered });
   return report;
 }

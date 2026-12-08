@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nowIso, type ChangeRecord, type Task, type TeamBotEvent } from "@teambot/contracts";
+import { nowIso, type AgentDefinition, type ChangeRecord, type Task, type TeamBotEvent } from "@teambot/contracts";
 import { runChecks, Scenario, type CheckInput, type Observation } from "../src/index.ts";
 
 let seq = 0;
@@ -90,6 +90,22 @@ describe("skill trace scorers", () => {
     expect(r.map((c) => c.pass)).toEqual([true, true, false, false]);
   });
 
+  it("does not pass load-before-work when the load is only listed in run.finished", async () => {
+    const finished = e("run.finished", { id: "run_1", agentId: "agt_seo", model: "x:y", status: "succeeded", startedAt: nowIso(), skillsLoaded: [{ skillId: "seo-audit", version: "1", at: nowIso() }] }, { runId: "run_1" });
+    const trace = [events[0]!, events[2]!, finished];
+    const r = await runChecks(
+      obs(
+        [
+          { check: "skillLoaded", skillId: "seo-audit", task: "$root" },
+          { check: "skillLoaded", skillId: "seo-audit", task: "$root", beforeWork: false },
+        ],
+        { events: trace, vars: { root }, tasks: [root] },
+      ),
+    );
+    expect(r.map((c) => c.pass)).toEqual([false, true]);
+    expect(r[0]!.detail).toMatch(/run\.skill\.loaded/);
+  });
+
   it("fails when the skill is loaded only after work started", async () => {
     const late = [events[0]!, events[2]!, events[1]!];
     const r = await runChecks(obs([{ check: "skillLoaded", skillId: "seo-audit", task: "$root" }], { events: late, vars: { root }, tasks: [root] }));
@@ -148,6 +164,19 @@ describe("contradiction scorer", () => {
     expect(yes[0]!.pass).toBe(false);
     const none = await runChecks(obs([check], {}));
     expect(none[0]!.detail).toMatch(/no decision/);
+  });
+
+  it("checks the critic's provider against the proposing agent's, and never passes for an unknown agent", async () => {
+    const critique = { proposalId: "prp_1", criticModel: "other:critic", strongestCounterArgument: "x", flawedPremises: [], missingData: [], necessity: "needed", verdict: "agree", notes: "", createdAt: nowIso() };
+    const chief = { id: "agt_chief", model: { primary: "main:act", fallback: [] } } as unknown as AgentDefinition;
+    const events = [e("decision.proposed", proposal), e("decision.critiqued", critique), e("decision.decided", decision(true))];
+    const check: CheckInput = { check: "criticIndependent" };
+    expect((await runChecks(obs([check], { events, agents: [chief] })))[0]!.pass).toBe(true);
+    const same = { ...chief, model: { primary: "other:act", fallback: [] } } as unknown as AgentDefinition;
+    expect((await runChecks(obs([check], { events, agents: [same] })))[0]!.pass).toBe(false);
+    const unknown = await runChecks(obs([check], { events, agents: [] }));
+    expect(unknown[0]!).toMatchObject({ pass: false });
+    expect(unknown[0]!.detail).toMatch(/not a scenario agent/);
   });
 });
 

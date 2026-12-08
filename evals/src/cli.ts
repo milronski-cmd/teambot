@@ -7,7 +7,7 @@ import { teambotHome } from "@teambot/store";
 import { runEvals } from "./harness.ts";
 import { readReport, renderSummary } from "./report.ts";
 import type { ServicesFactory } from "./services.ts";
-import { Family } from "./types.ts";
+import { Family, Mode } from "./types.ts";
 
 /**
  * node evals/src/cli.ts --wiring <module.ts> [--mode offline|live] [--family memory] [--id x] [--tag t]
@@ -32,7 +32,17 @@ if (!values.wiring) {
   console.error("usage: node evals/src/cli.ts --wiring <module.ts> [--mode offline|live] [--family f] [--id i] [--report-dir d] [--baseline file]");
   process.exit(2);
 }
-const mode = values.mode === "live" ? "live" : "offline";
+const parsedMode = Mode.safeParse(values.mode);
+if (!parsedMode.success) {
+  console.error(`--mode must be offline or live, got "${values.mode}"`);
+  process.exit(2);
+}
+const mode = parsedMode.data;
+const concurrency = values.concurrency === undefined ? undefined : Number(values.concurrency);
+if (concurrency !== undefined && !(Number.isInteger(concurrency) && concurrency >= 1)) {
+  console.error(`--concurrency must be a positive integer, got "${values.concurrency}"`);
+  process.exit(2);
+}
 const wiringPath = isAbsolute(values.wiring) ? values.wiring : resolve(process.cwd(), values.wiring);
 const wiring = (await import(pathToFileURL(wiringPath).href)) as { createEvalServices?: ServicesFactory; createModelGateway?: () => ModelGateway | Promise<ModelGateway> };
 if (!wiring.createEvalServices) {
@@ -45,7 +55,8 @@ if (mode === "live" && !model) {
   process.exit(2);
 }
 const reportDir = values["report-dir"] ?? join(teambotHome(), "evals", "reports");
-const baselineFile = values.baseline ?? join(reportDir, `latest-${mode}.json`);
+const filtered = !!(values.family?.length || values.id?.length || values.tag?.length);
+const baselineFile = values.baseline ?? (filtered ? undefined : join(reportDir, `latest-${mode}.json`));
 const report = await runEvals({
   services: wiring.createEvalServices,
   mode,
@@ -55,10 +66,8 @@ const report = await runEvals({
     ...(values.id ? { ids: values.id } : {}),
     ...(values.tag ? { tags: values.tag } : {}),
   },
-  ...(existsSync(baselineFile) ? { baseline: readReport(baselineFile) } : {}),
+  ...(baselineFile && existsSync(baselineFile) ? { baseline: readReport(baselineFile) } : {}),
   reportDir,
-  ...(values.concurrency ? { concurrency: Number(values.concurrency) } : {}),
+  ...(concurrency ? { concurrency } : {}),
 });
-console.log(renderSummary(report));
-console.log(`\nReport: ${join(reportDir, `${report.runId}.json`)}`);
-process.exit(report.pass ? 0 : 1);
+process.stdout.write(`${renderSummary(report)}\n\nReport: ${join(reportDir, `${report.runId}.json`)}\n`, () => process.exit(report.pass ? 0 : 1));
