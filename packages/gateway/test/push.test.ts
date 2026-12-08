@@ -84,7 +84,7 @@ describe("APNs", () => {
   async function fakeApns(respond: (n: number) => { status: number; reason?: string }) {
     const seen: { headers: http2.IncomingHttpHeaders; body: string }[] = [];
     server = http2.createServer();
-    server.on("stream", (stream, headers) => {
+    server.on("stream", (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
       let body = "";
       stream.setEncoding("utf8");
       stream.on("data", (c: string) => (body += c));
