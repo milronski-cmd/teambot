@@ -158,11 +158,18 @@ export async function askPermission(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
+  let onAbort = () => {};
+  const aborted = new Promise<false>((resolve) => {
+    onAbort = () => resolve(false);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
   try {
-    const answer = await onPermission(req);
+    const answer = await Promise.race([Promise.resolve().then(() => onPermission(req)), aborted]);
     return answer === true && !signal?.aborted;
   } catch {
     return false;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 
