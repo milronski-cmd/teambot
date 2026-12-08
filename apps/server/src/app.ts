@@ -5,7 +5,7 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { API_PREFIX, Api, type ApiRoutes } from "@teambot/contracts";
-import { authenticate, createRateLimiter, defaultRemoteAddress, isLoopbackAddress, isLoopbackHost, isLoopbackOrigin, SESSION_COOKIE } from "./auth.ts";
+import { allLoopback, authenticate, createRateLimiter, defaultRemoteAddress, isLoopbackAddress, isLoopbackOrigin, requestHosts, SESSION_COOKIE } from "./auth.ts";
 import { HttpError, Router, errorResponse, type AppEnv, type ResponseValidation } from "./http.ts";
 import { actorOf, registerRoutes } from "./routes.ts";
 import type { AvailableServices } from "./services.ts";
@@ -76,7 +76,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         cookie: c.req.header("cookie"),
         queryToken: isEvents ? c.req.query("access_token") : undefined,
         remoteAddress: c.get("remoteAddress"),
-        host: c.req.header("host"),
+        hosts: requestHosts(c),
         origin: c.req.header("origin"),
       },
     );
@@ -90,7 +90,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.get(API_PREFIX + EXTRA_ROUTES.session.path, (c) => {
     if (deps.allowLoopbackBootstrap === false) throw new HttpError(403, "bootstrap-disabled");
     const origin = c.req.header("origin");
-    if (!isLoopbackAddress(c.get("remoteAddress")) || !isLoopbackHost(c.req.header("host")) || (origin && !isLoopbackOrigin(origin, extraOrigins))) {
+    if (!isLoopbackAddress(c.get("remoteAddress")) || !allLoopback(requestHosts(c)) || (origin && !isLoopbackOrigin(origin, extraOrigins))) {
       throw new HttpError(403, "loopback-only");
     }
     c.header("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(deps.sessionToken)}; Path=/; HttpOnly; SameSite=Strict`);
@@ -137,7 +137,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 function mountWeb(app: Hono<AppEnv>, root: string): void {
   const index = () => readFileSync(join(root, "index.html"), "utf8");
   // Same DNS-rebinding guard as the API: the dashboard is only served under a loopback host name.
-  app.use("*", async (c, next) => (isLoopbackHost(c.req.header("host")) ? next() : c.text("forbidden", 403)));
+  app.use("*", async (c, next) => (allLoopback(requestHosts(c)) ? next() : c.text("forbidden", 403)));
   app.use("*", serveStatic({ root }));
   app.get("*", (c) => {
     if (c.req.path.startsWith("/api/")) return c.json({ error: "not-found" }, 404);

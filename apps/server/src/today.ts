@@ -21,15 +21,11 @@ export function goalProgress(g: Goal): number | undefined {
   return ps.length === 0 ? undefined : ps.reduce((a, b) => a + b, 0) / ps.length;
 }
 
-const isToday = (iso: string | undefined, now: Date) => {
-  if (!iso) return false;
-  const d = new Date(iso);
-  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-};
+const withinDay = (iso: string, now: Date) => now.getTime() - Date.parse(iso) < 86_400_000;
 
 /**
  * The "Today" screen. Only what needs the user or shows a result: finished tasks whose outcome was
- * "nothing-needed" are folded into one quiet line each instead of being listed as results.
+ * "nothing-needed" are folded into one quiet line each (last 24 hours) instead of being listed as results.
  */
 export function buildToday(s: AvailableServices, now = new Date(), maxResults = 10): TodaySummary {
   const agents = s.registry ? s.registry.list().map((agent) => ({ agent, status: s.registry!.status(agent.id) })) : [];
@@ -38,7 +34,7 @@ export function buildToday(s: AvailableServices, now = new Date(), maxResults = 
   const finished = [...tasks].sort(byRecent);
   const recentResults = finished.filter((t) => t.result?.outcome !== "nothing-needed").slice(0, maxResults);
   const quietLines = finished
-    .filter((t) => t.result?.outcome === "nothing-needed" && isToday(t.updatedAt, now))
+    .filter((t) => t.result?.outcome === "nothing-needed" && withinDay(t.updatedAt, now))
     .map((t) => `${t.title}: ${t.result!.summary}`);
 
   return {

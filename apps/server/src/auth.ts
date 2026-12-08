@@ -47,6 +47,23 @@ export function isLoopbackHost(host: string | undefined): boolean {
   }
 }
 
+export function allLoopback(hosts: string[]): boolean {
+  return hosts.length > 0 && hosts.every(isLoopbackHost);
+}
+
+/** Host header (if any) plus the URL host, which node-server takes from an absolute request target. */
+export function requestHosts(c: Context): string[] {
+  const out: string[] = [];
+  const h = c.req.header("host");
+  if (h) out.push(h);
+  try {
+    out.push(new URL(c.req.url).host);
+  } catch {
+    out.push("");
+  }
+  return out;
+}
+
 export function isLoopbackOrigin(origin: string | undefined, extra: readonly string[] = []): boolean {
   if (!origin) return false;
   if (extra.includes(origin)) return true;
@@ -81,7 +98,8 @@ export interface AuthInput {
   cookie?: string;
   queryToken?: string;
   remoteAddress?: string;
-  host?: string;
+  /** Host header and the host of the request URL; every one must be loopback for the session token. */
+  hosts: string[];
   origin?: string;
 }
 
@@ -106,8 +124,8 @@ export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
   if (!token || !via) return { ok: false, status: 401, code: "unauthenticated" };
 
   if (sameToken(token, a.sessionToken)) {
-    if (!isLoopbackAddress(req.remoteAddress) || !isLoopbackHost(req.host)) return { ok: false, status: 403, code: "session-token-loopback-only" };
-    if (via === "cookie" && req.origin && !isLoopbackOrigin(req.origin, a.extraOrigins) && !isSameOrigin(req.origin, req.host)) {
+    if (!isLoopbackAddress(req.remoteAddress) || !allLoopback(req.hosts)) return { ok: false, status: 403, code: "session-token-loopback-only" };
+    if (via === "cookie" && req.origin && !isLoopbackOrigin(req.origin, a.extraOrigins) && !isSameOrigin(req.origin, req.hosts[0])) {
       return { ok: false, status: 403, code: "origin-not-allowed" };
     }
     return { ok: true, principal: { kind: "local", via } };
