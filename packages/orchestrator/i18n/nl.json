@@ -1,0 +1,21 @@
+{
+  "notify.taskDone": "Klaar: {{title}}",
+  "notify.taskNothingNeeded": "Niets nodig: {{title}}",
+  "notify.taskFailed": "Mislukt: {{title}}",
+  "notify.taskPartial": "Deels klaar: {{title}}",
+  "notify.needsDecision": "Beslissing nodig: {{title}}",
+  "notify.question": "Vraag over: {{title}}",
+  "notify.overBudget": "Budget bereikt: {{title}}",
+  "verify.missingEvidence": "Ontbrekend bewijs: {{item}}",
+  "verify.noReason": "Geen onderbouwing gegeven",
+  "verify.unstructured": "Het resultaat had geen gestructureerde uitkomst",
+  "verify.notConfirmed": "Niet bevestigd na herkansing: {{missing}}",
+  "task.cancelled": "Geannuleerd",
+  "task.ladderExhausted": "Vastgelopen na alle stappen (opnieuw, andere aanpak, collega, gebruiker): {{reason}}",
+  "task.noUserContact": "Vastgelopen en deze agent mag de gebruiker niet benaderen: {{reason}}",
+  "task.noAgent": "Geen agent beschikbaar voor deze taak",
+  "task.subtaskFailed": "Subtaak mislukt: {{title}}",
+  "goal.offTrack": "Doel achter op schema: {{title}}",
+  "consult.title": "Advies gevraagd: {{title}}",
+  "goalReview.title": "Doelcontrole: {{title}}"
+}
