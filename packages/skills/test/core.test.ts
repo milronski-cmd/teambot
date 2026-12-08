@@ -169,6 +169,8 @@ describe("load and enforcement", () => {
     const res = (await tools[2]!.handler({ skillId: "seo-audit", verdict: "did-not-work", reason: "no step for hreflang" }, ctx)) as { recorded: string };
     expect(res.recorded).toMatch(/^skf_/);
     await expect(tools[2]!.handler({ skillId: "seo-audit", verdict: "meh", reason: "x" }, ctx)).rejects.toThrow();
+    await expect(tools[2]!.handler({ skillId: "domain-choice", verdict: "bad", reason: "never used it" }, ctx)).rejects.toThrow(/not loaded/);
+    await expect(tools[2]!.handler({ skillId: "nope", verdict: "bad", reason: "unknown skill" }, ctx)).rejects.toThrow(/Unknown skill/);
   });
 });
 

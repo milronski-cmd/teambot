@@ -51,10 +51,11 @@ export function createSkillTools(skills: TeamBotSkillService, promptsDir = DEFAU
         const skillId = text(input.skillId, "skillId");
         const verdict = VERDICTS.find((v) => v === input.verdict);
         if (!verdict) throw new Error(`verdict must be one of ${VERDICTS.join(", ")}`);
-        const loaded = skills.loadsForRun(ctx.runId).find((l) => l.skillId === skillId);
-        const version = loaded?.version ?? skills.get(skillId)?.version;
-        if (!version) throw new Error(`Unknown skill: ${skillId}`);
-        const f = skills.feedback({ skillId, version, runId: ctx.runId, agentId: ctx.agent.id, verdict, reason: text(input.reason, "reason") });
+        // versions() resolves merged skills to their successor, which is the id the load was recorded under.
+        const resolved = skills.versions(skillId)[0]?.skillId ?? skillId;
+        const loaded = skills.loadsForRun(ctx.runId).find((l) => l.skillId === resolved);
+        if (!loaded) throw new Error(`Skill ${skillId} was not loaded in this run; feedback is only for skills you used`);
+        const f = skills.feedback({ skillId: resolved, version: loaded.version, runId: ctx.runId, agentId: ctx.agent.id, verdict, reason: text(input.reason, "reason") });
         return { recorded: f.id };
       },
     },
