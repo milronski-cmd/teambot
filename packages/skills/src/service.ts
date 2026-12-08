@@ -1,3 +1,5 @@
+// Curation rules and progressive disclosure ported from Hermes Agent agent/curator.py, tools/skill_usage.py and
+// tools/skills_tool.py (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, normalize, relative, resolve, sep } from "node:path";
 import {
@@ -146,13 +148,17 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     for (const name of readdirSync(root).sort()) {
       if (name.startsWith(".") || name.startsWith("_") || SUPPORT_DIRS.includes(name)) continue;
       const dir = join(root, name);
-      if (!statSync(dir).isDirectory()) continue;
-      const file = join(dir, "SKILL.md");
-      if (existsSync(file)) {
-        const { frontmatter } = parseSkillMd(readFileSync(file, "utf8"));
-        const id = toSkillId(str(frontmatter.name) || name);
-        if (id && !(found.get(id)?.origin === origin)) found.set(id, { dir, origin });
-      } else discover(dir, origin, found, depth + 1);
+      try {
+        if (!statSync(dir).isDirectory()) continue;
+        const file = join(dir, "SKILL.md");
+        if (existsSync(file)) {
+          const { frontmatter } = parseSkillMd(readFileSync(file, "utf8"));
+          const id = toSkillId(str(frontmatter.name) || name);
+          if (id && !(found.get(id)?.origin === origin)) found.set(id, { dir, origin });
+        } else discover(dir, origin, found, depth + 1);
+      } catch (err) {
+        system("warn", `skills: cannot read ${dir}: ${(err as Error).message}`);
+      }
     }
   };
 

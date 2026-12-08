@@ -1,3 +1,5 @@
+// contentDigest ported from Hermes Agent tools/skills_guard.py (_content_digest)
+// (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve, sep } from "node:path";
 import { sha256 } from "./frontmatter.ts";
