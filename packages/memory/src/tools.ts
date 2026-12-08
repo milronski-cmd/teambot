@@ -1,0 +1,163 @@
+import type { MemoryScope, ToolContext, ToolDescriptor, ToolHandler } from "@teambot/contracts";
+import { z } from "zod";
+import type { CoreTarget } from "./core.ts";
+import { MemoryError } from "./errors.ts";
+import { createPrompts } from "./prompts.ts";
+import type { TeamBotMemory } from "./service.ts";
+
+const CoreOps = z.object({
+  target: z.enum(["user", "memory", "team"]),
+  operations: z
+    .array(z.object({ action: z.enum(["add", "patch", "remove"]), content: z.string().optional(), old_text: z.string().optional(), new_text: z.string().optional() }))
+    .min(1)
+    .max(20),
+});
+
+const SearchInput = z.object({
+  query: z.string().min(1).max(500),
+  kinds: z.array(z.enum(["profile", "core", "entity", "fact", "episode", "lesson", "knowledge"])).optional(),
+  limit: z.number().int().min(1).max(20).prefault(8),
+});
+
+const SaveInput = z.object({
+  kind: z.enum(["fact", "entity", "episode", "lesson"]),
+  content: z.string().trim().min(3).max(2000),
+  title: z.string().max(120).optional(),
+  confidence: z.number().min(0).max(1).prefault(0.7),
+  scope: z.enum(["private", "team", "global"]).prefault("private"),
+  entities: z.array(z.string().min(1).max(120)).max(10).prefault([]),
+  validUntil: z.string().optional(),
+  sourceUrl: z.string().optional(),
+});
+
+const SourceInput = z.object({ id: z.string().min(3) });
+
+function failure(err: unknown): Record<string, unknown> {
+  if (err instanceof MemoryError) return { success: false, code: err.code, error: err.message, ...err.detail };
+  if (err instanceof z.ZodError) return { success: false, code: "invalid", error: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+  throw err;
+}
+
+function scopeFor(level: "private" | "team" | "global", ctx: ToolContext): MemoryScope {
+  if (level === "team" && ctx.agent.teamId) return { level: "team", teamId: ctx.agent.teamId };
+  if (level === "global") return { level: "global" };
+  return { level: "private", agentId: ctx.agent.id };
+}
+
+/**
+ * Agent-facing memory tools for the ToolGate: "memory" (Hermes-style bounded core edit), memory_search,
+ * memory_save and memory_source. Descriptions come from prompts/memory/tools.md.
+ */
+export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+  const text = createPrompts(opts.promptsDir).sections("tools");
+  const describe = (id: string) => text[id] ?? id;
+  const descriptor = (id: string, name: string, schema: z.ZodType, action: "read" | "write"): ToolDescriptor => ({
+    id,
+    name,
+    description: describe(id),
+    inputSchema: z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>,
+    capabilities: [],
+    action,
+    source: "core",
+    requiresChangeProposal: false,
+    deferred: false,
+  });
+
+  const editCore: ToolHandler = async (input, ctx) => {
+    try {
+      const args = CoreOps.parse(input);
+      let target: CoreTarget;
+      if (args.target === "user") target = { kind: "profile" };
+      else if (args.target === "team") {
+        if (!ctx.agent.teamId) return { success: false, code: "invalid", error: "You are not in a team; use target 'memory'." };
+        target = { kind: "core", scope: { level: "team", teamId: ctx.agent.teamId } };
+      } else target = { kind: "core", scope: { level: "private", agentId: ctx.agent.id } };
+      const ops = args.operations.map((o) => ({ action: o.action, content: o.content ?? o.new_text, old_text: o.old_text }));
+      const res = memory.editCore(target, ops, `agent:${ctx.agent.id}`);
+      return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: "Write saved. This update is complete; do not repeat it." };
+    } catch (err) {
+      return failure(err);
+    }
+  };
+
+  const search: ToolHandler = async (input, ctx) => {
+    try {
+      const args = SearchInput.parse(input);
+      const hits = await memory.search(
+        { query: args.query, limit: args.limit, ...(args.kinds ? { kinds: args.kinds } : {}) },
+        { visibleTo: { agentId: ctx.agent.id, teamId: ctx.agent.teamId }, countUse: true },
+      );
+      return {
+        success: true,
+        results: hits.map((h) => ({
+          id: h.item.id,
+          kind: h.item.kind,
+          title: h.item.title,
+          content: h.item.content,
+          source: h.item.source,
+          confidence: h.item.confidence,
+          validUntil: h.item.validUntil,
+          why: h.why,
+          score: h.score,
+        })),
+      };
+    } catch (err) {
+      return failure(err);
+    }
+  };
+
+  const save: ToolHandler = async (input, ctx) => {
+    try {
+      const args = SaveInput.parse(input);
+      const at = new Date().toISOString();
+      const until = args.validUntil ? Date.parse(args.validUntil) : Number.NaN;
+      const item = memory.write(
+        {
+          kind: args.kind,
+          scope: scopeFor(args.scope, ctx),
+          content: args.content,
+          ...(args.title ? { title: args.title } : {}),
+          source: { kind: args.sourceUrl ? "web" : "agent", ref: `run:${ctx.runId}`, title: ctx.agent.name, at, ...(args.sourceUrl ? { url: args.sourceUrl } : {}) },
+          confidence: args.confidence,
+          entityIds: args.entities,
+          tags: ["saved-by-agent"],
+          ...(Number.isFinite(until) ? { validUntil: new Date(until).toISOString() } : {}),
+        },
+        `agent:${ctx.agent.id}`,
+      );
+      return { success: true, id: item.id };
+    } catch (err) {
+      return failure(err);
+    }
+  };
+
+  const source: ToolHandler = async (input, ctx) => {
+    try {
+      const { id } = SourceInput.parse(input);
+      const item = memory.get(id);
+      const visible =
+        item &&
+        (item.scope.level === "global" ||
+          (item.scope.level === "private" && item.scope.agentId === ctx.agent.id) ||
+          (item.scope.level === "team" && item.scope.teamId === ctx.agent.teamId));
+      if (!item || !visible) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
+      const replaced = memory.history(id).filter((e) => e.op === "supersede");
+      return {
+        success: true,
+        item,
+        supersededBy: item.supersededBy,
+        history: memory.history(id).map((e) => ({ op: e.op, actor: e.actor, at: e.at, undone: e.undone })),
+        replaced: replaced.length,
+      };
+    } catch (err) {
+      return failure(err);
+    }
+  };
+
+  return [
+    { descriptor: descriptor("memory", "Memory (core)", CoreOps, "write"), handler: editCore },
+    { descriptor: descriptor("memory_search", "Search memory", SearchInput, "read"), handler: search },
+    { descriptor: descriptor("memory_save", "Save memory", SaveInput, "write"), handler: save },
+    { descriptor: descriptor("memory_source", "Memory source", SourceInput, "read"), handler: source },
+  ];
+}

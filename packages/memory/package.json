@@ -3,11 +3,16 @@
   "version": "5.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
   "dependencies": {
     "@teambot/contracts": "workspace:*",
     "@teambot/store": "workspace:*",
+    "sqlite-vec": "^0.1.9",
     "zod": "^4.6.7"
   }
 }
