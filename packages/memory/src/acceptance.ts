@@ -12,7 +12,7 @@ const DONE_START =
 const FIRST_PERSON_PAST_EN =
   /^(?:i|we)\s+(?:have\s+|had\s+|just\s+)?(?:\w+ed|did|ran|wrote|made|built|sent|went|found|got|tried|checked|fixed|shipped)\b/i;
 const FIRST_PERSON_PERFECT_NL = /^(?:ik|wij|we)\s+(?:heb|hebben|had|hadden)\b.*\b\w*ge\w+(?:d|t|en)\b/i;
-const CHECKBOX = /^\s*[-*]\s*\[[ xX]\]/;
+const CHECKBOX = /^(?:[-*]\s*)?\[[ xX]\]/;
 const PROGRESS = /\b(?:todo|to-do|next step|in progress|work in progress|volgende stap|bezig met|nog te doen)\b/i;
 
 const IMPERATIVE_EN =
