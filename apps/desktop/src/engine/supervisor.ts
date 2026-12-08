@@ -113,9 +113,11 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
       child = proc;
       let markExited: () => void = () => {};
       childExited = new Promise<void>((r) => (markExited = r));
+      let became = false;
       const finish = (o: Outcome) => {
         if (settled) return;
         settled = true;
+        became = o.ok;
         resolve(o);
       };
       proc.on("message", (m) => {
@@ -132,7 +134,7 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
         if (child === proc) child = undefined;
         const detail = failure ?? noStart ?? `engine exited with code ${code}`;
         if (!settled) return finish({ ok: false, detail });
-        onExitAfterReady(gen, code, detail);
+        if (became) onExitAfterReady(gen, code, detail);
       });
       void (async () => {
         while (!settled) {
