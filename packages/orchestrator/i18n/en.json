@@ -1,0 +1,23 @@
+{
+  "notify.taskDone": "Done: {{title}}",
+  "notify.taskNothingNeeded": "Nothing needed: {{title}}",
+  "notify.taskFailed": "Failed: {{title}}",
+  "notify.taskPartial": "Partly done: {{title}}",
+  "notify.needsDecision": "Decision needed: {{title}}",
+  "notify.question": "Question about: {{title}}",
+  "notify.overBudget": "Budget reached: {{title}}",
+  "verify.missingEvidence": "Missing evidence: {{item}}",
+  "verify.noReason": "No reasoning given",
+  "verify.unstructured": "The result had no structured outcome",
+  "verify.notConfirmed": "Not confirmed after rework: {{missing}}",
+  "task.cancelled": "Cancelled",
+  "task.ladderExhausted": "Stuck after every step (retry, other approach, colleague, user): {{reason}}",
+  "task.noUserContact": "Stuck and this agent may not contact the user: {{reason}}",
+  "task.noAgent": "No agent available for this task",
+  "task.subtaskFailed": "Subtask failed: {{title}}",
+  "goal.offTrack": "Goal behind schedule: {{title}}",
+  "consult.title": "Advice requested: {{title}}",
+  "goalReview.title": "Goal review: {{title}}",
+  "notify.paused": "Paused: {{title}}",
+  "task.untitled": "Task"
+}
