@@ -1,0 +1,10 @@
+TeamBot
+Copyright 2026 TeamBot contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+TeamBot 5 adapts code from OpenMausBot (Apache-2.0, Copyright 2026 Milind Soni and OpenMausBot contributors)
+and ports designs and logic from Hermes Agent (MIT, Copyright (c) 2025 Nous Research). Each package lists the
+files concerned in its THIRD_PARTY_NOTICES.md. It contains no code from Bloks, OpenBot, OpenClaw or Grok Bot.
+"OpenAI", "ChatGPT", "Claude", "Gemini", "Grok" and other provider names are trademarks of their respective owners
+and are used only to identify compatible services.

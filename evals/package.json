@@ -1,0 +1,8 @@
+{
+  "name": "@teambot/evals",
+  "version": "5.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@teambot/contracts": "workspace:*", "@teambot/store": "workspace:*", "zod": "^4.6.7" }
+}

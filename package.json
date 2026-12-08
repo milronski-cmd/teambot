@@ -1,0 +1,18 @@
+{
+  "name": "teambot",
+  "version": "5.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "vitest run",
+    "dev": "pnpm --filter @teambot/server dev"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

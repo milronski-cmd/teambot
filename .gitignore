@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+.turbo/
+*.log
+.env
+.env.*
+coverage/
+.teambot-dev/

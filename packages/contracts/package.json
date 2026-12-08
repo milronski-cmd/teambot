@@ -1,0 +1,9 @@
+{
+  "name": "@teambot/contracts",
+  "version": "5.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "zod": "^4.6.7" }
+}
