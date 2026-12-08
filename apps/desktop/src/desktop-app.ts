@@ -180,6 +180,8 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
   };
 
   const onEngine = (s: EngineState) => {
+    // Every engine start makes a new session token; the window's cookie must not get the previous one.
+    if (s.kind === "running") client.invalidateToken();
     status.setEngine(s);
     mainWindow.setEngine(s);
     if (s.kind === "running") {

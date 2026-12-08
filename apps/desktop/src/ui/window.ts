@@ -90,6 +90,10 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
   let loaded: "dashboard" | "placeholder" | undefined;
   let placeholder = "";
   let hiddenOnce = false;
+  let renderSeq = 0;
+  /** renderSeq of a dashboard load that waits for prepareSession; open() hands its link to it. */
+  let preparing: number | undefined;
+  let pendingLink: string | undefined;
 
   const pageFor = (s: EngineState): string => {
     if (s.kind === "failed" || s.kind === "stopped") {
@@ -105,18 +109,26 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
     if (engine.kind === "running") {
       if (loaded === "dashboard") return;
       loaded = "dashboard";
+      const mine = ++renderSeq;
+      preparing = mine;
       try {
         await deps.prepareSession?.();
       } catch {
         // the dashboard can still bootstrap its own session over loopback
       }
-      await w.loadURL(`${deps.baseUrl}/`).catch(() => {});
+      if (preparing === mine) preparing = undefined;
+      if (mine !== renderSeq || win !== w || w.isDestroyed()) return;
+      const url = pendingLink ?? `${deps.baseUrl}/`;
+      pendingLink = undefined;
+      await w.loadURL(url).catch(() => {});
       return;
     }
     const html = pageFor(engine);
     if (loaded === "placeholder" && html === placeholder) return;
     loaded = "placeholder";
     placeholder = html;
+    renderSeq++;
+    pendingLink = undefined;
     await w.loadURL(dataUrl(html)).catch(() => {});
   };
 
@@ -180,7 +192,12 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
       if (!link || engine.kind !== "running" || !win || win.isDestroyed()) return;
       const target = link.startsWith("/") && !link.startsWith("//") ? `${deps.baseUrl}${link}` : link;
       if (!isSameOrigin(target, deps.baseUrl)) return;
+      if (preparing !== undefined) {
+        pendingLink = target;
+        return;
+      }
       loaded = "dashboard";
+      renderSeq++;
       void win.loadURL(target).catch(() => {});
     },
     hide() {

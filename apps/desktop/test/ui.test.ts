@@ -159,6 +159,24 @@ describe("main window", () => {
     return w;
   };
 
+  it("a toast clicked before the window ever opened loads its link, after the session cookie is set", async () => {
+    const w = fakeWin();
+    const order: string[] = [];
+    let release: () => void = () => {};
+    const ctl = createMainWindowController({
+      createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790", t: nl, lang: "nl",
+      isQuitting: () => false, onRetry: vi.fn(),
+      prepareSession: () => new Promise<void>((r) => (release = () => (order.push("cookie"), r()))),
+    });
+    w.loadURL.mockImplementation(async (url: string) => void order.push(url));
+    ctl.setEngine({ kind: "running", mode: "own" });
+    ctl.open("/approvals/apr_1");
+    release();
+    await vi.waitFor(() => expect(order).toEqual(["cookie", "http://127.0.0.1:8790/approvals/apr_1"]));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).toHaveLength(2);
+  });
+
   it("closing hides to the tray (once a hint), quitting really closes; failed engine shows retry", async () => {
     const w = fakeWin();
     let quitting = false;
