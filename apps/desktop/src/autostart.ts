@@ -34,6 +34,8 @@ export interface AutostartDeps {
   prefs: DesktopPrefs;
   platform: NodeJS.Platform;
   taskInstalled: () => Promise<boolean>;
+  /** False: never read or write the login item (TEAMBOT_DESKTOP_AUTOSTART=0). Default true. */
+  manage?: boolean;
 }
 
 export interface Autostart {
@@ -44,7 +46,7 @@ export interface Autostart {
 }
 
 export function createAutostart(deps: AutostartDeps): Autostart {
-  const available = () => deps.app.isPackaged && (deps.platform === "win32" || deps.platform === "darwin");
+  const available = () => deps.manage !== false && deps.app.isPackaged && (deps.platform === "win32" || deps.platform === "darwin");
   const write = (on: boolean) => {
     if (!available()) return;
     const settings = deps.platform === "win32" ? { openAtLogin: on, args: [HIDDEN_ARG], name: LOGIN_ITEM_NAME } : { openAtLogin: on };

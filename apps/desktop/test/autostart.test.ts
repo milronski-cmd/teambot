@@ -39,6 +39,15 @@ describe("autostart", () => {
     expect(a.enabled()).toBe(false);
   });
 
+  it("leaves the login item alone when TEAMBOT_DESKTOP_AUTOSTART=0", async () => {
+    const app = fakeApp(true);
+    const a = createAutostart({ app, prefs: createDesktopPrefs({ file: prefsFile() }), platform: "win32", taskInstalled: async () => false, manage: false });
+    await a.apply();
+    expect(app.setLoginItemSettings).not.toHaveBeenCalled();
+    expect(app.getLoginItemSettings).not.toHaveBeenCalled();
+    expect(a.enabled()).toBeUndefined();
+  });
+
   it("does nothing in an unpackaged dev run (would register electron.exe)", async () => {
     const app = fakeApp(false);
     const a = createAutostart({ app, prefs: createDesktopPrefs({ file: prefsFile() }), platform: "win32", taskInstalled: async () => { throw new Error("no schtasks"); } });

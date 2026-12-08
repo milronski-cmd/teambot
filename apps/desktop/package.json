@@ -11,9 +11,11 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "start": "electron .",
-    "pack": "electron-builder --dir --config electron-builder.yml",
-    "dist": "electron-builder --win nsis --config electron-builder.yml",
-    "smoke": "electron scripts/smoke-electron.ts"
+    "pack": "node scripts/bundle.ts && electron-builder --dir --config electron-builder.yml",
+    "dist": "node scripts/bundle.ts && electron-builder --win nsis --config electron-builder.yml",
+    "smoke": "electron scripts/smoke-electron.ts",
+    "bundle": "node scripts/bundle.ts",
+    "icon": "node scripts/make-icon.ts"
   },
   "dependencies": {
     "@teambot/contracts": "workspace:*",
@@ -24,5 +26,6 @@
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2"
-  }
+  },
+  "author": "TeamBot"
 }

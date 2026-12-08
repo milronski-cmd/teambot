@@ -10,7 +10,8 @@ describe("config", () => {
     expect(c).toMatchObject({ port: 8790, baseUrl: "http://127.0.0.1:8790", engineModule: "@teambot/server", engineTaskName: "\\TeamBot\\Engine", startHidden: false, defaultHotkey: "Ctrl+Alt+Pause" });
     expect(c.logsDir).toBe(join("C:/Users/x/.teambot", "logs"));
     const d = resolveDesktopConfig({ env: { TEAMBOT_HOME: "D:/tb", TEAMBOT_PORT: "9000" }, argv: ["x", "--hidden"] });
-    expect(d).toMatchObject({ home: "D:/tb", port: 9000, startHidden: true });
+    expect(d).toMatchObject({ home: "D:/tb", port: 9000, startHidden: true, manageLoginItem: true, profileDir: join("D:/tb", "desktop") });
+    expect(resolveDesktopConfig({ env: { TEAMBOT_DESKTOP_AUTOSTART: "0" }, argv: [] }).manageLoginItem).toBe(false);
     expect(parsePort("70000")).toBe(8790);
     expect(parsePort("abc")).toBe(8790);
   });

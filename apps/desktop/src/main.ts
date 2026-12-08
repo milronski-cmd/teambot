@@ -21,7 +21,7 @@ import { createTrayController } from "./ui/tray.ts";
 import { createMainWindowController, type MainWindowLike } from "./ui/window.ts";
 
 /** Must equal appId in electron-builder.yml: Windows ties toasts and the taskbar to it. */
-const APP_ID = "nl.teambot.desktop";
+const APP_ID = "app.teambot.v5";
 const SESSION_COOKIE = "tb_session";
 const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
@@ -74,6 +74,7 @@ function windowIcon() {
 }
 
 async function main(): Promise<void> {
+  app.setPath("userData", config.profileDir);
   app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
   let desktop: DesktopApp | undefined;
   const ok = claimSingleInstance({
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
     app,
     prefs,
     platform: process.platform,
+    manage: config.manageLoginItem,
     taskInstalled: () => scheduledTaskInstalled({ spawn, name: config.engineTaskName, platform: process.platform }),
   });
   desktop = createDesktopApp({

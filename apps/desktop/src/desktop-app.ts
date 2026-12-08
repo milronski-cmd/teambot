@@ -128,7 +128,10 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
   };
 
   const applySettings = async (s: Settings) => {
-    deps.setLocale?.(s.locale);
+    if (deps.setLocale) {
+      deps.setLocale(s.locale);
+      refreshTray();
+    }
     if (s.pcAccessHotkey && s.pcAccessHotkey !== hotkeyText) await applyHotkey(s.pcAccessHotkey);
   };
 

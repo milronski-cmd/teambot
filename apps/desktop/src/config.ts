@@ -26,6 +26,10 @@ export interface DesktopConfig {
   /** Started by the login item: stay in the tray. */
   startHidden: boolean;
   logsDir: string;
+  /** Chromium profile of the shell (cookies, cache), kept inside the data home. */
+  profileDir: string;
+  /** TEAMBOT_DESKTOP_AUTOSTART=0 keeps the shell from touching the login item (portable and test runs). */
+  manageLoginItem: boolean;
 }
 
 export function parsePort(raw: string | undefined, fallback = DEFAULT_ENGINE_PORT): number {
@@ -47,5 +51,7 @@ export function resolveDesktopConfig(input: { env: Record<string, string | undef
     defaultHotkey: DEFAULT_STOP_HOTKEY,
     startHidden: input.argv.includes(HIDDEN_ARG),
     logsDir: join(home, "logs"),
+    profileDir: join(home, "desktop"),
+    manageLoginItem: input.env["TEAMBOT_DESKTOP_AUTOSTART"] !== "0",
   };
 }
