@@ -23,6 +23,8 @@ export interface TelegramConfig {
   /** Paired owners get needs-you notifications (with approve/deny buttons) here. Default true. */
   takesNotifications?: boolean;
   maxDownloadBytes?: number;
+  /** First retry delay when Telegram is unreachable at start (doubles up to a minute). Default 2000. */
+  retryBaseMs?: number;
 }
 
 export interface TelegramAdapterDeps {
@@ -217,17 +219,42 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       }
       api = new Api(token, { apiRoot, fetch: fetchFn as never });
       abort = new AbortController();
-      try {
-        const me = await api.getMe();
+      const signal = abort.signal;
+      const init = async () => {
+        const me = await api!.getMe();
         username = me.username;
-        await api.deleteWebhook();
+        await api!.deleteWebhook();
         state = "running";
         lastError = undefined;
-        loop = poll(me.id, onInbound);
+        return me.id;
+      };
+      const rejected = (err: unknown) => err instanceof GrammyError && (err.error_code === 401 || err.error_code === 404);
+      try {
+        loop = poll(await init(), onInbound);
       } catch (err) {
         state = "error";
-        lastError = err instanceof GrammyError ? `Telegram: ${err.description}` : "Telegram not reachable";
-        throw new Error(lastError);
+        if (rejected(err)) {
+          lastError = `Telegram: ${(err as GrammyError).description}`;
+          throw new Error(lastError);
+        }
+        lastError = "Telegram not reachable; retrying";
+        log.warn("telegram: not reachable at start; retrying in the background");
+        loop = (async () => {
+          let backoff = deps.config.retryBaseMs ?? 2000;
+          while (!signal.aborted) {
+            await sleep(backoff, signal);
+            if (signal.aborted) return;
+            try {
+              return await poll(await init(), onInbound);
+            } catch (e) {
+              if (rejected(e)) {
+                lastError = `Telegram: ${(e as GrammyError).description}`;
+                return;
+              }
+              backoff = Math.min(backoff * 2, 60_000);
+            }
+          }
+        })();
       }
     },
 
@@ -235,7 +262,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       abort.abort();
       await loop;
       loop = undefined;
-      if (state === "running") state = "stopped";
+      state = "stopped";
     },
 
     async send(m: AdapterOutbound) {

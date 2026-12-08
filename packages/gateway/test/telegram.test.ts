@@ -249,6 +249,46 @@ describe("Telegram channel", () => {
     expect(bus.since(0).some((e) => e.type === "system" && e.data.level === "warn")).toBe(true);
   });
 
+  it("routes an ordinary 8-letter word from a paired sender instead of treating it as a code", async () => {
+    const s = await setup();
+    await pair(s);
+    s.tg.text(ME, "Perfecto");
+    await until(() => s.inbound.length === 1);
+    expect(s.inbound[0]?.text).toBe("Perfecto");
+  });
+
+  it("keeps two quick messages in one new thread", async () => {
+    let n = 0;
+    const seen: (string | undefined)[] = [];
+    const s = await setup({ inbound: async (m) => (seen.push(m.threadId), { threadId: m.threadId ?? `thr_${++n}` }) });
+    await pair(s);
+    s.tg.text(ME, "een");
+    s.tg.text(ME, "twee");
+    await until(() => seen.length === 2);
+    expect(seen).toEqual([undefined, "thr_1"]);
+    expect(n).toBe(1);
+  });
+
+  it("keeps retrying when Telegram is unreachable at start", async () => {
+    const { db, bus } = memoryBus();
+    const tg = fakeTelegram();
+    let failures = 2;
+    const flaky = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/getMe") && failures-- > 0) throw new TypeError("fetch failed");
+      return tg.fetch(input, init);
+    }) as typeof fetch;
+    const adapter = createTelegramAdapter({ vault: fakeVault({ l: { token: tg.token } }), db, config: { loginId: "l", pollTimeoutSec: 0, retryBaseMs: 5 }, mediaDir: tempDir(), fetch: flaky, log: quietLog });
+    const inbound: InboundMessage[] = [];
+    const gw = createChannelGateway({ db, bus, adapters: [adapter], log: quietLog, onInbound: async (m) => void inbound.push(m) });
+    await gw.start();
+    stops.push(() => gw.stop());
+    expect(gw.status()[0]).toMatchObject({ state: "error", error: "Telegram not reachable; retrying" });
+    await until(() => gw.status()[0]?.state === "running");
+    const { code } = gw.createPairingCode("channel-sender");
+    tg.text(ME, `/pair ${code}`);
+    await until(() => gw.senders().length === 1);
+  });
+
   it("splits long replies at 4096 characters", () => {
     const text = `${"a".repeat(3000)}\n\n${"b".repeat(3000)}`;
     const parts = chunkText(text, 4096);

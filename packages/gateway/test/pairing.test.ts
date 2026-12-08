@@ -82,6 +82,8 @@ describe("pairing codes", () => {
     expect(pairCodeIn("ABCD EFGH")).toBe("ABCDEFGH");
     expect(pairCodeIn("/pair ABCDEFGH\n\n--\nSent from my iPhone")).toBe("ABCDEFGH");
     expect(pairCodeIn("what is the weather tomorrow")).toBeUndefined();
+    expect(pairCodeIn("Perfecto")).toBeUndefined();
+    expect(pairCodeIn("Thankyou")).toBeUndefined();
   });
 });
 

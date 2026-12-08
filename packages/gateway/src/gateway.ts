@@ -19,7 +19,7 @@ import {
 import { teambotHome, type Db } from "@teambot/store";
 import { createEmailAdapter, type EmailConfig } from "./channels/email.ts";
 import { createTelegramAdapter, type TelegramConfig } from "./channels/telegram.ts";
-import { newActionToken, normalizePairingCode } from "./codes.ts";
+import { isPairingCode, newActionToken, normalizePairingCode } from "./codes.ts";
 import { migrate } from "./db.ts";
 import { translator, type Translate } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
@@ -106,11 +106,17 @@ export function fromChannelAdapter(a: ChannelAdapter): GatewayAdapter {
 
 const isGatewayAdapter = (a: GatewayAdapter | ChannelAdapter): a is GatewayAdapter => "supportsActions" in a;
 
-/** `/pair CODE`, `/start CODE` (Telegram deep link) or a bare code on the first line. */
+/**
+ * `/pair CODE`, `/start CODE` (Telegram deep link) or, on the first line, a bare string that is a well-formed code
+ * (only the code alphabet, so ordinary 8-letter words do not count).
+ */
 export function pairCodeIn(text: string): string | undefined {
   const first = text.trim().split(/\r?\n/)[0]?.trim() ?? "";
-  const m = /^\/(?:pair|start)(?:@\w+)?\s+([A-Za-z0-9][A-Za-z0-9 -]{6,14})$/i.exec(first) ?? /^([A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4})$/.exec(first);
-  return m?.[1] ? normalizePairingCode(m[1]) : undefined;
+  const cmd = /^\/(?:pair|start)(?:@\w+)?\s+([A-Za-z0-9][A-Za-z0-9 -]{6,14})$/i.exec(first)?.[1];
+  if (cmd) return normalizePairingCode(cmd);
+  const bare = /^([A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4})$/.exec(first)?.[1];
+  const code = bare ? normalizePairingCode(bare) : undefined;
+  return code && isPairingCode(code) ? code : undefined;
 }
 
 function loadPrompt(dir: string, name: string): string {
@@ -211,7 +217,9 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     for (const w of waiting ?? []) void forward(w.m);
   }
 
-  async function route(adapter: GatewayAdapter, env: InboundEnvelope, sender: ChannelSender): Promise<void> {
+  async function route(adapter: GatewayAdapter, env: InboundEnvelope, queued: ChannelSender): Promise<void> {
+    const sender = store.activeSender(queued.channel, queued.senderId);
+    if (!sender) return;
     const attachments = env.loadAttachments ? await env.loadAttachments() : [];
     const text = env.message.text.trim();
     if (!text && !attachments.length) return;
@@ -226,7 +234,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
         warnedNoRoute = true;
         log.warn("no orchestrator or onInbound: channel messages are not routed anywhere");
       }
-      bindThread(store.activeSender(sender.channel, sender.senderId) ?? sender, threadId);
+      bindThread(sender, threadId);
     } catch (err) {
       log.error(`${adapter.kind}: routing inbound message failed`, { error: err instanceof Error ? err.message : String(err) });
       await reply(adapter, env.replyTo, t("error.generic"));
@@ -301,7 +309,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       return;
     }
 
-    if (code || /^\/start(@\w+)?$/i.test(text)) return reply(adapter, env.replyTo, t("pair.already"));
+    if (/^\/(pair|start)(@\w+)?(\s|$)/i.test(text)) return reply(adapter, env.replyTo, t("pair.already"));
     if (/^\/new(@\w+)?$/i.test(text)) {
       store.setThread(channel, senderId, undefined);
       return reply(adapter, env.replyTo, t("thread.new"));
@@ -452,7 +460,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       unsubscribe = undefined;
       await Promise.all([...adapters.values()].filter((a) => running.has(a.kind)).map((a) => a.stop().catch(() => undefined)));
       running.clear();
-      await Promise.all([...queues.values()]);
+      await Promise.race([Promise.all([...queues.values()]), new Promise((r) => setTimeout(r, 5000).unref())]);
     },
   };
   return gateway;
