@@ -4,7 +4,7 @@ import { isCoreKind, type ItemDraft, type MemoryCore } from "./core.ts";
 import { MemoryError } from "./errors.ts";
 import type { Filter, StoredItem } from "./repo.ts";
 import { nearest } from "./search.ts";
-import { contentHash, ftsQuery, jaccard, keywords } from "./text.ts";
+import { contentHash, ftsQuery, jaccard, keywords, numberSignature } from "./text.ts";
 import { scanThreats } from "./threats.ts";
 
 const Candidate = z.object({
@@ -262,7 +262,8 @@ async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: Candi
   const vectors = core.models !== undefined && near.length > 0;
   const dupAt = vectors ? core.limits.duplicateSimilarity : 0.8;
   const relAt = vectors ? core.limits.relatedSimilarity : 0.3;
-  if (near.some((n) => n.sim >= dupAt)) return undefined;
+  const sig = numberSignature(c.content);
+  if (near.some((n) => n.sim >= dupAt && numberSignature(n.stored.item.content) === sig)) return undefined;
 
   const related = draft.kind === "episode" ? [] : near.filter((n) => n.sim >= relAt && n.stored.item.kind !== "episode").slice(0, 3);
   if (related.length > 0 && core.models) {

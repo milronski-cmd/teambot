@@ -89,3 +89,6 @@ export function canonical(v: unknown): string {
     return val;
   });
 }
+
+/** The numbers in a text; two near-identical texts with different numbers are an update, not a duplicate. */
+export const numberSignature = (text: string): string => [...new Set(text.match(/\d+(?:[.,]\d+)*/g) ?? [])].sort().join("|");

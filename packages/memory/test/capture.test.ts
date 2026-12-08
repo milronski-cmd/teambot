@@ -69,6 +69,16 @@ describe("captureFromTurn", () => {
     expect(items).toEqual([]);
   });
 
+  it("a near-identical fact with a different number is an update, not a duplicate", async () => {
+    const content = (n: number) => `Het maandelijkse advertentiebudget voor de warmtepomp campagne van klant Noord bij Google Ads bedraagt ${n} euro exclusief btw.`;
+    const models = fakeModels({ generate: scripted([{ kind: "fact", content: content(800), confidence: 0.95, fromUser: true }], "updates") });
+    env = makeEnv({ models });
+    const old = env.memory.write(fact(content(500)), "user");
+    const [next] = await env.memory.captureFromTurn(seo, turn("Het budget gaat omhoog naar 800 euro."), "run_1");
+    expect(next?.content).toBe(content(800));
+    expect(env.memory.get(old.id)?.supersededBy).toBe(next?.id);
+  });
+
   it("drops duplicates by keyword overlap when no embeddings are available", async () => {
     const models = fakeModels({ embed: "fail", generate: scripted([{ kind: "fact", content: "Hosting van de site draait bij TransIP.", confidence: 0.9 }]) });
     env = makeEnv({ models });

@@ -4,7 +4,7 @@ import { relations, parseJson } from "./capture.ts";
 import type { MemoryCore } from "./core.ts";
 import { MemoryError } from "./errors.ts";
 import type { StoredItem } from "./repo.ts";
-import { contentHash, jaccard, keywords } from "./text.ts";
+import { contentHash, jaccard, keywords, numberSignature } from "./text.ts";
 import { cosine, fromBlob } from "./vectors.ts";
 
 export interface DreamResult {
@@ -83,8 +83,9 @@ export async function dream(core: MemoryCore): Promise<DreamResult> {
     });
   };
 
-  // 1. Merge duplicates within the same kind and scope.
-  const active = core.repo.list({ now, kinds: ["fact", "lesson", "episode", "knowledge", "entity"] }, "i.updated_at DESC", 2000);
+  // 1. Merge duplicates within the same kind and scope. Episodes are separate events and never merge; facts
+  // that differ in a number ("budget 500" vs "budget 800") are left to the contradiction check.
+  const active = core.repo.list({ now, kinds: ["fact", "lesson", "knowledge", "entity"] }, "i.updated_at DESC", 2000);
   const groups = new Map<string, StoredItem[]>();
   for (const s of active) {
     const key = `${s.item.kind}|${scopeKey(s.item.scope)}`;
@@ -98,7 +99,7 @@ export async function dream(core: MemoryCore): Promise<DreamResult> {
       if (gone.has(a.item.id)) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j]!;
-        if (gone.has(b.item.id) || similarity(a, b) < MERGE_SIMILARITY) continue;
+        if (gone.has(b.item.id) || numberSignature(a.item.content) !== numberSignature(b.item.content) || similarity(a, b) < MERGE_SIMILARITY) continue;
         const [keep, drop] = rank(a, b);
         expire(drop, { supersededBy: keep.item.id }, "supersede");
         const merged = { confidence: Math.max(keep.item.confidence, drop.item.confidence), tags: [...new Set([...keep.item.tags, ...drop.item.tags])], pinned: keep.item.pinned || drop.item.pinned };
