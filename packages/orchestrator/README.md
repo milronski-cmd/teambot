@@ -79,7 +79,8 @@ enforced, reports back in the chat thread), `task_status`, `resource_claim`.
    waits durably on `task:<id>:children`; each finished child signals it. Then the chief consolidates in one more turn.
 5. **verify**: code checks (summary present, required evidence present) plus a cheap-model check against doneWhen and
    requiredEvidence. A failing result is sent back once with the gaps; failing again → outcome `partially` with
-   the gaps in the summary. `nothing-needed` passes with a reason and data.
+   the gaps in the summary. `nothing-needed` passes with a reason and data. A result without a structured outcome
+   (no JSON and no model to extract it) is never taken as `succeeded`: it is sent back once, then reported `partially`.
 6. **report**: `Task.result`, claims released, parent signalled; top-level tasks notify (needs-decision/failed →
    needs-you, partially → important-change, succeeded/nothing-needed → summary). Results of tasks created from a
    chat are posted in that thread.
@@ -87,12 +88,15 @@ enforced, reports back in the chat thread), `task_status`, `resource_claim`.
 **Stuck ladder** (run error, `stuck`/`failed` outcome, empty answer, repeated delegation): retry → other approach →
 ask a colleague (consult subtask to the agent's lead or the chief) → ask the user (`waiting-user` + needs-you
 notification; `answer()` continues, `resume()` continues without an answer) → failed. Agents that may not contact the
-user fail honestly instead. `maxTurns` caps everything.
+user fail honestly instead. `maxTurns` caps everything, except that a user's answer always gets one more turn.
+`answer()` throws when the task is not waiting for an answer, so an answer is never dropped silently.
 
 **Restart / idle chief (OMB #6422):** `start()` re-enqueues all unfinished tasks; the chief's own failed turn goes up
 the ladder like any other; `sweep()` (every minute) wakes tasks whose wait is already satisfied (lost signal) and
-re-enqueues running tasks without a heartbeat for `staleMs`. Approval-paused turns keep waiting for their
-`run.finished` instead of starting a new turn.
+re-enqueues tasks whose job started but has had no heartbeat for `staleMs` (a job still in the scheduler's queue is
+left alone, so a busy queue does not push it further back). `resume()` never starts a second turn while one is in
+progress. Approval-paused turns that have not ended keep waiting for their `run.finished` instead of starting a new
+turn; a run that ended `paused` (budget, usage limit, no model) pauses the task with a needs-you notification.
 
 **Goal reviews:** each active goal gets a routine (`taskType: "goal-review"`, instruction carries `[goal:<id>]`). A
 goal-review task first runs `goals.review()` in code; on track / achieved / no data → `nothing-needed` without a model

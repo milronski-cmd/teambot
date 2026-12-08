@@ -183,6 +183,9 @@ describe("GoalService", () => {
     expect(goals.review("gol_1")?.status).toBe("achieved");
     expect(goals.readings("gol_1", "kpi_1")).toHaveLength(4);
     expect(() => goals.recordReading({ ...reading(1, "2026-06-01T00:00:00.000Z"), kpiId: "kpi_x" })).toThrow();
+    goals.remove("gol_1");
+    expect(goals.get("gol_1")).toBeUndefined();
+    expect(goals.readings("gol_1")).toHaveLength(0);
   });
 
   it("flags overdue milestones as off track", () => {

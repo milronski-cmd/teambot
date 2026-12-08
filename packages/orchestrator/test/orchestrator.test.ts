@@ -317,6 +317,20 @@ describe("control and recovery", () => {
     expect(s.orch.getTask(task.id)?.status).toBe("done");
   });
 
+  it("sweep() re-enqueues a stalled turn but not a job still waiting in the scheduler's queue", async () => {
+    const s = setup(() => new Promise(() => undefined), { limits: { staleMs: 0 } });
+    const stalled = await s.orch.submit({ text: "A", toAgentId: s.seo.id, attachments: [] }, "user");
+    await new Promise((r) => setTimeout(r, 20));
+    await s.scheduler.stop();
+    const queued = await s.orch.submit({ text: "B", toAgentId: s.content.id, attachments: [] }, "user");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(s.orch.getTask(queued.id)?.status).toBe("queued");
+    const queuedGen = s.orch.state(queued.id).gen;
+    expect(s.orch.sweep()).toBe(1);
+    expect(s.orch.state(queued.id).gen).toBe(queuedGen);
+    expect(s.orch.state(stalled.id).gen).toBe(2);
+  });
+
   it("cancels a task with its subtasks and pauses/resumes", async () => {
     const s = setup((req) => (req.agent.slug === "chief-of-staff"
       ? reply({ outcome: "delegate", summary: "x", subtasks: [{ agent: "seo", title: "Deel", goal: "g", claims: ["site:z/"] }] })
@@ -471,6 +485,7 @@ describe("runtime edge cases", () => {
     await s.scheduler.idle();
     expect(s.orch.getTask(task.id)?.result?.summary).toBe("Gedaan voor site A.");
     expect(s.runtime.calls).toHaveLength(2);
+    await expect(s.orch.answer(task.id, "Nog iets")).rejects.toThrow(/not waiting for an answer/);
   });
 
   it("resume() does not start a second turn while one is in progress", async () => {

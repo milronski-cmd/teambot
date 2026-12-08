@@ -37,7 +37,9 @@ export interface TaskState {
   awaitedRun?: Run & { output?: string };
   /** The last output had no JSON block and no model could extract one. */
   unstructured?: boolean;
+  /** Set when a job starts and during a turn; a job that never started has heartbeatAt < queuedAt. */
   heartbeatAt?: string;
+  queuedAt?: string;
   threadId?: string;
 }
 

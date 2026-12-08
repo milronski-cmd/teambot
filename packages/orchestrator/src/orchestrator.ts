@@ -109,7 +109,7 @@ export interface OrchestratorImpl extends Orchestrator {
   recover(): number;
   /** Watchdog: wakes tasks whose wait is already satisfied and re-enqueues stalled ones. */
   sweep(): number;
-  /** The user's answer to a task in "waiting-user". */
+  /** The user's answer to a task in "waiting-user"; throws for any other status so an answer is never dropped silently. */
   answer(taskId: string, text: string): Promise<Task>;
   claim(taskId: string, resources: string[]): ClaimResult;
   subtasks(taskId: string): Task[];
@@ -261,7 +261,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   function enqueue(taskId: string): void {
     const st = store.state(taskId);
-    const next: TaskState = { ...st, gen: st.gen + 1, heartbeatAt: nowIso() };
+    const next: TaskState = { ...st, gen: st.gen + 1, queuedAt: nowIso() };
     delete next.waitingOn;
     store.saveState(next);
     scheduler.enqueue(TASK_QUEUE, TASK_JOB, { taskId, gen: next.gen });
@@ -911,11 +911,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     const gen = Number(job.payload.gen ?? 0);
     const st = store.state(taskId);
     if (st.gen !== gen) return { stale: true };
-    if (st.waitingOn) {
-      const next = { ...st };
-      delete next.waitingOn;
-      store.saveState(next);
-    }
+    const started: TaskState = { ...st, heartbeatAt: nowIso() };
+    delete started.waitingOn;
+    store.saveState(started);
     let step: Step;
     try {
       step = await advance(taskId, gen, ctl);
@@ -1012,7 +1010,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   async function answer(taskId: string, text: string): Promise<Task> {
     const task = store.get(taskId);
     if (!task) throw new Error(`unknown task ${taskId}`);
-    if (task.status !== "waiting-user") return task;
+    if (task.status !== "waiting-user") throw new Error(`task ${taskId} is not waiting for an answer (status ${task.status})`);
     const st = store.state(taskId);
     store.saveState({ ...st, answer: text });
     if (st.threadId && text) threads.append({ threadId: st.threadId, role: "user", text, cards: [] });
@@ -1051,6 +1049,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return false;
   }
 
+  /** A job still in the scheduler's queue is not stale: re-enqueueing it would only push the task further back. */
+  const jobStarted = (st: TaskState) => !st.queuedAt || (st.heartbeatAt !== undefined && st.heartbeatAt >= st.queuedAt);
+
   function sweep(): number {
     let woken = 0;
     const now = Date.now();
@@ -1062,7 +1063,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           wake(task.id, st.waitingOn);
           woken++;
         }
-      } else if (now - Date.parse(st.heartbeatAt ?? task.updatedAt) > limits.staleMs) {
+      } else if (jobStarted(st) && now - Date.parse(st.heartbeatAt ?? task.updatedAt) > limits.staleMs) {
         enqueue(task.id);
         woken++;
       }

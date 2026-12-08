@@ -174,7 +174,10 @@ export function createGoalService(deps: GoalServiceDeps): GoalServiceImpl {
     review,
     progress,
     remove(id) {
-      goals.delete(id);
+      db.tx(() => {
+        goals.delete(id);
+        db.run("DELETE FROM orch_kpi_readings WHERE goal_id = ?", [id]);
+      });
       if (deps.scheduler?.routines().some((r) => r.id === goalRoutineId(id))) deps.scheduler.removeRoutine(goalRoutineId(id));
     },
   };
