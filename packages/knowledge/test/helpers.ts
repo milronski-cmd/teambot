@@ -177,9 +177,19 @@ export function clock(startIso = "2026-12-08T18:00:00.000Z") {
   return { now: () => new Date(t), advance: (ms: number) => void (t += ms) };
 }
 
+/** What a model that finds nothing worth saying answers. */
+export const emptyAnswers: ModelHandler = (name) =>
+  ({
+    knowledge_relevance: { results: [] },
+    knowledge_summaries: { items: [] },
+    knowledge_confirmations: { pairs: [] },
+    knowledge_reflection: { proposals: [] },
+    knowledge_forwarded: { verdict: "unsure", reasoning: "Too little to judge.", proposals: [] },
+  })[name];
+
 export function setup(over: Partial<KnowledgeDeps> & { handler?: ModelHandler; embed?: boolean; routes?: Record<string, Route | (() => Route)> } = {}) {
   const db = Db.memory();
-  const fm = fakeModels(over.handler ?? (() => ({})), { embed: over.embed ?? false });
+  const fm = fakeModels(over.handler ?? emptyAnswers, { embed: over.embed ?? false });
   const ff = fakeFetch(over.routes ?? {});
   const c = clock();
   const { handler: _h, embed: _e, routes: _r, ...rest } = over;

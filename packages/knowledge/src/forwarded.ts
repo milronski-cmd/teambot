@@ -4,7 +4,7 @@ import type { Ctx } from "./context.ts";
 import { looksLikeFeed, parseFeed } from "./feed.ts";
 import { t } from "./i18n.ts";
 import { generateJson } from "./model.ts";
-import { acceptDrafts, expireOldProposals, ProposalDraft } from "./reflect.ts";
+import { acceptDrafts, expireOldProposals, ProposalDraft, validDrafts } from "./reflect.ts";
 import { searchKnowledge } from "./search.ts";
 import { parseRepo } from "./sources.ts";
 import { clip, contentHash, hostOf, htmlToText, pageToText, sha256 } from "./text.ts";
@@ -16,6 +16,7 @@ const EvaluateOut = z.object({
   summary: z.string().max(1500).default(""),
   proposals: z.array(ProposalDraft).max(10).default([]),
 });
+const EvaluateAccept = EvaluateOut.extend({ proposals: z.array(z.unknown()).prefault([]) });
 
 export interface ForwardedDoc {
   title: string;
@@ -88,6 +89,7 @@ export async function evaluateForwardedLink(
       forwarded: { url, kind: doc.kind, title: doc.title, text: doc.text },
     },
     schema: EvaluateOut,
+    accept: EvaluateAccept,
     agentId,
   });
 
@@ -114,6 +116,6 @@ export async function evaluateForwardedLink(
   expireOldProposals(ctx);
   // CONTRACT-PROPOSAL: LearningProposal.runId is required, but a forwarded link has no run. We use a stable
   // pseudo run id "fwd_<hash of url>" until the contract gets an optional runId plus a source field.
-  const proposals = acceptDrafts(ctx, out.proposals, { runId: `fwd_${sha256(url).slice(0, 20)}`, agentId, material, loadedSkills: agent?.skills ?? [] });
+  const proposals = acceptDrafts(ctx, validDrafts(out.proposals), { runId: `fwd_${sha256(url).slice(0, 20)}`, agentId, material, loadedSkills: agent?.skills ?? [] });
   return { verdict: "useful", reasoning: out.reasoning, proposals };
 }

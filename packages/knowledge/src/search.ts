@@ -50,7 +50,7 @@ export async function searchKnowledge(ctx: Ctx, query: string, agentId: string |
     const base = queryEmbedding ? 0.55 * lex + 0.45 * sem : lex;
     if (base <= 0) continue;
     const rel = agentId ? s.item.relevance[agentId] : undefined;
-    const score = base * trustWeight(s.item) * (rel === undefined ? 1 : 0.5 + 0.5 * rel);
+    const score = base * trustWeight(s.item) * (rel === undefined ? 1 : 0.25 + 0.75 * rel);
     scored.push({ item: s.item, score });
   }
   return scored

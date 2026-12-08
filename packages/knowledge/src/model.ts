@@ -48,7 +48,7 @@ export function extractJson(text: string): unknown {
   }
 }
 
-export interface JsonCall<S extends z.ZodType> {
+export interface JsonCall<S extends z.ZodType, P extends z.ZodType = S> {
   role: ModelRole;
   /** Schema title; lets logs and test fakes tell the calls apart. */
   name: string;
@@ -56,6 +56,8 @@ export interface JsonCall<S extends z.ZodType> {
   /** Data for the model. Untrusted text belongs inside this JSON, never in the system prompt. */
   input: unknown;
   schema: S;
+  /** Lenient schema used to parse the answer (e.g. so one malformed list entry does not void the rest). Defaults to schema. */
+  accept?: P;
   agentId?: string;
   runId?: string;
   maxOutputTokens?: number;
@@ -63,7 +65,7 @@ export interface JsonCall<S extends z.ZodType> {
 }
 
 /** One model call that must return JSON matching the zod schema; anything else throws ModelOutputError. */
-export async function generateJson<S extends z.ZodType>(models: ModelGateway, call: JsonCall<S>): Promise<z.infer<S>> {
+export async function generateJson<S extends z.ZodType, P extends z.ZodType = S>(models: ModelGateway, call: JsonCall<S, P>): Promise<z.infer<P>> {
   const res = await models.generate({
     role: call.role,
     system: call.system,
@@ -76,7 +78,8 @@ export async function generateJson<S extends z.ZodType>(models: ModelGateway, ca
     ...(call.signal ? { signal: call.signal } : {}),
   });
   const raw = res.json !== undefined ? res.json : extractJson(res.text);
-  const parsed = call.schema.safeParse(raw);
+  const parser: z.ZodType = call.accept ?? call.schema;
+  const parsed = parser.safeParse(raw);
   if (!parsed.success) throw new ModelOutputError(`Model output for ${call.name} did not match the schema: ${parsed.error.message.slice(0, 300)}`);
-  return parsed.data;
+  return parsed.data as z.infer<P>;
 }

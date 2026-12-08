@@ -16,6 +16,15 @@ export const ProposalDraft = z.object({
 export type ProposalDraft = z.infer<typeof ProposalDraft>;
 
 const ReflectOut = z.object({ proposals: z.array(ProposalDraft).max(10) });
+const ReflectAccept = z.object({ proposals: z.array(z.unknown()).prefault([]) });
+
+/** Valid drafts only; a malformed entry is dropped instead of voiding the whole answer. */
+export function validDrafts(raw: unknown[]): ProposalDraft[] {
+  return raw.flatMap((p) => {
+    const r = ProposalDraft.safeParse(p);
+    return r.success ? [r.data] : [];
+  });
+}
 
 export interface TranscriptStats {
   messages: number;
@@ -164,10 +173,11 @@ export async function reflectOnRun(ctx: Ctx, run: Run, transcript: ChatMessage[]
       transcript: material,
     },
     schema: ReflectOut,
+    accept: ReflectAccept,
     agentId: run.agentId,
     runId: run.id,
   });
-  const accepted = acceptDrafts(ctx, res.proposals, { runId: run.id, agentId: run.agentId, material, loadedSkills });
+  const accepted = acceptDrafts(ctx, validDrafts(res.proposals), { runId: run.id, agentId: run.agentId, material, loadedSkills });
   ctx.store.markReflected(run.id, ctx.now().toISOString(), accepted.length);
   return accepted;
 }
