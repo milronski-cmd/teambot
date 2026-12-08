@@ -296,6 +296,7 @@ export const MetricResult = z.object({
 });
 export type MetricResult = z.infer<typeof MetricResult>;
 
+// CONTRACT-PROPOSAL: move EvalReport and MetricResult to contracts/api.ts (GET /api/evals/latest for the dashboard).
 export const EvalReport = z.object({
   version: z.literal(1),
   runId: z.string(),

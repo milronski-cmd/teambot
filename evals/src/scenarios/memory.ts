@@ -56,6 +56,8 @@ const mem = (s: Spec): ScenarioInput => ({
   script: { concepts: CONCEPTS, rules: s.rules ?? [] },
 });
 
+// CONTRACT-PROPOSAL: a CapturedFact schema in contracts/memory.ts ({ title, kind, content, confidence, supersedes })
+// for the model output of MemoryService.captureFromTurn; the scripted capture answers in this shape.
 function captureRule(facts: Record<string, unknown>[]): ScriptRuleInput {
   return { id: "capture", when: { role: ["cheap", "local"], schemaKeys: ["facts"] }, respond: { json: { facts } } };
 }

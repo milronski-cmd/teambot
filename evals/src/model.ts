@@ -26,6 +26,7 @@ export interface LoggedModelGateway extends ModelGateway {
   unmatched(): string[];
 }
 
+// CONTRACT-PROPOSAL: fix the platform tool ids in contracts/tools.ts; these aliases stand in until then.
 /**
  * Platform tools have no fixed ids in the contracts yet, so scripts name them by alias ("@delegate")
  * and the scripted model picks whichever matching tool the engine actually offers.
