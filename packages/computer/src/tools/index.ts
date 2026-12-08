@@ -171,7 +171,9 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   def("file_read", z.object({ path: z.string().min(1) }), { action: "read", capabilities: [] }, async ({ path }, ctx) => {
     const ws = k.workspace(ctx.agent.id);
     const file = resolveInside(ws, path);
-    const size = statSync(file).size;
+    const st = statSync(file);
+    if (!st.isFile()) throw new Error(`${path} is not a file`);
+    const size = st.size;
     if (size > k.cfg.files.maxReadBytes) throw new Error(`file is ${size} bytes; the limit is ${k.cfg.files.maxReadBytes}`);
     return { path: relative(ws, file), content: await readFile(file, "utf8") };
   });
@@ -203,6 +205,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
         const [cmd, args] = hostShell(command);
         r = await k.run(cmd, args, {
           cwd: k.workspace(ctx.agent.id),
+          env: shellEnv(),
           timeoutMs: timeout,
           maxOutputBytes: k.cfg.shell.maxOutputBytes,
           ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -245,6 +248,15 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
     z.object({ key: z.string().optional(), keys: z.array(z.string()).optional() }).catchall(z.unknown()));
 
   return tools;
+}
+
+const SECRET_ENV = /(^TEAMBOT_|API_?KEY|_KEY$|TOKEN|SECRET|PASSW|CREDENTIAL)/i;
+
+/** Security invariant: the engine's own secrets (provider keys, tokens) never reach an agent's shell. */
+export function shellEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const name of Object.keys(env)) if (SECRET_ENV.test(name)) out[name] = undefined;
+  return out;
 }
 
 export function hostShell(command: string, platform: NodeJS.Platform = process.platform): [string, string[]] {

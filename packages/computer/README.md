@@ -22,7 +22,9 @@ operate the user's own Windows PC.
   `browser-session` login into the agent's browser — cookies and localStorage of that login's sites
   only. Permitted = the login's `allowedAgentIds` **and** the agent's `access.logins` both allow it (an
   agent definition alone can never widen access); an agent the registry does not know gets nothing.
-  Cookies of logins the agent may no longer use are removed from its profile. `exclusive` and
+  Cookies of logins the agent may no longer use (or that were deleted from the vault) are removed from
+  its profile; `<agent>/logins.json` records which logins went into the profile. A login without
+  sites owns no cookies: it is never injected and the station refuses it. `exclusive` and
   `{ max: N }` logins are lent out (lease) and returned on release/idle/crash.
 - **Login station.** `startLoginStation(loginId)` opens a headed browser with the same executable, user
   agent, locale and time zone as the agents, seeded with the current session, on the login's first
@@ -37,7 +39,8 @@ operate the user's own Windows PC.
   `needs-login`, only expired cookies → `expired`), optionally live (`liveSessionCheck`: opens the site
   headless and looks for a login wall). Status changes go to the vault and emit exactly one
   `login.status` event; unchanged logins stay silent. When an agent lands on a login page of a site it
-  has a session for, that login is re-checked (at most every 10 minutes). With a `scheduler` dep the
+  has a session for, that login is re-checked live (only with `liveSessionCheck`, at most every 10
+  minutes). With a `scheduler` dep the
   job kind `computer.check-logins` is registered.
 - **Host control (`kind: "host"`, `access.pc`).** Through `cua-driver` (private `serve --embedded`
   daemon on a named pipe + its `mcp` stdio proxy). `none` → refused; `view` → screenshot and
@@ -50,12 +53,15 @@ operate the user's own Windows PC.
   min). Host actions go to the audit log.
 - **Container backend (`kind: "container"`).** Podman/Docker detection, hardened `run` arguments for a
   Linux desktop image (`trycua/cua-xfce`, noVNC on a loopback port, `--shm-size 1g`, workspace mount,
-  same TZ/locale), start/stop/exec. Off unless `config.container.enabled` and a runtime answers.
+  same TZ/locale), start/stop/exec; stopped after `idleMs` without shell commands and on `close()`.
+  Off unless `config.container.enabled` and a runtime answers.
 - **Tools** (`tools()`; descriptions in `prompts/computer/tools/*.md`):
   `browser_navigate`, `browser_snapshot` (accessibility tree with `[ref=eN]`), `browser_click`,
   `browser_type`, `browser_screenshot`, `browser_extract`, `file_read`, `file_write` (agent workspace
   only, symlink/junction escapes refused), `shell` (inside the container when enabled — never falls back
-  to the PC; otherwise PowerShell/sh in the workspace with action `system-change`, so the gate asks),
+  to the PC; otherwise PowerShell/sh in the workspace with action `system-change`, so the gate asks;
+  the engine's secret environment variables (`*_KEY`, `*TOKEN*`, `*SECRET*`, `TEAMBOT_*`, ...) are
+  removed, and on Windows a timeout ends the whole process tree),
   `computer_screenshot`, `computer_accessibility_tree`, `computer_click`, `computer_type`,
   `computer_key` (deferred). The agent's `sitesAllowed`/`sitesBlocked` are enforced in code (also for
   navigations started by clicks); only http(s) pages open.

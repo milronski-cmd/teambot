@@ -133,6 +133,23 @@ describe("HostControl", () => {
     await h.acquire("agt_b", { input: false });
   });
 
+  it("keeps the hold while another action of the same agent is still running", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = make();
+      await h.acquire("agt_a", { input: false });
+      await h.acquire("agt_a", { input: false });
+      h.done("agt_a", false);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(h.state().agentId).toBe("agt_a");
+      h.done("agt_a", false);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(h.state().state).toBe("free");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets the hold lapse when the agent stops using the PC", async () => {
     vi.useFakeTimers();
     try {

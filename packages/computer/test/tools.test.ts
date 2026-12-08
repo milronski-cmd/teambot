@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ToolDescriptor } from "@teambot/contracts";
 import { createComputerService } from "../src/service.ts";
-import { hostShell } from "../src/tools/index.ts";
+import { hostShell, shellEnv } from "../src/tools/index.ts";
 import type { ComputerDeps, ComputerServiceExt } from "../src/types.ts";
 import type { CommandRunner } from "../src/util/process.ts";
 import { agent, ctxFor, eventBus, FakeLauncher, FakeVault, tempHome } from "./fakes.ts";
@@ -128,6 +128,13 @@ describe("workspace files", () => {
     await tool("file_write").handler({ path: "big.txt", content: "123456" }, ctxFor(a));
     await expect(tool("file_read").handler({ path: "big.txt" }, ctxFor(a))).rejects.toThrow(/limit/);
   });
+
+  it("reads only regular files", async () => {
+    make();
+    const a = agent("agt_1");
+    await tool("file_write").handler({ path: "dir/x.txt", content: "x" }, ctxFor(a));
+    await expect(tool("file_read").handler({ path: "dir" }, ctxFor(a))).rejects.toThrow(/not a file/);
+  });
 });
 
 describe("shell", () => {
@@ -158,6 +165,23 @@ describe("shell", () => {
     make({ run, config: { container: { enabled: true } } });
     await expect(tool("shell").handler({ command: "rm -rf /" }, ctxFor(agent("agt_1")))).rejects.toThrow(/never fall back/);
   });
+
+  it("keeps the engine's secrets out of the agent's shell", () => {
+    const env = shellEnv({ PATH: "/bin", OPENAI_API_KEY: "sk", GITHUB_TOKEN: "t", TEAMBOT_HOME: "h", DB_PASSWORD: "p", LANG: "nl" });
+    expect(env).toEqual({ OPENAI_API_KEY: undefined, GITHUB_TOKEN: undefined, TEAMBOT_HOME: undefined, DB_PASSWORD: undefined });
+  });
+
+  it("really keeps a secret from a real shell", async () => {
+    process.env["TEAMBOT_TEST_SECRET_TOKEN"] = "hunter2";
+    try {
+      make();
+      const cmd = process.platform === "win32" ? "Write-Output \"[$env:TEAMBOT_TEST_SECRET_TOKEN]\"" : "echo \"[$TEAMBOT_TEST_SECRET_TOKEN]\"";
+      const r = (await tool("shell").handler({ command: cmd }, ctxFor(agent("agt_1")))) as { stdout: string };
+      expect(r.stdout.trim()).toBe("[]");
+    } finally {
+      delete process.env["TEAMBOT_TEST_SECRET_TOKEN"];
+    }
+  }, 30_000);
 
   it("builds PowerShell on Windows and sh elsewhere", () => {
     expect(hostShell("dir", "win32")).toEqual(["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "dir"]]);

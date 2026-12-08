@@ -41,6 +41,8 @@ export class HostControl {
   private allowUntil = 0;
   private stoppedUntil = 0;
   private holdTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Host actions of the holder still running; the hold only starts to lapse when none are. */
+  private running = 0;
   private aborts = new Map<string, AbortController>();
 
   constructor(o: HostControlOptions) {
@@ -98,8 +100,10 @@ export class HostControl {
       this.since = this.now();
       this.lastAgentInputAt = 0;
       this.phase = "in-use";
+      this.running = 0;
     }
     this.clearHold();
+    this.running++;
     if (opts.input) {
       const until = this.now() + this.o.maxWaitMs;
       try {
@@ -126,7 +130,9 @@ export class HostControl {
   done(agentId: string, tookInput: boolean): void {
     if (this.mutex.holder(HOST) !== agentId) return;
     if (tookInput) this.lastAgentInputAt = this.now();
+    this.running = Math.max(0, this.running - 1);
     this.clearHold();
+    if (this.running > 0) return;
     this.holdTimer = setTimeout(() => this.release(agentId), this.o.holdMs);
     this.holdTimer.unref?.();
   }
@@ -141,6 +147,7 @@ export class HostControl {
     if (this.mutex.holder(HOST) !== agentId) return;
     this.clearHold();
     this.mutex.unlock(HOST, agentId);
+    this.running = 0;
     const next = this.mutex.holder(HOST);
     this.since = next ? this.now() : undefined;
     this.lastAgentInputAt = 0;
@@ -157,6 +164,7 @@ export class HostControl {
     const holder = this.mutex.holder(HOST);
     if (holder) this.mutex.unlock(HOST, holder);
     this.clearHold();
+    this.running = 0;
     this.since = undefined;
     this.changed();
   }

@@ -56,6 +56,7 @@ export class BrowserSlot {
   private browser: LaunchedBrowser | undefined;
   private launching: Promise<LaunchedBrowser> | undefined;
   private closing = false;
+  private closingDone: Promise<void> | undefined;
   private failures: number[] = [];
   private cooldownUntil = 0;
   private busy = 0;
@@ -105,6 +106,8 @@ export class BrowserSlot {
 
   /** Starts the browser if needed. Concurrent callers share one launch. */
   async ensure(): Promise<LaunchedBrowser> {
+    // A close in progress (e.g. idle close writing the session back) finishes before a new launch.
+    while (this.closingDone) await this.closingDone;
     if (this.browser) return this.browser;
     if (this.launching) return this.launching;
     const paused = this.pausedUntil();
@@ -215,6 +218,17 @@ export class BrowserSlot {
 
   /** Closes the browser; the profile stays. "release" also ends live viewers. */
   async close(reason: "idle" | "release"): Promise<void> {
+    while (this.closingDone) await this.closingDone;
+    const done = this.doClose(reason);
+    this.closingDone = done.then(() => undefined, () => undefined);
+    try {
+      await done;
+    } finally {
+      this.closingDone = undefined;
+    }
+  }
+
+  private async doClose(reason: "idle" | "release"): Promise<void> {
     this.clearIdle();
     const launching = this.launching;
     if (launching) await launching.catch(() => undefined);

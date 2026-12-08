@@ -39,6 +39,23 @@ describe("BrowserSlot", () => {
     expect(s.cdpUrl).toBe("http://127.0.0.1:9001");
   });
 
+  it("lets a tool call that arrives during an idle close wait for a fresh browser", async () => {
+    const launcher = new FakeLauncher();
+    let release!: () => void;
+    const { s } = slot(launcher, { beforeClose: () => new Promise<void>((r) => { release = r; }) });
+    await s.ensure();
+    const first = launcher.last;
+    const closing = s.close("idle");
+    await new Promise((r) => setTimeout(r, 0));
+    const call = s.run(async (_page, context) => context);
+    release();
+    await closing;
+    const ctx = await call;
+    expect(first.closed).toBe(true);
+    expect(ctx).toBe(launcher.last as unknown);
+    expect(launcher.launches).toHaveLength(2);
+  });
+
   it("always relaunches on the same profile directory, never a fresh one", async () => {
     const launcher = new FakeLauncher();
     const { s } = slot(launcher);
