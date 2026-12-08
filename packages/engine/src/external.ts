@@ -7,7 +7,11 @@ import type { Prompts } from "./prompts.ts";
 import type { ActiveRun, EngineCtx } from "./state.ts";
 import { addUsage, capOutput, errorMessage, normalizeUsage } from "./util.ts";
 
-/** Environment variables the TeamBot MCP server reads to attribute calls to an agent and run. */
+/**
+ * Environment variables the TeamBot MCP server reads to attribute calls to an agent and run.
+ * CONTRACT-PROPOSAL: McpHub.serveTeamBotTools(gate, scope?: { agentId; runId; taskId? }) so the scoping is
+ * part of the contract instead of this env/header convention.
+ */
 export const MCP_ENV = { agentId: "TEAMBOT_AGENT_ID", runId: "TEAMBOT_RUN_ID", taskId: "TEAMBOT_TASK_ID" } as const;
 
 export function findDriver(drivers: ExternalAgentDriver[] | undefined, ref: string): ExternalAgentDriver | undefined {
