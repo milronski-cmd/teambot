@@ -65,6 +65,9 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, BuiltinProvider>> = {
 
 export const DEFAULT_EMBEDDING_MODEL: ModelRef = "transformers:Xenova/multilingual-e5-small";
 
+/** Hugging Face model ids become paths under the model cache, so they must not climb out of it. */
+const HF_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$/;
+
 /** True for loopback, private-range and *.local hosts: such endpoints cost nothing and keep data on the LAN. */
 export function isLocalUrl(url: string): boolean {
   let host: string;
@@ -93,7 +96,10 @@ export function parseModelRef(ref: ModelRef, providers: Record<string, ProviderS
   const rest = ref.slice(colon + 1);
 
   if (prefix === "cli" || prefix === "acp") return { ref, kind: "driver", via: prefix, provider: `${prefix}:${rest}`, command: rest };
-  if (prefix === "transformers") return { ref, kind: "embedder", provider: "transformers", modelId: rest };
+  if (prefix === "transformers") {
+    if (!HF_MODEL_ID.test(rest)) throw new InvalidModelRefError(ref, "expected transformers:<org>/<model> (letters, digits, . _ -)");
+    return { ref, kind: "embedder", provider: "transformers", modelId: rest };
+  }
 
   if (prefix === "openai-compatible") {
     const hash = rest.lastIndexOf("#");
@@ -112,7 +118,8 @@ export function parseModelRef(ref: ModelRef, providers: Record<string, ProviderS
   const settings = providers[prefix];
   if (builtin) {
     const baseUrl = settings?.baseUrl?.replace(/\/+$/, "") ?? builtin.baseUrl;
-    return { ref, kind: builtin.kind, provider: prefix, flavor: builtin.flavor, modelId: rest, ...(baseUrl ? { baseUrl } : {}) };
+    const kind = builtin.kind === "local" && baseUrl && !isLocalUrl(baseUrl) ? "api" : builtin.kind;
+    return { ref, kind, provider: prefix, flavor: builtin.flavor, modelId: rest, ...(baseUrl ? { baseUrl } : {}) };
   }
   if (settings?.compatible === "openai" && settings.baseUrl) {
     const baseUrl = settings.baseUrl.replace(/\/+$/, "");

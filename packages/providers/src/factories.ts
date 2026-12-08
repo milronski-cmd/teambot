@@ -12,21 +12,32 @@ export interface ProviderAuth {
 }
 
 /**
+ * Security invariant: the SDK clients read ANTHROPIC_BASE_URL / OPENAI_BASE_URL from the environment when no
+ * baseURL is passed, which would send the vault key to whatever endpoint the environment names. The base URL
+ * is therefore always passed explicitly.
+ */
+const DEFAULT_BASE_URLS: Readonly<Record<Exclude<ExecutableModelRef["flavor"], "openai-compatible">, string>> = {
+  anthropic: "https://api.anthropic.com/v1",
+  openai: "https://api.openai.com/v1",
+  google: "https://generativelanguage.googleapis.com/v1beta",
+  xai: "https://api.x.ai/v1",
+};
+
+/**
  * Builds AI SDK models for a parsed ref. An apiKey is always passed explicitly for API providers, so the
  * SDK never picks up a key from environment variables the user did not configure in TeamBot.
  */
 export function defaultLanguageModel(p: ExecutableModelRef, auth: ProviderAuth): LanguageModel {
-  const baseURL = p.baseUrl;
   const apiKey = auth.apiKey ?? "";
   switch (p.flavor) {
     case "anthropic":
-      return createAnthropic({ apiKey, ...(baseURL ? { baseURL } : {}) })(p.modelId);
+      return createAnthropic({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.anthropic })(p.modelId);
     case "openai":
-      return createOpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) })(p.modelId);
+      return createOpenAI({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.openai })(p.modelId);
     case "google":
-      return createGoogleGenerativeAI({ apiKey, ...(baseURL ? { baseURL } : {}) })(p.modelId);
+      return createGoogleGenerativeAI({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.google })(p.modelId);
     case "xai":
-      return createXai({ apiKey, ...(baseURL ? { baseURL } : {}) })(p.modelId);
+      return createXai({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.xai })(p.modelId);
     case "openai-compatible":
       return compatible(p, auth).chatModel(p.modelId);
   }
@@ -34,12 +45,11 @@ export function defaultLanguageModel(p: ExecutableModelRef, auth: ProviderAuth):
 
 export function defaultEmbeddingModel(p: ExecutableModelRef, auth: ProviderAuth): EmbeddingModel {
   const apiKey = auth.apiKey ?? "";
-  const baseURL = p.baseUrl;
   switch (p.flavor) {
     case "openai":
-      return createOpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) }).embeddingModel(p.modelId);
+      return createOpenAI({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.openai }).embeddingModel(p.modelId);
     case "google":
-      return createGoogleGenerativeAI({ apiKey, ...(baseURL ? { baseURL } : {}) }).embeddingModel(p.modelId);
+      return createGoogleGenerativeAI({ apiKey, baseURL: p.baseUrl ?? DEFAULT_BASE_URLS.google }).embeddingModel(p.modelId);
     case "openai-compatible":
       return compatible(p, auth).embeddingModel(p.modelId);
     default:

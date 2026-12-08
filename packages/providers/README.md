@@ -24,7 +24,7 @@ for await (const chunk of models.stream({ role: "act", messages, tools, agentId,
 | Dep | Required | What for |
 |---|---|---|
 | `getRouting()` | yes | `RoutingPolicy` (sync or async). Read on every call, so settings changes apply at once. |
-| `getSecret(providerId)` | no | The Vault. Provider ids: `anthropic`, `openai`, `google`, `xai`, `openrouter`, `ollama`, `lmstudio`, `llamacpp`, a custom id, or `openai-compatible:<origin>`. Uses the secret's `apiKey` (or `key`) field. Keys are passed to the SDK client only, never logged or put in events. Without it, API providers count as "no-key". |
+| `getSecret(providerId)` | no | The Vault. Provider ids: `anthropic`, `openai`, `google`, `xai`, `openrouter`, `ollama`, `lmstudio`, `llamacpp`, a custom id, or `openai-compatible:<origin>`. Uses the secret's `apiKey` (or `key`) field. Keys are passed to the SDK client only, never logged or put in events. Base URLs are always passed explicitly too, so `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` in the environment can never redirect a vault key. Without it, API providers count as "no-key". |
 | `getProviders()` | no | `Settings.providers`: `enabled: false` disables a provider, `baseUrl` overrides the endpoint, and `{ compatible: "openai", baseUrl, label }` adds a custom OpenAI-compatible provider (see contract proposals). |
 | `events: EventBus` | no | Publishes `system` warnings: a fallback was taken, work was paused, a model has no known price. |
 | `budget: BudgetService` | no | With `agentId` on the request: `allow()` is checked before the call (throws `BudgetExceededError`), `record(agentId, usage, runId)` after it. |
@@ -37,7 +37,8 @@ for await (const chunk of models.stream({ role: "act", messages, tools, agentId,
 ## Model refs
 `anthropic:<model>`, `openai:<model>`, `google:<model>`, `xai:<model>`, `openrouter:<vendor>/<model>` (API);
 `ollama:<model>`, `lmstudio:<model>`, `llamacpp:<model>`, `openai-compatible:<baseUrl>#<model>` (local when the
-host is loopback/LAN; cost 0); `transformers:<hf-model>` (local embeddings); `<custom-id>:<model>` for configured
+host is loopback/LAN; cost 0 — a built-in local provider whose `baseUrl` points off the LAN counts as `api`);
+`transformers:<org>/<model>` (local embeddings; letters, digits, `.`, `_`, `-` only, so the id stays inside the model cache); `<custom-id>:<model>` for configured
 OpenAI-compatible providers; `cli:<name>` and `acp:<command>` are resolved but never executed here — the engine
 runs those through `packages/drivers` (`stream()` throws `RequiresDriverError` when it reaches one).
 
@@ -52,7 +53,8 @@ runs those through `packages/drivers` (`stream()` throws `RequiresDriverError` w
   404. Bad requests (other 4xx) and caller aborts never fall back. Candidates without a key, disabled providers
   and benched models are skipped without a call.
 - Benching: a rate-limited model is skipped until `retry-after` (default 60 s), 5xx/timeouts 30 s, unreachable
-  local endpoints 15 s, unknown model 10 min. In memory only.
+  local endpoints 15 s, rejected key (401/403) 5 min, unknown model 10 min. In memory only. A key fixed in the vault
+  is picked up once the 5-minute bench ends.
 - A failure **after** output was streamed throws `ModelStreamError` (the output is already delivered; no retry).
 - `pauseInsteadOfWeakerFallback`: when the primary cannot be used, the next candidate is tried only if it is the
   same model on another route (e.g. `anthropic:claude-sonnet-5` → `openrouter:anthropic/claude-sonnet-5`);
@@ -68,15 +70,18 @@ Local models cost 0. Unknown API models cost 0 and publish one `system` warning 
 ## Embeddings
 `embed(texts, { kind })` uses the `embedding` role; without one, `transformers:Xenova/multilingual-e5-small`
 (q8, ~120 MB, downloaded once from the Hugging Face hub into `<TEAMBOT_HOME>/models`; set
-`allowDownload: false` to use only files placed there). E5 models get `query: ` / `passage: ` prefixes.
+`allowDownload: false` to use only files placed there). E5 models get `query: ` / `passage: ` prefixes. After a failed
+load (offline, no cached model) calls fail fast for `retryLoadAfterMs` (60 s) before the next load attempt.
 Falls back to a provider endpoint (`openai:`, `google:`, `ollama:` …) only when that is in the role's fallback list,
 with a warning that the vectors are not comparable. `embedDetailed()` also returns the model that produced them.
 
 ## Status
 `status()` lists providers from settings and routing (not CLI/ACP drivers; those report via `ExternalAgentDriver`).
-`detail` codes: `ok`, `no-key`, `disabled`, `auth-failed`, `unreachable` (local probe failed),
+`detail` codes: `ok`, `no-key`, `disabled`, `auth-failed` (after a 401/403, or a local probe that rejected the vault
+key), `unreachable` (local probe failed; the probe sends the vault key when there is one),
 `<kind> until <iso>` (benched), and for `transformers` the per-model load state. `usageWindows` come from
-rate-limit response headers (`anthropic-ratelimit-*`, `x-ratelimit-*`). API providers are never called by `status()`.
+rate-limit response headers (`anthropic-ratelimit-*`, `x-ratelimit-*`); a window is dropped once its reset time has
+passed. API providers are never called by `status()`.
 
 ## Errors
 `PausedForModel`, `ModelUnavailableError` (all candidates failed; `failures`, `retryAt`), `NoModelForRoleError`,
@@ -85,8 +90,9 @@ rate-limit response headers (`anthropic-ratelimit-*`, `x-ratelimit-*`). API prov
 
 ## Reuse
 Price formula and dated price lookup adapted from OpenMausBot `server/prices.ts` / `server/model-prices.ts`, price
-data from its `server/model-manifest/model-manifest.json` (Apache-2.0). Fallback triggers and benching follow the
-design of Hermes Agent's fallback providers (described in research, no code ported). See `THIRD_PARTY_NOTICES.md`.
+data from its `server/model-manifest/model-manifest.json` (Apache-2.0). Fallback triggers, benching and the
+rate-limit header windows in `src/health.ts` follow the design of Hermes Agent (MIT; design ported, no code copied).
+See `THIRD_PARTY_NOTICES.md`.
 
 ## Contract proposals
 Marked `// CONTRACT-PROPOSAL:` in `src/`:

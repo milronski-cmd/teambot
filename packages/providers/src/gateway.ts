@@ -392,13 +392,18 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
     throw new ModelUnavailableError(role, failures);
   }
 
-  async function probe(baseUrl: string): Promise<boolean> {
+  async function probe(baseUrl: string, key: string | undefined): Promise<"ok" | "auth-failed" | "unreachable"> {
     const f = deps.fetch ?? fetch;
     try {
-      const res = await f(`${baseUrl}/models`, { signal: AbortSignal.timeout(deps.timeouts?.probeMs ?? DEFAULT_PROBE_MS) });
-      return res.ok;
+      const res = await f(`${baseUrl}/models`, {
+        signal: AbortSignal.timeout(deps.timeouts?.probeMs ?? DEFAULT_PROBE_MS),
+        ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}),
+      });
+      await res.body?.cancel().catch(() => {});
+      if (res.ok) return "ok";
+      return res.status === 401 || res.status === 403 ? "auth-failed" : "unreachable";
     } catch {
-      return false;
+      return "unreachable";
     }
   }
 
@@ -436,13 +441,14 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
           return { id: p.provider, kind: "local", label, available: !failed, detail: failed ?? [...embedderModels].map((m) => `${m}: ${localEmbedder.state(m)}`).join(", "), usageWindows };
         }
         if (providers[p.provider]?.enabled === false) return { id: p.provider, kind: p.kind, label, available: false, detail: "disabled", usageWindows };
-        if (needsKey(p) && !(await apiKey(p.provider))) return { id: p.provider, kind: p.kind, label, available: false, detail: "no-key", usageWindows };
+        const key = await apiKey(p.provider);
+        if (needsKey(p) && !key) return { id: p.provider, kind: p.kind, label, available: false, detail: "no-key", usageWindows };
         if (health.lastFailure(p.provider) === "auth") return { id: p.provider, kind: p.kind, label, available: false, detail: "auth-failed", usageWindows };
         const bench = health.providerBench(p.provider);
         if (bench) return { id: p.provider, kind: p.kind, label, available: false, detail: `${bench.kind} until ${new Date(bench.until).toISOString()}`, usageWindows };
         if (p.kind === "local" && p.baseUrl) {
-          const up = await probe(p.baseUrl);
-          return { id: p.provider, kind: "local", label, available: up, detail: up ? "ok" : "unreachable", usageWindows };
+          const probed = await probe(p.baseUrl, key);
+          return { id: p.provider, kind: "local", label, available: probed === "ok", detail: probed, usageWindows };
         }
         return { id: p.provider, kind: p.kind, label, available: true, detail: "ok", usageWindows };
       }),

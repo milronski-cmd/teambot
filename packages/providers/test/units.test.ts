@@ -1,12 +1,12 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
-import { InvalidModelRefError, InvalidRequestError, costUsd, isLocalUrl, parseModelRef, priceFor, toolNameFor } from "../src/index.ts";
-import { classifyError, parseDurationMs, retryAfterFrom, windowsFromHeaders } from "../src/health.ts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { InvalidModelRefError, InvalidRequestError, ModelUnavailableError, costUsd, createModelGateway, isLocalUrl, parseModelRef, priceFor, toolNameFor } from "../src/index.ts";
+import { HealthBook, classifyError, parseDurationMs, retryAfterFrom, windowsFromHeaders } from "../src/health.ts";
 import { preparePrompt } from "../src/messages.ts";
 import { baseModelOf } from "../src/model-ref.ts";
-import { apiError } from "./helpers.ts";
+import { apiError, fakeEmbedder, user } from "./helpers.ts";
 
 describe("parseModelRef", () => {
   test("API providers", () => {
@@ -21,6 +21,7 @@ describe("parseModelRef", () => {
     expect(parseModelRef("ollama:qwen", { ollama: { baseUrl: "http://192.168.1.20:11434/v1/" } })).toMatchObject({ kind: "local", baseUrl: "http://192.168.1.20:11434/v1" });
     expect(parseModelRef("openai-compatible:http://127.0.0.1:18434/v1#qwen3.8")).toMatchObject({ kind: "local", provider: "openai-compatible:http://127.0.0.1:18434", baseUrl: "http://127.0.0.1:18434/v1", modelId: "qwen3.8" });
     expect(parseModelRef("openai-compatible:https://api.example.com/v1#m")).toMatchObject({ kind: "api" });
+    expect(parseModelRef("ollama:gpt-oss", { ollama: { baseUrl: "https://ollama.com/v1" } })).toMatchObject({ kind: "api", provider: "ollama" });
   });
 
   test("custom OpenAI-compatible providers from settings", () => {
@@ -35,7 +36,7 @@ describe("parseModelRef", () => {
   });
 
   test("invalid refs", () => {
-    for (const bad of ["nocolon", "unknown:model", "openai-compatible:http://x/v1", "openai-compatible:not a url#m", "anthropic:"]) {
+    for (const bad of ["nocolon", "unknown:model", "openai-compatible:http://x/v1", "openai-compatible:not a url#m", "anthropic:", "transformers:../../secrets", "transformers:Xenova/../../x", "transformers:C:\\models\\x"]) {
       expect(() => parseModelRef(bad)).toThrow(InvalidModelRefError);
     }
   });
@@ -113,6 +114,15 @@ describe("error classification and rate-limit headers", () => {
     expect(o).toEqual([{ name: "tokens", usedFraction: 0.1, resetsAt: "2026-12-08T12:06:00.000Z" }]);
     expect(windowsFromHeaders({ "content-type": "json" })).toEqual([]);
   });
+
+  test("a usage window is dropped once its reset time has passed", () => {
+    let t = Date.parse("2026-12-08T12:00:00Z");
+    const book = new HealthBook(() => t);
+    book.recordSuccess("openai:gpt-5.4", "openai", { "x-ratelimit-limit-requests": "10", "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "30s" });
+    expect(book.usageWindows("openai")).toEqual([{ name: "requests", usedFraction: 1, resetsAt: "2026-12-08T12:00:30.000Z" }]);
+    t += 31_000;
+    expect(book.usageWindows("openai")).toEqual([]);
+  });
 });
 
 describe("prompt conversion", () => {
@@ -162,5 +172,29 @@ describe("default model factories", () => {
     const e = defaultEmbeddingModel(exec("openai:text-embedding-3-small"), { apiKey: "k" });
     expect(typeof e === "object" && e.modelId).toBe("text-embedding-3-small");
     expect(() => defaultEmbeddingModel(exec("anthropic:claude-sonnet-5"), { apiKey: "k" })).toThrow();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  test("base URLs from the environment never receive the vault key", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://env-proxy.invalid/v1");
+    vi.stubEnv("OPENAI_BASE_URL", "https://env-proxy.invalid/v1");
+    const sent: { url: string; headers: Headers }[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      sent.push({ url: String(url), headers: new Headers(init?.headers) });
+      throw new TypeError("fetch failed");
+    });
+    const gw = createModelGateway({
+      getRouting: () => ({ roles: { act: { primary: "anthropic:claude-sonnet-5", fallback: ["openai:gpt-5.4"], pauseInsteadOfWeakerFallback: false } } }),
+      getSecret: async (id) => ({ apiKey: `${id}-vault-key` }),
+      localEmbedder: fakeEmbedder(),
+      maxRetries: 0,
+    });
+    await expect(gw.generate({ messages: [user("x")] })).rejects.toBeInstanceOf(ModelUnavailableError);
+    expect(sent.map((s) => new URL(s.url).origin)).toEqual(["https://api.anthropic.com", "https://api.openai.com"]);
+    expect(sent[0]!.headers.get("x-api-key")).toBe("anthropic-vault-key");
   });
 });

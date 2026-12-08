@@ -98,6 +98,7 @@ describe("transformers embedder", () => {
   test("a failed load is reported and retried on the next call", async () => {
     let attempt = 0;
     const embedder = createTransformersEmbedder({
+      retryLoadAfterMs: 0,
       load: async () => {
         if (attempt++ === 0) throw new Error("no network");
         return async (texts) => ({ tolist: () => texts.map(() => [0.1]) });
@@ -106,6 +107,19 @@ describe("transformers embedder", () => {
     await expect(embedder.embed("Xenova/bge-m3", ["x"], "query")).rejects.toThrow("no network");
     expect(embedder.state("Xenova/bge-m3")).toBe("load-failed: no network");
     expect(await embedder.embed("Xenova/bge-m3", ["x"], "query")).toEqual([[0.1]]);
+  });
+
+  test("after a failed load, calls fail fast instead of loading (downloading) again on every call", async () => {
+    let loads = 0;
+    const embedder = createTransformersEmbedder({
+      load: async () => {
+        loads++;
+        throw new Error("offline");
+      },
+    });
+    await expect(embedder.embed("Xenova/multilingual-e5-small", ["x"], "query")).rejects.toThrow("offline");
+    await expect(embedder.embed("Xenova/multilingual-e5-small", ["y"], "query")).rejects.toThrow("offline");
+    expect(loads).toBe(1);
   });
 
   test("prefixes only for E5 models", () => {
@@ -173,5 +187,25 @@ describe("status", () => {
     });
     const s = (await gw.status()).find((x) => x.id === "openai-compatible:http://127.0.0.1:18434");
     expect(s).toMatchObject({ kind: "local", available: false, detail: "unreachable", label: "http://127.0.0.1:18434" });
+  });
+
+  test("a local endpoint that needs a key is probed with the vault key and a rejected key is not 'unreachable'", async () => {
+    const providerId = "openai-compatible:http://127.0.0.1:18434";
+    const seen: (string | null)[] = [];
+    let accept = "right-key";
+    const gw = createModelGateway({
+      getRouting: () => ({ roles: { local: { primary: "openai-compatible:http://127.0.0.1:18434/v1#qwen", fallback: [], pauseInsteadOfWeakerFallback: false } } }),
+      getSecret: async (id) => (id === providerId ? { apiKey: "right-key" } : undefined),
+      localEmbedder: fakeEmbedder(),
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        const auth = new Headers(init?.headers).get("authorization");
+        seen.push(auth);
+        return new Response("{}", { status: auth === `Bearer ${accept}` ? 200 : 401 });
+      }) as typeof fetch,
+    });
+    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: true, detail: "ok" });
+    accept = "rotated-key";
+    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: false, detail: "auth-failed" });
+    expect(seen).toEqual(["Bearer right-key", "Bearer right-key"]);
   });
 });

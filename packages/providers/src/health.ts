@@ -1,3 +1,6 @@
+// Fallback triggers, benching with retry-after and the rate-limit header windows follow the design of
+// Hermes Agent (agent/rate_limit_tracker.py, fallback providers), ported to TypeScript.
+// MIT License, Copyright (c) 2025 Nous Research.
 import { APICallError, RetryError } from "ai";
 import type { ProviderStatus } from "@teambot/contracts";
 import { messageOf, type FailureKind } from "./errors.ts";
@@ -132,10 +135,11 @@ const DEFAULT_BENCH_MS: Partial<Record<FailureKind, number>> = {
   timeout: 30_000,
   network: 15_000,
   "not-found": 10 * 60_000,
+  auth: 5 * 60_000,
 };
 
 /**
- * In-memory circuit breaker per model ref (rate limits, 5xx, timeouts) and per provider (network).
+ * In-memory circuit breaker per model ref (rate limits, 5xx, timeouts, rejected keys) and per provider (network).
  * Benched candidates are skipped until their wait passes, so a limited model is not hammered.
  */
 export class HealthBook {
@@ -194,8 +198,10 @@ export class HealthBook {
     return latest;
   }
 
+  /** Windows whose reset time has passed are dropped: their used fraction no longer holds. */
   usageWindows(provider: string): Window[] {
-    return this.windows.get(provider)?.windows ?? [];
+    const t = this.now();
+    return (this.windows.get(provider)?.windows ?? []).filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > t);
   }
 
   lastFailure(provider: string): FailureKind | undefined {

@@ -133,6 +133,17 @@ describe("fallback chain", () => {
     expect((await gw.generate({ messages: [user("x")] })).text).toBe("snel");
   });
 
+  test("a rejected key benches the model, so later calls skip it quietly instead of failing and warning each time", async () => {
+    const { bus, events } = memoryBus();
+    const sonnet = scripted(SONNET, [apiError(401)]);
+    const gpt = scripted(GPT, [textParts("ok")]);
+    const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }), { events: bus });
+    for (let i = 0; i < 3; i++) expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
+    expect(sonnet.calls).toBe(1);
+    expect(events.filter((e) => e.type === "system" && e.data.message.includes("(auth)")).length).toBe(1);
+    expect((await gw.status()).find((s) => s.id === "anthropic")).toMatchObject({ available: false, detail: "auth-failed" });
+  });
+
   test("a bad request does not fall back (it would fail or cost money elsewhere too)", async () => {
     const sonnet = scripted(SONNET, [apiError(400)]);
     const gpt = scripted(GPT, [textParts("ok")]);
