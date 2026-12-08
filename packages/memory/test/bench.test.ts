@@ -36,8 +36,8 @@ describe("memory benchmark (fake deterministic embedder)", () => {
     const recall3 = hit3 / RETRIEVAL.length;
     const mrr = rr / RETRIEVAL.length;
     console.info(`[memory bench] retrieval recall@3=${recall3.toFixed(2)} MRR=${mrr.toFixed(2)} (${RETRIEVAL.length} queries)`, misses);
-    expect(recall3).toBeGreaterThanOrEqual(0.9);
-    expect(mrr).toBeGreaterThanOrEqual(0.8);
+    expect(recall3).toBeGreaterThanOrEqual(0.95);
+    expect(mrr).toBeGreaterThanOrEqual(0.9);
   });
 
   it("retrieval without a model (keywords only) still finds same-language facts", async () => {

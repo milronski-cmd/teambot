@@ -392,7 +392,8 @@ export class MemoryCore {
           touch(cur, restored);
           this.record("update", restored.id, cur.item, s.item, actor);
           const successor = e.op === "supersede" ? e.after?.supersededBy : undefined;
-          const succ = successor ? this.repo.byId(successor) : undefined;
+          const created = successor ? this.repo.followingEntry(e.id, successor) : undefined;
+          const succ = successor && created?.op === "create" ? this.repo.byId(successor) : undefined;
           if (succ) {
             touch(succ);
             this.repo.remove(succ.item.id);
@@ -698,9 +699,14 @@ export class MemoryCore {
   scheduleEmbeddings(): void {
     if (!this.models || this.embedRunning) return;
     if (Date.now() - this.embedFailedAt < 60_000) return;
-    this.embedRunning = this.runEmbeddings().finally(() => {
-      this.embedRunning = undefined;
-    });
+    this.embedRunning = this.runEmbeddings()
+      .catch((err: unknown) => {
+        this.embedFailedAt = Date.now();
+        this.log("warn", "embedding run failed", { error: String(err) });
+      })
+      .finally(() => {
+        this.embedRunning = undefined;
+      });
   }
 
   private async runEmbeddings(): Promise<void> {

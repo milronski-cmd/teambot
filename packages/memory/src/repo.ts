@@ -364,6 +364,15 @@ export class Repo {
     return r ? this.entry(r) : undefined;
   }
 
+  /** The entry recorded right after this one, if it is about itemId (supersede is followed by the successor's create). */
+  followingEntry(journalId: string, itemId: string): MemoryJournalEntry | undefined {
+    const r = this.db.get<JournalRow>(
+      "SELECT j.* FROM memory_journal j WHERE j.seq = (SELECT seq + 1 FROM memory_journal WHERE id = ?) AND j.item_id = ?",
+      [journalId, itemId],
+    );
+    return r ? this.entry(r) : undefined;
+  }
+
   journalBatch(batch: string): MemoryJournalEntry[] {
     return this.db.all<JournalRow>("SELECT * FROM memory_journal WHERE batch = ? ORDER BY seq DESC", [batch]).map((r) => this.entry(r));
   }

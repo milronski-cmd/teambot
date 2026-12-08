@@ -105,7 +105,7 @@ describe("dream", () => {
   it("one undoBatch reverts the whole night", async () => {
     env = makeEnv({ models: fakeModels() });
     const a = env.memory.write(fact("De gebruiker wil korte antwoorden.", { confidence: 0.6 }), "user");
-    env.memory.write(fact("The user prefers short answers.", { confidence: 0.9 }), "user");
+    const b = env.memory.write(fact("The user prefers short answers.", { confidence: 0.9 }), "user");
     const old = env.memory.write(fact("Concurrent X had een actie in maart.", { confidence: 0.6 }), "user");
     advance(env, 200 * DAY);
     const res = await env.memory.dream();
@@ -113,6 +113,7 @@ describe("dream", () => {
     const undo = env.memory.undoBatch(res.batchId, "user");
     expect(undo.failed).toEqual([]);
     expect(env.memory.get(a.id)?.supersededBy).toBeUndefined();
+    expect(env.memory.get(b.id)).toMatchObject({ content: "The user prefers short answers.", confidence: 0.9 });
     expect(env.memory.get(old.id)?.validUntil).toBeUndefined();
   });
 });

@@ -44,7 +44,7 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
   const scope = visibleTo ? { level: q.scope?.level, projectId: q.scope?.projectId } : q.scope;
   const filter: Filter = { now, kinds: q.kinds, includeExpired: q.includeExpired, visibleTo, scope, excludeUntrusted: opts.excludeUntrusted };
   if (!q.kinds || q.kinds.some((k) => k === "core" || k === "profile")) core.syncAll();
-  await Promise.race([core.flush(), new Promise((r) => setTimeout(r, 10_000))]);
+  await withTimeout(core.flush(), 10_000);
 
   const query = q.query.trim();
   const format = opts.format ?? defaultHitText;
@@ -103,6 +103,13 @@ function idfTerms(core: MemoryCore, query: string): { term: string; idf: number 
       const df = core.repo.docFreq(ftsTerm(term));
       return { term, idf: Math.log(1 + (n - df + 0.5) / (df + 0.5)) };
     });
+}
+
+/** Search never waits long for embeddings: items not embedded yet are still found by keywords. */
+async function withTimeout(p: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([p, new Promise<void>((r) => (timer = setTimeout(r, ms)))]);
+  clearTimeout(timer);
 }
 
 function factors(core: MemoryCore, s: StoredItem, nowMs: number): number {
