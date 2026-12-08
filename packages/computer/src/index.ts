@@ -1,1 +1,13 @@
-export {};
+export { createComputerService } from "./service.ts";
+export type { ComputerConfig, ComputerDeps, ComputerServiceExt, LoginCheckResult } from "./types.ts";
+export type { Frame } from "./browser/slot.ts";
+export type { BrowserLauncher, LaunchedBrowser, LaunchOptions } from "./browser/launcher.ts";
+export { createPlaywrightLauncher } from "./browser/launcher.ts";
+export { findBrowser, type FoundBrowser } from "./browser/detect.ts";
+export { buildIdentity, buildUserAgent, type BrowserIdentity } from "./browser/identity.ts";
+export type { HostControlState } from "./host/control.ts";
+export type { HostDriver, HostDriverFactory } from "./host/driver.ts";
+export { cuaHostDriverFactory } from "./host/driver.ts";
+export { findCuaDriver } from "./host/cua.ts";
+export { detectContainerRuntime, type ContainerConfig, type ContainerRuntime } from "./container/runtime.ts";
+export { installChromiumCommand } from "./browser/install.ts";
