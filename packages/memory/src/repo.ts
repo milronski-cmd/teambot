@@ -162,6 +162,24 @@ export class Repo {
     return true;
   }
 
+  /** Items dream() merged into this one (superseded and tagged "merged"), following merges of merges. */
+  mergedInto(id: string): StoredItem[] {
+    const out: StoredItem[] = [];
+    const seen = new Set([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      const next = queue.pop()!;
+      for (const r of this.db.all<ItemRow>(`SELECT ${ITEM_COLS} FROM memory_items i WHERE i.superseded_by = ?`, [next])) {
+        const s = this.stored(r);
+        if (seen.has(s.item.id) || !s.item.tags.includes("merged")) continue;
+        seen.add(s.item.id);
+        out.push(s);
+        queue.push(s.item.id);
+      }
+    }
+    return out;
+  }
+
   bumpUse(rids: number[], at: string): void {
     for (const rid of rids) this.db.run("UPDATE memory_items SET use_count = use_count + 1, last_used_at = ? WHERE rid = ?", [at, rid]);
   }

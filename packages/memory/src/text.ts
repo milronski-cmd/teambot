@@ -88,8 +88,10 @@ export function weightedCoverage(terms: { term: string; idf: number }[], text: s
   return hit / total;
 }
 
+/** Id-safe form of a name in any script ("Zonnig BV" -> "zonnig-bv", "Москва" -> "москва"). */
 export function slug(s: string): string {
-  return normalizeText(s).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "x";
+  const out = [...normalizeText(s).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "")].slice(0, 60).join("").replace(/-+$/, "");
+  return out || `h${sha256(s).slice(0, 12)}`;
 }
 
 /** JSON with sorted keys, for state comparison. */

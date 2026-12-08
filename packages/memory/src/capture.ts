@@ -274,7 +274,8 @@ async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: Candi
     const target = idx >= 0 ? related[idx]!.stored.item : undefined;
     if (target) {
       if (!mayOverride({ confidence: draft.confidence ?? 0.7, fromUser: c.fromUser || c.correction }, target)) return undefined;
-      const next: ItemDraft = isCoreKind(target.kind) ? { ...draft, kind: target.kind, scope: target.scope } : draft;
+      // The new version takes the old one's place: a shared fact corrected in one agent's chat stays shared.
+      const next: ItemDraft = isCoreKind(target.kind) ? { ...draft, kind: target.kind, scope: target.scope } : { ...draft, scope: target.scope };
       try {
         return core.supersede(target.id, next, actor);
       } catch (err) {

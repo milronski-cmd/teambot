@@ -26,7 +26,7 @@ for (const t of createMemoryTools(memory)) gate.register(t.descriptor, t.handler
 | `memoryDir` | `string` | no | Markdown files; default `TEAMBOT_HOME/memory`. |
 | `promptsDir` | `string` | no | Default `<repo>/prompts/memory`. |
 | `vector` | `"auto" \| "js" \| { extensionPath }` | no | `auto` loads the `sqlite-vec` extension when it loads, else cosine in JS over the same Float32 blobs. |
-| `limits` | `Partial<MemoryLimits>` | no | Char limits (core 2,200, profile 1,375 like Hermes), similarity thresholds, budget, snapshot idle time, promotion/fade rules. See `DEFAULT_LIMITS`. |
+| `limits` | `Partial<MemoryLimits>` | no | Char limits (core 2,200, profile 1,375 like Hermes), similarity thresholds, budget, snapshot idle time, promotion/fade rules, embedding timeout (10 s; a slow or hung embedder means keyword-only search for a minute instead of a stuck turn). See `DEFAULT_LIMITS`. |
 | `now`, `log` | functions | no | Clock (tests) and logging. |
 
 `createMemoryTools(memory, { promptsDir? })` returns `{ descriptor, handler }[]` for the ToolGate:
@@ -50,7 +50,9 @@ empty. Everything else (facts, entities, episodes, lessons, knowledge) lives in 
 (the error lists the current entries, like Hermes), or when the text reads like a session log/task progress or an
 instruction ("Always answer briefly" → rephrase as "The user prefers short answers"), or matches an injection
 pattern. This is the fix for Hermes issue #135039 (memory turning into a second session log with imperative text).
-Hand edits bypass the check; the user owns the files.
+Hand edits bypass the check; the user owns the files. Entries may not contain a `§` line or an id marker (they would
+split or hijack entries on the next read). A private/team core entry needs its agent/team id, and that id must be a
+safe folder name; otherwise the write is refused (it never falls back to the shared `MEMORY.md`).
 
 **Search** (`search`, and recall inside `contextFor`): FTS5 candidates scored by IDF-weighted query coverage (a match
 on a word most memories share counts for little) + embedding cosine (multilingual through `ModelGateway.embed`),
@@ -58,7 +60,7 @@ times confidence, recency (half-life 60 days), kind weight (lessons up) and pinn
 in the query, their related entities, and the entities of the top hits); de-duplication; cut to `limit` and
 `maxTokens`. Superseded/expired items only with `includeExpired`. Visibility: global + the agent's private + its
 team's items; `projectId` keeps unscoped items plus that project's items. Content that matches injection patterns is
-stored but marked untrusted and never auto-recalled.
+stored but marked untrusted; it is never auto-recalled and `memory_search` (the agent tool) does not return it either.
 
 **contextFor(agent, query, maxTokens = 2500)** returns `[snapshot?, recall?]`. The snapshot (profile + agent, team
 and shared core) is frozen per agent while turns keep coming within 5 minutes (prompt cache stays valid) and
@@ -69,21 +71,21 @@ Nothing relevant → no recall block; nothing stored → `[]`.
 **captureFromTurn** skips trivial turns without a model call. The cheap model proposes candidates (the prompt says
 an empty list is the normal answer). Each is dropped if forgotten before, an injection, or a duplicate (same hash,
 embedding similarity ≥ 0.92 with the same numbers, or keyword overlap without embeddings). Related facts go through
-the contradiction prompt: `updates`/`contradicts` → supersede (old gets `validUntil` + `supersededBy`, a core entry
-is replaced in its own file), unless an agent's guess would override something the user said. User corrections
+the contradiction prompt: `updates`/`contradicts` → supersede (old gets `validUntil` + `supersededBy`; the new version takes the old
+one's scope, so a shared fact corrected in one agent's chat stays shared; a core entry is replaced in its own file), unless an agent's guess would override something the user said. User corrections
 become lessons (confidence ≥ 0.85); without a model a correction is kept verbatim as a lesson. Facts about the user
 are stored as facts tagged `about-user`; `dream()` promotes stable ones into `USER.md`.
 
 **dream()** is one journal batch (`undoBatch(batchId)` reverts the night): merge duplicates (never episodes, never
 facts that differ in a number), re-check similar facts with the model (newer wins, user facts beat agent facts),
-fade unused unpinned items after 180 days (`validUntil`, tag `faded`), promote facts recalled ≥ 3 times into core
+fade unused unpinned items after 180 days (`validUntil`, tag `faded`), promote facts recalled ≥ 3 times (a fact the file already holds is merged into that entry instead) into core
 memory / `USER.md` (acceptance check and budget apply), and turn groups of episodes into lessons. A night with
 nothing to do changes nothing.
 
 **Journal and undo.** Every change is a `MemoryJournalEntry` with before/after. `undo` refuses when the item changed
 after the entry. `forget` is a real delete: row, FTS row (plus FTS `optimize`), vector row, entity links,
 Markdown entry and the content in earlier journal snapshots (with `secure_delete` on and a WAL checkpoint); a
-content hash is kept so capture never learns it again. `forget` cannot be undone; agent removals through the
+content hash is kept so capture, `dream()` and agent tools never store it again (only the user can). `forget` cannot be undone; agent removals through the
 `memory` tool are undoable `delete`s.
 
 ## Benchmark

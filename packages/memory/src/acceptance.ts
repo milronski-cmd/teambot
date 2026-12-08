@@ -1,6 +1,10 @@
 import { scanThreats } from "./threats.ts";
 
-export type Acceptance = { ok: true } | { ok: false; code: "empty" | "threat" | "session-log" | "imperative"; reason: string; match?: string };
+export type Acceptance = { ok: true } | { ok: false; code: "empty" | "invalid" | "threat" | "session-log" | "imperative"; reason: string; match?: string };
+
+/** A line holding only "§" separates entries in the Markdown file; inside an entry it would split it on the next read. */
+const DELIMITER_LINE = /^[ \t]*§[ \t]*$/m;
+const ID_MARKER = /<!--\s*mem_[A-Za-z0-9]+\s*-->/;
 
 const BULLET = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+/;
 
@@ -43,6 +47,9 @@ function sentences(text: string): string[] {
 export function acceptCoreEntry(content: string): Acceptance {
   const text = content.trim();
   if (!text) return { ok: false, code: "empty", reason: "Entry is empty." };
+  if (DELIMITER_LINE.test(text) || ID_MARKER.test(text)) {
+    return { ok: false, code: "invalid", reason: "Entry may not contain a line with only '§' or a memory id marker; use one entry per fact." };
+  }
   const threats = scanThreats(text, "strict");
   if (threats.length > 0) return { ok: false, code: "threat", reason: `Entry matches threat pattern(s): ${threats.join(", ")}.`, match: threats[0] };
   for (const line of lines(text)) {

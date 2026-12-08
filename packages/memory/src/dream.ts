@@ -3,6 +3,7 @@ import { z } from "zod";
 import { relations, parseJson } from "./capture.ts";
 import type { MemoryCore } from "./core.ts";
 import { MemoryError } from "./errors.ts";
+import { fileFor } from "./markdown.ts";
 import type { StoredItem } from "./repo.ts";
 import { contentHash, jaccard, keywords, numberSignature } from "./text.ts";
 import { cosine, fromBlob } from "./vectors.ts";
@@ -102,7 +103,7 @@ export async function dream(core: MemoryCore): Promise<DreamResult> {
         const b = list[j]!;
         if (gone.has(b.item.id) || numberSignature(a.item.content) !== numberSignature(b.item.content) || similarity(a, b) < MERGE_SIMILARITY) continue;
         const [keep, drop] = rank(a, b);
-        expire(drop, { supersededBy: keep.item.id }, "supersede");
+        expire(drop, { supersededBy: keep.item.id, tags: [...new Set([...drop.item.tags, "merged"])] }, "supersede");
         const merged = { confidence: Math.max(keep.item.confidence, drop.item.confidence), tags: [...new Set([...keep.item.tags, ...drop.item.tags])], pinned: keep.item.pinned || drop.item.pinned };
         core.mutate(() => {
           const cur = core.repo.byId(keep.item.id);
@@ -151,17 +152,31 @@ export async function dream(core: MemoryCore): Promise<DreamResult> {
     res.expired++;
   }
 
-  // 4. Promote often recalled, confident facts into bounded core memory (acceptance check and budget apply).
+  // 4. Promote often recalled, confident facts into bounded core memory (acceptance check and budget apply). A fact
+  // that core memory already holds (also by hand, in other words) is merged into that entry instead of copied.
   const promotable = core.repo
     .list({ now, kinds: ["fact"], excludeUntrusted: true }, "i.use_count DESC", 200)
     .filter((s) => !gone.has(s.item.id) && s.useCount >= core.limits.promoteMinUses && s.item.confidence >= 0.7);
   for (const s of promotable) {
     if (res.promoted >= MAX_PROMOTIONS) break;
     const toProfile = s.item.tags.includes("about-user");
+    const kind = toProfile ? "profile" : "core";
     const scope: MemoryScope = toProfile ? { level: "global" } : s.item.scope;
-    if (!toProfile && ((scope.level === "private" && !scope.agentId) || (scope.level === "team" && !scope.teamId))) continue;
     try {
-      core.write({ ...s.item, kind: toProfile ? "profile" : "core", scope }, actor, { op: "promote", batch });
+      const file = fileFor(kind, scope);
+      core.syncFile(file);
+      const sig = numberSignature(s.item.content);
+      const words = keywords(s.item.content);
+      const held = core.repo
+        .listFile(file)
+        .find((e) => numberSignature(e.item.content) === sig && (similarity(e, s) >= core.limits.duplicateSimilarity || jaccard(words, keywords(e.item.content)) >= 0.8));
+      if (held) {
+        expire(s, { supersededBy: held.item.id, tags: [...new Set([...s.item.tags, "merged"])] }, "supersede");
+        gone.add(s.item.id);
+        res.merged++;
+        continue;
+      }
+      core.write({ ...s.item, kind, scope }, actor, { op: "promote", batch });
       res.promoted++;
     } catch (err) {
       if (!(err instanceof MemoryError)) throw err;

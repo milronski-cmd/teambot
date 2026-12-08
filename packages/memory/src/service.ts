@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { captureFromTurn } from "./capture.ts";
 import { MemoryCore, type CoreOp, type CoreTarget, type EntityInput, type ItemDraft, type MemoryDeps, type MemoryLimits } from "./core.ts";
 import { dream, type DreamResult } from "./dream.ts";
+import { MemoryError } from "./errors.ts";
 import { charCount, fileFor } from "./markdown.ts";
 import { hybridSearch, type SearchOptions } from "./search.ts";
 import { estimateTokens } from "./text.ts";
@@ -69,8 +70,16 @@ export function createMemoryService(deps: MemoryDeps): TeamBotMemory {
     ];
     const vars: Record<string, string> = {};
     let any = false;
+    const entriesOf = (target: CoreTarget) => {
+      try {
+        return coreEntries(target);
+      } catch (err) {
+        if (!(err instanceof MemoryError)) throw err;
+        return undefined;
+      }
+    };
     for (const [name, target] of sections) {
-      const c = target ? coreEntries(target) : undefined;
+      const c = target ? entriesOf(target) : undefined;
       vars[name] = c ? c.entries.map((e) => e.content).join("\n§\n") : "";
       vars[`${name}_usage`] = c?.usage ?? "";
       if (vars[name]) any = true;

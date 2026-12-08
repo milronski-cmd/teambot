@@ -78,7 +78,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       } else target = { kind: "core", scope: { level: "private", agentId: ctx.agent.id } };
       const ops = args.operations.map((o) => ({ action: o.action, content: o.content ?? o.new_text, old_text: o.old_text }));
       const res = memory.editCore(target, ops, `agent:${ctx.agent.id}`);
-      return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: "Write saved. This update is complete; do not repeat it." };
+      return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: describe("memory.saved") };
     } catch (err) {
       return failure(err);
     }
@@ -89,7 +89,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       const args = SearchInput.parse(input);
       const hits = await memory.search(
         { query: args.query, limit: args.limit, ...(args.kinds ? { kinds: args.kinds } : {}) },
-        { visibleTo: { agentId: ctx.agent.id, teamId: ctx.agent.teamId }, countUse: true },
+        { visibleTo: { agentId: ctx.agent.id, teamId: ctx.agent.teamId }, excludeUntrusted: true, countUse: true },
       );
       return {
         success: true,
@@ -143,15 +143,15 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         item &&
         (item.scope.level === "global" ||
           (item.scope.level === "private" && item.scope.agentId === ctx.agent.id) ||
-          (item.scope.level === "team" && item.scope.teamId === ctx.agent.teamId));
+          (item.scope.level === "team" && !!ctx.agent.teamId && item.scope.teamId === ctx.agent.teamId));
       if (!item || !visible) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
-      const replaced = memory.history(id).filter((e) => e.op === "supersede");
+      const history = memory.history(id);
       return {
         success: true,
         item,
         supersededBy: item.supersededBy,
-        history: memory.history(id).map((e) => ({ op: e.op, actor: e.actor, at: e.at, undone: e.undone })),
-        replaced: replaced.length,
+        history: history.map((e) => ({ op: e.op, actor: e.actor, at: e.at, undone: e.undone })),
+        replaced: history.filter((e) => e.op === "supersede").length,
       };
     } catch (err) {
       return failure(err);
