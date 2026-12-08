@@ -115,6 +115,12 @@ Marked `// CONTRACT-PROPOSAL:` in `src/`:
   OpenAI-compatible ids once contract proposal 3 lands).
 - Images are read from local paths only (the contract has no URL form).
 - `run.usage` events are not published here (the engine owns `run.*`); usage goes to `BudgetService`.
+- Usage of a stream that fails mid-way (`ModelStreamError`) or that the caller stops reading early is not recorded:
+  the provider reports usage only at the end of a completed stream.
+- A tool call whose arguments are not valid JSON (the AI SDK marks it `invalid`) reaches the engine with
+  `input: {}`; the contract has no way to flag it. The ToolGate's input validation is what catches it.
+- `critic` borrows the `plan`/`act` model when it has no choice of its own. The "critic on a different provider"
+  rule is not enforced here; the decision council should compare `resolve("critic")` with `resolve("plan")`.
 - The transformers.js download path is not covered by tests (network); a live test runs only when
   `<TEAMBOT_HOME>/models/Xenova/multilingual-e5-small` exists. The user's llama.cpp endpoint needs a key, so the
   real-SDK path is tested against a loopback OpenAI-compatible server instead.
