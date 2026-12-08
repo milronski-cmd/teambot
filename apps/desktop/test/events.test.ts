@@ -1,6 +1,19 @@
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
+import { abortableSleep } from "../src/engine/events.ts";
 import { createEventStream, createSseParser, parseWireEvent, type SseMessage, type WireEvent } from "../src/index.ts";
 import { startEngine, type FakeEngine } from "./fixtures/fake-engine.ts";
+
+describe("abortableSleep", () => {
+  it("leaves no abort listener behind (the stream sleeps between retries for as long as the engine is down)", async () => {
+    const ctl = new AbortController();
+    for (let i = 0; i < 20; i++) await abortableSleep(1, ctl.signal);
+    expect(getEventListeners(ctl.signal, "abort")).toHaveLength(0);
+    const pending = abortableSleep(60_000, ctl.signal);
+    ctl.abort();
+    await pending;
+  });
+});
 
 describe("createSseParser", () => {
   it("handles CRLF split across chunks, multi-line data, comments, ids and retry", () => {

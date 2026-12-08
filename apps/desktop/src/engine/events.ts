@@ -111,14 +111,16 @@ export interface EventStream {
   connected(): boolean;
 }
 
-const abortableSleep = (ms: number, signal: AbortSignal) =>
+export const abortableSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise<void>((resolve) => {
     if (signal.aborted) return resolve();
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    const done = () => {
       clearTimeout(t);
+      signal.removeEventListener("abort", done);
       resolve();
-    }, { once: true });
+    };
+    const t = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
   });
 
 /** Live engine events over SSE with resume (?since=<last seq>) and capped backoff between attempts. */

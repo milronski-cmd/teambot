@@ -122,6 +122,15 @@ describe("createStopHotkey", () => {
     expect(hk.status()).toMatchObject({ active: true, hotkey: "Ctrl+Alt+F11" });
   });
 
+  it("set() never throws, also when the Win32 helper cannot be spawned", async () => {
+    const hk = createStopHotkey({
+      globalShortcut: fakeShortcut(),
+      win32: () => ({ start: () => Promise.reject(new Error("spawn EINVAL")), stop: vi.fn() }),
+      onPress: () => {},
+    });
+    await expect(hk.set("Ctrl+Alt+Pause")).resolves.toMatchObject({ active: false, problem: "failed", reason: "spawn EINVAL" });
+  });
+
   it("switching hotkeys releases the old registration", async () => {
     const gs = fakeShortcut();
     const helper = fakeHelper({ ok: true, registered: 2 });

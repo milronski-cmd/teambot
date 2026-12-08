@@ -1,7 +1,7 @@
 import type { Translate } from "../i18n.ts";
-import { silentLog, type Log } from "../log.ts";
+import { errorText, silentLog, type Log } from "../log.ts";
 import { formatHotkey, parseHotkey, toElectronAccelerator, toWin32Bindings, type Win32Binding } from "./parse.ts";
-import type { Win32HotkeyHelper } from "./win32-helper.ts";
+import type { Win32HotkeyHelper, Win32HotkeyResult } from "./win32-helper.ts";
 
 /** Why a hotkey is not active; shown to the user as i18n key hotkey.problem.<problem>. */
 export type HotkeyProblem = "invalid" | "taken" | "unsupported" | "failed" | "lost";
@@ -114,7 +114,7 @@ export function createStopHotkey(deps: StopHotkeyDeps): StopHotkey {
         deps.onChange?.(current);
       });
       helper = h;
-      const r = await h.start();
+      const r: Win32HotkeyResult = await h.start().catch((err: unknown) => ({ ok: false, reason: errorText(err) }));
       if (mine !== seq) {
         if (helper !== h) h.stop();
         return current;
