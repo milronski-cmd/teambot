@@ -150,3 +150,17 @@ describe("prompt conversion", () => {
     await expect(preparePrompt({ messages: [{ role: "user", parts: [{ type: "tool-call", callId: "c", toolId: "t", input: {} }] }] })).rejects.toBeInstanceOf(InvalidRequestError);
   });
 });
+
+describe("default model factories", () => {
+  test("build AI SDK models per flavor without network", async () => {
+    const { defaultLanguageModel, defaultEmbeddingModel } = await import("../src/factories.ts");
+    const exec = (ref: string) => parseModelRef(ref) as Extract<ReturnType<typeof parseModelRef>, { kind: "api" | "local" }>;
+    for (const ref of ["anthropic:claude-sonnet-5", "openai:gpt-5.4", "google:gemini-2.5-pro", "xai:grok-4.7", "openrouter:x-ai/grok-4.7", "ollama:qwen3"]) {
+      const m = defaultLanguageModel(exec(ref), { apiKey: "k" });
+      expect(typeof m === "object" && m.modelId).toBe(exec(ref).modelId);
+    }
+    const e = defaultEmbeddingModel(exec("openai:text-embedding-3-small"), { apiKey: "k" });
+    expect(typeof e === "object" && e.modelId).toBe("text-embedding-3-small");
+    expect(() => defaultEmbeddingModel(exec("anthropic:claude-sonnet-5"), { apiKey: "k" })).toThrow();
+  });
+});

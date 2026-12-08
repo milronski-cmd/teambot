@@ -437,6 +437,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
         }
         if (providers[p.provider]?.enabled === false) return { id: p.provider, kind: p.kind, label, available: false, detail: "disabled", usageWindows };
         if (needsKey(p) && !(await apiKey(p.provider))) return { id: p.provider, kind: p.kind, label, available: false, detail: "no-key", usageWindows };
+        if (health.lastFailure(p.provider) === "auth") return { id: p.provider, kind: p.kind, label, available: false, detail: "auth-failed", usageWindows };
         const bench = health.providerBench(p.provider);
         if (bench) return { id: p.provider, kind: p.kind, label, available: false, detail: `${bench.kind} until ${new Date(bench.until).toISOString()}`, usageWindows };
         if (p.kind === "local" && p.baseUrl) {
