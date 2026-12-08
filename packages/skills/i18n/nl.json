@@ -1,0 +1,10 @@
+{
+  "rollback.title": "Skill {{skill}} teruggezet",
+  "rollback.body": "Versie {{version}} deed het slechter ({{rate}}% van de runs geslaagd, eerst {{baseline}}%). Versie {{previous}} is weer actief.",
+  "regression.pinned.title": "Vastgezette skill {{skill}} presteert slechter",
+  "regression.pinned.body": "Versie {{version}} slaagt in {{rate}}% van de runs (eerst {{baseline}}%). De skill is vastgezet, dus er is niets automatisch veranderd.",
+  "review.title": "Skill-wijziging wacht op je beoordeling",
+  "review.body": "Een voorgestelde versie van {{skill}} heeft beveiligingsmeldingen en is niet automatisch getest. Bekijk de wijziging voordat je hem activeert.",
+  "curate.title": "Skill-onderhoud",
+  "curate.body": "{{archived}} ongebruikte skills gearchiveerd, {{proposals}} nieuwe voorstellen wachten op je beoordeling."
+}
