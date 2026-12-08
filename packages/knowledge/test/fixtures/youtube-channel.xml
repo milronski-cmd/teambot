@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCWf2ZlNsCGDS89VBF_awNvA"/>
+ <id>yt:channel:Wf2ZlNsCGDS89VBF_awNvA</id>
+ <yt:channelId>Wf2ZlNsCGDS89VBF_awNvA</yt:channelId>
+ <title>Google Search Central</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCWf2ZlNsCGDS89VBF_awNvA"/>
+ <author>
+  <name>Google Search Central</name>
+  <uri>https://www.youtube.com/channel/UCWf2ZlNsCGDS89VBF_awNvA</uri>
+ </author>
+ <published>2009-01-10T02:03:46+00:00</published>
+ <entry>
+  <id>yt:video:YKfYI2hc2ks</id>
+  <yt:videoId>YKfYI2hc2ks</yt:videoId>
+  <yt:channelId>UCWf2ZlNsCGDS89VBF_awNvA</yt:channelId>
+  <title>Analyzing social and video platform content performance in Search Console</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=YKfYI2hc2ks"/>
+  <author>
+   <name>Google Search Central</name>
+   <uri>https://www.youtube.com/channel/UCWf2ZlNsCGDS89VBF_awNvA</uri>
+  </author>
+  <published>2026-12-01T13:30:24+00:00</published>
+  <updated>2026-12-04T22:12:46+00:00</updated>
+  <media:group>
+   <media:title>Analyzing social and video platform content performance in Search Console</media:title>
+   <media:content url="https://www.youtube.com/v/YKfYI2hc2ks?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/YKfYI2hc2ks/hqdefault.jpg" width="480" height="360"/>
+   <media:description>In this episode of Search Console Training, Daniel Waisberg and John Mueller show how to track and analyze your social and video platform content performance in Search Console across TikTok, Instagram, X, and YouTube. Even if you don't have a website, people can find your social posts and videos through Google Search, Discover, and Google News.
+
+Learn how to add and verify platform properties, review your Insights, Performance, and Generative AI performance reports, spot trending search queries and rising videos with query groups and the 24-hour view, compare content types and formats, see a u</media:description>
+   <media:community>
+    <media:starRating count="62" average="5.00" min="1" max="5"/>
+    <media:statistics views="3117"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:MRLTVCSz3sI</id>
+  <yt:videoId>MRLTVCSz3sI</yt:videoId>
+  <yt:channelId>UCWf2ZlNsCGDS89VBF_awNvA</yt:channelId>
+  <title>Search Console generative AI performance reports and insights</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=MRLTVCSz3sI"/>
+  <author>
+   <name>Google Search Central</name>
+   <uri>https://www.youtube.com/channel/UCWf2ZlNsCGDS89VBF_awNvA</uri>
+  </author>
+  <published>2026-12-01T13:29:58+00:00</published>
+  <updated>2026-12-04T22:18:10+00:00</updated>
+  <media:group>
+   <media:title>Search Console generative AI performance reports and insights</media:title>
+   <media:content url="https://www.youtube.com/v/MRLTVCSz3sI?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/MRLTVCSz3sI/hqdefault.jpg" width="480" height="360"/>
+   <media:description>In this episode of Search Console Training, Daniel Waisberg and John Mueller walk through the generative AI performance and insights reports in Search Console. Learn what is covered across AI Overviews and AI Mode on Google Search as well as generative AI features in Google Discover, how to use the data controls, chart metrics (clicks, impressions, and CTR), and table dimensions, and how to explore query groups and impression share in the Insights report.
+
+Whether you manage a website, social channels, or video platform properties like YouTube, Instagram, TikTok, and X, these reports give you </media:description>
+   <media:community>
+    <media:starRating count="177" average="5.00" min="1" max="5"/>
+    <media:statistics views="7977"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

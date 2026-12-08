@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel>
+  <title>Google Search Central Blog</title>
+  <link>https://developers.google.com/search/blog/</link>
+  <description>Official news for web professionals about Google Search, related products, and events</description>
+  <item>
+    <title>How to be heard within the AI search conversation</title>
+    <link>https://developers.google.com/search/blog/2026/12/the-ai-search-conversation</link>
+    <description>
+      <![CDATA[<p>
+      As the way people are searching changes, we know website owners, businesses, creators and others
+  are wondering what new things they should be doing to succeed in Google Search and its AI
+  features. Our generative AI search features (such as AI Overviews and AI Mode) are built on our
+  core Search ranking and quality systems, so the SEO guidance we&#39;ve given over the years remains
+  valid.
+      </p>]]>
+    </description>
+    <content:encoded><![CDATA[<p>
+  As the way people are searching changes, we know website owners, businesses, creators and others
+  are wondering what new things they should be doing to succeed in Google Search and its AI
+  features. Our generative AI search features (such as AI Overviews and AI Mode) are built on our
+  core Search ranking and quality systems, so the SEO guidance we've given over the years remains
+  valid.
+</p>
+<p>
+  But there is a unique aspect to AI responses that differs from the "10 blue links" that SEO has
+  been built around. There's a conversation happening within them. In this post, we'll provide
+  actionable tips about having your voice heard in those conversations and show how our new Search
+  Console reporting gives you the insights to measure it.
+</p>
+<h2>The AI search conversation</h2>
+<p>
+  Our generative AI Search features
+  <a href="https://blog.google/products-and-platforms/products/search/search-io-2026/">enable people to be conversational</a>
+  in how they search and ask more of what's on their mind. People talk to our systems in the way
+  they would talk with a real person, using entire sentences or paragraphs. The average AI Mode
+  search is
+  <a href="https://blog.google/products-and-platforms/products/search/ai-mode-us-insights/">triple the length</a>
+  of a traditional Search query! With generative AI features in Search, people are asking more
+  questions than ever, and they're asking questions that are more nuanced and specific.
+</p>
+<p>
+  Beyond this, our gene]]></content:encoded>
+    <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+    <guid isPermaLink="false">2026-12-01-How-to-be-heard-within-the-AI-search-conversation</guid>
+  </item>
+  <item>
+    <title>Deeper insights into your Search generative AI and property group performance in Search Console</title>
+    <link>https://developers.google.com/search/blog/2026/12/search-generative-ai-insights</link>
+    <description>
+      <![CDATA[<p>
+      With AI in Search, people are bringing more nuanced and specific questions to Google, while
+  increasingly seeking out content across a range of media formats and from sources they trust. To
+  help publishers, brands, and creators get discovered, we have been building new reporting tools
+  in Search Console that provide clearer visibility into how people find their content on Google
+  Search.
+      </p>]]>
+    </description>
+    <content:encoded><![CDATA[<p>
+  With AI in Search, people are bringing more nuanced and specific questions to Google, while
+  increasingly seeking out content across a range of media formats and from sources they trust. To
+  help publishers, brands, and creators get discovered, we have been building new reporting tools
+  in Search Console that provide clearer visibility into how people find their content on Google
+  Search.
+</p>
+<p>
+  Earlier this year, we introduced dedicated
+  <a href="https://developers.google.com/search/blog/2026/06/gen-ai-performance-reports">Search generative AI performance reports</a>
+  in Search Console to help you understand how often your content appears in generative AI features
+  on Search and Discover. We also launched
+  <a href="https://developers.google.com/search/blog/2026/07/search-console-social-video-platforms">platform properties</a> so
+  you can measure your social and video content performance on Google Search.
+</p>
+<p>
+  Today, we're expanding on these capabilities with four Search Console updates. Our goal is to give
+  you a more complete view of how your audiences discover and engage with your content across
+  Google's generative AI experiences and across your broader web presence:
+</p>
+<ul>
+<li><b>AI query groups and impression share</b>: Understand what users are searching for when
+    your property appears in Search generative AI features through a list of query groups, along
+    with your impression share for each query group.</li>
+<li><b>AI clicks and CTR]]></content:encoded>
+    <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+    <guid isPermaLink="false">2026-12-01-Deeper-insights-into-your-Search-generative-AI-and-property-group-performance-in-Search-Console</guid>
+  </item>
+  <item>
+    <title>New filtering and reporting capabilities in the Search Analytics API</title>
+    <link>https://developers.google.com/search/blog/2026/11/search-analytics-api-update</link>
+    <description>
+      <![CDATA[<p>
+      Over the past year, we introduced several updates to the Search Console Performance report to help
+  you better slice and understand your traffic, including the
+  branded queries filter,
+  web multimodal search reporting, and
+  multi-country and multi-device filtering.
+      </p>]]>
+    </description>
+    <content:encoded><![CDATA[<p>
+  Over the past year, we introduced several updates to the Search Console Performance report to help
+  you better slice and understand your traffic, including the
+  <a href="https://developers.google.com/search/blog/2025/11/search-console-branded-filter">branded queries filter</a>,
+  <a href="https://developers.google.com/search/blog/2026/09/web-multimodal-in-sc">web multimodal search reporting</a>, and
+  <a href="https://www.linkedin.com/posts/googlesearchcentral_today-were-updating-the-search-console-performance-activity-7513191530648727552-CsMa">multi-country and multi-device filtering</a>.
+</p>
+<p>
+  Today, we're bringing all three capabilities to the
+  <a href="https://developers.google.com/webmaster-tools/v1/searchanalytics/query">Search Analytics API</a>,
+  following ecosystem requests to make this data available for custom reporting and automated
+  workflows.
+</p>
+<h2>How these updates help website owners and developers</h2>
+<p>
+  These API features make it easier for site owners, international businesses, and third-party tool
+  builders to automate reporting at scale. Instead of stitching together separate requests or
+  maintaining complex keyword regex lists, you can now query a group of countries (such as EMEA,
+  LATAM, or DACH) and device combinations in a single API call, and automatically segment branded
+  from non-branded traffic in your dashboards.
+</p>
+<p>
+  You can also pipe search metrics directly into your dashboards and monitoring workflows to track
+ ]]></content:encoded>
+    <pubDate>Mon, 16 Nov 2026 00:00:00 +0000</pubDate>
+    <guid isPermaLink="false">2026-11-16-New-filtering-and-reporting-capabilities-in-the-Search-Analytics-API</guid>
+  </item>
+</channel>
+</rss>

@@ -1,0 +1,32 @@
+[
+  {
+    "id": 464056807,
+    "html_url": "https://github.com/nodejs/node/releases/tag/v26.14.0",
+    "tag_name": "v26.14.0",
+    "name": "2026-11-30, Version 26.14.0 'Lithium' (LTS), @aduh95",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-30T23:07:33Z",
+    "body": "\n\n\n### Notable Changes\n\n* \\[[`c1b8f0e971`](https://github.com/nodejs/node/commit/c1b8f0e971)] - **(SEMVER-MINOR)** **child\\_process**: add `subprocess.timedOut` (Marco) [#66639](https://github.com/nodejs/node/pull/66639)\n* \\[[`f00c4f6430`](https://github.com/nodejs/node/commit/f00c4f6430)] - **doc**: add efekrskl to collaborators (Efe Karasakal) [#67376](https://github.com/nodejs/node/pull/67376)\n* \\[[`293fbcc0cd`](https://github.com/nodejs/node/commit/293fbcc0cd)] - **doc**: add Philipp Dunkel to contributors (Philipp Dunkel) [#67378](https://github.com/nodejs/node/pull/67378)\n* \\[[`d8db12ede8`](https://github.com/nodejs/node/commit/d8db12ede8)] - **doc**: add christianaurichzm to collaborators (Christian Aurich Zanettini Martins) [#67377](https://github.com/nodejs/node/pull/67377)\n* \\[[`a2f43ceb19`](https://github.com/nodejs/node/commit/a2f43ceb19)] - **(SEMVER-MINOR)** **fs**: add `mkstemp()` (Marco) [#66484](https://github.com/nodejs/node/pull/66484)\n* \\[[`22717d1d8f`](https://github.com/nodejs/node/commit/22717d1d8f)] - **(SEMVER-MINOR)** **http**: batch body spans per parser execute (Guilherme Araújo) [#67187](https://github.com/nodejs/node/pull/67187)\n* \\[[`6fef75c41f`](http"
+  },
+  {
+    "id": 464056887,
+    "html_url": "https://github.com/nodejs/node/releases/tag/v24.23.0",
+    "tag_name": "v24.23.0",
+    "name": "2026-11-30, Version 24.23.0 'Krypton' (LTS), @aduh95",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-30T23:07:40Z",
+    "body": "\n\n\n### Notable Changes\n\n* \\[[`aefc7f00e3`](https://github.com/nodejs/node/commit/aefc7f00e3)] - **(SEMVER-MINOR)** **buffer**: add `Buffer.stringLength()` (Matteo Collina) [#66064](https://github.com/nodejs/node/pull/66064)\n* \\[[`39e3f12d8f`](https://github.com/nodejs/node/commit/39e3f12d8f)] - **(SEMVER-MINOR)** **buffer**: add `isLatin1` (James M Snell) [#66298](https://github.com/nodejs/node/pull/66298)\n* \\[[`cf5baea512`](https://github.com/nodejs/node/commit/cf5baea512)] - **(SEMVER-MINOR)** **doc**: promote Alpine Linux to tier 2 support (Stewart X Addison) [#63737](https://github.com/nodejs/node/pull/63737)\n* \\[[`2df322ae4b`](https://github.com/nodejs/node/commit/2df322ae4b)] - **(SEMVER-MINOR)** **http**: add `isValidHeaderName()` and isValidHeaderValue() (James M Snell) [#66334](https://github.com/nodejs/node/pull/66334)\n* \\[[`70f4890467`](https://github.com/nodejs/node/commit/70f4890467)] - **(SEMVER-MINOR)** **perf\\_hooks**: add `histogram.diff()` (James M Snell) [#66099](https://github.com/nodejs/node/pull/66099)\n* \\[[`f1732d2773`](https://github.com/nodejs/node/commit/f1732d2773)] - **(SEMVER-MINOR)** **perf\\_hooks**: add `histogram.snapshot()` (James M Snell) [#66099]("
+  },
+  {
+    "id": 459148134,
+    "html_url": "https://github.com/nodejs/node/releases/tag/v27.0.0-alpha.0.2.0",
+    "tag_name": "v27.0.0-alpha.0.2.0",
+    "name": "2026-11-26, Version 27.0.0-alpha.0.2.0 (Alpha), @aduh95",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-26T08:45:39Z",
+    "body": "\r\n\r\n### Notable Changes\r\n\r\n* \\[[`79db466ecc`](https://github.com/nodejs/node/commit/79db466ecc)] - **doc**: deprecate `util.TextDecoder` and `util.TextEncoder` (LiviaMedeiros) [#67461](https://github.com/nodejs/node/pull/67461)\r\n* \\[[`ba3e5c93a3`](https://github.com/nodejs/node/commit/ba3e5c93a3)] - **(SEMVER-MINOR)** **http2**: add writeProcessing to compat response (Yuya Inoue) [#67728](https://github.com/nodejs/node/pull/67728)\r\n* \\[[`bdd02b128c`](https://github.com/nodejs/node/commit/bdd02b128c)] - **(SEMVER-MINOR)** **http2**: add missing setHeaders (jakecastelli) [#67597](https://github.com/nodejs/node/pull/67597)\r\n* \\[[`0a67a05d22`](https://github.com/nodejs/node/commit/0a67a05d22)] - **(SEMVER-MINOR)** **http2**: add callback to informational header methods (Yuya Inoue) [#67470](https://github.com/nodejs/node/pull/67470)\r\n* \\[[`c47d2564bb`](https://github.com/nodejs/node/commit/c47d2564bb)] - **(SEMVER-MINOR)** **lib**: graduate the `--process-timeout` option (James M Snell) [#67506](https://github.com/nodejs/node/pull/67506)\r\n* \\[[`610b9fa65f`](https://github.com/nodejs/node/commit/610b9fa65f)] - **(SEMVER-MINOR)** **os**: expose `guessFileDescriptorType` (Vlad Frangu) [#5"
+  }
+]
