@@ -185,6 +185,7 @@ function draftFor(core: MemoryCore, agent: AgentDefinition, c: Candidate, runId:
     validFrom: at,
   };
   if (c.title) draft.title = c.title;
+  else if (kind === "entity" && c.entities[0]) draft.title = c.entities[0].name;
   if (Number.isFinite(until) && until > core.clock().getTime()) draft.validUntil = new Date(until).toISOString();
   return draft;
 }

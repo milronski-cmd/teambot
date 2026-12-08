@@ -47,12 +47,15 @@ describe("captureFromTurn", () => {
         { kind: "fact", content: "warmtepompkopen.nl draait op WordPress bij TransIP.", confidence: 0.95, fromUser: true, scope: "team", entities: [{ name: "warmtepompkopen.nl", type: "website" }] },
         { kind: "profile", content: "De gebruiker wil korte antwoorden.", confidence: 0.9, fromUser: true },
         { kind: "episode", content: "Meta-titels herschreven op 6 sites.", confidence: 0.8 },
+        { kind: "entity", content: "Zonnig BV is a customer that buys heat pumps for offices.", confidence: 0.8, entities: [{ name: "Zonnig BV", type: "company" }] },
       ]),
     });
     env = makeEnv({ models });
     const items = await env.memory.captureFromTurn(seo, turn("Onze site warmtepompkopen.nl draait op WordPress bij TransIP. Ik wil korte antwoorden."), "run_7");
-    expect(items).toHaveLength(3);
-    const [site, profile, episode] = items;
+    expect(items).toHaveLength(4);
+    const [site, profile, episode, company] = items;
+    expect(company).toMatchObject({ kind: "entity", title: "Zonnig BV", entityIds: ["ent_zonnig-bv"] });
+    expect(env.memory.entities().find((e) => e.id === "ent_zonnig-bv")?.type).toBe("company");
     expect(site).toMatchObject({ kind: "fact", scope: { level: "team", teamId: "tem_seo" }, confidence: 0.95, source: { kind: "user", ref: "run:run_7", title: "SEO" } });
     expect(site?.entityIds).toEqual(["ent_warmtepompkopen-nl"]);
     expect(env.memory.entities().find((e) => e.id === "ent_warmtepompkopen-nl")?.type).toBe("website");
