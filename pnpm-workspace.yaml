@@ -2,5 +2,11 @@ packages:
   - "apps/*"
   - "packages/*"
   - "evals"
+allowBuilds:
+  electron: true
+  electron-winstaller: true
+  esbuild: true
+  onnxruntime-node: true
+  protobufjs: true
 minimumReleaseAgeExclude:
   - hono@5.0.0
