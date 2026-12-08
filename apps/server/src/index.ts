@@ -1,1 +1,12 @@
-export {};
+export { createApp, EXTRA_ROUTES, type AppDeps } from "./app.ts";
+export { runCli, type CliDeps } from "./cli.ts";
+export { startEngine, DEFAULT_PORT, type EngineDeps, type RunningEngine } from "./engine.ts";
+export { createDevFakes, type DevFakes, type DevFakesDeps } from "./dev-fakes.ts";
+export { createSessionToken, SESSION_COOKIE } from "./auth.ts";
+export { createEventIndex } from "./event-index.ts";
+export { createSettingsStore } from "./settings-store.ts";
+export { createTemplateCatalog } from "./templates.ts";
+export { createAgentDrafter } from "./agent-drafter.ts";
+export { stopAll, StopAllResult } from "./stop-all.ts";
+export { wireServices, REAL_FACTORIES } from "./wire.ts";
+export type * from "./services.ts";

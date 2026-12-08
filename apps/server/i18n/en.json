@@ -1,0 +1,23 @@
+{
+  "usage": "Usage:\n  teambot serve [--port <port>] [--host <address>] [--fake] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
+  "unknownCommand": "Unknown command: {cmd}",
+  "alreadyRunning": "TeamBot is already running (process {pid}, port {port}).",
+  "listening": "TeamBot is listening on {url}",
+  "fakeMode": "Demo mode: fake data in memory, nothing is stored or executed.",
+  "pendingServices": "Not wired yet (answer 503 until integration): {list}",
+  "stopping": "TeamBot is stopping…",
+  "stopped": "TeamBot has stopped.",
+  "portInUse": "Port {port} is already in use.",
+  "windowsOnly": "The background service is only available on Windows.",
+  "installed": "Background service installed: TeamBot now starts when you log in (task \"{task}\").",
+  "installFailed": "Install failed: {detail}",
+  "uninstalled": "Background service removed.",
+  "uninstallFailed": "Removing failed: {detail}",
+  "started": "TeamBot is starting in the background.",
+  "statusRegistered": "Start at logon: {value}",
+  "statusRunning": "Running now: {value}",
+  "yes": "yes",
+  "no": "no",
+  "notRunning": "TeamBot is not running.",
+  "notInstalled": "The background service is not installed. Install it with: teambot service install"
+}
