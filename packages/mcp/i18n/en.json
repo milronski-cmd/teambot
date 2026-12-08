@@ -1,0 +1,9 @@
+{
+  "oauth.done": "Signed in to {label}. You can close this window and go back to TeamBot.",
+  "oauth.failed": "Signing in to {label} did not work: {error}. Start the sign-in again from TeamBot.",
+  "oauth.unknown": "This sign-in link is not valid (anymore). Start the sign-in again from TeamBot.",
+  "notify.needsAuth.title": "{label} needs you to sign in",
+  "notify.needsAuth.body": "TeamBot cannot use the tools of {label} until you sign in. Open the app's MCP settings to sign in.",
+  "event.serverFailed": "MCP server {label} is not reachable: {error}. TeamBot keeps retrying in the background.",
+  "event.serverRecovered": "MCP server {label} is reachable again."
+}
