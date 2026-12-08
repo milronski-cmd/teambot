@@ -22,6 +22,7 @@ import {
   PausedForModel,
   RequiresDriverError,
   StructuredOutputError,
+  messageOf,
   type CandidateFailure,
   type FailureKind,
 } from "./errors.ts";
@@ -260,7 +261,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
           break;
         }
         case "error":
-          throw part.error;
+          throw part.error instanceof Error ? part.error : new Error(messageOf(part.error), { cause: part.error });
         case "abort":
           throw req.signal?.aborted ? req.signal.reason : timeoutError();
         case "finish":

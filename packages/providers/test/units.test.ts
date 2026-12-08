@@ -87,6 +87,10 @@ describe("error classification and rate-limit headers", () => {
     expect(classifyError(apiError(404)).kind).toBe("not-found");
     expect(classifyError(apiError(400)).kind).toBe("bad-request");
     expect(classifyError(Object.assign(new Error("x"), { cause: { code: "ECONNREFUSED" } })).kind).toBe("network");
+    expect(classifyError({ message: "Overloaded", type: "overloaded_error", statusCode: 529 })).toMatchObject({ kind: "server", status: 529, message: "Overloaded" });
+    expect(classifyError(new Error("wrapped", { cause: { code: 401, message: "No auth" } })).kind).toBe("auth");
+    expect(classifyError({ type: "invalid_request_error", message: "bad" }).kind).toBe("bad-request");
+    expect(classifyError({ message: "odd" }).kind).toBe("unknown");
     const ctl = new AbortController();
     ctl.abort();
     expect(classifyError(apiError(500), ctl.signal).kind).toBe("aborted");

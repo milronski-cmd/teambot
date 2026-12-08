@@ -125,6 +125,25 @@ describe("fallback chain", () => {
     expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
   });
 
+  test.each([
+    ["Anthropic overloaded_error inside a 200 stream", { message: "Overloaded", type: "overloaded_error", statusCode: 529 }],
+    ["OpenRouter error chunk with a numeric code", { code: 429, message: "Rate limit exceeded" }],
+    ["OpenAI-style rate_limit_exceeded error chunk", { message: "slow down", type: "rate_limit_exceeded", code: "rate_limit_exceeded" }],
+  ])("%s falls back before any output", async (_label, error) => {
+    const sonnet = scripted(SONNET, [[{ type: "stream-start", warnings: [] }, { type: "error", error }]]);
+    const gpt = scripted(GPT, [textParts("ok")]);
+    const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }));
+    expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
+  });
+
+  test("an unrecognised provider error object is thrown as an Error with the provider's message", async () => {
+    const sonnet = scripted(SONNET, [[{ type: "stream-start", warnings: [] }, { type: "error", error: { message: "something odd", type: "mystery" } }]]);
+    const { gw } = gatewayWith({ [SONNET]: sonnet }, routing({ act: choice(SONNET) }));
+    const err = await gw.generate({ messages: [user("x")] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("something odd");
+  });
+
   test("a timeout before the first chunk falls back", async () => {
     const hang = () => new ReadableStream({ start() {} });
     const sonnet = scripted(SONNET, [hang]);
@@ -170,9 +189,11 @@ describe("fallback chain", () => {
     const gpt = scripted(GPT, [textParts("ok")]);
     const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }));
     const seen: string[] = [];
-    await expect(async () => {
+    const err = await (async () => {
       for await (const c of gw.stream({ messages: [user("x")] })) if (c.type === "text") seen.push(c.delta);
-    }).rejects.toBeInstanceOf(ModelStreamError);
+    })().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelStreamError);
+    expect(err).toMatchObject({ kind: "server" });
     expect(seen).toEqual(["half an ans"]);
     expect(gpt.calls).toBe(0);
   });

@@ -28,6 +28,29 @@ function causeChain(e: unknown): unknown[] {
   return out;
 }
 
+function statusKind(status: number): FailureKind | undefined {
+  if (status === 429) return "rate-limit";
+  if (status === 401 || status === 403) return "auth";
+  if (status === 404) return "not-found";
+  if (status === 408) return "timeout";
+  if (status >= 500 && status < 600) return "server";
+  if (status >= 400 && status < 500) return "bad-request";
+  return undefined;
+}
+
+/** Error `type`s that providers send inside an HTTP 200 event stream (Anthropic, OpenAI, OpenRouter). */
+const STREAM_ERROR_TYPES: Readonly<Record<string, FailureKind>> = {
+  rate_limit_error: "rate-limit",
+  rate_limit_exceeded: "rate-limit",
+  overloaded_error: "server",
+  api_error: "server",
+  server_error: "server",
+  authentication_error: "auth",
+  permission_error: "auth",
+  not_found_error: "not-found",
+  invalid_request_error: "bad-request",
+};
+
 export function classifyError(e: unknown, userSignal?: AbortSignal): Classified {
   if (userSignal?.aborted) return { kind: "aborted", message: "aborted by caller" };
   const err = RetryError.isInstance(e) ? e.lastError : e;
@@ -37,20 +60,18 @@ export function classifyError(e: unknown, userSignal?: AbortSignal): Classified 
     const headers = err.responseHeaders ?? {};
     const base = { message, headers, ...(status !== undefined ? { status } : {}) };
     const retryAfterMs = retryAfterFrom(headers);
-    if (status === 429) return { ...base, kind: "rate-limit", ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
-    if (status === 401 || status === 403) return { ...base, kind: "auth" };
-    if (status === 404) return { ...base, kind: "not-found" };
-    if (status === 408) return { ...base, kind: "timeout" };
-    if (status !== undefined && status >= 500) return { ...base, kind: "server", ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
-    if (status !== undefined && status >= 400) return { ...base, kind: "bad-request" };
-    if (status === undefined) return { ...base, kind: "network" };
+    const kind = status === undefined ? "network" : statusKind(status);
+    if (kind) return { ...base, kind, ...(retryAfterMs !== undefined && (kind === "rate-limit" || kind === "server") ? { retryAfterMs } : {}) };
   }
   for (const c of causeChain(err)) {
-    const name = (c as { name?: unknown }).name;
-    const code = (c as { code?: unknown }).code;
-    if (name === "TimeoutError") return { kind: "timeout", message };
-    if (name === "AbortError") return { kind: "timeout", message };
-    if (typeof code === "string" && NETWORK_CODES.has(code)) return { kind: "network", message };
+    if (typeof c !== "object") continue;
+    const o = c as { name?: unknown; code?: unknown; statusCode?: unknown; status?: unknown; type?: unknown };
+    if (o.name === "TimeoutError") return { kind: "timeout", message };
+    if (o.name === "AbortError") return { kind: "timeout", message };
+    if (typeof o.code === "string" && NETWORK_CODES.has(o.code)) return { kind: "network", message };
+    const status = [o.statusCode, o.status, o.code].find((v): v is number => typeof v === "number" && v >= 400 && v < 600);
+    const kind = (status !== undefined ? statusKind(status) : undefined) ?? (typeof o.type === "string" ? STREAM_ERROR_TYPES[o.type] : undefined);
+    if (kind) return { kind, message, ...(status !== undefined ? { status } : {}) };
   }
   if (err instanceof TypeError && /fetch failed|network/i.test(err.message)) return { kind: "network", message };
   return { kind: "unknown", message };

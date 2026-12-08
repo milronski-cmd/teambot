@@ -143,5 +143,12 @@ export const isPausedForModel = (e: unknown): e is PausedForModel =>
 
 export function messageOf(e: unknown): string {
   if (e instanceof Error) return e.message;
-  return typeof e === "string" ? e : JSON.stringify(e) ?? String(e);
+  if (typeof e === "string") return e;
+  const m = typeof e === "object" && e !== null ? (e as { message?: unknown }).message : undefined;
+  if (typeof m === "string" && m) return m;
+  try {
+    return JSON.stringify(e) ?? String(e);
+  } catch {
+    return String(e);
+  }
 }
