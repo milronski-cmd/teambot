@@ -141,8 +141,10 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     } else if (next === "connected" && warned.delete(id)) {
       system("info", t("event.serverRecovered", { label }));
     } else if (next === "needs-auth" && prev !== "needs-auth") {
-      void secrets.setLoginStatus(id, "needs-login").catch(() => {});
-      deps.events?.publish({ type: "notification", data: { title: t("notify.needsAuth.title", { label }), body: t("notify.needsAuth.body", { label }), priority: "normal", reason: "needs-you" } });
+      // One needs-you per sign-in that is due, not one per engine restart while the user has not signed in yet.
+      void secrets.setLoginStatus(id, "needs-login").catch(() => true).then((changed) => {
+        if (changed) deps.events?.publish({ type: "notification", data: { title: t("notify.needsAuth.title", { label }), body: t("notify.needsAuth.body", { label }), priority: "normal", reason: "needs-you" } });
+      });
     }
   }
 
@@ -301,6 +303,9 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     },
 
     async connectAll(g) {
+      if (gate && gate !== g) {
+        for (const id of [...registered.keys()]) unregisterAll(id);
+      }
       gate = g;
       const enabled = store.list().filter((s) => s.enabled);
       for (const s of enabled) {
@@ -344,7 +349,7 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
         return status ? { status } : {};
       }
       const authorizationUrl = authUrls.get(id);
-      if (s.enabled && gate) connection(id).needsAuth("sign-in required");
+      if (s.enabled && gate && connection(id).currentState !== "connected") connection(id).needsAuth("sign-in required");
       return authorizationUrl ? { authorizationUrl } : {};
     },
 
@@ -425,17 +430,18 @@ function platformEnv(): Record<string, string> {
   return out;
 }
 
-function limiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {
+export function limiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {
   let active = 0;
   const queue: (() => void)[] = [];
   return async <T>(fn: () => Promise<T>): Promise<T> => {
     if (active >= max) await new Promise<void>((resolve) => queue.push(resolve));
-    active++;
+    else active++;
     try {
       return await fn();
     } finally {
-      active--;
-      queue.shift()?.();
+      const next = queue.shift();
+      if (next) next();
+      else active--;
     }
   };
 }

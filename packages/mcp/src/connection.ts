@@ -106,6 +106,7 @@ export class McpConnection {
 
   /** Marks that the server waits for an OAuth sign-in; no automatic retries until restart(). */
   needsAuth(message: string): void {
+    this.clearRetry();
     this.error = message;
     this.setState("needs-auth");
   }
@@ -175,8 +176,11 @@ export class McpConnection {
       const transport = choice.make();
       this.captureStderr(transport);
       try {
-        await raceTimeout(client.connect(transport, { timeout: this.opts.startupTimeoutMs }), this.opts.startupTimeoutMs + 1_000);
-        const tools = await listAllTools(client, this.opts.startupTimeoutMs);
+        const handshake = async () => {
+          await client.connect(transport, { timeout: this.opts.startupTimeoutMs });
+          return listAllTools(client, this.opts.startupTimeoutMs);
+        };
+        const tools = await raceTimeout(handshake(), this.opts.startupTimeoutMs + 1_000);
         if (gen !== this.generation) {
           await client.close().catch(() => {});
           return;
@@ -195,6 +199,7 @@ export class McpConnection {
   }
 
   private adopt(client: Client, gen: number): void {
+    if (this.client && this.client !== client) this.dropClient(this.client);
     this.client = client;
     this.attempts = 0;
     this.error = undefined;

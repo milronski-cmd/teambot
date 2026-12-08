@@ -86,6 +86,34 @@ describe("stdio servers", () => {
   });
 });
 
+describe("server definitions and secrets", () => {
+  it("does not keep a server whose secret could not be stored", async () => {
+    const vault = new FakeVault();
+    vault.setSecret = async () => { throw new Error("vault locked"); };
+    const { hub } = hubWith({ vault });
+    await expect(hub.upsert({ id: "s", label: "S", enabled: false, transport: { kind: "stdio", command: "x", env: { API_KEY: "secret-value-1" } } })).rejects.toThrow(/vault locked/);
+    expect(hub.servers()).toEqual([]);
+  });
+
+  it("swaps in only a value's own secret, never another key such as the OAuth tokens", async () => {
+    let seen: string | undefined;
+    const check = createServer((req, res) => {
+      seen = String(req.headers["x-probe"]);
+      res.writeHead(404).end();
+    });
+    httpServers.push(check);
+    await new Promise<void>((r) => check.listen(0, "127.0.0.1", r));
+    const vault = new FakeVault();
+    const { hub, gate } = hubWith({ vault });
+    const url = `http://127.0.0.1:${(check.address() as AddressInfo).port}/mcp`;
+    await hub.upsert({ id: "r", label: "R", enabled: true, transport: { kind: "http", url, headers: { "X-Probe": "vault:oauth.tokens" } }, oauth: false, httpTransport: "streamable" });
+    await vault.setSecret("mcp_r", { "oauth.tokens": "tok-should-not-leak" });
+    await hub.connectAll(gate);
+    await waitFor(() => seen !== undefined, 3_000, "request");
+    expect(seen).toBe("vault:oauth.tokens");
+  });
+});
+
 describe("Streamable HTTP servers", () => {
   async function startHttp(check: (auth: string | undefined) => boolean): Promise<string> {
     const http = createServer(async (req, res) => {

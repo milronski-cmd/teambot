@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { TeamBotEvent } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
+import { McpConnection } from "../src/connection.ts";
+import { limiter } from "../src/hub.ts";
 import { createMcpHub, McpToolError, type TeamBotMcpHub } from "../src/index.ts";
+import { shapeResult } from "../src/tools.ts";
 import { FakeGate, FakeVault, inMemory, makeServer, waitFor, type FakeTool } from "./helpers.ts";
 
 const hubs: TeamBotMcpHub[] = [];
@@ -184,5 +187,73 @@ describe("McpHub connectAll", () => {
     await waitFor(() => hub.status("s")[0]?.state === "connected", 3_000, "recovery");
     const system = seen.filter((e) => e.type === "system").map((e) => (e.data as { level: string }).level);
     expect(system).toEqual(["warn", "info"]);
+  });
+
+  it("moves the registrations to a new gate when connectAll is called with another gate", async () => {
+    const { hub, gate } = setup({ s: () => makeServer([{ name: "t", readOnly: true }]) });
+    await hub.upsert(stdioCfg("s"));
+    await hub.connectAll(gate);
+    const next = new FakeGate();
+    await hub.connectAll(next);
+    expect(gate.tools.size).toBe(0);
+    expect([...next.tools.keys()]).toEqual(["mcp:s:t"]);
+    expect((await next.invoke("mcp:s:t")).ok).toBe(true);
+  });
+});
+
+describe("McpConnection", () => {
+  it("stops background retries while it waits for a sign-in", async () => {
+    let attempts = 0;
+    const conn = new McpConnection("s", {
+      resolve: async () => ({ settings: { id: "s", label: "S", enabled: true, transport: { kind: "stdio", command: "x" } }, secretValues: [] }),
+      transports: () => [{ make: () => { attempts++; throw new Error("down"); } }],
+      onTools: () => {},
+      onState: () => {},
+      limit: (fn) => fn(),
+    }, { startupTimeoutMs: 200, callTimeoutMs: 200, backoff: { initialMs: 20, maxMs: 20 } });
+    await conn.start();
+    expect(conn.status()).toMatchObject({ state: "failed", attempts: 1 });
+    expect(conn.status().nextRetryAt).toBeDefined();
+    conn.needsAuth("sign-in required");
+    expect(conn.status().nextRetryAt).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(attempts).toBe(1);
+    expect(conn.currentState).toBe("needs-auth");
+    await conn.stop();
+  });
+});
+
+describe("limiter", () => {
+  it("never runs more than the limit at once", async () => {
+    const limit = limiter(2);
+    let active = 0;
+    let peak = 0;
+    const task = () => limit(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+    });
+    await Promise.all(Array.from({ length: 8 }, task));
+    expect(peak).toBe(2);
+    expect(active).toBe(0);
+  });
+});
+
+describe("tool results", () => {
+  it("omits oversized binary blocks, including embedded resource blobs", () => {
+    const big = "A".repeat(3_000_000);
+    const out = shapeResult({
+      content: [
+        { type: "text", text: "ok" },
+        { type: "resource", resource: { uri: "file:///x.bin", mimeType: "application/octet-stream", blob: big } },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+      ],
+    });
+    expect(out.text).toBe("ok");
+    expect(out.content).toEqual([
+      { type: "resource", uri: "file:///x.bin", mimeType: "application/octet-stream", omitted: "too large" },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+    ]);
   });
 });

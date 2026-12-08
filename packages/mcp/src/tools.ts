@@ -6,6 +6,7 @@ export const DEFAULT_DEFER_THRESHOLD = 20;
 const MAX_DESCRIPTION = 2_000;
 const MAX_TEXT = 100_000;
 const MAX_IMAGE_BYTES = 2_000_000;
+const MAX_BINARY_TOTAL = 8_000_000;
 const VALID_NAME = /^[^\s]{1,128}$/;
 
 export const toolId = (serverId: string, toolName: string): string => `mcp:${serverId}:${toolName}`;
@@ -68,12 +69,21 @@ export function shapeResult(result: CallToolResult | { toolResult: unknown }): M
   if ("toolResult" in result) return { text: typeof result.toolResult === "string" ? result.toolResult : JSON.stringify(result.toolResult) };
   const texts: string[] = [];
   const other: unknown[] = [];
+  let binaryBytes = 0;
+  const fits = (base64: string): boolean => {
+    const bytes = base64.length * 0.75;
+    if (bytes > MAX_IMAGE_BYTES || binaryBytes + bytes > MAX_BINARY_TOTAL) return false;
+    binaryBytes += bytes;
+    return true;
+  };
   for (const block of result.content ?? []) {
     if (block.type === "text") texts.push(block.text);
-    else if ((block.type === "image" || block.type === "audio") && block.data.length * 0.75 > MAX_IMAGE_BYTES) {
+    else if ((block.type === "image" || block.type === "audio") && !fits(block.data)) {
       other.push({ type: block.type, mimeType: block.mimeType, omitted: "too large" });
     } else if (block.type === "resource" && "text" in block.resource) {
       texts.push(block.resource.text);
+    } else if (block.type === "resource" && "blob" in block.resource && !fits(block.resource.blob)) {
+      other.push({ type: "resource", uri: block.resource.uri, mimeType: block.resource.mimeType, omitted: "too large" });
     } else {
       other.push(block);
     }

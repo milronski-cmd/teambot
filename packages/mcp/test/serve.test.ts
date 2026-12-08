@@ -145,6 +145,17 @@ describe("serveTeamBotTools", () => {
     expect(JSON.parse((res.content as { text: string }[])[0]!.text)).toMatchObject({ found: "via stdio", run: "run_stdio" });
   });
 
+  it("drops expired tokens when new ones are issued", async () => {
+    const hub = createMcpHub({ db: Db.memory() });
+    hubs.push(hub);
+    await hub.serveTeamBotTools(gateWithTools());
+    await hub.issueRunAccess({ agent: makeAgent(), runId: "run_old", ttlMs: 1 });
+    await new Promise((r) => setTimeout(r, 5));
+    await hub.issueRunAccess({ agent: makeAgent(), runId: "run_new" });
+    expect(hub.revokeRun("run_old")).toBe(0);
+    expect(hub.revokeRun("run_new")).toBe(1);
+  });
+
   it("makes MCP-safe, stable tool names", () => {
     expect(mcpToolName("mcp:github:create_issue")).toBe("mcp__github__create_issue");
     expect(mcpToolName("files.read")).toBe("files_read");

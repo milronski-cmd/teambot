@@ -42,19 +42,24 @@ driver.run({ ..., mcpServers: [access.http] });   // or access.stdio for stdio-o
 - The last tool list is cached in the DB, so after a restart the tools are in the gate immediately (stable tool list
   for the prompt cache); a call waits for the connection up to the startup timeout and otherwise fails with a clear
   "unavailable, next retry at" error.
-- Results: text joined (capped at 100k chars), `structuredContent` kept, images/resources kept up to 2 MB; an MCP
-  `isError` result becomes a failed call (`McpToolError`).
+- Results: text joined (capped at 100k chars), `structuredContent` kept, images/audio/resource blobs kept up to 2 MB
+  each and 8 MB per result; an MCP `isError` result becomes a failed call (`McpToolError`).
+- `connectAll` with another gate moves the registrations to it; calling it again with the same gate is a no-op for
+  connected servers.
 - `status()` per server: state (`disabled | idle | connecting | connected | failed | needs-auth`), tool count, error,
   attempts, next retry, last stderr lines (secrets masked), sign-in URL.
 
 **Secrets.** Env vars and headers that look secret (name or value pattern) and the OAuth client secret are stored in
-the Vault; the config keeps `vault:env.NAME` / `vault:header.Name` pointers. `servers()` returns the pointers; sending
+the Vault; the config keeps `vault:env.NAME` / `vault:header.Name` pointers. Only an entry's own pointer is swapped in
+at start; if storing a secret fails, the definition is not saved either. `servers()` returns the pointers; sending
 a pointer back in `upsert` keeps the stored value. `${VAR}` / `${VAR:-default}` in imported configs expand from the
 engine's environment at start.
 
 **OAuth for remote servers.** On a 401 the SDK runs discovery (RFC 9728 / 8414), dynamic client registration and PKCE
 (S256); the server goes to `needs-auth` with `authorizationUrl`, the vault login gets status `needs-login` and a
-`needs-you` notification is published. The redirect lands on the loopback `/oauth/callback` (state checked), tokens
+`needs-you` notification is published (once per due sign-in: with a Vault, an engine restart while the login still
+says `needs-login` does not notify again). While a server waits for sign-in it is not retried in the background, so
+the sign-in link stays valid. The redirect lands on the loopback `/oauth/callback` (state checked), tokens
 go to the Vault, the server reconnects. Expired tokens are refreshed with the refresh token on the next 401.
 `startAuth(id)` starts a sign-in on request; `finishAuth(id, code, state)` is for an app-hosted redirect.
 Pre-registered clients: `oauth: { clientId, clientSecret?, scope? }`; `oauth: false` disables OAuth for a server.
@@ -65,7 +70,7 @@ endpoint). Each run gets its own bearer token (hashed in memory, revoked by `rev
 TTL). The token maps to the run's agent context; the tool list is `gate.toolsFor(agent)` and every call is
 `gate.call({ runId, agentId, taskId, toolId, input, changeProposalId })`. Requests with a non-loopback `Host` or a
 foreign `Origin` are refused. Names are MCP/model safe (`mcp:github:create_issue` → `mcp__github__create_issue`).
-Deferred tools are only reachable through `teambot_tool_search` / `teambot_tool_call`. Tools that require a change
+Deferred tools are not listed; they are found with `teambot_tool_search` and called with `teambot_tool_call`. Tools that require a change
 proposal get an extra `teambotChangeProposalId` input. Gate refusals come back as tool errors
 (`[pending-approval] …`). Server instructions and bridge-tool descriptions are in `prompts/mcp/*.md`.
 

@@ -71,6 +71,8 @@ export class TeamBotToolServer {
   }
 
   issue(ctx: RunContext): { token: string; revoke: () => void } {
+    const now = Date.now();
+    for (const g of [...this.grants.values()]) if (g.expiresAt <= now) g.revoke();
     const token = randomBytes(32).toString("base64url");
     const key = hashToken(token);
     const onAbort = () => revoke();
@@ -78,7 +80,7 @@ export class TeamBotToolServer {
       this.grants.delete(key);
       ctx.signal?.removeEventListener("abort", onAbort);
     };
-    this.grants.set(key, { ctx, expiresAt: Date.now() + (ctx.ttlMs ?? DEFAULT_TTL_MS), revoke });
+    this.grants.set(key, { ctx, expiresAt: now + (ctx.ttlMs ?? DEFAULT_TTL_MS), revoke });
     if (ctx.signal?.aborted) revoke();
     else ctx.signal?.addEventListener("abort", onAbort, { once: true });
     return { token, revoke };

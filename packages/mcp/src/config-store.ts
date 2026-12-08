@@ -1,7 +1,7 @@
 // Adapted from OpenMausBot server/vault/mcp-keys.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { Db } from "@teambot/store";
-import { expandEnvRefs, isSecretEntry, pointer, POINTER_PREFIX, type SecretStore } from "./secrets.ts";
+import { expandEnvRefs, isSecretEntry, pointer, type SecretStore } from "./secrets.ts";
 import { McpServerSettings, type McpServerInput } from "./types.ts";
 
 export function migrate(db: Db): void {
@@ -85,13 +85,29 @@ export class ConfigStore {
       stored = { ...stored, oauth: { ...stored.oauth, clientSecret: pointer(key) } };
     }
 
+    const prevRow = this.db.get<{ json: string; updated_at: string }>("SELECT json, updated_at FROM mcp_servers WHERE id = ?", [stored.id]);
     const now = new Date().toISOString();
     this.db.run(
       `INSERT INTO mcp_servers (id, json, created_at, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
       [stored.id, JSON.stringify(stored), now, now],
     );
+    try {
+      return await this.saveSecrets(stored, prev, changes, keep);
+    } catch (err) {
+      // A config whose pointers have no stored secret would start the server without its key: undo the row.
+      if (prevRow) this.db.run("UPDATE mcp_servers SET json = ?, updated_at = ? WHERE id = ?", [prevRow.json, prevRow.updated_at, stored.id]);
+      else this.db.run("DELETE FROM mcp_servers WHERE id = ?", [stored.id]);
+      throw err;
+    }
+  }
 
+  private async saveSecrets(
+    stored: McpServerSettings,
+    prev: McpServerSettings | undefined,
+    changes: Record<string, string | undefined>,
+    keep: Set<string>,
+  ): Promise<{ settings: McpServerSettings; secretsChanged: boolean }> {
     const current = await this.secrets.get(stored.id);
     for (const key of Object.keys(current)) {
       const configKey = key.startsWith("env.") || key.startsWith("header.") || key === "oauth.clientSecret";
@@ -119,24 +135,25 @@ export class ConfigStore {
     if (!s) return undefined;
     const secrets = await this.secrets.get(id);
     const used: string[] = [];
-    const value = (v: string): string => {
-      if (v.startsWith(POINTER_PREFIX)) {
-        const secret = secrets[v.slice(POINTER_PREFIX.length)] ?? "";
+    // Only a value's own pointer is swapped in, so a config entry cannot pull another key (e.g. the OAuth tokens).
+    const value = (v: string, key: string): string => {
+      if (v === pointer(key)) {
+        const secret = secrets[key] ?? "";
         if (secret) used.push(secret);
         return expandEnvRefs(secret);
       }
       return expandEnvRefs(v);
     };
-    const map = (m?: Record<string, string>) => (m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, value(v)])) : undefined);
+    const map = (prefix: string, m?: Record<string, string>) => (m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, value(v, `${prefix}.${k}`)])) : undefined);
     let settings: McpServerSettings;
     if (s.transport.kind === "stdio") {
-      const env = map(s.transport.env);
+      const env = map("env", s.transport.env);
       settings = { ...s, transport: { ...s.transport, args: s.transport.args?.map((a) => expandEnvRefs(a)), ...(env ? { env } : {}) } };
     } else {
-      const headers = map(s.transport.headers);
+      const headers = map("header", s.transport.headers);
       settings = { ...s, transport: { ...s.transport, ...(headers ? { headers } : {}) } };
     }
-    if (settings.oauth && settings.oauth.clientSecret) settings = { ...settings, oauth: { ...settings.oauth, clientSecret: value(settings.oauth.clientSecret) } };
+    if (settings.oauth && settings.oauth.clientSecret) settings = { ...settings, oauth: { ...settings.oauth, clientSecret: value(settings.oauth.clientSecret, "oauth.clientSecret") } };
     return { settings, secretValues: used };
   }
 

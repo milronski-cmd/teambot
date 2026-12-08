@@ -20,7 +20,8 @@ export interface SecretStore {
   /** Sets the given keys; an undefined value deletes the key. Calls for one server never interleave. */
   patch(serverId: string, changes: Record<string, string | undefined>): Promise<Record<string, string>>;
   remove(serverId: string): Promise<void>;
-  setLoginStatus(serverId: string, status: Login["status"]): Promise<void>;
+  /** Resolves true when the status changed (always true without a Vault, which keeps no status). */
+  setLoginStatus(serverId: string, status: Login["status"]): Promise<boolean>;
 }
 
 class Locks {
@@ -71,7 +72,9 @@ export function vaultSecretStore(vault: Vault, label: (serverId: string) => stri
     async setLoginStatus(serverId, status) {
       const before = vault.logins().find((l) => l.id === loginIdFor(serverId))?.status;
       const login = ensureLogin(serverId, { status, kind: "oauth" });
-      if (before !== status) events?.publish({ type: "login.status", data: { loginId: login.id, status } });
+      if (before === status) return false;
+      events?.publish({ type: "login.status", data: { loginId: login.id, status } });
+      return true;
     },
   };
 }
@@ -105,7 +108,9 @@ export function dbSecretStore(db: Db): SecretStore {
         db.run("UPDATE mcp_servers SET secrets_json = NULL WHERE id = ?", [serverId]);
       });
     },
-    async setLoginStatus() {},
+    async setLoginStatus() {
+      return true;
+    },
   };
 }
 

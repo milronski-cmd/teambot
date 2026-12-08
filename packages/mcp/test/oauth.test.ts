@@ -127,6 +127,27 @@ describe("OAuth for remote MCP servers", () => {
     expect(JSON.parse(vault.secrets.get("mcp_mail")!["oauth.tokens"]!).access_token).toBe("at-2");
   });
 
+  it("asks once per due sign-in, not again on every engine restart", async () => {
+    const as = await startProtectedServer();
+    const db = Db.memory();
+    const vault = new FakeVault();
+    const needsYou = async () => {
+      const events = new EventLog(db);
+      const seen: TeamBotEvent[] = [];
+      events.subscribe((e) => seen.push(e));
+      const hub = createMcpHub({ db, vault, events, options: { startupTimeoutMs: 5_000 } });
+      hubs.push(hub);
+      if (hub.servers().length === 0) await hub.upsert({ id: "mail", label: "Mail", enabled: true, transport: { kind: "http", url: `${as.origin}/mcp` } });
+      await hub.connectAll(new FakeGate());
+      await waitFor(() => hub.status("mail")[0]?.state === "needs-auth", 5_000, "needs-auth");
+      await new Promise((r) => setTimeout(r, 20));
+      await hub.close();
+      return seen.filter((e) => e.type === "notification" && e.data.reason === "needs-you").length;
+    };
+    expect(await needsYou()).toBe(1);
+    expect(await needsYou()).toBe(0);
+  });
+
   it("rejects a callback with an unknown state", async () => {
     const hub = createMcpHub({ db: Db.memory(), locale: "en" });
     hubs.push(hub);
