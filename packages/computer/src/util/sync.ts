@@ -19,16 +19,24 @@ export class KeyedMutex {
     if (this.tryLock(key, holder)) return;
     signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
-      const queue = this.queues.get(key) ?? [];
-      const entry = { holder, resolve, reject };
-      queue.push(entry);
-      this.queues.set(key, queue);
-      signal?.addEventListener("abort", () => {
+      const onAbort = () => {
         const q = this.queues.get(key);
         const i = q?.indexOf(entry) ?? -1;
         if (q && i >= 0) q.splice(i, 1);
-        reject(signal.reason);
-      }, { once: true });
+        reject(signal?.reason);
+      };
+      const entry = {
+        holder,
+        resolve: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        reject,
+      };
+      const queue = this.queues.get(key) ?? [];
+      queue.push(entry);
+      this.queues.set(key, queue);
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 
@@ -112,6 +120,13 @@ export class LatestQueue<T> implements AsyncIterable<T> {
 export const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(signal?.reason);
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });

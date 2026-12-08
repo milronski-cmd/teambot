@@ -198,7 +198,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
           throw new Error("the agent's container computer is not running and commands never fall back to the user's PC");
         }
         await k.containers.ensure(ctx.agent.id, k.dirs(ctx.agent.id));
-        r = await k.containers.exec(ctx.agent.id, command, { timeoutMs: timeout, ...(ctx.signal ? { signal: ctx.signal } : {}) });
+        r = await k.containers.exec(ctx.agent.id, command, { timeoutMs: timeout, maxOutputBytes: k.cfg.shell.maxOutputBytes, ...(ctx.signal ? { signal: ctx.signal } : {}) });
       } else {
         const [cmd, args] = hostShell(command);
         r = await k.run(cmd, args, {

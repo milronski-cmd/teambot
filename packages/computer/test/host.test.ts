@@ -225,6 +225,28 @@ describe("host tools", () => {
     expect(svc.hostState().state).toBe("free");
   });
 
+  it("starts a new driver when the old one died instead of failing from then on", async () => {
+    let made = 0;
+    let alive = true;
+    const s2 = createComputerService({
+      events: eventBus().bus, vault: new FakeVault(), launcher: new FakeLauncher(), log: () => {}, userIdleMs: async () => 10 * 60_000, config: { home: home.dir },
+      hostDriver: async () => {
+        made++;
+        alive = true;
+        return { ...driver(), alive: () => alive };
+      },
+    });
+    const shot = s2.tools().find((t) => t.descriptor.id === "computer_screenshot")!;
+    const viewer = agent("agt_v", { pc: "view" });
+    await shot.handler({}, ctxFor(viewer));
+    await shot.handler({}, ctxFor(viewer));
+    expect(made).toBe(1);
+    alive = false;
+    await shot.handler({}, ctxFor(viewer));
+    expect(made).toBe(2);
+    await s2.close();
+  });
+
   it("says plainly when cua-driver is not installed", async () => {
     const s2 = createComputerService({ events: eventBus().bus, vault: new FakeVault(), launcher: new FakeLauncher(), hostDriver: null, log: () => {}, config: { home: home.dir } });
     const shot = s2.tools().find((t) => t.descriptor.id === "computer_screenshot")!;

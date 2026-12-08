@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { newId, nowIso, type AgentAccess, type AgentDefinition, type ComputerSession, type Login, type ToolContext } from "@teambot/contracts";
 import { findBrowser } from "./browser/detect.ts";
@@ -61,6 +62,24 @@ interface Station {
 const STATION_WRITER = "station";
 const RECHECK_DEBOUNCE_MS = 10 * 60_000;
 
+/** Which logins were put into an agent's profile, with their sites, so a later revocation can take them out again. */
+type LoginRecord = Record<string, string[]>;
+const loginRecordFile = (dirs: AgentDirs) => join(dirs.root, "logins.json");
+
+function readLoginRecord(dirs: AgentDirs): LoginRecord {
+  try {
+    const raw = JSON.parse(readFileSync(loginRecordFile(dirs), "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: LoginRecord = {};
+    for (const [id, sites] of Object.entries(raw)) {
+      if (Array.isArray(sites)) out[id] = sites.filter((x): x is string => typeof x === "string");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * ComputerService: each agent gets its own browser with a persistent profile (and a Linux desktop
  * container when one is available and enabled), the login station and session vault handling,
@@ -103,6 +122,8 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     run,
     config: cfg.container,
     home: cfg.home,
+    idleMs: cfg.idleMs,
+    log,
     identity: {
       timezone: cfg.timezoneId ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       locale: cfg.locale ?? Intl.DateTimeFormat().resolvedOptions().locale,
@@ -151,6 +172,12 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       rec.applied.delete(l.id);
       await clearSiteCookies(context, l.sites);
     }
+    // Logins deleted from the vault (or whose sites changed) since they went into this persistent profile.
+    const byId = new Map(all.map((l) => [l.id, l]));
+    for (const [id, sites] of Object.entries(readLoginRecord(rec.dirs))) {
+      const current = byId.get(id);
+      if (!current || !permittedIds.has(id) || current.sites.join("\n") !== sites.join("\n")) await clearSiteCookies(context, sites);
+    }
     const applied: string[] = [];
     const missing: string[] = [];
     for (const l of permitted) {
@@ -171,6 +198,9 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       rec.applied.set(l.id, scoped);
       applied.push(l.id);
     }
+    const record: LoginRecord = Object.fromEntries(permitted.filter((l) => applied.includes(l.id)).map((l) => [l.id, l.sites]));
+    mkdirSync(rec.dirs.root, { recursive: true });
+    writeFileSync(loginRecordFile(rec.dirs), JSON.stringify(record));
     rec.lastApply = { applied, missing };
     return rec.lastApply;
   }
@@ -331,6 +361,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
 
   /** An agent landed on a login page of a site it has a session for: re-check that login once in a while. */
   function suspectLogout(rec: AgentComputer, url: string): void {
+    if (!cfg.liveSessionCheck) return;
     let host: string;
     try {
       host = new URL(url).hostname;
@@ -372,23 +403,46 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       } finally {
         writers.unlock(loginId, STATION_WRITER);
         stations.delete(loginId);
-        rmSync(st.slot.profileDir, { recursive: true, force: true, maxRetries: 5 });
+        try {
+          rmSync(st.slot.profileDir, { recursive: true, force: true, maxRetries: 5 });
+        } catch (err) {
+          log(`could not remove the login station profile for ${loginId}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
       return { saved, status: findLogin(loginId)?.status ?? "needs-login" };
     })();
     return st.finishing;
   }
 
+  const opening = new Map<string, Promise<{ viewUrl: string }>>();
+
   async function startLoginStation(loginId: string): Promise<{ viewUrl: string }> {
     const login = findLogin(loginId);
     if (!login) throw new Error(`unknown login ${loginId}`);
     if (login.kind !== "browser-session") throw new Error(`login ${loginId} is ${login.kind}: it is connected through OAuth/API, not a browser session`);
+    if (login.sites.length === 0) throw new Error(`login ${loginId} has no sites: add the site(s) the session belongs to first`);
     const existing = stations.get(loginId);
     if (existing && !existing.finishing) return { viewUrl: cfg.stationViewUrl(loginId) };
-    if (existing?.finishing) await existing.finishing;
+    let p = opening.get(loginId);
+    if (!p) {
+      p = openStation(login).finally(() => opening.delete(loginId));
+      opening.set(loginId, p);
+    }
+    return p;
+  }
+
+  async function openStation(login: Login): Promise<{ viewUrl: string }> {
+    const loginId = login.id;
+    const existing = stations.get(loginId);
+    if (existing?.finishing) await existing.finishing.catch(() => undefined);
     await writers.lock(loginId, STATION_WRITER, AbortSignal.timeout(30_000));
     const dir = stationDir(cfg.home, loginId);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (err) {
+      writers.unlock(loginId, STATION_WRITER);
+      throw err;
+    }
     const st: Station = { login, slot: undefined as unknown as BrowserSlot };
     st.slot = new BrowserSlot({
       key: `station:${loginId}`,
@@ -448,10 +502,20 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
         return bin ? cuaHostDriverFactory(bin) : null;
       })();
   let driver: Promise<HostDriver> | undefined;
+  let liveDriver: HostDriver | undefined;
   const hostDriver = (): Promise<HostDriver> => {
     if (!driverFactory) return Promise.reject(new Error("host control is not available: cua-driver is not installed"));
-    driver ??= driverFactory();
-    driver.catch(() => { driver = undefined; });
+    // A driver that died (daemon or proxy exited) is replaced on the next host action, not kept as a permanent failure.
+    if (liveDriver?.alive && !liveDriver.alive()) {
+      liveDriver.close();
+      liveDriver = undefined;
+      driver = undefined;
+    }
+    if (!driver) {
+      const p = driverFactory();
+      driver = p;
+      p.then((d) => { liveDriver = d; }, () => { if (driver === p) driver = undefined; });
+    }
     return driver;
   };
   const host = new HostControl({
@@ -544,7 +608,11 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     workspace: (agentId) => toolkit.workspace(agentId),
     close: async () => {
       for (const loginId of [...stations.keys()]) await finishStation(loginId, true).catch(() => undefined);
-      for (const rec of [...computers.values()]) await rec.slot.close("release").catch(() => undefined);
+      for (const rec of [...computers.values()]) {
+        await rec.slot.close("release").catch(() => undefined);
+        if (rec.kind === "container") await containers.stop(rec.agentId).catch((err: unknown) => log(`container stop failed: ${String(err)}`));
+      }
+      containers.dispose();
       computers.clear();
       host.stop();
       if (driver) (await driver.catch(() => undefined))?.close();

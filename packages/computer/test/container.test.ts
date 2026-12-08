@@ -106,6 +106,36 @@ describe("container detection and lifecycle", () => {
     expect(second.viewUrl).toBe(first.viewUrl);
   });
 
+  it("starts a container once when asked twice at once, and stops it when idle", async () => {
+    let created = false;
+    const { run, calls } = fakeRunner((_cmd, args) => {
+      if (args[0] === "info") return res(0);
+      if (args[0] === "inspect") return created ? res(0, "running") : res(1);
+      if (args[0] === "run") { created = true; return res(0, "id"); }
+      if (args[0] === "port") return res(0, "127.0.0.1:49200");
+      return res(0);
+    });
+    const b = new ContainerBackend({ run, config: { ...DEFAULT_CONTAINER, enabled: true }, home: home.dir, identity: { timezone: "UTC", locale: "en-US" }, idleMs: 30 });
+    const dirs = { root: `${home.dir}/agt_1`, workspace: `${home.dir}/agt_1/workspace` };
+    await Promise.all([b.ensure("agt_1", dirs), b.ensure("agt_1", dirs)]);
+    expect(calls.filter((c) => c[1] === "run")).toHaveLength(1);
+    expect(calls.some((c) => c[1] === "stop")).toBe(false);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(calls.filter((c) => c[1] === "stop")).toHaveLength(1);
+    b.dispose();
+  });
+
+  it("caps shell output inside the container like on the PC", async () => {
+    const seen: (number | undefined)[] = [];
+    const run: CommandRunner = async (_cmd, args, opts) => {
+      if (args[0] === "exec") seen.push(opts?.maxOutputBytes);
+      return res(0);
+    };
+    const b = new ContainerBackend({ run, config: { ...DEFAULT_CONTAINER, enabled: true }, home: home.dir, identity: { timezone: "UTC", locale: "en-US" }, runtime: "podman" });
+    await b.exec("agt_1", "ls", { timeoutMs: 1000, maxOutputBytes: 123 });
+    expect(seen).toEqual([123]);
+  });
+
   it("gives an agent a container computer and runs its shell inside it", async () => {
     const { run, calls } = fakeRunner((_cmd, args) => {
       if (args[0] === "inspect") return res(0, "running");

@@ -16,6 +16,7 @@ let agents: Map<string, AgentDefinition>;
 let svc: ComputerServiceExt;
 
 function make(over: Partial<ComputerDeps> = {}) {
+  const { config, ...rest } = over;
   svc = createComputerService({
     events: events.bus,
     vault,
@@ -24,8 +25,8 @@ function make(over: Partial<ComputerDeps> = {}) {
     findBrowser: () => ({ product: "chrome", executablePath: "C:/chrome.exe" }),
     hostDriver: null,
     log: () => {},
-    config: { home: home.dir, locale: "nl-NL", timezoneId: "Europe/Amsterdam", idleMs: 0, stationPollMs: 10_000 },
-    ...over,
+    config: { home: home.dir, locale: "nl-NL", timezoneId: "Europe/Amsterdam", idleMs: 0, stationPollMs: 10_000, ...config },
+    ...rest,
   });
   return svc;
 }
@@ -138,6 +139,28 @@ describe("logins in agent browsers", () => {
     expect(launcher.last.cookieJar).toHaveLength(0);
   });
 
+  it("takes a session out of the profile when its login is deleted from the vault", async () => {
+    vault.list = [login("lg_shop", { allowedAgentIds: ["agt_1"], status: "ok" })];
+    await storeSession("lg_shop", [cookie("sid", ".lg_shop.example", soon)]);
+    agents.set("agt_1", agent("agt_1", { logins: ["lg_shop"] }));
+    make();
+    await svc.applyLogins("agt_1");
+    expect(launcher.last.cookieJar).toHaveLength(1);
+    vault.list = [];
+    expect(await svc.applyLogins("agt_1")).toEqual({ applied: [], missing: [] });
+    expect(launcher.last.cookieJar).toHaveLength(0);
+  });
+
+  it("never lets a login without sites carry any cookies", async () => {
+    vault.list = [login("lg_blank", { allowedAgentIds: ["agt_1"], status: "ok", sites: [] })];
+    await storeSession("lg_blank", [cookie("sid", ".lg_shop.example", soon), cookie("bank", ".lg_bank.example", soon)]);
+    agents.set("agt_1", agent("agt_1", { logins: ["lg_blank"] }));
+    make();
+    expect(await svc.applyLogins("agt_1")).toEqual({ applied: [], missing: ["lg_blank"] });
+    expect(launcher.last.cookieJar).toEqual([]);
+    await expect(svc.startLoginStation("lg_blank")).rejects.toThrow(/no sites/);
+  });
+
   it("lends an exclusive login to one agent at a time", async () => {
     vault.list = [login("lg_one", { allowedAgentIds: ["agt_1", "agt_2"], status: "ok", concurrency: "exclusive" })];
     await storeSession("lg_one", [cookie("sid", ".lg_one.example", soon)]);
@@ -243,6 +266,15 @@ describe("login station", () => {
     expect(loginEvents()).toEqual([]);
   });
 
+  it("opens one station when it is asked for twice at once", async () => {
+    vault.list = [login("lg_shop")];
+    make();
+    const [a, b] = await Promise.all([svc.startLoginStation("lg_shop"), svc.startLoginStation("lg_shop")]);
+    expect(a).toEqual(b);
+    expect(launcher.contexts).toHaveLength(1);
+    await svc.cancelLoginStation("lg_shop");
+  });
+
   it("refuses OAuth and API-key logins", async () => {
     vault.list = [login("lg_gsc", { kind: "oauth" })];
     make();
@@ -294,7 +326,7 @@ describe("session check", () => {
     await storeSession("lg_shop", [cookie("sid", ".lg_shop.example", soon)]);
     const a = agent("agt_1", { logins: ["lg_shop"] });
     agents.set("agt_1", a);
-    make();
+    make({ config: { liveSessionCheck: true } });
     const navigate = svc.tools().find((t) => t.descriptor.id === "browser_navigate")!;
     await svc.acquire("agt_1");
     launcher.last.pagesList[0]!.redirectTo = "https://lg_shop.example/account/login";
@@ -306,5 +338,20 @@ describe("session check", () => {
     for (let i = 0; i < 20 && vault.list[0]!.status === "ok"; i++) await tick();
     await new Promise((r) => setTimeout(r, 20));
     expect(loginEvents()).toEqual([{ loginId: "lg_shop", status: "expired" }]);
+  });
+
+  it("leaves a suspected logout alone when the live check is off (the default)", async () => {
+    vault.list = [login("lg_shop", { allowedAgentIds: ["agt_1"], status: "ok" })];
+    await storeSession("lg_shop", [cookie("sid", ".lg_shop.example", soon)]);
+    const a = agent("agt_1", { logins: ["lg_shop"] });
+    agents.set("agt_1", a);
+    make();
+    const navigate = svc.tools().find((t) => t.descriptor.id === "browser_navigate")!;
+    await svc.acquire("agt_1");
+    launcher.last.pagesList[0]!.redirectTo = "https://lg_shop.example/account/login";
+    await navigate.handler({ url: "https://lg_shop.example/orders" }, ctxFor(a));
+    for (let i = 0; i < 10; i++) await tick();
+    expect(launcher.contexts).toHaveLength(1);
+    expect(loginEvents()).toEqual([]);
   });
 });

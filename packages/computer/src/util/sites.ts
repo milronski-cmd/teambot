@@ -25,9 +25,11 @@ export function hostMatches(host: string, site: string): boolean {
   return s !== "" && (h === s || h.endsWith(`.${s}`));
 }
 
-/** A cookie for `.example.com` belongs to site `app.example.com` and the other way round. */
+/**
+ * A cookie for `.example.com` belongs to site `app.example.com` and the other way round.
+ * Security invariant: a login without sites owns no cookies, so it can never carry another login's session.
+ */
 export function cookieDomainMatches(cookieDomain: string, sites: string[]): boolean {
-  if (sites.length === 0) return true;
   const d = cookieDomain.toLowerCase().replace(/^\./, "");
   return sites.some((site) => {
     const s = siteHost(site);
@@ -36,7 +38,6 @@ export function cookieDomainMatches(cookieDomain: string, sites: string[]): bool
 }
 
 export function originMatches(origin: string, sites: string[]): boolean {
-  if (sites.length === 0) return true;
   try {
     const host = new URL(origin).hostname;
     return sites.some((s) => hostMatches(host, s));

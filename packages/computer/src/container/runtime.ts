@@ -126,15 +126,62 @@ export class ContainerBackend {
   private detected = false;
   private home: string;
   private identity: { timezone: string; locale: string };
+  private idleMs: number;
+  private log: (msg: string) => void;
+  private starting = new Map<string, Promise<{ viewUrl?: string }>>();
+  private busy = new Map<string, number>();
+  private idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  constructor(o: { run: CommandRunner; config: ContainerConfig; home: string; identity: { timezone: string; locale: string }; runtime?: ContainerRuntime }) {
+  constructor(o: {
+    run: CommandRunner;
+    config: ContainerConfig;
+    home: string;
+    identity: { timezone: string; locale: string };
+    runtime?: ContainerRuntime;
+    /** Stop a container after this long without shell commands or starts. 0 = never. */
+    idleMs?: number;
+    log?: (msg: string) => void;
+  }) {
     this.run = o.run;
     this.config = o.config;
     this.home = o.home;
     this.identity = o.identity;
+    this.idleMs = o.idleMs ?? 0;
+    this.log = o.log ?? (() => {});
     if (o.runtime) {
       this.runtime = o.runtime;
       this.detected = true;
+    }
+  }
+
+  private clearIdle(agentId: string): void {
+    const t = this.idleTimers.get(agentId);
+    if (t) clearTimeout(t);
+    this.idleTimers.delete(agentId);
+  }
+
+  private armIdle(agentId: string): void {
+    this.clearIdle(agentId);
+    if (this.idleMs <= 0 || (this.busy.get(agentId) ?? 0) > 0) return;
+    const t = setTimeout(() => {
+      this.idleTimers.delete(agentId);
+      if ((this.busy.get(agentId) ?? 0) > 0) return;
+      void this.stop(agentId).catch((err: unknown) => this.log(`stopping idle container failed: ${err instanceof Error ? err.message : String(err)}`));
+    }, this.idleMs);
+    t.unref?.();
+    this.idleTimers.set(agentId, t);
+  }
+
+  private async track<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    this.busy.set(agentId, (this.busy.get(agentId) ?? 0) + 1);
+    this.clearIdle(agentId);
+    try {
+      return await fn();
+    } finally {
+      const n = (this.busy.get(agentId) ?? 1) - 1;
+      if (n > 0) this.busy.set(agentId, n);
+      else this.busy.delete(agentId);
+      this.armIdle(agentId);
     }
   }
 
@@ -159,8 +206,17 @@ export class ContainerBackend {
     return vncPassword;
   }
 
-  /** Starts (or creates) the agent's container; returns the loopback noVNC URL. */
-  async ensure(agentId: string, dirs: { root: string; workspace: string }): Promise<{ viewUrl?: string }> {
+  /** Starts (or creates) the agent's container; returns the loopback noVNC URL. Concurrent callers share one start. */
+  ensure(agentId: string, dirs: { root: string; workspace: string }): Promise<{ viewUrl?: string }> {
+    let p = this.starting.get(agentId);
+    if (!p) {
+      p = this.track(agentId, () => this.start(agentId, dirs)).finally(() => this.starting.delete(agentId));
+      this.starting.set(agentId, p);
+    }
+    return p;
+  }
+
+  private async start(agentId: string, dirs: { root: string; workspace: string }): Promise<{ viewUrl?: string }> {
     const rt = await this.available();
     if (!rt) throw new Error("no container runtime available");
     mkdirSync(dirs.workspace, { recursive: true });
@@ -175,18 +231,25 @@ export class ContainerBackend {
     return port ? { viewUrl: `http://127.0.0.1:${port}/vnc.html?autoconnect=1&resize=scale&password=${encodeURIComponent(pw)}` } : {};
   }
 
-  async exec(agentId: string, command: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<RunResult> {
+  async exec(agentId: string, command: string, opts: { timeoutMs: number; maxOutputBytes?: number; signal?: AbortSignal }): Promise<RunResult> {
     const rt = await this.available();
     if (!rt) throw new Error("no container runtime available");
-    return this.run(rt, containerExecArgs(agentId, command, { user: this.config.guestUser, cwd: this.config.guestWorkspace }), {
+    return this.track(agentId, () => this.run(rt, containerExecArgs(agentId, command, { user: this.config.guestUser, cwd: this.config.guestWorkspace }), {
       timeoutMs: opts.timeoutMs,
+      ...(opts.maxOutputBytes !== undefined ? { maxOutputBytes: opts.maxOutputBytes } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
-    });
+    }));
   }
 
   async stop(agentId: string): Promise<void> {
+    this.clearIdle(agentId);
     const rt = await this.available();
     if (!rt) return;
     await this.run(rt, containerStopArgs(agentId), { timeoutMs: 60_000 });
+  }
+
+  /** Drops pending idle timers (service shutdown). */
+  dispose(): void {
+    for (const id of [...this.idleTimers.keys()]) this.clearIdle(id);
   }
 }

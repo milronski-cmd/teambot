@@ -12,6 +12,8 @@ import { StdioMcpClient, type McpTool, type McpToolResult } from "./mcp-client.t
 export interface HostDriver {
   listTools(): Promise<McpTool[]>;
   callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpToolResult>;
+  /** False once the driver process is gone; the service then starts a new one. */
+  alive?(): boolean;
   close(): void;
 }
 
@@ -51,6 +53,7 @@ export function cuaHostDriverFactory(binary: string, opts: { startupMs?: number 
         return {
           listTools: () => client.listTools(),
           callTool: (name, args, signal) => client.callTool(name, args, signal),
+          alive: () => client.alive && daemonExit === undefined,
           close: () => {
             client.close();
             cleanup();
