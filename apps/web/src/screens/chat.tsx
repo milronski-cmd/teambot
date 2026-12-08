@@ -99,7 +99,9 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
     },
     onError: (err) => toast({ title: t("chat.sendFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
-  const stop = useApiMutation("stopRun");
+  const stop = useApiMutation("stopRun", {
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
 
   const send = () => {
     const value = text.trim();

@@ -226,6 +226,7 @@ function SkillsTab({ agent }: { agent: AgentDefinition }) {
   const { t, fmt } = useI18n();
   const skills = useApiQuery("skills");
   if (skills.isLoading) return <LoadingRows />;
+  if (skills.isError) return <ErrorState error={skills.error} onRetry={() => void skills.refetch()} />;
   if (!agent.skills.length) return <EmptyState title={t("team.noSkills")} />;
   return (
     <ul className="divide-y divide-line">
@@ -254,6 +255,7 @@ function MemoryTab({ agent }: { agent: AgentDefinition }) {
   const { t } = useI18n();
   const hits = useApiQuery("memorySearch", { body: { query: "", agentId: agent.id, limit: 20, includeExpired: false } });
   if (hits.isLoading) return <LoadingRows />;
+  if (hits.isError) return <ErrorState error={hits.error} onRetry={() => void hits.refetch()} />;
   if (!hits.data?.length) return <EmptyState title={t("memory.empty")} />;
   return (
     <ul className="space-y-2">
@@ -276,6 +278,7 @@ function RoutinesTab({ agent }: { agent: AgentDefinition }) {
   const routines = useApiQuery("routines");
   const mine = routines.data?.filter((r) => r.agentId === agent.id) ?? [];
   if (routines.isLoading) return <LoadingRows />;
+  if (routines.isError) return <ErrorState error={routines.error} onRetry={() => void routines.refetch()} />;
   if (!mine.length) return <EmptyState title={t("routines.emptyAgent")} />;
   return (
     <ul className="divide-y divide-line">
@@ -294,6 +297,7 @@ function ResultsTab({ agent }: { agent: AgentDefinition }) {
   const navigate = useNavigate();
   const tasks = useApiQuery("listTasks", { query: { agentId: agent.id } });
   if (tasks.isLoading) return <LoadingRows />;
+  if (tasks.isError) return <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />;
   if (!tasks.data?.length) return <EmptyState title={t("runs.empty")} />;
   return (
     <ul className="divide-y divide-line">

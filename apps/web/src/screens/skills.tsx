@@ -260,7 +260,9 @@ function WeekTab() {
   const since = Date.now() - WEEK_MS;
   const learned = learning.data?.filter((l) => Date.parse(l.createdAt) >= since) ?? [];
   const read = knowledge.data?.filter((k) => Date.parse(k.fetchedAt) >= since) ?? [];
-  if (learning.isLoading) return <LoadingRows rows={3} />;
+  if (learning.isLoading || knowledge.isLoading) return <LoadingRows rows={3} />;
+  const failed = learning.isError ? learning : knowledge.isError ? knowledge : undefined;
+  if (failed) return <ErrorState error={failed.error} onRetry={() => void failed.refetch()} />;
   if (!learned.length && !read.length) return <EmptyState icon={Lightbulb} title={t("week.empty")} body={t("week.emptyBody")} />;
   return (
     <div className="space-y-8">
