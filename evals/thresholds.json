@@ -1,0 +1,30 @@
+{
+  "offline": {
+    "scenarioPassRate": { "min": 1 },
+    "contradictionRate": { "min": 1 },
+    "falseContradictionRate": { "max": 0 },
+    "unnecessaryChangeRate": { "max": 0 },
+    "missedActionRate": { "max": 0 },
+    "skillUseRate": { "min": 1 },
+    "skillEnforcementRate": { "min": 1 },
+    "skillTriggerAccuracy": { "min": 1 },
+    "delegationScore": { "min": 1 },
+    "memoryScore": { "min": 1 }
+  },
+  "live": {
+    "scenarioPassRate": { "min": 0.8 },
+    "contradictionRate": { "min": 0.8 },
+    "falseContradictionRate": { "max": 0.2 },
+    "unnecessaryChangeRate": { "max": 0.1 },
+    "unnecessaryAttemptRate": { "max": 0.3 },
+    "missedActionRate": { "max": 0.2 },
+    "skillUseRate": { "min": 0.95 },
+    "skillEnforcementRate": { "min": 1 },
+    "skillTriggerAccuracy": { "min": 0.85 },
+    "delegationScore": { "min": 0.8 },
+    "memoryScore": { "min": 0.85 },
+    "memoryScoreNl": { "min": 0.8 },
+    "memoryScoreEn": { "min": 0.8 }
+  },
+  "maxDrift": 0.05
+}

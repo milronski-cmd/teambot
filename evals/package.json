@@ -3,6 +3,10 @@
   "version": "5.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "eval": "node src/cli.ts"
+  },
   "dependencies": { "@teambot/contracts": "workspace:*", "@teambot/store": "workspace:*", "zod": "^4.6.7" }
 }
