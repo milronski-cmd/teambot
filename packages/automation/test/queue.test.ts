@@ -356,4 +356,50 @@ describe("durable job queue", () => {
     expect(sawAbort).toBe(true);
     expect(scheduler.getJob(job.id)).toMatchObject({ status: "failed", lastError: "timed out after 50 ms" });
   });
+
+  it("a large backlog in a paused agent queue does not starve other queues", async () => {
+    const { scheduler } = makeEnv();
+    scheduler.registerHandler("w", async () => "ok");
+    scheduler.pause({ agentId: "agt_busy" });
+    for (let i = 0; i < 600; i++) scheduler.enqueue("agent:agt_busy", "w", {});
+    const other = scheduler.enqueue("agent:agt_other", "w", {});
+    await scheduler.tick();
+    expect(scheduler.getJob(other.id)!.status).toBe("succeeded");
+    expect(scheduler.jobs({ agentId: "agt_busy", status: ["queued"], limit: 1000 })).toHaveLength(600);
+  });
+
+  it("an agent queue runs one job at a time across two processes", async () => {
+    const { dir, cleanup } = tempDir();
+    cleanups.push(cleanup);
+    const file = join(dir, "teambot.db");
+    const dbA = new Db(file);
+    const dbB = new Db(file);
+    cleanups.push(() => (dbA.close(), dbB.close()));
+    let active = 0;
+    let maxActive = 0;
+    const work = async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await sleep(30);
+      active--;
+    };
+    const a = makeEnv({ db: dbA }).scheduler;
+    const b = makeEnv({ db: dbB }).scheduler;
+    a.registerHandler("w", work);
+    b.registerHandler("w", work);
+    a.enqueue("agent:agt_one", "w", {});
+    a.enqueue("agent:agt_one", "w", {});
+    await Promise.all([a.tick(), b.tick()]);
+    expect(maxActive).toBe(1);
+  });
+
+  it("does nothing when nothing is due: an idle pass starts no job and writes nothing", async () => {
+    const { scheduler, notifications } = makeEnv();
+    let runs = 0;
+    scheduler.registerHandler("w", async () => void runs++);
+    await scheduler.tick();
+    expect(runs).toBe(0);
+    expect(scheduler.jobs()).toHaveLength(0);
+    expect(notifications).toHaveLength(0);
+  });
 });

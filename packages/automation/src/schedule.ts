@@ -28,7 +28,7 @@ export function cronFor(expr: string, tz: string): Cron {
 }
 
 export function validateTrigger(t: Trigger): void {
-  if (t.kind === "cron") cronFor(t.expr, t.tz);
+  if (t.kind === "cron") cronFor(t.expr, t.tz).nextRun();
   if (t.kind === "once" && Number.isNaN(Date.parse(t.at))) throw new Error(`invalid once.at: ${t.at}`);
   if (t.kind === "webhook" && normalizeWebhookPath(t.path) === "") throw new Error("webhook path is empty");
   if ((t.kind === "feed" || t.kind === "page-change") && !/^https?:\/\//i.test(t.url)) throw new Error(`only http(s) urls can be watched: ${t.url}`);

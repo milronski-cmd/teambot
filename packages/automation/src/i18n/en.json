@@ -5,5 +5,7 @@
   "routine.done.body": "Run finished.",
   "watch.error.title": "Routine cannot read its source: {name}",
   "jobs.recovered": "{count} job(s) resumed after a restart",
-  "jobs.purged": "{count} finished job(s) cleaned up (older than {days} days)"
+  "jobs.purged": "{count} finished job(s) cleaned up (older than {days} days)",
+  "routine.broken": "Routine {id} cannot be scheduled and is skipped: {error}",
+  "email.noSource": "Email routines need an email source; none is configured."
 }

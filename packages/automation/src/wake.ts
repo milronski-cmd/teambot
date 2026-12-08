@@ -9,6 +9,8 @@ export interface WakeTimer {
 
 export type PowerShellRunner = (script: string) => Promise<{ code: number; stderr: string }>;
 
+const POWERSHELL_TIMEOUT_MS = 60_000;
+
 const TASK_NAME = /^[A-Za-z0-9 _.\\-]{1,200}$/;
 
 const psQuote = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -48,9 +50,20 @@ export const runPowerShell: PowerShellRunner = (script) =>
       stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";
+    const timer = setTimeout(() => {
+      stderr += `timed out after ${POWERSHELL_TIMEOUT_MS} ms`;
+      child.kill();
+    }, POWERSHELL_TIMEOUT_MS);
+    timer.unref();
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-    child.on("error", (err) => resolve({ code: -1, stderr: String(err) }));
-    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ code: -1, stderr: String(err) });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? -1, stderr });
+    });
   });
 
 /**

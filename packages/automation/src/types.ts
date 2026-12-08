@@ -51,7 +51,8 @@ export interface EmailMessage {
 
 /** Mail access for "email" triggers. The gateway or an MCP mail server implements it; none ships here. */
 export interface EmailSource {
-  poll(filter: string, cursor?: string): Promise<{ messages: EmailMessage[]; cursor?: string }>;
+  /** `signal` aborts on shutdown or after 60 s; the scheduler stops waiting for the poll either way. */
+  poll(filter: string, cursor?: string, signal?: AbortSignal): Promise<{ messages: EmailMessage[]; cursor?: string }>;
 }
 
 export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{

@@ -7,7 +7,7 @@ import { PermanentJobError, WaitRequest } from "./errors.ts";
 import { translator } from "./i18n.ts";
 import { MIGRATIONS } from "./migrations.ts";
 import { defaultPromptsDir } from "./prompts.ts";
-import { JobStore } from "./queue.ts";
+import { JobStore, SIGNALS_KEY } from "./queue.ts";
 import { createRoutineHandler, isTerminalTask, ROUTINE_JOB_KIND, taskSignal } from "./routine-handler.ts";
 import { isPollTrigger, isTimeTrigger, normalizeWebhookPath, routineSlotSource, slotsUntil, validateTrigger, type ScheduleContext } from "./schedule.ts";
 import type { AutomationJobHandler, AutomationScheduler, FetchLike, JobControl, JobRecord, PauseScope, SchedulerDeps, SummaryEntry, WebhookResult } from "./types.ts";
@@ -30,6 +30,17 @@ interface WatchState {
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const HOUR = 3_600_000;
+const EMAIL_POLL_TIMEOUT_MS = 60_000;
+
+/** Settles with `p`, or rejects as soon as `signal` aborts, so a source that never answers cannot hang stop(). */
+function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
 
 const defaultBackoff = (attempt: number) => Math.min(30_000 * 2 ** Math.max(0, attempt - 1), HOUR);
 
@@ -66,7 +77,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   const running = new Map<string, RunningJob>();
   const polls = new Map<string, Promise<void>>();
   const folders = new Map<string, { watcher: FSWatcher; timer?: ReturnType<typeof setTimeout> }>();
-  const pollAbort = new AbortController();
+  let pollAbort = new AbortController();
   let unsubs: (() => void)[] = [];
   let interval: ReturnType<typeof setInterval> | undefined;
   let started = false;
@@ -75,6 +86,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   let lastWake: string | undefined;
   let wakeChain: Promise<void> = Promise.resolve();
   let warnedNoEmail = false;
+  const brokenRoutines = new Map<string, string>();
 
   // ── routines storage ──────────────────────────────────────────────────────────────────
   const goalCron: ScheduleContext["goalCron"] = (goalId) => ({ expr: deps.goals?.get(goalId)?.reviewCron ?? "0 8 * * 1", tz });
@@ -183,55 +195,73 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     return job;
   };
 
+  /** One broken routine (e.g. a goal whose reviewCron no longer parses) is reported once and skipped; the rest still run. */
+  const routineBroken = (id: string, err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    if (brokenRoutines.get(id) === message) return;
+    brokenRoutines.set(id, message);
+    log.error("routine cannot be scheduled", { routineId: id, error: message });
+    system("error", t("routine.broken", { id, error: message.slice(0, 300) }));
+  };
+
   const fireDueRoutines = (): boolean => {
     const now = clock();
     const due = db.all<{ id: string }>("SELECT id FROM automation_routines WHERE next_run_at IS NOT NULL AND next_run_at <= ?", [now.toISOString()]);
     let fired = false;
     for (const { id } of due) {
-      const r = loadRoutine(id);
-      if (!r || !r.enabled || !r.nextRunAt) continue;
-      const src = routineSlotSource(r, goalCron);
-      if (!src) continue;
-      const { slots, capped } = slotsUntil(src, new Date(r.nextRunAt), now, 1000);
-      const latest = slots.at(-1);
-      if (!latest) continue;
-      const onTime = now.getTime() - latest.getTime() <= graceMs;
-      const missed = onTime ? slots.length - 1 : slots.length;
-      const paused = isAgentPaused(r.agentId);
-      let toFire: Date[];
-      if (paused) toFire = [];
-      else if (missed === 0) toFire = [latest];
-      else if (r.catchUp === "skip") toFire = onTime ? [latest] : [];
-      else if (r.catchUp === "run-once") toFire = [latest];
-      else toFire = slots.slice(-maxCatchUp);
-      const next = src.next(now);
-      const updated: Routine = { ...r, ...(toFire.length ? { lastRunAt: now.toISOString() } : {}) };
-      if (next) updated.nextRunAt = next.toISOString();
-      else delete updated.nextRunAt;
-      const ok = db.tx(() => {
-        const res = db.run("UPDATE automation_routines SET next_run_at = ?, json = ?, updated_at = ? WHERE id = ? AND next_run_at = ?", [
-          updated.nextRunAt ?? null,
-          toJson(updated),
-          now.toISOString(),
-          r.id,
-          r.nextRunAt!,
-        ]);
-        if (res.changes !== 1) return false;
-        for (const slot of toFire) {
-          const extra: Record<string, unknown> = { scheduledFor: slot.toISOString() };
-          if (r.catchUp === "run-once" && missed > 0) extra.catchUp = { missed: slots.length - 1, capped };
-          if (now.getTime() - slot.getTime() > graceMs) extra.late = true;
-          if (r.trigger.kind === "goal-check") extra.goalId = r.trigger.goalId;
-          enqueueRun(r, extra);
-        }
-        return true;
-      });
-      if (!ok) continue;
-      fired = true;
-      if (paused) addSummary("skipped-paused", r, { count: slots.length, capped });
-      else if (toFire.length < slots.length) addSummary("missed", r, { count: slots.length - toFire.length, capped, policy: r.catchUp, from: r.nextRunAt });
+      try {
+        if (fireRoutine(id, now)) fired = true;
+        brokenRoutines.delete(id);
+      } catch (err) {
+        routineBroken(id, err);
+      }
     }
     return fired;
+  };
+
+  const fireRoutine = (id: string, now: Date): boolean => {
+    const r = loadRoutine(id);
+    if (!r || !r.enabled || !r.nextRunAt) return false;
+    const src = routineSlotSource(r, goalCron);
+    if (!src) return false;
+    const { slots, capped } = slotsUntil(src, new Date(r.nextRunAt), now, 1000);
+    const latest = slots.at(-1);
+    if (!latest) return false;
+    const onTime = now.getTime() - latest.getTime() <= graceMs;
+    const missed = onTime ? slots.length - 1 : slots.length;
+    const paused = isAgentPaused(r.agentId);
+    let toFire: Date[];
+    if (paused) toFire = [];
+    else if (missed === 0) toFire = [latest];
+    else if (r.catchUp === "skip") toFire = onTime ? [latest] : [];
+    else if (r.catchUp === "run-once") toFire = [latest];
+    else toFire = slots.slice(-maxCatchUp);
+    const next = src.next(now);
+    const updated: Routine = { ...r, ...(toFire.length ? { lastRunAt: now.toISOString() } : {}) };
+    if (next) updated.nextRunAt = next.toISOString();
+    else delete updated.nextRunAt;
+    const ok = db.tx(() => {
+      const res = db.run("UPDATE automation_routines SET next_run_at = ?, json = ?, updated_at = ? WHERE id = ? AND next_run_at = ?", [
+        updated.nextRunAt ?? null,
+        toJson(updated),
+        now.toISOString(),
+        r.id,
+        r.nextRunAt!,
+      ]);
+      if (res.changes !== 1) return false;
+      for (const slot of toFire) {
+        const extra: Record<string, unknown> = { scheduledFor: slot.toISOString() };
+        if (r.catchUp === "run-once" && missed > 0) extra.catchUp = { missed: slots.length - 1, capped };
+        if (now.getTime() - slot.getTime() > graceMs) extra.late = true;
+        if (r.trigger.kind === "goal-check") extra.goalId = r.trigger.goalId;
+        enqueueRun(r, extra);
+      }
+      return true;
+    });
+    if (!ok) return false;
+    if (paused) addSummary("skipped-paused", r, { count: slots.length, capped });
+    else if (toFire.length < slots.length) addSummary("missed", r, { count: slots.length - toFire.length, capped, policy: r.catchUp, from: r.nextRunAt });
+    return true;
   };
 
   // ── polling triggers ──────────────────────────────────────────────────────────────────
@@ -279,12 +309,13 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
         }
       } else if (tr.kind === "email") {
         if (!deps.email) {
-          if (!warnedNoEmail) system("warn", "email routines need an email source; none is configured");
+          if (!warnedNoEmail) system("warn", t("email.noSource"));
           warnedNoEmail = true;
           setWatch(r.id, prev, next);
           return;
         }
-        const res = await deps.email.poll(tr.filter, typeof prev.cursor === "string" ? prev.cursor : undefined);
+        const signal = AbortSignal.any([pollAbort.signal, AbortSignal.timeout(EMAIL_POLL_TIMEOUT_MS)]);
+        const res = await abortable(deps.email.poll(tr.filter, typeof prev.cursor === "string" ? prev.cursor : undefined, signal), signal);
         const current = stillWatched(r);
         if (!current) return;
         setWatch(r.id, { initialized: true, ...(res.cursor ? { cursor: res.cursor } : {}) }, next);
@@ -304,7 +335,13 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
       [iso()],
     );
     for (const row of due) {
-      const r = Routine.parse(JSON.parse(row.json));
+      let r: Routine;
+      try {
+        r = Routine.parse(JSON.parse(row.json));
+      } catch (err) {
+        routineBroken(String(fromJson<{ id?: unknown }>(row.json, {}).id ?? "?"), err);
+        continue;
+      }
       if (!isPollTrigger(r.trigger) || polls.has(r.id) || isAgentPaused(r.agentId)) continue;
       const p = pollOnce(r).finally(() => polls.delete(r.id));
       polls.set(r.id, p);
@@ -334,11 +371,11 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     folders.delete(id);
   };
 
+  /** Starts the watcher first, so a missing folder counts as a failure (backoff, retried, reported after 3). */
   const startFolder = (r: Routine) => {
     stopFolder(r.id);
     if (r.trigger.kind !== "folder" || !r.enabled) return;
     try {
-      checkFolder(r, true);
       const watcher = watch(r.trigger.path, { recursive: true }, () => {
         const f = folders.get(r.id);
         if (!f) return;
@@ -354,8 +391,25 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
         pollFailed(r, getWatch(r.id)?.state ?? {}, err);
       });
       folders.set(r.id, { watcher });
+      checkFolder(r, true);
     } catch (err) {
+      stopFolder(r.id);
       pollFailed(r, getWatch(r.id)?.state ?? {}, err);
+    }
+  };
+
+  /** Folder watchers that failed (missing folder, watcher error) are retried when their backoff has passed. */
+  const retryFolders = () => {
+    if (!started) return;
+    const due = db.all<{ id: string }>(
+      `SELECT r.id FROM automation_routines r JOIN automation_watch_state w ON w.routine_id = r.id
+       WHERE json_extract(r.json, '$.trigger.kind') = 'folder' AND json_extract(r.json, '$.enabled') = 1
+         AND w.next_poll_at IS NOT NULL AND w.next_poll_at <= ?`,
+      [iso()],
+    );
+    for (const { id } of due) {
+      const r = folders.has(id) ? undefined : loadRoutine(id);
+      if (r) startFolder(r);
     }
   };
 
@@ -512,6 +566,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     store.promoteTimers();
     if (fireDueRoutines()) syncWake();
     startPolls();
+    retryFolders();
     housekeeping();
     const pauses = store.pauses();
     const claimed = store.claim({
@@ -548,7 +603,8 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     if (!deps.orchestrator) return;
     for (const key of store.waitingKeys("task:")) {
       const task = deps.orchestrator.getTask(key.slice("task:".length));
-      if (task && isTerminalTask(task.status)) store.signal(key, { ...taskSignal(task) }, false);
+      if (!task) store.signal(key, { status: "failed", summary: `task ${key.slice("task:".length)} no longer exists` }, false);
+      else if (isTerminalTask(task.status)) store.signal(key, { ...taskSignal(task) }, false);
     }
   };
 
@@ -635,12 +691,16 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
       const out: { routineId: string; at: string }[] = [];
       for (const r of allRoutines()) {
         if (!r.enabled || !r.nextRunAt) continue;
-        const src = routineSlotSource(r, goalCron);
-        if (!src) continue;
-        let cursor = src.next(new Date(Math.max(from, Date.parse(r.nextRunAt)) - 1));
-        for (let i = 0; cursor && cursor.getTime() <= to && i < 1000; i++) {
-          out.push({ routineId: r.id, at: cursor.toISOString() });
-          cursor = src.next(cursor);
+        try {
+          const src = routineSlotSource(r, goalCron);
+          if (!src) continue;
+          let cursor = src.next(new Date(Math.max(from, Date.parse(r.nextRunAt)) - 1));
+          for (let i = 0; cursor && cursor.getTime() <= to && i < 1000; i++) {
+            out.push({ routineId: r.id, at: cursor.toISOString() });
+            cursor = src.next(cursor);
+          }
+        } catch (err) {
+          routineBroken(r.id, err);
         }
       }
       return out.sort((a, b) => a.at.localeCompare(b.at)).slice(0, 5000);
@@ -649,6 +709,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     start() {
       if (started) return;
       started = true;
+      if (pollAbort.signal.aborted) pollAbort = new AbortController();
       subscribe();
       recheckWaitingTasks();
       for (const r of allRoutines()) if (r.enabled && r.trigger.kind === "folder") startFolder(r);
@@ -694,7 +755,9 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
     },
 
     retry(jobId) {
-      const job = store.retry(jobId);
+      // A routine run is retried as a fresh run: the failed task and the signals of the old attempt are dropped.
+      const fresh = store.get(jobId)?.kind === ROUTINE_JOB_KIND ? ({ taskId: _t, [SIGNALS_KEY]: _s, ...rest }: Record<string, unknown>) => rest : undefined;
+      const job = store.retry(jobId, fresh);
       if (job) kick();
       return job;
     },

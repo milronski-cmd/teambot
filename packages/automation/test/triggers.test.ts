@@ -1,4 +1,4 @@
-import { utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseFeed, pageText } from "../src/index.ts";
@@ -36,6 +36,12 @@ describe("feed parsing", () => {
   it("reads Atom entries with href links", () => {
     const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Release 2.0</title><link href="https://x.example/r2"/><id>tag:x,2026:r2</id><updated>2026-12-01T00:00:00Z</updated></entry></feed>`;
     expect(parseFeed(atom)).toEqual([{ id: "tag:x,2026:r2", title: "Release 2.0", link: "https://x.example/r2", published: "2026-12-01T00:00:00Z" }]);
+  });
+
+  it("parses a hostile feed full of unclosed items in linear time", () => {
+    const started = Date.now();
+    expect(parseFeed("<item>".repeat(300_000) + rss(["ok"]).replace("<item>", "<entry>").replace("</item>", "</entry>"))).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it("extracts page text, optionally by selector, without scripts", () => {
@@ -112,6 +118,36 @@ describe("polling triggers", () => {
     expect(scheduler.jobs({ routineId: "rtn_mail" })[0]!.payload.event).toMatchObject({ messages: [{ id: "m2" }] });
   });
 
+  it("an email source that never answers does not hang stop()", async () => {
+    const email: EmailSource = { poll: () => new Promise(() => {}) };
+    const { scheduler } = makeEnv({ deps: { email } });
+    scheduler.upsertRoutine(routine({ id: "rtn_mail", trigger: { kind: "email", filter: "x" } }));
+    scheduler.start();
+    const stopped = await Promise.race([scheduler.stop().then(() => true), new Promise((r) => setTimeout(() => r(false), 2000))]);
+    expect(stopped).toBe(true);
+  });
+
+  it("polling still works after stop() and start() in the same process", async () => {
+    const url = "https://blog.example/feed";
+    const pages: Record<string, string> = { [url]: rss(["a"]) };
+    const plain = fakeFetch(pages);
+    const fetch: FetchLike = async (u, init) => {
+      if (init?.signal?.aborted) throw new Error("aborted");
+      return plain(u, init);
+    };
+    const { scheduler, clock } = makeEnv({ deps: { fetch } });
+    scheduler.upsertRoutine(routine({ id: "rtn_feed", trigger: { kind: "feed", url } }));
+    scheduler.start();
+    await scheduler.idle();
+    await scheduler.stop();
+    pages[url] = rss(["b", "a"]);
+    clock.advance(15 * 60_000);
+    scheduler.start();
+    cleanups.push(() => void scheduler.stop());
+    await scheduler.idle();
+    expect(scheduler.jobs({ routineId: "rtn_feed" })).toHaveLength(1);
+  });
+
   it("backs off after errors and reports once in the summary after 3 failures", async () => {
     const url = "https://down.example/feed";
     const { scheduler, clock, notifications } = makeEnv({ deps: { fetch: fakeFetch({ [url]: new Error("ECONNREFUSED") }) } });
@@ -159,5 +195,22 @@ describe("folder trigger", () => {
     utimesSync(join(dir, "new.csv"), later, later);
     await until(() => scheduler.jobs({ routineId: "rtn_live" }).length > 0);
     expect(scheduler.jobs({ routineId: "rtn_live" })[0]!.payload.event).toMatchObject({ changes: [{ file: "new.csv", change: "added" }] });
+  });
+
+  it("a folder that does not exist yet is retried and watched once it appears", async () => {
+    const { dir, cleanup } = tempDir();
+    cleanups.push(cleanup);
+    const target = join(dir, "inbox");
+    const { scheduler, clock } = makeEnv({ options: { folderDebounceMs: 50 } });
+    scheduler.upsertRoutine(routine({ id: "rtn_later", trigger: { kind: "folder", path: target } }));
+    scheduler.start();
+    cleanups.push(() => void scheduler.stop());
+    mkdirSync(target);
+    clock.advance(31 * 60_000);
+    await scheduler.tick();
+    writeFileSync(join(target, "order.csv"), "x");
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(target, "order.csv"), later, later);
+    await until(() => scheduler.jobs({ routineId: "rtn_later" }).length > 0);
   });
 });

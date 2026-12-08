@@ -65,8 +65,14 @@ after enqueue/signal) claims due jobs with a conditional UPDATE and a lease, so 
   `app:<source>:<event>`), `feed` (RSS/Atom), `page-change` (whole page or CSS selector, hash + line diff), `email`
   (injected `EmailSource`, cursor), `folder` (`fs.watch` recursive + snapshot diff, so changes made while TeamBot was
   off are noticed at start unless `catchUp: "skip"`). Polling triggers (default every 15 min) first record a baseline
-  and fire only on something new; errors back off (up to 4 h) and are reported once after 3 failures.
-- Event data is passed to the agent inside `<untrusted-data>` (prompt `prompts/automation/routine-run.md`).
+  and fire only on something new; errors back off (up to 4 h) and are reported once after 3 failures. A folder
+  watcher that cannot start (missing folder) or errors out is retried with the same backoff. An email poll is
+  given an abort signal and abandoned after 60 s or on `stop()`.
+- Event data is passed to the agent inside `<untrusted-data>` (prompt `prompts/automation/routine-run.md`); every `<`
+  in the data is escaped (`\u003c`) so the data cannot close the fence.
+- A routine whose schedule cannot be computed (e.g. a goal's `reviewCron` that no longer parses) is skipped and
+  reported once as a `system` event; other routines and jobs keep running.
+- `retry(id)` on a dead `routine.run` job starts a fresh run (new task), it does not replay the failed task.
 - While an agent is paused its routines are skipped (one summary line), not queued up.
 - `calendar(from, to)`: upcoming runs of time-based routines. `runRoutineNow(id)`.
 
@@ -99,3 +105,7 @@ firing, quiet delivery of "nothing new", wake-before-routine, croner for timezon
 - No `job.*` events on the bus (contract has none); the dashboard has to poll `jobs()`.
 - Daily summary text itself: this package stores structured lines (`summary()`); rendering is for the orchestrator.
 - Wake timer is only exercised with a dry-run/injected runner in tests; not verified against a real sleeping PC.
+- `stopWork`/`cancel` stop the job but not a task already submitted to the orchestrator (deps only `submit`/`getTask`).
+- A `goal-check` routine whose goal was deleted keeps running on the default cron (`0 8 * * 1`).
+- Dead letters (`failed` jobs) are never purged; they stay until the user retries or the data is cleaned by hand.
+- Approvals resolved while the scheduler is not subscribed (before `start()`) are not replayed from the event log.

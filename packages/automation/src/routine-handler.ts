@@ -24,6 +24,13 @@ export const taskSignal = (t: Task): TaskSignal => {
 
 export const isTerminalTask = (status: string): boolean => (TERMINAL as string[]).includes(status);
 
+/**
+ * Security invariant: outside data must not be able to close the <untrusted-data> fence. The event is JSON, so every
+ * "<" sits inside a string and "\u003c" keeps it valid JSON; the source label goes into an attribute.
+ */
+const fenceJson = (json: string): string => json.replaceAll("<", "\\u003c");
+const fenceLabel = (s: string): string => s.replace(/[<>"\r\n]/g, "").slice(0, 300);
+
 export function describeTrigger(t: Trigger): string {
   switch (t.kind) {
     case "cron":
@@ -77,13 +84,14 @@ export function createRoutineHandler(deps: {
     if (known) {
       const sig = signalData(job, `task:${known}`) as TaskSignal | undefined;
       const task = sig ? undefined : deps.orchestrator.getTask(known);
+      if (!sig && !task) throw new PermanentJobError(`task ${known} no longer exists`);
       const final = sig ?? (task && isTerminalTask(task.status) ? taskSignal(task) : undefined);
       if (final) return resultFrom(final, known);
       ctl.wait(`task:${known}`);
     }
 
     template ??= loadPrompt(deps.promptsDir, "routine-run");
-    const event = p.event === undefined ? undefined : JSON.stringify(p.event, null, 2);
+    const event = p.event === undefined ? undefined : fenceJson(JSON.stringify(p.event, null, 2));
     const missed = p.catchUp && typeof p.catchUp === "object" ? Number((p.catchUp as { missed?: number }).missed ?? 0) : 0;
     const catchUp = p.late === true || missed > 0 ? String(missed) : undefined;
     const text = renderPrompt(template, {
@@ -94,7 +102,7 @@ export function createRoutineHandler(deps: {
       catchUp,
       previous: deps.previousSummary(routine.id)?.slice(0, 2000),
       event: event && event.length > MAX_EVENT_CHARS ? `${event.slice(0, MAX_EVENT_CHARS)}\n…` : event,
-      eventSource: typeof p.eventSource === "string" ? p.eventSource : routine.trigger.kind,
+      eventSource: fenceLabel(typeof p.eventSource === "string" ? p.eventSource : routine.trigger.kind),
     });
     const assignment: Parameters<Orchestrator["submit"]>[0] = { text, toAgentId: routine.agentId, budget: routine.budget, attachments: [], channel: "routine" };
     if (routine.taskType) assignment.type = routine.taskType;

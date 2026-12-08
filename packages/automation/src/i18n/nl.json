@@ -5,5 +5,7 @@
   "routine.done.body": "Run afgerond.",
   "watch.error.title": "Routine kan zijn bron niet lezen: {name}",
   "jobs.recovered": "{count} job(s) hervat na een herstart",
-  "jobs.purged": "{count} afgeronde job(s) opgeruimd (ouder dan {days} dagen)"
+  "jobs.purged": "{count} afgeronde job(s) opgeruimd (ouder dan {days} dagen)",
+  "routine.broken": "Routine {id} kan niet worden ingepland en wordt overgeslagen: {error}",
+  "email.noSource": "E-mailroutines hebben een e-mailbron nodig; er is er geen ingesteld."
 }

@@ -40,16 +40,39 @@ function decode(s: string): string {
     .trim();
 }
 
-function tag(block: string, name: string): string | undefined {
-  const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i").exec(block);
-  return m?.[1] !== undefined ? decode(m[1]) : undefined;
+/** Index of the closing tag at or after `from`, found with a plain linear search. */
+function closeAt(s: string, name: string, from: number): RegExpExecArray | null {
+  const close = new RegExp(`</${name}>`, "gi");
+  close.lastIndex = from;
+  return close.exec(s);
 }
 
-/** RSS 2.0 / RSS 1.0 / Atom items, newest first as the feed lists them. */
+function tag(block: string, name: string): string | undefined {
+  const open = new RegExp(`<${name}(?:\\s[^>]*)?>`, "i").exec(block);
+  if (!open) return undefined;
+  const start = open.index + open[0].length;
+  const end = closeAt(block, name, start);
+  return end ? decode(block.slice(start, end.index)) : undefined;
+}
+
+/**
+ * RSS 2.0 / RSS 1.0 / Atom items, newest first as the feed lists them. Scans linearly: a feed full of unclosed
+ * <item> tags cannot make the parser quadratic (a lazy regex over a 2 MB body would block the event loop).
+ */
 export function parseFeed(xml: string): FeedItem[] {
   const items: FeedItem[] = [];
-  for (const m of xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)) {
-    const block = m[0];
+  const open = /<(item|entry)\b/gi;
+  const unclosed = new Set<string>();
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const name = m[1]!.toLowerCase();
+    if (unclosed.has(name)) continue;
+    const end = closeAt(xml, name, m.index);
+    if (!end) {
+      unclosed.add(name);
+      continue;
+    }
+    open.lastIndex = end.index + end[0].length;
+    const block = xml.slice(m.index, open.lastIndex);
     const title = tag(block, "title") ?? "";
     const atomLink = /<link\b[^>]*?href=["']([^"']+)["'][^>]*>/i.exec(block)?.[1];
     const link = tag(block, "link") || (atomLink ? decode(atomLink) : undefined);

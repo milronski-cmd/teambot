@@ -284,3 +284,29 @@ describe("routines: quiet results", () => {
     expect(notifications[0]).toMatchObject({ reason: "needs-you", title: "Routine failed: Daily check" });
   });
 });
+
+describe("routines: a broken routine is isolated", () => {
+  it("a goal whose review cron stops parsing is reported once and does not block other work", async () => {
+    let reviewCron = "0 9 * * 2";
+    const { scheduler, clock, bus } = makeEnv({ deps: { goals: { get: () => ({ reviewCron }) as never } } });
+    const system: string[] = [];
+    bus.subscribe((e) => system.push(e.type === "system" ? e.data.message : ""), (e) => e.type === "system");
+    scheduler.upsertRoutine(routine({ id: "rtn_goal", trigger: { kind: "goal-check", goalId: "gol_x" } }));
+    scheduler.upsertRoutine(routine({ id: "rtn_daily" }));
+    reviewCron = "not a cron";
+    scheduler.registerHandler("w", async () => "ok");
+    const job = scheduler.enqueue("system", "w", {});
+    clock.set("2026-12-08T08:00:00.000Z");
+    await scheduler.tick();
+    await scheduler.tick();
+    expect(scheduler.getJob(job.id)!.status).toBe("succeeded");
+    expect(scheduler.jobs({ routineId: "rtn_daily" })).toHaveLength(1);
+    expect(system.filter((m) => m.includes("rtn_goal"))).toHaveLength(1);
+    expect(scheduler.calendar("2026-12-08T00:00:00.000Z", "2026-12-10T00:00:00.000Z").map((c) => c.routineId)).toEqual(["rtn_daily"]);
+  });
+
+  it("rejects a cron routine with an unknown timezone", () => {
+    const { scheduler } = makeEnv();
+    expect(() => scheduler.upsertRoutine(routine({ trigger: { kind: "cron", expr: "0 8 * * *", tz: "Mars/Olympus" } }))).toThrow();
+  });
+});

@@ -90,8 +90,9 @@ export class JobStore {
   }): JobRecord {
     const id = newId("job");
     const at = this.iso();
-    const runAt = input.runAt ? new Date(input.runAt).toISOString() : at;
-    if (runAt === "Invalid Date") throw new Error(`invalid runAt: ${input.runAt}`);
+    const runAtMs = input.runAt === undefined ? NaN : Date.parse(input.runAt);
+    if (input.runAt !== undefined && Number.isNaN(runAtMs)) throw new Error(`invalid runAt: ${input.runAt}`);
+    const runAt = input.runAt === undefined ? at : new Date(runAtMs).toISOString();
     const maxAttempts = Math.max(1, Math.floor(input.maxAttempts ?? 3));
     this.db.run(
       `INSERT INTO automation_jobs (id, queue, kind, agent_id, routine_id, payload, status, attempts, max_attempts, run_at, created_at, updated_at, seq)
@@ -123,7 +124,11 @@ export class JobStore {
     return new Map(rows.map((r) => [r.queue, r.n]));
   }
 
-  /** Claims due jobs optimistically: each claim is a conditional UPDATE, so two processes never run the same job. */
+  /**
+   * Claims due jobs optimistically: each claim is a conditional UPDATE, so two processes never run the same job, and
+   * the per-queue limit is checked in that same statement, so two processes cannot both fill an agent queue's one slot.
+   * Paused and full queues are filtered in SQL so a large backlog in one of them cannot starve the others.
+   */
   claim(opts: {
     owner: string;
     leaseMs: number;
@@ -135,26 +140,32 @@ export class JobStore {
   }): JobRecord[] {
     if (opts.max <= 0 || opts.kinds.length === 0 || opts.pausedQueues.has("*")) return [];
     const now = this.iso();
-    const candidates = this.db.all<JobRow>(
-      `SELECT * FROM automation_jobs WHERE status = 'queued' AND run_at <= ? AND kind IN (${opts.kinds.map(() => "?").join(",")})
-       ORDER BY run_at, seq LIMIT 500`,
-      [now, ...opts.kinds],
-    );
     const running = this.runningByQueue();
+    const skipQueues = [...opts.pausedQueues, ...[...running].filter(([q, n]) => n >= opts.limitFor(q)).map(([q]) => q)];
+    const skipAgents = [...opts.pausedAgents];
+    const marks = (xs: unknown[]) => xs.map(() => "?").join(",");
+    const candidates = this.db.all<JobRow>(
+      `SELECT * FROM automation_jobs WHERE status = 'queued' AND run_at <= ? AND kind IN (${marks(opts.kinds)})
+       ${skipQueues.length ? `AND queue NOT IN (${marks(skipQueues)})` : ""}
+       ${skipAgents.length ? `AND (agent_id IS NULL OR agent_id NOT IN (${marks(skipAgents)}))` : ""}
+       ORDER BY run_at, seq LIMIT 500`,
+      [now, ...opts.kinds, ...skipQueues, ...skipAgents],
+    );
     const blocked = new Set<string>();
     const claimed: JobRecord[] = [];
     for (const c of candidates) {
       if (claimed.length >= opts.max) break;
-      if (blocked.has(c.queue) || opts.pausedQueues.has(c.queue) || (c.agent_id && opts.pausedAgents.has(c.agent_id))) continue;
+      if (blocked.has(c.queue)) continue;
       const n = running.get(c.queue) ?? 0;
-      if (n >= opts.limitFor(c.queue)) {
+      const limit = opts.limitFor(c.queue);
+      if (n >= limit) {
         blocked.add(c.queue);
         continue;
       }
       const res = this.db.run(
         `UPDATE automation_jobs SET status = 'running', lease_owner = ?, lease_until = ?, attempts = attempts + 1, updated_at = ?
-         WHERE id = ? AND status = 'queued'`,
-        [opts.owner, this.iso(opts.leaseMs), now, c.id],
+         WHERE id = ? AND status = 'queued' AND (SELECT COUNT(*) FROM automation_jobs WHERE queue = ? AND status = 'running') < ?`,
+        [opts.owner, this.iso(opts.leaseMs), now, c.id, c.queue, limit],
       );
       if (res.changes !== 1) continue;
       running.set(c.queue, n + 1);
@@ -186,18 +197,20 @@ export class JobStore {
     const r = this.row(id);
     if (!r || r.status !== "running" || r.lease_owner !== owner) return "gone";
     const at = this.iso();
-    if (opts.permanent || r.attempts >= r.max_attempts) {
-      this.db.run(
-        `UPDATE automation_jobs SET status = 'failed', last_error = ?, lease_until = NULL, lease_owner = NULL, finished_at = ?, updated_at = ? WHERE id = ?`,
-        [clip(error), at, at, id],
-      );
-      return "dead";
-    }
-    this.db.run(
-      `UPDATE automation_jobs SET status = 'queued', last_error = ?, run_at = ?, lease_until = NULL, lease_owner = NULL, updated_at = ? WHERE id = ?`,
-      [clip(error), this.iso(Math.max(0, opts.backoffMs(r.attempts))), at, id],
-    );
-    return "retry";
+    const dead = opts.permanent || r.attempts >= r.max_attempts;
+    const res = dead
+      ? this.db.run(
+          `UPDATE automation_jobs SET status = 'failed', last_error = ?, lease_until = NULL, lease_owner = NULL, finished_at = ?, updated_at = ?
+           WHERE id = ? AND status = 'running' AND lease_owner = ?`,
+          [clip(error), at, at, id, owner],
+        )
+      : this.db.run(
+          `UPDATE automation_jobs SET status = 'queued', last_error = ?, run_at = ?, lease_until = NULL, lease_owner = NULL, updated_at = ?
+           WHERE id = ? AND status = 'running' AND lease_owner = ?`,
+          [clip(error), this.iso(Math.max(0, opts.backoffMs(r.attempts))), at, id, owner],
+        );
+    if (res.changes !== 1) return "gone";
+    return dead ? "dead" : "retry";
   }
 
   /**
@@ -333,13 +346,19 @@ export class JobStore {
     return rows;
   }
 
-  retry(id: string): JobRecord | undefined {
-    const at = this.iso();
-    const res = this.db.run(
-      `UPDATE automation_jobs SET status = 'queued', attempts = 0, run_at = ?, finished_at = NULL, updated_at = ? WHERE id = ? AND status = 'failed'`,
-      [at, at, id],
-    );
-    return res.changes === 1 ? this.get(id) : undefined;
+  /** Requeues a failed job with a fresh attempt budget; `resetPayload` can drop progress that belongs to the failed run. */
+  retry(id: string, resetPayload?: (payload: Record<string, unknown>) => Record<string, unknown>): JobRecord | undefined {
+    return this.db.tx(() => {
+      const r = this.row(id);
+      if (!r || r.status !== "failed") return undefined;
+      const payload = resetPayload ? toJson(resetPayload(fromJson<Record<string, unknown>>(r.payload, {}))) : r.payload;
+      const at = this.iso();
+      this.db.run(
+        `UPDATE automation_jobs SET status = 'queued', attempts = 0, payload = ?, run_at = ?, finished_at = NULL, updated_at = ? WHERE id = ? AND status = 'failed'`,
+        [payload, at, at, id],
+      );
+      return this.get(id);
+    });
   }
 
   hasActive(routineId: string): boolean {
