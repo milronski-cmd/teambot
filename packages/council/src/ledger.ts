@@ -73,6 +73,7 @@ export interface ChangeLedgerStats {
   pending: number;
   /** Ever applied (applied + measuring + kept + reverted). */
   applied: number;
+  /** Applied and not evaluated yet. */
   measuring: number;
   kept: number;
   reverted: number;

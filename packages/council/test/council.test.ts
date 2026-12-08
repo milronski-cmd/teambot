@@ -329,6 +329,22 @@ describe("DecisionCouncil", () => {
   });
 });
 
+it("handles an approval that a standing grant resolves immediately", async () => {
+  const models = new FakeModels({ replies: { "openai:gpt-5.5": [agreeingCritic] } });
+  const approvals = new FakeApprovals();
+  const original = approvals.request.bind(approvals);
+  approvals.request = (a) => ({ ...original(a), status: "approved", decidedVia: "policy", scope: "always-for-agent" });
+  const { council, events } = setup({ models, approvals });
+
+  const { decision } = await council.deliberate(domainProposal());
+
+  expect(decision.status).toBe("approved");
+  expect(decision.decidedBy).toBe("council");
+  expect(decision.approvalId).toBe(approvals.requests[0]?.id);
+  const decided = events.since(0).filter((e) => e.type === "decision.decided");
+  expect(decided.map((e) => e.type === "decision.decided" && e.data.status)).toEqual(["proposed", "approved"]);
+});
+
 describe("optionIndexFor", () => {
   it("picks the option the recommendation names first", () => {
     const options = [{ title: "warmtepompenradar.nl" }, { title: "warmtepompkopen.nl" }];

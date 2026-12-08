@@ -349,27 +349,30 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
       deps.events.publish({ type: "decision.critiqued", ...meta, data: crit });
 
       const decision = decide(proposal, crit, criticFailed, agent, locale, warnings);
-      if (decision.needsUserApproval && deps.approvals) {
-        const approval = deps.approvals.request({
-          agentId: proposal.agentId,
-          taskId: proposal.taskId,
-          kind: "decision",
-          title: t(locale, decision.contradictsUser ? "approval.titleContradicts" : "approval.title", {
-            question: proposal.question,
-          }),
-          explanation: [decision.final, decision.dissent ? t(locale, "approval.dissent", { dissent: decision.dissent }) : ""]
-            .filter(Boolean)
-            .join("\n"),
-          payload: { decisionId: decision.id, proposalId: proposal.id, kind: proposal.kind, contradictsUser: decision.contradictsUser },
-        });
-        decision.approvalId = approval.id;
-      }
-
       const entry: CouncilEntry = { proposal, critique: crit, decision };
       save(entry, true);
       publishDecision(entry);
       for (const message of warnings) deps.events.publish({ type: "system", ...meta, data: { level: "warn", message } });
-      return entry;
+      if (!decision.needsUserApproval || !deps.approvals) return entry;
+
+      // Saved and published before requesting: a standing grant may resolve the approval synchronously.
+      const approval = deps.approvals.request({
+        agentId: proposal.agentId,
+        taskId: proposal.taskId,
+        kind: "decision",
+        title: t(locale, decision.contradictsUser ? "approval.titleContradicts" : "approval.title", {
+          question: proposal.question,
+        }),
+        explanation: [decision.final, decision.dissent ? t(locale, "approval.dissent", { dissent: decision.dissent }) : ""]
+          .filter(Boolean)
+          .join("\n"),
+        payload: { decisionId: decision.id, proposalId: proposal.id, kind: proposal.kind, contradictsUser: decision.contradictsUser },
+      });
+      deps.db.run("UPDATE council_decisions SET approval_id = ? WHERE id = ?", [approval.id, decision.id]);
+      if (approval.status === "approved" || approval.status === "denied") {
+        service.resolve(decision.id, approval.status === "approved", approval.decidedVia === "policy" ? "council" : "user");
+      }
+      return get(decision.id) ?? entry;
     },
 
     list(filter) {
