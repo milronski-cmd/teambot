@@ -1,0 +1,1 @@
+[engine] You have now made this exact call {{count}} times and got the same result each time. Repeating it will not change the answer. Use what you have, take another approach, ask for help or report. The run is stopped if this call is repeated again.
