@@ -1,4 +1,4 @@
-// Adapted from OpenMausBot server/drivers/acp/core.ts, steer.ts, prompt-usage.ts and hermes.ts
+// Adapted from OpenMausBot server/drivers/acp/core.ts, acp/steer.ts, acp/prompt-usage.ts, acp/hermes.ts and turn-mcp.ts
 // (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors). One shared ACP client (JSON-RPC 2.0 over stdio);
 // per-agent differences are data (AcpAgentConfig), not code.
 import type { DriverEvent, McpServerConfig, Usage } from "@teambot/contracts";

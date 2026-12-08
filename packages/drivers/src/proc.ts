@@ -22,15 +22,15 @@ const isFile = (p: string): boolean => {
 
 /** Folders CLIs are installed to that a background service's PATH often lacks. */
 function fallbackDirs(env: Env, platform: NodeJS.Platform): string[] {
-  const home = env.USERPROFILE ?? env.HOME ?? homedir();
+  const home = env.USERPROFILE ?? env.HOME;
   if (platform === "win32") {
     return [
-      join(home, ".local", "bin"),
+      ...(home ? [join(home, ".local", "bin")] : []),
       ...(env.APPDATA ? [join(env.APPDATA, "npm")] : []),
       ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "pnpm")] : []),
     ];
   }
-  return [join(home, ".local", "bin"), "/usr/local/bin", "/opt/homebrew/bin"];
+  return [...(home ? [join(home, ".local", "bin")] : []), "/usr/local/bin", "/opt/homebrew/bin"];
 }
 
 const pathOf = (env: Env): string => env.PATH ?? env.Path ?? env.path ?? "";

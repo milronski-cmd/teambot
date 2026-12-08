@@ -88,6 +88,7 @@ interface Proc {
   serverIds: Map<string, string>;
   turn: Turn | undefined;
   idle: ReturnType<typeof setTimeout> | undefined;
+  idleSince: number;
   apiKeySource: string | undefined;
   cost: number;
   exited: boolean;
@@ -107,6 +108,7 @@ export function createClaudeCodeDriver(deps: ClaudeDriverDeps = {}): ManagedDriv
 export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDriver {
   const procs = new Set<Proc>();
   const keepAliveMs = opts.keepAliveMs ?? 600_000;
+  const maxWarm = opts.maxWarmProcesses ?? 4;
   const stopGraceMs = opts.stopGraceMs ?? 5_000;
   const steerSettleMs = opts.steerSettleMs ?? 2_000;
 
@@ -163,7 +165,10 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
       closeProc(p);
       return;
     }
+    p.idleSince = Date.now();
     p.idle = setTimeout(() => closeProc(p), keepAliveMs);
+    const idle = [...procs].filter((x) => !x.turn && !x.exited).sort((a, b) => a.idleSince - b.idleSince);
+    for (const old of idle.slice(0, Math.max(0, idle.length - maxWarm))) closeProc(old);
     p.idle.unref();
   };
 
@@ -386,7 +391,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
     const p: Proc = {
       child, key, sessionId, tmp, stderr: new Tail(),
       serverIds: new Map(named.map((n) => [n.name, n.server.id])),
-      turn: undefined, idle: undefined, apiKeySource: undefined, cost: 0, exited: false, known: Boolean(req.resumeSessionId), controls: new Map(),
+      turn: undefined, idle: undefined, idleSince: 0, apiKeySource: undefined, cost: 0, exited: false, known: Boolean(req.resumeSessionId), controls: new Map(),
     };
     procs.add(p);
     child.stderr.setEncoding("utf8");

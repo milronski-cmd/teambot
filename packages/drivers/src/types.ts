@@ -59,6 +59,8 @@ export interface ClaudeCodeOptions extends CliOptions {
   useApiKey?: boolean;
   /** Keep the CLI process of a finished turn warm this long so the next turn of the session reuses it. Default 600000; 0 = off. */
   keepAliveMs?: number;
+  /** At most this many idle warm processes; the longest idle is closed first. Default 4. */
+  maxWarmProcesses?: number;
   /** After a result with an unanswered steer, how long a silent CLI is given to start the steer's turn. Default 2000. */
   steerSettleMs?: number;
 }

@@ -199,6 +199,14 @@ describe("claude code driver", () => {
     expect(texts[2]).toBe("hello");
   });
 
+  it("keeps at most maxWarmProcesses idle CLI processes", async () => {
+    const { driver, log } = make({}, { claude: { maxWarmProcesses: 1 } });
+    const a = await driver.run(request().req);
+    await driver.run(request().req);
+    await driver.run(request({ resumeSessionId: a.sessionId! }).req);
+    expect(readLog(log).filter((e) => e.kind === "spawn")).toHaveLength(3);
+  });
+
   it("resumes in a new process with the session's original system prompt when the warm one is gone", async () => {
     const db = Db.memory();
     const { driver, log } = make({}, { db, claude: { keepAliveMs: 0 } });
