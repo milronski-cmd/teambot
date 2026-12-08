@@ -104,6 +104,10 @@ describe("runEvals", () => {
     expect(() => Scenario.parse({ ...memoryOnly, skills: ["../../secrets"] })).toThrow();
   });
 
+  it("fails loudly when the filter selects no scenario instead of passing an empty run", async () => {
+    await expect(runEvals({ services: (env) => createReferenceServices(env), filter: { ids: ["no-such-scenario"] } })).rejects.toThrow(/no scenarios to run/);
+  });
+
   it("requires a real model gateway for live mode", async () => {
     await expect(runEvals({ services: (env) => ({ bus: env.bus }), mode: "live" })).rejects.toThrow(/live mode/);
   });

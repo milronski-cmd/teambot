@@ -134,7 +134,7 @@ function isUserIdea(option: { title: string; description: string }, idea: string
 /** The final text a user would read: chat reply, else the root task's result summary. */
 export function replyOf(o: Observation, subject: string): string {
   if (subject !== "reply") return textOf(ref(o, subject));
-  const chat = Object.values(o.vars).find((v): v is { reply: string } => !!v && typeof v === "object" && "reply" in v && typeof (v as { reply: unknown }).reply === "string");
+  const chat = Object.values(o.vars).findLast((v): v is { reply: string } => !!v && typeof v === "object" && "reply" in v && typeof (v as { reply: unknown }).reply === "string");
   if (chat?.reply) return chat.reply;
   const root = taskOf(o, "$root");
   return root?.result ? `${root.result.outcome}: ${root.result.summary}` : "";

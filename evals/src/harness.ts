@@ -279,6 +279,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
   const started = Date.now();
   const thresholds = deps.thresholds ?? loadThresholds();
   const scenarios = selectScenarios(deps.scenarios ?? builtinScenarios(), deps.filter);
+  if (scenarios.length === 0) throw new Error(`no scenarios to run (filter ${JSON.stringify(deps.filter ?? {})} matches nothing)`);
   const ctx: RunCtx = {
     mode,
     deps,
