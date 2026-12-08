@@ -27,7 +27,9 @@ export interface TransformersEmbedderOptions {
 
 async function loadWithTransformers(modelId: string, opts: TransformersEmbedderOptions): Promise<Extractor> {
   const tf = await import("@huggingface/transformers");
-  tf.env.cacheDir = opts.cacheDir ?? join(teambotHome(), "models");
+  const dir = opts.cacheDir ?? join(teambotHome(), "models");
+  tf.env.cacheDir = dir;
+  tf.env.localModelPath = dir;
   tf.env.allowRemoteModels = opts.allowDownload ?? true;
   const extractor = await tf.pipeline("feature-extraction", modelId, { dtype: opts.dtype ?? "q8" });
   return (texts, o) => extractor(texts, o) as Promise<{ tolist(): unknown }>;

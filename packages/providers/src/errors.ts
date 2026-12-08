@@ -1,5 +1,8 @@
 import type { ModelRef, ModelRole } from "@teambot/contracts";
 
+// CONTRACT-PROPOSAL: the `code` values of these errors ("paused-for-model", "model-unavailable",
+// "requires-driver", "budget-exceeded", …) belong in contracts so callers can branch without importing this package.
+
 /** Why a model call (or a candidate in the fallback chain) could not be used. */
 export type FailureKind =
   | "rate-limit"
