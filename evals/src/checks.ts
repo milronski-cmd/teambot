@@ -282,7 +282,10 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
         if (verify < 0) problems.push("the chief never entered the verify step after the subtasks finished");
         if ((root.result?.evidence.length ?? 0) === 0) problems.push("the root result carries no evidence");
       }
-      return problems.length ? { pass: false, detail: problems.join("; ") } : { pass: true, detail: `${subs.length} subtasks, one owner each, verified` };
+      const owners = [...new Set(subs.map((t) => o.agents.find((a) => a.id === t.ownerAgentId)?.slug ?? t.ownerAgentId))];
+      return problems.length
+        ? { pass: false, detail: problems.join("; ") }
+        : { pass: true, detail: `${subs.length} subtask(s)${subs.length ? ` owned by ${owners.join(", ")}` : ""}${c.verified && subs.length ? ", verified with evidence" : ""}` };
     }
     case "memoryHits": {
       const hits = (ref(o, c.from) ?? []) as MemoryHit[];
