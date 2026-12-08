@@ -129,3 +129,9 @@ internal memory writes (the `memory`/`memory_save` tools are `write`, which defa
   `entityIds`.
 - Concurrent writers to the same Markdown file from two processes are not locked (single engine process assumed).
 - No "memory pressure" handling for very long recall items beyond truncating a line to 500 chars.
+- `memory_journal` and `memory_entities` are never pruned (entities named by capture stay even when the candidate was
+  dropped as a duplicate). Undo of a `delete` restores a core entry without the char-budget check.
+- Every auto-recall counts as a use, so facts recalled in one busy conversation can reach the promotion threshold
+  (3) in one day; promotion has no "distinct days/queries" gate yet.
+- Whether a write may store forgotten text again depends on the actor name (`user` / `user:*`); the dashboard must
+  use that convention.
