@@ -8,7 +8,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "dev": "node --watch src/main.ts"
+    "dev": "node --watch src/main.ts serve",
+    "dev:fake": "node --watch src/main.ts serve --fake",
+    "start": "node src/main.ts serve",
+    "service": "node src/main.ts service"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
@@ -16,5 +19,8 @@
     "@teambot/store": "workspace:*",
     "hono": "^5.0.0",
     "zod": "^4.6.7"
+  },
+  "bin": {
+    "teambot": "./src/main.ts"
   }
 }

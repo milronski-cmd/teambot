@@ -1,0 +1,22 @@
+{
+  "usage": "Gebruik:\n  teambot serve [--port <poort>] [--host <adres>] [--fake] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
+  "unknownCommand": "Onbekende opdracht: {cmd}",
+  "alreadyRunning": "TeamBot draait al (proces {pid}, poort {port}).",
+  "listening": "TeamBot luistert op {url}",
+  "fakeMode": "Demo-modus: nepdata in het geheugen, er wordt niets opgeslagen of uitgevoerd.",
+  "pendingServices": "Nog niet gekoppeld (antwoorden 503 tot de integratie): {list}",
+  "stopping": "TeamBot stopt…",
+  "stopped": "TeamBot is gestopt.",
+  "portInUse": "Poort {port} is al in gebruik.",
+  "windowsOnly": "De achtergronddienst is er alleen voor Windows.",
+  "installed": "Achtergronddienst geïnstalleerd: TeamBot start voortaan als je inlogt (taak \"{task}\").",
+  "installFailed": "Installeren mislukt: {detail}",
+  "uninstalled": "Achtergronddienst verwijderd.",
+  "uninstallFailed": "Verwijderen mislukt: {detail}",
+  "started": "TeamBot wordt op de achtergrond gestart.",
+  "statusRegistered": "Opstarten bij inloggen: {value}",
+  "statusRunning": "Draait nu: {value}",
+  "yes": "ja",
+  "no": "nee",
+  "notRunning": "TeamBot draait niet."
+}
