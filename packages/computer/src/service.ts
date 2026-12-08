@@ -405,6 +405,13 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
           st.initial = filterState(stored, login.sites);
           await injectState(context, st.initial);
         }
+        const snap = () => void captureState(context).then((s) => { st.latest = s; }, () => {});
+        const watch = (p: Page) => {
+          p.on("load", snap);
+          p.on("close", snap);
+        };
+        context.pages().forEach(watch);
+        context.on("page", watch);
         const page = context.pages()[0] ?? (await context.newPage());
         const site = login.sites[0];
         if (site) void page.goto(siteUrl(site)).catch(() => {});
@@ -421,6 +428,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       writers.unlock(loginId, STATION_WRITER);
       throw err;
     }
+    // The window can be closed at any moment, after which the browser is gone: keep a recent copy.
     st.poll = setInterval(() => {
       const ctx = st.slot.context;
       if (ctx) void captureState(ctx).then((s) => { st.latest = s; }, () => {});

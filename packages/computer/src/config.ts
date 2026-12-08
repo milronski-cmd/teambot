@@ -12,7 +12,7 @@ export function resolveConfig(c: ComputerDeps["config"] = {}): ComputerConfig {
     exposeCdp: true,
     viewport: { width: 1280, height: 800 },
     stationTimeoutMs: 30 * 60_000,
-    stationPollMs: 3000,
+    stationPollMs: 2000,
     liveSessionCheck: false,
     writeBack: true,
     viewUrl: (agentId) => `${API_PREFIX}/computers/${encodeURIComponent(agentId)}/live`,
