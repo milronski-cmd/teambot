@@ -118,10 +118,11 @@ export class EmbeddingRouter {
     if (this.modelKey) return this.modelKey;
     try {
       this.modelKey = await models.resolve("embedding");
+      return this.modelKey;
     } catch {
-      this.modelKey = "default";
+      // Not cached: once the provider is up, vectors must be keyed by the real model.
+      return "default";
     }
-    return this.modelKey;
   }
 
   private async ensureVectors(models: ModelGateway, docs: RankDoc[]): Promise<Map<string, number[][]>> {

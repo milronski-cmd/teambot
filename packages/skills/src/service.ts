@@ -1,7 +1,7 @@
 // Curation rules and progressive disclosure ported from Hermes Agent agent/curator.py, tools/skill_usage.py and
 // tools/skills_tool.py (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, normalize, relative, resolve, sep } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, normalize, relative, resolve, sep } from "node:path";
 import {
   newId, SkillFeedback, SkillMeta, type AgentDefinition, type SkillOffer, type SkillScanReport, type SkillStats, type Trust,
 } from "@teambot/contracts";
@@ -39,6 +39,10 @@ const TRUSTED_REPOS = new Set(["anthropics/skills", "openai/skills", "huggingfac
 const NEGATIVE = ["did-not-work", "bad", "outdated"] as const;
 
 const pct = (x: number): number => Math.round(x * 100);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** Windows cannot create folders with these names. */
+const RESERVED_NAME = /^(?:con|prn|aux|nul|com\d|lpt\d)$/;
+const MAX_REFERENCE_BYTES = 1024 * 1024;
 const wordIn = (text: string, id: string): boolean => new RegExp(`(^|[^a-z0-9-])${id.replace(/[-]/g, "\\-")}([^a-z0-9-]|$)`, "i").test(text);
 
 function writeAtomic(file: string, content: string): void {
@@ -123,10 +127,20 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     save(rec);
   };
 
+  /** Folder for a skill in TEAMBOT_HOME/skills that never belongs to another skill (folder names need not equal ids). */
+  const homeDirFor = (id: string): string => {
+    for (let n = 1; ; n++) {
+      const dir = join(skillsHome, n === 1 ? id : `${id}-${n}`);
+      if (!existsSync(dir)) return dir;
+      const file = join(dir, "SKILL.md");
+      if (existsSync(file) && toSkillId(str(parseSkillMd(readFileSync(file, "utf8")).frontmatter.name) || basename(dir)) === id) return dir;
+    }
+  };
+
   /** Writes the active content to disk. Built-in skills are copied to TEAMBOT_HOME first; the repo stays read-only. */
   const writeToDisk = (rec: SkillRecord, content: string) => {
     if (rec.origin === "builtin") {
-      const target = join(skillsHome, rec.id);
+      const target = homeDirFor(rec.id);
       if (!existsSync(target)) cpSync(rec.dir, target, { recursive: true });
       rec.dir = target;
       rec.origin = "home";
@@ -134,6 +148,17 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     mkdirSync(rec.dir, { recursive: true });
     writeAtomic(join(rec.dir, "SKILL.md"), content);
     rec.contentHash = sha256(content);
+  };
+
+  /**
+   * A new active version that did not come from the shadow (install update, disk edit, restore, promote, merge)
+   * ends any running shadow and probation: both were measured against the version that is no longer active, and
+   * promoting the old shadow would silently undo the new content.
+   */
+  const dropPending = (rec: SkillRecord, note: string) => {
+    const shadow = rowWithStatus(rec.id, "shadow");
+    if (shadow) setVersionStatus(rec.id, shadow.version, "replaced", note);
+    rec.probation = undefined;
   };
 
   const resolveRecord = (id: string): SkillRecord | undefined => {
@@ -169,7 +194,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     for (const [id, loc] of found) {
       const content = readFileSync(join(loc.dir, "SKILL.md"), "utf8");
       const hash = sha256(content);
-      let rec = records.get(id);
+      const stored = records.has(id) ? undefined : db.get<{ json: string }>("SELECT json FROM skills WHERE id = ?", [id]);
+      let rec = records.get(id) ?? (stored ? (JSON.parse(stored.json) as SkillRecord) : undefined);
       const scanIfUntrusted = (r: SkillRecord) => {
         if (loc.origin === "builtin") return;
         const rep = scanDir(loc.dir, id, nowIso());
@@ -190,6 +216,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         rec.origin = loc.origin;
         if (rec.contentHash !== hash && activeRow(id)?.content_hash !== hash) {
           addVersion(id, content, "active", "disk", "changed on disk");
+          dropPending(rec, "skill changed on disk");
           scanIfUntrusted(rec);
         }
       }
@@ -197,11 +224,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       rec.meta = buildMeta(rec, content);
       save(rec);
     }
-    for (const id of [...records.keys()]) {
-      if (found.has(id)) continue;
-      records.delete(id);
-      db.run("DELETE FROM skills WHERE id = ?", [id]);
-    }
+    // The stored record stays: a folder that comes back keeps its pin, quarantine and successor.
+    for (const id of [...records.keys()]) if (!found.has(id)) records.delete(id);
   };
 
   // ── routing ──────────────────────────────────────────────────────────────────────────
@@ -210,7 +234,9 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     const walk = (d: string) => {
       for (const name of readdirSync(d).sort()) {
         const full = join(d, name);
-        if (statSync(full).isDirectory()) walk(full);
+        const st = lstatSync(full);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) walk(full);
         else out.push(relative(dir, full).split(sep).join("/"));
       }
     };
@@ -305,6 +331,11 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
   const evaluateProbation = (rec: SkillRecord) => {
     const p = rec.probation;
     if (!p) return;
+    if (String(activeRow(rec.id)?.version) !== p.version) {
+      rec.probation = undefined;
+      save(rec);
+      return;
+    }
     const o = outcomeCounts(rec.id, p.version, p.since);
     if (o.total < opts.shadowMinRuns) return;
     const rate = o.ok / o.total;
@@ -334,8 +365,10 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
   };
 
   const recordOutcome = (runId: string, succeeded: boolean) => {
+    const loads = db.all<{ skill_id: string; version: string }>("SELECT skill_id, version FROM skill_loads WHERE run_id = ?", [runId]);
+    if (!loads.length) return;
     db.run("INSERT OR REPLACE INTO skill_run_outcomes (run_id, succeeded, at) VALUES (?, ?, ?)", [runId, succeeded ? 1 : 0, nowIso()]);
-    for (const l of db.all<{ skill_id: string; version: string }>("SELECT skill_id, version FROM skill_loads WHERE run_id = ?", [runId])) {
+    for (const l of loads) {
       const rec = records.get(l.skill_id);
       if (!rec) continue;
       if (rec.probation?.version === l.version) evaluateProbation(rec);
@@ -365,6 +398,19 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     db.run("INSERT INTO skill_proposals (id, kind, skill_ids, pair_key, reason, evidence, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
       [newId("skp"), kind, JSON.stringify(skillIds), pairKey, reason, JSON.stringify(evidence), nowIso()]);
     return true;
+  };
+  /** Drops cached vectors of texts no active skill has any more (old versions, rejected proposals). */
+  const pruneEmbeddings = () => {
+    const live = new Set<string>();
+    for (const r of records.values()) {
+      if (!isActive(r)) continue;
+      const text = embedText(r, activeContent(r));
+      live.add(sha256(text));
+      live.add(sha256(chunkText(text, opts.chunkChars)[0] ?? ""));
+    }
+    for (const { text_hash } of db.all<{ text_hash: string }>("SELECT DISTINCT text_hash FROM skill_embeddings")) {
+      if (!live.has(text_hash)) db.run("DELETE FROM skill_embeddings WHERE text_hash = ?", [text_hash]);
+    }
   };
   const loadCount = (id: string) => db.get<{ n: number }>("SELECT COUNT(*) AS n FROM skill_loads WHERE skill_id = ?", [id])?.n ?? 0;
 
@@ -419,10 +465,19 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       db.run("UPDATE skill_proposals SET note = ? WHERE id = ?", [reasons.join("; "), proposalId]);
       return { ok: false, reasons };
     }
+    // The checks above awaited the model and the router; another call may have applied or changed things meanwhile.
+    const still = db.get<{ status: string }>("SELECT status FROM skill_proposals WHERE id = ?", [proposalId]);
+    if (still?.status !== "pending" || !isActive(keeper) || !isActive(absorbed) || keeper.meta.pinned || absorbed.meta.pinned) {
+      return { ok: false, reasons: ["the proposal or one of its skills changed during verification"] };
+    }
     addVersion(keeper.id, content, "active", "curator-merge", `merged ${absorbed.id} into ${keeper.id}`);
+    dropPending(keeper, `replaced by merge with ${absorbed.id}`);
     writeToDisk(keeper, content);
-    keeper.probation = undefined;
+    // User overrides win over the file, so they must carry the absorbed skill's duties too.
+    if (keeper.overrides.requiredForTaskTypes) keeper.overrides.requiredForTaskTypes = union(keeper.overrides.requiredForTaskTypes, absorbed.meta.requiredForTaskTypes);
+    if (keeper.overrides.requiresTools) keeper.overrides.requiresTools = union(keeper.overrides.requiresTools, absorbed.meta.requiresTools);
     rebuild(keeper);
+    dropPending(absorbed, `merged into ${keeper.id}`);
     absorbed.overrides.status = "archived";
     absorbed.supersededBy = keeper.id;
     rebuild(absorbed);
@@ -528,6 +583,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         const { frontmatter } = parseSkillMd(content);
         const id = toSkillId(str(frontmatter.name));
         if (!id || !str(frontmatter.description)) throw new Error("SKILL.md needs a name and a description in its front matter");
+        if (RESERVED_NAME.test(id)) throw new Error(`${id} is a reserved name on Windows`);
         const existing = records.get(id);
         if (existing && (existing.source.kind !== fetched.kind || existing.source.url !== fetched.url)) throw new Error(`A different skill named ${id} already exists`);
         if (existing?.meta.pinned) throw new Error(`Skill ${id} is pinned; unpin it before updating`);
@@ -535,10 +591,19 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         storeScan(scan);
         if (scan.verdict === "block") return { scan };
         const trust: Trust = fetched.kind === "github" ? (fetched.repo && TRUSTED_REPOS.has(fetched.repo) ? "official" : "community") : "unverified";
-        const target = join(skillsHome, id);
-        if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+        const target = existing?.origin === "home" ? existing.dir : homeDirFor(id);
         mkdirSync(skillsHome, { recursive: true });
-        renameSync(staging, target);
+        // Swap folders so a failed rename leaves the previous install in place.
+        const backup = `${staging}.old`;
+        const hadOld = existsSync(target);
+        if (hadOld) renameSync(target, backup);
+        try {
+          renameSync(staging, target);
+        } catch (err) {
+          if (hadOld) renameSync(backup, target);
+          throw err;
+        }
+        rmSync(backup, { recursive: true, force: true });
         const rec: SkillRecord = existing ?? { id, dir: target, origin: "home", source: { kind: fetched.kind }, trust, contentHash: "", overrides: {}, createdAt: nowIso(), meta: undefined as unknown as SkillMeta };
         rec.dir = target;
         rec.origin = "home";
@@ -548,6 +613,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         if (quarantine) rec.overrides.status = "quarantine";
         else if (rec.overrides.status === "quarantine") delete rec.overrides.status;
         addVersion(id, content, "active", `install:${fetched.kind}`, fetched.pin);
+        if (existing) dropPending(rec, "replaced by an updated install");
         rec.contentHash = sha256(content);
         rebuild(rec);
         system(quarantine ? "warn" : "info", `skill ${id} installed from ${fetched.url} (pin ${fetched.pin}, scan ${scan.verdict})`);
@@ -562,10 +628,21 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       if (rec.meta.status === "archived" || rec.meta.status === "disabled") throw new Error(`Skill ${rec.id} is ${rec.meta.status}`);
       const active = activeRow(rec.id);
       if (!active) throw new Error(`Skill ${rec.id} has no active version`);
+      if (Buffer.byteLength(newBody) > opts.maxSkillBytes) {
+        system("info", `skill ${rec.id}: proposed version rejected (too large: ${Buffer.byteLength(newBody)} bytes)`);
+        return rec.meta;
+      }
       let content: string;
       if (newBody.trimStart().startsWith("---")) {
         const p = parseSkillMd(newBody);
-        content = composeSkillMd({ ...p.frontmatter, name: parseSkillMd(active.content).frontmatter.name ?? rec.id }, p.body);
+        const current = parseSkillMd(active.content).frontmatter;
+        // metadata.teambot (required task types, tools, pinned, trigger evals) is governance: a proposal may change
+        // the description and body, never the rules the engine enforces or the tests it is judged by.
+        const { metadata, ...rest } = p.frontmatter;
+        const meta = isRecord(metadata) ? { ...metadata } : {};
+        delete meta.teambot;
+        if (isRecord(current.metadata) && current.metadata.teambot !== undefined) meta.teambot = current.metadata.teambot;
+        content = composeSkillMd({ ...rest, name: current.name ?? rec.id, ...(Object.keys(meta).length ? { metadata: meta } : {}) }, p.body);
       } else content = replaceBody(active.content, newBody);
       if (sha256(content) === active.content_hash || parseSkillMd(content).body.trim() === parseSkillMd(active.content).body.trim() && JSON.stringify(parseSkillMd(content).frontmatter) === JSON.stringify(parseSkillMd(active.content).frontmatter)) return rec.meta;
       const reject = (note: string) => {
@@ -676,6 +753,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         const pending = db.all<ProposalRow>("SELECT * FROM skill_proposals WHERE kind = 'merge' AND status = 'pending' ORDER BY created_at LIMIT ?", [opts.maxMergesPerRun]);
         for (const p of pending) if ((await applyMerge(p.id)).ok) merged++;
       }
+      pruneEmbeddings();
       if (archived || proposals) {
         notifier?.notify({ title: msg.t("curate.title"), body: msg.t("curate.body", { archived, proposals }), priority: "low", reason: "summary" });
       }
@@ -689,8 +767,13 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       const rel = normalize(relPath).split(sep).join("/");
       if (!SUPPORT_DIRS.some((d) => rel.startsWith(`${d}/`))) throw new Error(`Only files under ${SUPPORT_DIRS.join(", ")} can be read`);
       const full = resolve(rec.dir, rel);
-      if (!full.startsWith(resolve(rec.dir) + sep) || !existsSync(full)) throw new Error(`No such file in skill ${rec.id}: ${relPath}`);
-      const text = readFileSync(full, "utf8");
+      const missing = () => new Error(`No such file in skill ${rec.id}: ${relPath}`);
+      if (!full.startsWith(resolve(rec.dir) + sep) || !existsSync(full)) throw missing();
+      // Resolve links too: a symlink inside references/ must not reach files outside the skill.
+      const real = realpathSync(full);
+      if (!real.startsWith(realpathSync(rec.dir) + sep) || !statSync(real).isFile()) throw missing();
+      if (statSync(real).size > MAX_REFERENCE_BYTES) throw new Error(`${relPath} is too large to read`);
+      const text = readFileSync(real, "utf8");
       return text.length > 200_000 ? `${text.slice(0, 200_000)}\n…` : text;
     },
 
@@ -736,8 +819,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       const old = versionRow(rec.id, Number(version));
       if (!old) throw new Error(`Unknown version ${version} of ${rec.id}`);
       addVersion(rec.id, old.content, "active", "user", `restored version ${version}`);
+      dropPending(rec, `user restored version ${version}`);
       writeToDisk(rec, old.content);
-      rec.probation = undefined;
       rebuild(rec);
       return rec.meta;
     },
@@ -747,7 +830,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       const row = versionRow(rec.id, Number(version));
       if (!row || !["proposed", "shadow"].includes(row.status)) throw new Error(`Version ${version} of ${rec.id} is not a proposal`);
       activate(rec, row, "promoted by the user");
-      rec.probation = undefined;
+      dropPending(rec, `user promoted version ${version}`);
       save(rec);
       return rec.meta;
     },
@@ -769,6 +852,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     async create(input: CreateSkillInput, actor: string) {
       const id = toSkillId(input.name);
       if (!id) throw new Error("A skill needs a name");
+      if (RESERVED_NAME.test(id)) throw new Error(`${id} is a reserved name on Windows`);
       if (!input.description.trim()) throw new Error("A skill needs a description");
       if (records.has(id)) throw new Error(`Skill ${id} already exists; use proposeVersion to change it`);
       const fm = withTeambotFields({ name: id, description: input.description.trim() }, {
@@ -781,7 +865,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
       storeScan(scan);
       if (scan.verdict === "block") return { scan };
       if (Buffer.byteLength(content) > opts.maxSkillBytes) throw new Error("Skill is too large");
-      const dir = join(skillsHome, id);
+      const dir = homeDirFor(id);
+      if (existsSync(join(dir, "SKILL.md"))) throw new Error(`Skill ${id} already exists on disk; refresh to pick it up`);
       mkdirSync(dir, { recursive: true });
       writeAtomic(join(dir, "SKILL.md"), content);
       const rec: SkillRecord = { id, dir, origin: "home", source: { kind: "agent-created" }, trust: "own-result", contentHash: sha256(content), overrides: scan.verdict === "warn" ? { status: "quarantine" } : {}, createdAt: nowIso(), meta: undefined as unknown as SkillMeta };

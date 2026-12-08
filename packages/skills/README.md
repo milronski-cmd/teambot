@@ -69,12 +69,17 @@ await skills.curate();                           // curator routine
   `TEAMBOT_HOME/skills` are scanned too and quarantined on `block`.
 - **Scanner**: Hermes' skills_guard rules ported to TypeScript, plus Windows/PowerShell rules (drive deletes,
   `iex (iwr …)`, encoded commands, Defender tampering, credential stores, autostart) and TeamBot-vault access.
+  Several ported patterns backtrack quadratically, so lines longer than 4096 characters are matched in overlapping
+  windows and reported as `long_line` (medium); a hostile skill cannot stall the server during install.
 - **Versions**: every change is a version row with author and rationale; `versions()`, `diff()` (unified),
-  `restore()`, `promote()`. `proposeVersion()` rejects a change that introduces a critical scan finding, grows beyond
+  `restore()`, `promote()`. A proposal may change the description and body; `metadata.teambot` (required task types,
+  tools, pinned, trigger evals) always comes from the active version, so an agent cannot drop a requirement or edit
+  the tests it is judged by. `proposeVersion()` rejects a change that introduces a critical scan finding, grows beyond
   64 KB, or passes fewer trigger evals than the current version; a change that introduces a high finding, or any change
   to a pinned skill, waits for the user as `proposed`. Otherwise it runs as **shadow**: half of the runs (by run id)
   get the new version; after `shadowMinRuns` outcomes for both it is promoted when its success rate is equal or better,
-  else rejected. A promoted version is on probation and is rolled back automatically (with a notification) when its
+  else rejected. Any other new active version (install update, disk edit, restore, promote, merge) ends a running
+  shadow and probation, so an old shadow can never undo it. A promoted version is on probation and is rolled back automatically (with a notification) when its
   success rate drops more than `regressionMargin` below the old one. Pinned skills are never changed automatically.
 - **Curation** (`curate()`): archives agent-created or installed skills without a load in `archiveAfterDays`, but never
   pinned, built-in or user-written skills, skills required by a task type, skills in any agent's fixed set, skills a
@@ -106,6 +111,8 @@ Ported from Hermes Agent (MIT): `tools/skills_guard.py`, `tools/skill_manager_sc
 - No file watcher: call `refresh()` after editing skill folders outside the service.
 - The scanner is regex-based (like Hermes): no Python/JS AST audit, no shell-word parsing for continued lines, no
   Python encoding-cookie views. Low/medium findings are informational and do not change the verdict.
+- Inside a line longer than 4096 characters, a pattern match spanning more than 1024 characters can be missed (the
+  line is reported as `long_line`).
 - `requiresTools` is matched on exact tool ids from `ToolGate.toolsFor()`; no wildcards.
 - The "skill explorer" routine (search GitHub/skills.sh for better skills, plan 8.3) is not here.
 - Contract additions this package needs are listed in the final report (`CONTRACT-PROPOSAL` markers in `src/`).

@@ -254,6 +254,22 @@ const DOC_NOTE_IDS = new Set(["sudo_usage", "bind_all_interfaces"]);
 const PADDED = /(?<![ \t])[ \t]{200,}(?=\S[^\n]{39})/;
 const CODE_WORD = /[A-Za-z_$][\w$]{2,}/;
 
+/**
+ * Several ported patterns backtrack quadratically on one long line (a 270 KB line took 30 s), which would let a
+ * hostile skill stall the server during install. Longer lines are matched in overlapping windows instead, and
+ * flagged so a reviewer knows a match spanning more than the overlap could be missed.
+ */
+const MAX_LINE = 4096;
+const OVERLAP = 1024;
+
+function lineMatches(re: RegExp, line: string): boolean {
+  if (line.length <= MAX_LINE) return re.test(line);
+  for (let i = 0; ; i += MAX_LINE - OVERLAP) {
+    if (re.test(line.slice(i, i + MAX_LINE))) return true;
+    if (i + MAX_LINE >= line.length) return false;
+  }
+}
+
 const clip = (s: string): string => (s.length <= 120 ? s : `${s.slice(0, 117)}...`);
 
 function finding(p: Pick<Pattern, "id" | "severity" | "category" | "description">, file: string, line: number | undefined, excerpt: string): ScanFinding {
@@ -269,13 +285,16 @@ export function scanText(text: string, file: string): ScanFinding[] {
   for (const p of PATTERNS) {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";
-      if (!p.re.test(line)) continue;
+      if (!lineMatches(p.re, line)) continue;
       const demote = isDoc && DOC_NOTE_IDS.has(p.id);
       out.push(finding(demote ? { ...p, severity: "medium", description: `${p.description} (documentation, not executed)` } : p, file, i + 1, line.trim()));
     }
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
+    if (line.length > MAX_LINE) {
+      out.push(finding({ id: "long_line", severity: "medium", category: "structural", description: `line of ${line.length} characters, scanned in overlapping windows` }, file, i + 1, line.trim()));
+    }
     const ch = Object.keys(INVISIBLE).find((c) => line.includes(c));
     if (ch) {
       out.push(finding({ id: "invisible_unicode", severity: "high", category: "injection", description: `invisible unicode character ${INVISIBLE[ch]} (possible text hiding/injection)` }, file, i + 1, `U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`));

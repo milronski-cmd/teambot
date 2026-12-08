@@ -1,6 +1,6 @@
 // contentDigest ported from Hermes Agent tools/skills_guard.py (_content_digest)
 // (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize, relative, resolve, sep } from "node:path";
 import { sha256 } from "./frontmatter.ts";
 import { LIMITS } from "./scanner.ts";
@@ -48,33 +48,46 @@ function safeJoin(root: string, rel: string): string {
   return target;
 }
 
-/** Canonical content digest over (POSIX relative path, bytes) ordered by path string (not locale/case-folded). */
+/**
+ * Canonical content digest over (POSIX relative path, bytes) ordered by path string (not locale/case-folded).
+ * Symlinks are hashed by their target text and never followed: this runs before the scan, and a link to a
+ * drive root would otherwise walk (and read) the whole drive.
+ */
 export function contentDigest(dir: string): string {
-  const files: string[] = [];
+  const files: { rel: string; link: boolean }[] = [];
   const walk = (d: string) => {
     for (const name of readdirSync(d)) {
       if (name === ".git" || name === "node_modules") continue;
       const full = join(d, name);
-      if (statSync(full).isDirectory()) walk(full);
-      else files.push(relative(dir, full).split(sep).join("/"));
+      const st = lstatSync(full);
+      const rel = relative(dir, full).split(sep).join("/");
+      if (st.isSymbolicLink()) files.push({ rel, link: true });
+      else if (st.isDirectory()) walk(full);
+      else files.push({ rel, link: false });
     }
   };
   walk(dir);
-  files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const parts: Buffer[] = [];
-  for (const rel of files) parts.push(Buffer.from(`${rel}\0`), readFileSync(join(dir, rel)));
+  for (const f of files) {
+    const full = join(dir, f.rel);
+    parts.push(Buffer.from(`${f.rel}\0`), f.link ? Buffer.from(`symlink:${readlinkSync(full)}`) : readFileSync(full));
+  }
   return sha256(Buffer.concat(parts));
 }
 
+const FETCH_TIMEOUT_MS = 30_000;
+
 async function getJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
-  const res = await fetchFn(url, { headers: { accept: "application/vnd.github+json", "user-agent": "teambot-skills" } });
+  const res = await fetchFn(url, { headers: { accept: "application/vnd.github+json", "user-agent": "teambot-skills" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
   return res.json();
 }
 
 async function getBytes(fetchFn: typeof fetch, url: string, maxBytes: number): Promise<Uint8Array> {
-  const res = await fetchFn(url, { headers: { "user-agent": "teambot-skills" } });
+  const res = await fetchFn(url, { headers: { "user-agent": "teambot-skills" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
+  if (Number(res.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`File too large: ${url}`);
   const buf = new Uint8Array(await res.arrayBuffer());
   if (buf.byteLength > maxBytes) throw new Error(`File too large: ${url}`);
   return buf;
@@ -114,6 +127,8 @@ export async function fetchSkill(source: { kind: InstallKind; ref: string }, sta
   const files = prefix ? blobs : blobs.filter((e) => !e.path!.includes("/") || /^(?:references|scripts|assets|templates)\//.test(e.path!));
   if (!files.some((e) => e.path === `${prefix}SKILL.md`)) throw new Error(`No SKILL.md at ${gh.owner}/${gh.repo}/${gh.path}`);
   if (files.length > LIMITS.maxFiles * 2) throw new Error(`Skill has too many files (${files.length})`);
+  const totalBytes = files.reduce((sum, e) => sum + (e.size ?? 0), 0);
+  if (totalBytes > LIMITS.maxTotalKb * 1024 * 2) throw new Error(`Skill is too large (${Math.round(totalBytes / 1024)} KB)`);
   for (const e of files) {
     if ((e.size ?? 0) > maxBytes) throw new Error(`File too large: ${e.path}`);
     const rel = e.path!.slice(prefix.length);
