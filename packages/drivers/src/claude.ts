@@ -94,7 +94,6 @@ interface Proc {
   exited: boolean;
   /** The CLI confirmed the session (init) or it was resumed: only then is its id worth returning. */
   known: boolean;
-  controls: Map<string, () => void>;
 }
 
 export interface ClaudeDriverDeps extends CommonDeps {
@@ -188,11 +187,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
 
   const handle = (p: Proc, o: Record<string, unknown>): void => {
     const t = p.turn;
-    if (o.type === "control_response") {
-      const id = asString(asRecord(o.response).request_id);
-      if (id) p.controls.get(id)?.();
-      return;
-    }
+    if (o.type === "control_response") return;
     if (o.type === "control_request") {
       const requestId = asString(o.request_id) ?? "";
       const request = asRecord(o.request);
@@ -391,7 +386,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
     const p: Proc = {
       child, key, sessionId, tmp, stderr: new Tail(),
       serverIds: new Map(named.map((n) => [n.name, n.server.id])),
-      turn: undefined, idle: undefined, idleSince: 0, apiKeySource: undefined, cost: 0, exited: false, known: Boolean(req.resumeSessionId), controls: new Map(),
+      turn: undefined, idle: undefined, idleSince: 0, apiKeySource: undefined, cost: 0, exited: false, known: Boolean(req.resumeSessionId),
     };
     procs.add(p);
     child.stderr.setEncoding("utf8");
@@ -403,7 +398,11 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
       p.exited = true;
       procs.delete(p);
       if (p.idle) clearTimeout(p.idle);
-      rmSync(p.tmp, { recursive: true, force: true });
+      try {
+        rmSync(p.tmp, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // a locked temp file is left for the OS to clean up
+      }
       const t = p.turn;
       if (t && !t.finished) {
         if (t.stopping) finishTurn(p, "stopped");
