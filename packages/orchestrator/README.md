@@ -54,8 +54,8 @@ overdue milestones and 3 readings without improvement), `progress(goalId)`, `rem
 | `budget` | `Pick<BudgetService, "allow">` | over budget → task paused + needs-you notification |
 | `promptsDir`, `locale`, `limits` | | `limits`: maxTurns 8, maxSubtasks 8, maxDepth 3, maxDelegationRounds 2, chatHistory 20, staleMs 30 min, classifyRole/verifyRole `cheap` |
 
-Extras beyond the contract: `start({ watchdogMs })` (call once on startup: re-enqueues every unfinished, non-paused
-task and starts the watchdog), `stop()`, `recover()`, `sweep()`, `answer(taskId, text)`, `claim(taskId, resources)`,
+Extras beyond the contract: `start({ watchdogMs })` (call once on startup, before `Scheduler.start()`: re-enqueues
+every unfinished, non-paused task and starts the watchdog), `stop()`, `recover()`, `sweep()`, `answer(taskId, text)`, `claim(taskId, resources)`,
 `subtasks(taskId)`, `steps(taskId)` (structured output per step, for the task view), `state(taskId)`, `tools()`, and
 `submit(assignment, from, { threadId?, parentTaskId?, understanding? })`.
 

@@ -103,7 +103,10 @@ export type ClaimResult = { ok: true } | { ok: false; resource: string; heldByTa
 export interface OrchestratorImpl extends Orchestrator {
   goals: GoalServiceImpl;
   submit(assignment: Assignment, from: "user" | string, opts?: SubmitOptions): Promise<Task>;
-  /** Re-enqueues unfinished tasks (call once on startup) and starts the watchdog. */
+  /**
+   * Re-enqueues unfinished tasks and starts the watchdog. Call once on startup, before Scheduler.start(): a job from
+   * before the restart that runs first would start a turn that the re-enqueued job then runs a second time.
+   */
   start(opts?: { watchdogMs?: number }): { recovered: number };
   stop(): void;
   recover(): number;
