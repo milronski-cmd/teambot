@@ -1,0 +1,9 @@
+{
+  "routine.failed.title": "Routine failed: {name}",
+  "routine.failed.body": "The last run failed after {attempts} attempt(s): {error}",
+  "routine.nothing.body": "Nothing found that needs attention.",
+  "routine.done.body": "Run finished.",
+  "watch.error.title": "Routine cannot read its source: {name}",
+  "jobs.recovered": "{count} job(s) resumed after a restart",
+  "jobs.purged": "{count} finished job(s) cleaned up (older than {days} days)"
+}

@@ -1,0 +1,9 @@
+{
+  "routine.failed.title": "Routine mislukt: {name}",
+  "routine.failed.body": "De laatste run is mislukt na {attempts} poging(en): {error}",
+  "routine.nothing.body": "Niets gevonden dat aandacht nodig heeft.",
+  "routine.done.body": "Run afgerond.",
+  "watch.error.title": "Routine kan zijn bron niet lezen: {name}",
+  "jobs.recovered": "{count} job(s) hervat na een herstart",
+  "jobs.purged": "{count} afgeronde job(s) opgeruimd (ouder dan {days} dagen)"
+}
