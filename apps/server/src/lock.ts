@@ -101,6 +101,9 @@ export async function acquireLock(deps: LockDeps): Promise<{ ok: true; lock: Ins
       const young = now() - Date.parse(holder.startedAt) < grace;
       if (young || (await probe(holder))) return { ok: false, holder };
     }
+    // Another starter may have taken over the stale lock meanwhile (the probe awaits); never delete its fresh lock.
+    const current = readLock(deps.path);
+    if (holder && current && (current.pid !== holder.pid || current.startedAt !== holder.startedAt)) continue;
     try {
       unlinkSync(deps.path);
     } catch {

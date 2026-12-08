@@ -30,7 +30,8 @@ export function slugify(s: string): string {
 
 /**
  * Drafts an agent from a description. Permission limits are applied in code, not left to the model:
- * a draft never gets autonomy 3 and never gets "always" for publishing, spending or messaging people.
+ * a draft never gets autonomy 3, never gets "always" for publishing, spending or messaging people, and
+ * never gets the "*" (all tools) wildcard.
  */
 export function createAgentDrafter(deps: { models: ModelGateway; registry?: AgentRegistry; promptsDir: string; defaultLanguage?: () => "nl" | "en" }): AgentDrafter {
   return {
@@ -66,7 +67,8 @@ export function toDefinition(d: DraftFields, registry: AgentRegistry | undefined
   const chief = registry?.chiefOfStaff();
   let slug = slugify(d.slug || d.name);
   for (let i = 2; registry?.get(slug); i++) slug = `${slugify(d.slug || d.name).slice(0, 45)}-${i}`;
-  const access = AgentAccess.parse({ tools: d.tools });
+  // A draft never gets the "all tools" wildcard; the user grants broad access explicitly.
+  const access = AgentAccess.parse({ tools: [...new Set(d.tools.filter((t) => t.trim() !== "" && t !== "*"))] });
   const now = nowIso();
   return AgentDefinition.parse({
     id: newId("agt"),

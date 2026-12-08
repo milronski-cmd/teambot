@@ -30,13 +30,15 @@ the live event stream, authentication, and the Windows background service.
   `user@device:<id>`, subject = id). Request bodies are never logged or echoed (provider keys!).
 - **Today screen** (`GET /today`): pending approvals, open questions of agents waiting for the user, goal progress
   from KPIs (baseline → target, both directions), agents with status, cost today, recent results. Tasks whose
-  outcome is `nothing-needed` are not listed as results; they become one quiet line each (last 24 hours).
+  outcome is `nothing-needed` are not listed as results; they become quiet lines (last 24 hours, one per agent and
+  task title, so an hourly routine that keeps finding nothing is one line, not 24).
 - **Kill switch** `POST /api/v1/stop-all` (CONTRACT-PROPOSAL): stops running runs, pauses (not cancels) open
-  tasks, stops the scheduler, releases agent computers; best effort per item, audited, `system` event. Phones may
-  call it.
+  tasks, stops the scheduler, releases agent computers; best effort per item (a failing list or stop is reported
+  in `errors`, the rest still stops), audited, `system` event. It does not wait for a draining scheduler before
+  stopping the runs that scheduler waits for (bounded wait, 10 s). Phones may call it.
 - **Agent drafting** (`POST /agents/draft`): prompt `prompts/server/draft-agent.md` (loaded at runtime), JSON
   schema output, validated; limits enforced in code: autonomy capped at 2, publish/spend/message/system-change stay
-  `ask`, unique slug, reports to the chief of staff. Bad model output → `502`, nothing saved.
+  `ask`, no `*` (all tools) wildcard, unique slug, reports to the chief of staff. Bad model output → `502`, nothing saved.
 - **Provider keys** (`PUT /providers/:id/key`): stored only in the vault as login `provider-<id>` (`{ apiKey }`),
   never echoed; `GET /settings` derives `hasKey` from the vault, never from the client.
 - **Static dashboard:** serves `apps/web/dist` when it exists, SPA fallback to `index.html`, only under a loopback host.
@@ -52,7 +54,7 @@ the live event stream, authentication, and the Windows background service.
   - `teambot serve [--port 18420] [--host 127.0.0.1] [--fake] [--service]` — single-instance lock
     (`TEAMBOT_HOME/engine.lock`, pid + port, stale/recycled-pid takeover), graceful shutdown on
     SIGINT/SIGTERM/SIGBREAK/SIGHUP or `POST /api/v1/system/shutdown` (local session only), `--service` logs to
-    `TEAMBOT_HOME/logs/engine.log`. Exit 0 when another instance already runs, 78 for configuration errors.
+    `TEAMBOT_HOME/logs/engine.log` (rotated to `engine.log.1` at 5 MB while running). Exit 0 when another instance already runs, 78 for configuration errors.
   - `teambot service install [--start] | uninstall | start | stop | status` — per-user Scheduled Task "TeamBot
     Engine": logon trigger for the current user only, InteractiveToken + LeastPrivilege (no admin), no time limit,
     restart on failure, IgnoreNew; launched through a `wscript.exe` .vbs that runs node with a hidden window and

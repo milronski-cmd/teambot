@@ -505,10 +505,20 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     pending: () => [...approvalMap.values()].filter((a) => a.status === "pending").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     waitFor(id, signal) {
       const a = approvalMap.get(id);
-      if (a && a.status !== "pending") return Promise.resolve(a);
+      if (!a) return Promise.reject(Object.assign(new Error("approval-not-found"), { status: 404 }));
+      if (a.status !== "pending") return Promise.resolve(a);
+      if (signal?.aborted) return Promise.reject(new Error("aborted"));
       return new Promise((resolve, reject) => {
-        waiters.set(id, [...(waiters.get(id) ?? []), resolve]);
-        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        const done = (x: Approval) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(x);
+        };
+        const onAbort = () => {
+          waiters.set(id, (waiters.get(id) ?? []).filter((w) => w !== done));
+          reject(new Error("aborted"));
+        };
+        waiters.set(id, [...(waiters.get(id) ?? []), done]);
+        signal?.addEventListener("abort", onAbort, { once: true });
       });
     },
   };

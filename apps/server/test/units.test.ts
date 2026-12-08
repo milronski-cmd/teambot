@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Goal, Kpi, Routine, Run, type GenerateRequest, type ModelGateway } from "@teambot/contracts";
+import { Goal, Kpi, Routine, Run, Task, type GenerateRequest, type ModelGateway } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createAgentDrafter, slugify } from "../src/agent-drafter.ts";
 import { createDevFakes, createMemoryAudit, occurrences, type DevFakes } from "../src/dev-fakes.ts";
@@ -12,7 +12,7 @@ import { defaultDirs } from "../src/paths.ts";
 import { DEFAULT_SETTINGS, createSettingsStore } from "../src/settings-store.ts";
 import { stopAll } from "../src/stop-all.ts";
 import { createTemplateCatalog, frontMatter } from "../src/templates.ts";
-import { goalProgress, kpiProgress } from "../src/today.ts";
+import { buildToday, goalProgress, kpiProgress } from "../src/today.ts";
 
 let fakes: DevFakes | undefined;
 afterEach(() => fakes?.close());
@@ -36,6 +36,24 @@ describe("goal progress", () => {
   });
 });
 
+describe("today", () => {
+  it("folds a routine that found nothing every hour into one quiet line, and lists no results", () => {
+    fakes = createDevFakes({ simulate: false });
+    const now = new Date("2026-12-09T12:00:00Z");
+    const quiet = (i: number, title: string) =>
+      Task.parse({
+        id: `tsk_q${title.length}_${i}`, title, goal: title, ownerAgentId: DEMO.seo, createdBy: "user", status: "done",
+        result: { outcome: "nothing-needed", summary: `run ${i}: niets gevonden` },
+        createdAt: new Date(now.getTime() - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now.getTime() - i * 3_600_000).toISOString(),
+      });
+    const tasks = [...Array.from({ length: 12 }, (_, i) => quiet(i, "404-check")), quiet(2, "Sitemap-check")];
+    const s = { bus: fakes.services.bus, orchestrator: { ...fakes.services.orchestrator, listTasks: () => tasks } };
+    const today = buildToday(s, now);
+    expect(today.quietLines).toEqual(["404-check: run 0: niets gevonden", "Sitemap-check: run 2: niets gevonden"]);
+    expect(today.recentResults).toEqual([]);
+  });
+});
+
 describe("event index", () => {
   it("finds runs, their trace, runs per task, active runs and decision parts in the durable log", () => {
     const db = Db.memory();
@@ -52,6 +70,35 @@ describe("event index", () => {
     expect(ix.activeRuns().map((r) => r.id)).toEqual(["run_b"]);
     expect(ix.run("run_missing")).toBeUndefined();
     expect(ix.proposal("prp_missing")).toBeUndefined();
+  });
+
+  it("finds runs published without runId/taskId on the envelope", () => {
+    const db = Db.memory();
+    const bus = new EventLog(db);
+    const run = Run.parse({ id: "run_x", agentId: "agt_a", taskId: "tsk_x", model: "x:y", status: "running", startedAt: "2026-12-08T10:00:00Z" });
+    bus.publish({ type: "run.started", agentId: "agt_a", data: run });
+    const ix = createEventIndex({ db });
+    expect(ix.run("run_x")?.id).toBe("run_x");
+    expect(ix.runsForTask("tsk_x").map((r) => r.id)).toEqual(["run_x"]);
+    expect(ix.activeRuns().map((r) => r.id)).toEqual(["run_x"]);
+    bus.publish({ type: "run.finished", agentId: "agt_a", data: { ...run, status: "succeeded" } });
+    expect(ix.activeRuns()).toEqual([]);
+  });
+
+  it("finds active runs in a long log quickly (the kill switch depends on it)", () => {
+    const db = Db.memory();
+    const bus = new EventLog(db, { validate: false });
+    const base = Run.parse({ id: "run_0", agentId: "agt_a", model: "x:y", status: "running", startedAt: "2026-12-08T10:00:00Z" });
+    for (let i = 0; i < 6000; i++) {
+      const run = { ...base, id: `run_${i}` };
+      bus.publish({ type: "run.started", agentId: "agt_a", runId: run.id, data: run });
+      if (i % 1000 !== 0) bus.publish({ type: "run.finished", agentId: "agt_a", runId: run.id, data: { ...run, status: "succeeded" } });
+    }
+    const ix = createEventIndex({ db });
+    const t0 = performance.now();
+    const active = ix.activeRuns();
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(active.map((r) => r.id)).toEqual(["run_0", "run_1000", "run_2000", "run_3000", "run_4000", "run_5000"]);
   });
 });
 
@@ -97,7 +144,7 @@ describe("agent drafter", () => {
     fakes = createDevFakes({ simulate: false });
     const seen: GenerateRequest[] = [];
     const drafter = createAgentDrafter({
-      models: model({ name: "SEO Hulp", slug: "seo-specialist", role: "r", autonomy: 3, tools: ["web_fetch"] }, seen),
+      models: model({ name: "SEO Hulp", slug: "seo-specialist", role: "r", autonomy: 3, tools: ["web_fetch", "*", "web_fetch"] }, seen),
       registry: fakes.services.registry,
       promptsDir: defaultDirs.prompts,
     });
@@ -152,6 +199,39 @@ describe("kill switch", () => {
     const s = { ...fakes.services, runtime: { ...fakes.services.runtime, stop: async () => { throw new Error("boom"); } } };
     const r = await stopAll(s, "user");
     expect(r.errors).toEqual([{ target: "run:run_demo_month_report", error: "boom" }]);
+    expect(r.pausedTasks.length).toBe(3);
+  });
+
+  it("keeps going when listing what to stop fails", async () => {
+    fakes = createDevFakes({ simulate: false });
+    const s = { ...fakes.services, registry: { ...fakes.services.registry, list: () => { throw new Error("db locked"); } } };
+    const r = await stopAll(s, "user");
+    expect(r.errors).toEqual([{ target: "agents", error: "db locked" }]);
+    expect(r.stoppedRuns).toContain("run_demo_month_report");
+    expect(r.pausedTasks.length).toBe(3);
+  });
+
+  it("does not wait for a draining scheduler before stopping the runs it waits for", async () => {
+    fakes = createDevFakes({ simulate: false });
+    const f = fakes.services;
+    let release: () => void = () => {};
+    const drained = new Promise<void>((resolve) => (release = resolve));
+    const s = {
+      ...f,
+      scheduler: { ...f.scheduler, stop: () => drained },
+      runtime: { ...f.runtime, stop: async (id: string) => { await f.runtime.stop(id); release(); } },
+    };
+    const r = await stopAll(s, "user", 2000);
+    expect(r).toMatchObject({ schedulerStopped: true, errors: [] });
+    expect(r.stoppedRuns).toContain("run_demo_month_report");
+  });
+
+  it("reports a scheduler that does not stop in time instead of hanging", async () => {
+    fakes = createDevFakes({ simulate: false });
+    const s = { ...fakes.services, scheduler: { ...fakes.services.scheduler, stop: () => new Promise<void>(() => {}) } };
+    const r = await stopAll(s, "user", 20);
+    expect(r.schedulerStopped).toBe(false);
+    expect(r.errors).toEqual([{ target: "scheduler", error: "still stopping after 20 ms" }]);
     expect(r.pausedTasks.length).toBe(3);
   });
 });

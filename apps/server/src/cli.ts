@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -6,7 +6,7 @@ import { teambotHome } from "@teambot/store";
 import { attachFileLog, DEFAULT_PORT, startEngine, type EngineDeps, type StartResult } from "./engine.ts";
 import { createTranslator, detectLocale, type Translate } from "./i18n.ts";
 import { pidAlive, probeHealth, readLock } from "./lock.ts";
-import { currentUser, EXIT_FATAL_CONFIG, installService, isRegistered, startDetached, uninstallService, type ExecFn } from "./service-windows.ts";
+import { currentUser, EXIT_FATAL_CONFIG, installService, isRegistered, launcherPath, startDetached, uninstallService, type ExecFn } from "./service-windows.ts";
 
 export const MAIN_ENTRY = fileURLToPath(new URL("./main.ts", import.meta.url));
 
@@ -91,6 +91,10 @@ export async function runCli(deps: CliDeps): Promise<number> {
         if (running) {
           out(t("alreadyRunning", { pid: running.pid, port: running.port ?? "?" }));
           return 0;
+        }
+        if (!existsSync(launcherPath(home))) {
+          err(t("notInstalled"));
+          return 1;
         }
         startDetached({ home, ...(deps.spawnDetached ? { spawnDetached: deps.spawnDetached } : {}) });
         out(t("started"));

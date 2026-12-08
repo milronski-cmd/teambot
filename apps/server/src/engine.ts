@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, type WriteStream } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -72,18 +72,26 @@ export async function startEngine(deps: EngineDeps): Promise<StartResult> {
     throw err;
   }
 
-  const { token } = createSessionToken({ home: deps.home });
   const shutdown = new AbortController();
-  const app = createApp({
-    services,
-    sessionToken: token,
-    version: deps.version ?? "5.0.0-alpha.0",
-    startedAt: Date.now(),
-    webDistDir: deps.webDistDir ?? defaultDirs.webDist,
-    shutdownSignal: shutdown.signal,
-    responseValidation: deps.fake ? "warn" : "off",
-    ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
-  });
+  let app: ReturnType<typeof createApp>;
+  try {
+    const { token } = createSessionToken({ home: deps.home });
+    app = createApp({
+      services,
+      sessionToken: token,
+      version: deps.version ?? "5.0.0-alpha.0",
+      startedAt: Date.now(),
+      webDistDir: deps.webDistDir ?? defaultDirs.webDist,
+      shutdownSignal: shutdown.signal,
+      responseValidation: deps.fake ? "warn" : "off",
+      ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
+    });
+  } catch (err) {
+    closeFakes?.();
+    db?.close();
+    lock.release();
+    throw err;
+  }
 
   const hostname = deps.hostname ?? "127.0.0.1";
   const port = deps.port ?? DEFAULT_PORT;
@@ -140,16 +148,30 @@ export async function startEngine(deps: EngineDeps): Promise<StartResult> {
   return { ok: true, engine: { url, port: actualPort, pending, stop } };
 }
 
-/** Appends console output to TEAMBOT_HOME/logs/engine.log (rotated once at 5 MB) when running hidden. */
-export function attachFileLog(dir: string, maxBytes = 5 * 1024 * 1024): WriteStream {
+/**
+ * Appends console output to TEAMBOT_HOME/logs/engine.log when running hidden. The engine runs for weeks
+ * between logons, so the file is rotated to engine.log.1 whenever it passes maxBytes, not only at start.
+ */
+export function attachFileLog(dir: string, maxBytes = 5 * 1024 * 1024): { path: string } {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "engine.log");
-  if (existsSync(path) && statSync(path).size > maxBytes) renameSync(path, `${path}.1`);
-  const stream = createWriteStream(path, { flags: "a" });
-  const write = (level: string) => (...args: unknown[]) => stream.write(`${new Date().toISOString()} ${level} ${format(...args)}\n`);
+  let size = existsSync(path) ? statSync(path).size : 0;
+  const write = (level: string) => (...args: unknown[]) => {
+    const line = `${new Date().toISOString()} ${level} ${format(...args)}\n`;
+    try {
+      if (size > 0 && size + Buffer.byteLength(line) > maxBytes) {
+        renameSync(path, `${path}.1`);
+        size = 0;
+      }
+      appendFileSync(path, line);
+      size += Buffer.byteLength(line);
+    } catch {
+      // Logging must never take the engine down (disk full, file locked by a viewer).
+    }
+  };
   console.log = write("info");
   console.info = write("info");
   console.warn = write("warn");
   console.error = write("error");
-  return stream;
+  return { path };
 }

@@ -25,7 +25,8 @@ const withinDay = (iso: string, now: Date) => now.getTime() - Date.parse(iso) < 
 
 /**
  * The "Today" screen. Only what needs the user or shows a result: finished tasks whose outcome was
- * "nothing-needed" are folded into one quiet line each (last 24 hours) instead of being listed as results.
+ * "nothing-needed" are folded into quiet lines (last 24 hours, one per agent and task title, so one per
+ * routine) instead of being listed as results.
  */
 export function buildToday(s: AvailableServices, now = new Date(), maxResults = 10): TodaySummary {
   const agents = s.registry ? s.registry.list().map((agent) => ({ agent, status: s.registry!.status(agent.id) })) : [];
@@ -33,9 +34,14 @@ export function buildToday(s: AvailableServices, now = new Date(), maxResults = 
   const byRecent = (a: Task, b: Task) => b.updatedAt.localeCompare(a.updatedAt);
   const finished = [...tasks].sort(byRecent);
   const recentResults = finished.filter((t) => t.result?.outcome !== "nothing-needed").slice(0, maxResults);
-  const quietLines = finished
-    .filter((t) => t.result?.outcome === "nothing-needed" && withinDay(t.updatedAt, now))
-    .map((t) => `${t.title}: ${t.result!.summary}`);
+  // A routine that runs hourly and finds nothing gets one line (its latest), not one per run.
+  const quiet = new Map<string, string>();
+  for (const t of finished) {
+    if (t.result?.outcome !== "nothing-needed" || !withinDay(t.updatedAt, now)) continue;
+    const key = `${t.ownerAgentId}\u0000${t.title}`;
+    if (!quiet.has(key)) quiet.set(key, `${t.title}: ${t.result.summary}`);
+  }
+  const quietLines = [...quiet.values()];
 
   return {
     waitingForYou: s.approvals?.pending() ?? [],

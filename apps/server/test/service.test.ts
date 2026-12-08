@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
-import { startEngine, type EngineDeps, type StartResult } from "../src/engine.ts";
+import { attachFileLog, startEngine, type EngineDeps, type StartResult } from "../src/engine.ts";
 import { createTranslator } from "../src/i18n.ts";
 import { acquireLock, readLock } from "../src/lock.ts";
 import { buildLauncherVbs, buildTaskXml, commandLine, currentUser, installService, launcherPath, quoteArg, quoteVbs, uninstallService, type ExecFn } from "../src/service-windows.ts";
@@ -51,6 +51,18 @@ describe("single-instance lock", () => {
     const path = join(home, "engine.lock");
     writeFileSync(path, JSON.stringify({ pid: 4242, startedAt: new Date().toISOString() }));
     expect((await acquireLock({ path, pid: 500, isAlive: () => true, probe: async () => false })).ok).toBe(false);
+  });
+
+  it("never deletes a fresh lock that another starter took over while the stale holder was probed", async () => {
+    const path = join(home, "engine.lock");
+    writeFileSync(path, JSON.stringify({ pid: 4242, port: 1, startedAt: new Date(Date.now() - 3_600_000).toISOString() }));
+    const probe = async () => {
+      writeFileSync(path, JSON.stringify({ pid: 777, startedAt: new Date().toISOString() }));
+      return false;
+    };
+    const r = await acquireLock({ path, pid: 800, isAlive: () => true, probe });
+    expect(r).toMatchObject({ ok: false, holder: { pid: 777 } });
+    expect(readLock(path)?.pid).toBe(777);
   });
 
   it("treats a corrupt lock file as stale", async () => {
@@ -153,6 +165,15 @@ describe("cli", () => {
     expect(c.lines.join("\n")).toContain("TeamBot now starts when you log in");
   });
 
+  it("service start refuses when the service was never installed", async () => {
+    const c = capture();
+    const spawned: string[][] = [];
+    const code = await runCli({ argv: ["service", "start"], env: { TEAMBOT_HOME: home }, platform: "win32", t, ...c, fetch: (async () => { throw new Error("offline"); }) as typeof fetch, spawnDetached: (cmd, args) => spawned.push([cmd, ...args]) });
+    expect(code).toBe(1);
+    expect(spawned).toEqual([]);
+    expect(c.lines).toEqual(["ERR The background service is not installed. Install it with: teambot service install"]);
+  });
+
   it("status reports registration and that nothing runs", async () => {
     const c = capture();
     const exec: ExecFn = async () => ({ code: 1, stdout: "", stderr: "not found" });
@@ -194,6 +215,22 @@ describe("cli", () => {
     const nl = JSON.parse(readFileSync(new URL("../i18n/nl.json", import.meta.url), "utf8")) as object;
     const en = JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8")) as object;
     expect(Object.keys(nl).sort()).toEqual(Object.keys(en).sort());
+  });
+});
+
+describe("service log", () => {
+  it("rotates engine.log while running instead of growing without bound", () => {
+    const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+    const dir = join(home, "logs");
+    try {
+      attachFileLog(dir, 400);
+      for (let i = 0; i < 40; i++) console.error(`line ${i} ${"x".repeat(40)}`);
+    } finally {
+      Object.assign(console, saved);
+    }
+    expect(statSync(join(dir, "engine.log")).size).toBeLessThanOrEqual(400);
+    expect(statSync(join(dir, "engine.log.1")).size).toBeLessThanOrEqual(400);
+    expect(readFileSync(join(dir, "engine.log"), "utf8")).toContain("line 39");
   });
 });
 

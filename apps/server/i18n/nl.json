@@ -18,5 +18,6 @@
   "statusRunning": "Draait nu: {value}",
   "yes": "ja",
   "no": "nee",
-  "notRunning": "TeamBot draait niet."
+  "notRunning": "TeamBot draait niet.",
+  "notInstalled": "De achtergronddienst is niet geïnstalleerd. Installeer hem met: teambot service install"
 }

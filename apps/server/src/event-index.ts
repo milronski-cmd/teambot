@@ -24,20 +24,23 @@ export function createEventIndex(deps: { db: Db }): EventIndex {
 
   return {
     run(runId) {
-      return runOf(rows(`SELECT json FROM events WHERE type IN ${RUN_TYPES} AND ${runIdExpr} = ? ORDER BY seq DESC LIMIT 1`, [runId])[0]);
+      const indexed = rows(`SELECT json FROM events WHERE run_id = ? AND +type IN ${RUN_TYPES} ORDER BY seq DESC LIMIT 1`, [runId])[0];
+      return runOf(indexed ?? rows(`SELECT json FROM events WHERE type IN ${RUN_TYPES} AND run_id IS NULL AND json_extract(json, '$.data.id') = ? ORDER BY seq DESC LIMIT 1`, [runId])[0]);
     },
     runEvents(runId, limit = 5000) {
       return rows("SELECT json FROM events WHERE run_id = ? ORDER BY seq LIMIT ?", [runId, limit]);
     },
     runsForTask(taskId) {
-      return latestPerRun(rows(`SELECT json FROM events WHERE type IN ${RUN_TYPES} AND (task_id = ? OR json_extract(json, '$.data.taskId') = ?) ORDER BY seq`, [taskId, taskId]));
+      return latestPerRun(rows(`SELECT json FROM events WHERE type IN ${RUN_TYPES} AND (task_id = ? OR (task_id IS NULL AND json_extract(json, '$.data.taskId') = ?)) ORDER BY seq`, [taskId, taskId]));
     },
     activeRuns() {
+      // One pass over the run events, grouped per run: a nested NOT EXISTS is quadratic and froze the
+      // kill switch on a log with a few thousand runs.
       return rows(
-        `SELECT s.json FROM events s WHERE s.type = 'run.started' AND NOT EXISTS (
-           SELECT 1 FROM events f WHERE f.type = 'run.finished'
-             AND COALESCE(f.run_id, json_extract(f.json, '$.data.id')) = COALESCE(s.run_id, json_extract(s.json, '$.data.id')))
-         ORDER BY s.seq`,
+        `SELECT json FROM events WHERE seq IN (
+           SELECT MAX(seq) FROM events WHERE type IN ${RUN_TYPES}
+           GROUP BY ${runIdExpr} HAVING SUM(type = 'run.finished') = 0)
+         ORDER BY seq`,
       )
         .map(runOf)
         .filter((r): r is Run => r !== undefined);

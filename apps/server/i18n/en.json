@@ -18,5 +18,6 @@
   "statusRunning": "Running now: {value}",
   "yes": "yes",
   "no": "no",
-  "notRunning": "TeamBot is not running."
+  "notRunning": "TeamBot is not running.",
+  "notInstalled": "The background service is not installed. Install it with: teambot service install"
 }
