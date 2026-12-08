@@ -223,6 +223,19 @@ export class Repo {
     }
   }
 
+  /** Number of items whose text matches an FTS expression (for IDF). */
+  docFreq(match: string): number {
+    try {
+      return this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_fts WHERE memory_fts MATCH ?", [match])?.n ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  docCount(): number {
+    return this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_items")?.n ?? 0;
+  }
+
   vectorRows(filter: Filter, model: string, dim: number): { rid: number; vec: Uint8Array }[] {
     const w = where(filter);
     return this.db.all<{ rid: number; vec: Uint8Array }>(

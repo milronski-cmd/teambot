@@ -2,7 +2,7 @@ import { MemorySearch, type MemoryHit, type MemoryKind } from "@teambot/contract
 import type { z } from "zod";
 import type { MemoryCore } from "./core.ts";
 import type { Filter, StoredItem } from "./repo.ts";
-import { estimateTokens, ftsQuery, jaccard, keywords, normalizeText, termCoverage } from "./text.ts";
+import { estimateTokens, ftsQuery, ftsTerm, jaccard, keywords, normalizeText, weightedCoverage } from "./text.ts";
 import { cosine, fromBlob } from "./vectors.ts";
 
 export interface SearchOptions {
@@ -53,11 +53,15 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
   const pool = Math.max(q.limit * 4, 40);
   const cands = new Map<number, { kw: number; sem: number }>();
   const match = ftsQuery(query);
+  const kwRank = new Map<number, number>();
   if (match) {
     const rows = core.repo.keyword(match, filter, pool);
     const best = rows[0]?.bm25 ?? 0;
     const worst = rows[rows.length - 1]?.bm25 ?? 0;
-    for (const r of rows) cands.set(r.rid, { kw: worst === best ? 1 : 0.5 + (0.5 * (worst - r.bm25)) / (worst - best), sem: 0 });
+    for (const r of rows) {
+      kwRank.set(r.rid, worst === best ? 1 : (worst - r.bm25) / (worst - best));
+      cands.set(r.rid, { kw: 0, sem: 0 });
+    }
   }
   const vec = await core.embedQuery(query);
   if (vec) {
@@ -70,13 +74,17 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
   }
 
   const items = core.repo.byRids([...cands.keys()]);
-  const terms = keywords(query);
+  const terms = idfTerms(core, query);
   const scored: Candidate[] = [];
   for (const [rid, c] of cands) {
     const stored = items.get(rid);
     if (!stored || opts.excludeIds?.has(stored.item.id)) continue;
+    const rank = kwRank.get(rid);
+    const it = stored.item;
+    if (rank !== undefined) c.kw = 0.85 * weightedCoverage(terms, [it.title ?? "", it.content, ...it.tags, ...core.entityNames(it.entityIds)].join(" ")) + 0.15 * rank;
     const base = vec ? 0.5 * c.kw + 0.5 * c.sem : c.kw;
-    const score = base * factors(core, stored, nowMs) * (0.8 + 0.2 * termCoverage(terms, `${stored.item.title ?? ""} ${stored.item.content} ${stored.item.tags.join(" ")}`));
+    const score = base * factors(core, stored, nowMs);
+    if (score <= 0) continue;
     scored.push({ stored, kw: c.kw, sem: c.sem, entity: 0, score, why: c.kw >= c.sem ? "keyword" : "semantic" });
   }
   scored.sort((a, b) => b.score - a.score);
@@ -84,6 +92,17 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
   const expanded = expandEntities(core, query, scored, filter, q.limit, nowMs, opts.excludeIds);
   const all = [...scored, ...expanded].sort((a, b) => b.score - a.score);
   return finish(core, dedupe(all), q, format, opts);
+}
+
+/** Query keywords with BM25-style IDF: a match on a word most memories share counts for little. */
+function idfTerms(core: MemoryCore, query: string): { term: string; idf: number }[] {
+  const n = core.repo.docCount();
+  return keywords(query)
+    .slice(0, 24)
+    .map((term) => {
+      const df = core.repo.docFreq(ftsTerm(term));
+      return { term, idf: Math.log(1 + (n - df + 0.5) / (df + 0.5)) };
+    });
 }
 
 function factors(core: MemoryCore, s: StoredItem, nowMs: number): number {
@@ -111,8 +130,9 @@ function expandEntities(core: MemoryCore, query: string, hits: Candidate[], filt
   const seeds = new Map<string, number>();
   const seed = (id: string, s: number) => seeds.set(id, Math.max(seeds.get(id) ?? 0, s));
   const { mentioned, related } = core.entitiesIn(query);
-  for (const id of mentioned) seed(id, 0.5);
-  for (const id of related) seed(id, 0.3);
+  const top = hits[0]?.score ?? 1;
+  for (const id of mentioned) seed(id, 0.5 * top);
+  for (const id of related) seed(id, 0.3 * top);
   for (const h of hits.slice(0, 3)) for (const id of h.stored.item.entityIds) seed(id, h.score * 0.6);
   if (seeds.size === 0) return [];
   const have = new Set(hits.map((h) => h.stored.rid));

@@ -36,7 +36,8 @@ const STOPWORDS = new Set(
     "de het een en of maar van te in op aan voor uit met over als is zijn was waren ben bent wordt worden werd " +
     "wat welke wie hoe wanneer waar waarom doe doet deed ik jij je u hij zij ze wij we mij me hem haar ons hun mijn jouw " +
     "uw onze kan kun kunnen zal zou zullen moet moeten heeft hebben had niet geen ja nee dus dan er die dat deze dit om " +
-    "tot naar ook nog al wel toch eens bij"
+    "tot naar ook nog al wel toch eens bij " +
+    "know tell please weet weten vertel zeg graag alsjeblieft"
   ).split(" "),
 );
 
@@ -68,11 +69,23 @@ export function termCoverage(queryTerms: string[], text: string): number {
   return hit / queryTerms.length;
 }
 
-/** FTS5 MATCH expression built only from quoted alphanumeric terms, so user text can never inject FTS syntax. */
+/** FTS5 term built from an alphanumeric keyword (prefix match from 3 chars), so user text never injects FTS syntax. */
+export const ftsTerm = (t: string): string => (t.length >= 3 ? `"${t}"*` : `"${t}"`);
+
 export function ftsQuery(text: string): string | undefined {
   const terms = keywords(text).slice(0, 24);
   if (terms.length === 0) return undefined;
-  return terms.map((t) => (t.length >= 3 ? `"${t}"*` : `"${t}"`)).join(" OR ");
+  return terms.map(ftsTerm).join(" OR ");
+}
+
+/** Share of the query's IDF weight whose terms occur in the text (same prefix rule as ftsTerm). */
+export function weightedCoverage(terms: { term: string; idf: number }[], text: string): number {
+  const total = terms.reduce((s, t) => s + t.idf, 0);
+  if (total <= 0) return 0;
+  const ws = words(text);
+  let hit = 0;
+  for (const t of terms) if (ws.some((w) => (t.term.length >= 3 ? w.startsWith(t.term) : w === t.term))) hit += t.idf;
+  return hit / total;
 }
 
 export function slug(s: string): string {
