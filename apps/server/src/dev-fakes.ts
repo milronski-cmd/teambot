@@ -807,7 +807,7 @@ export function occurrences(r: Routine, from: Date, to: Date, max = 500): string
 function cronMatcher(expr: string): ((d: Date) => boolean) | undefined {
   const parts = expr.trim().split(/\s+/);
   if (parts.length !== 5) return undefined;
-  const ranges: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
+  const ranges: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
   const sets = parts.map((p, i) => field(p, ranges[i]![0], ranges[i]![1]));
   if (sets.some((s) => !s)) return undefined;
   const [min, hour, dom, mon, dow] = sets as Set<number>[];
@@ -822,7 +822,7 @@ function field(src: string, lo: number, hi: number): Set<number> | undefined {
     const step = m[2] ? Number(m[2]) : 1;
     const [a, b] = m[1] === "*" ? [lo, hi] : m[1]!.includes("-") ? m[1]!.split("-").map(Number) as [number, number] : [Number(m[1]), m[2] ? hi : Number(m[1])];
     if (a < lo || b > hi || a > b || step < 1) return undefined;
-    for (let v = a; v <= b; v += step) out.add(v === 7 && hi === 6 ? 0 : v);
+    for (let v = a; v <= b; v += step) out.add(hi === 7 && v === 7 ? 0 : v);
   }
   return out;
 }
