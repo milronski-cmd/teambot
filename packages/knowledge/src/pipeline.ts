@@ -176,6 +176,9 @@ export async function runWatcherPipeline(ctx: Ctx, w: Watcher, signal?: AbortSig
   if (fresh.length === 0) return finish([], []);
 
   const agents = relevanceAgents(ctx, w);
+  if (agents.length === 0 && w.agentIds.length > 0 && ctx.deps.agents) {
+    throw new Error(`Watcher ${w.id} names agents that do not exist (${w.agentIds.join(", ")}); assign existing agents or remove it`);
+  }
   const relevance: Record<string, number>[] = agents.length > 0 ? await scoreRelevance(ctx, w, fresh, agents, signal) : fresh.map(() => ({}));
   const keepIdx = fresh.map((_, i) => agents.length === 0 || Object.values(relevance[i] ?? {}).some((s) => s >= limits.relevanceThreshold));
   const kept = fresh.filter((_, i) => keepIdx[i]);

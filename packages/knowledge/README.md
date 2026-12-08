@@ -22,7 +22,7 @@ await knowledge.evaluateForwarded(url, "agt_seo");   // honest verdict; proposal
 | `events?: EventBus` | no | A failing watcher publishes a `system` warn event. Nothing else is published (quiet unless useful). |
 | `scheduler?: Scheduler` | no | Registers job kind `knowledge.watch` and keeps one cron routine per watcher (`rtn_knowledge_<watcherId>`). |
 | `vault?: Vault` | no | GitHub token: first login with `service: "github"` whose secret has `token`, `apiKey` or `access_token`. Sent only as the `Authorization` header to api.github.com. |
-| `agents?: AgentRegistry` | no | Role/description/language of agents for relevance, summary language and link evaluation. A watcher without `agentIds` is scored against all enabled agents (max 12). Without a registry, relevance is skipped and every new entry is kept. |
+| `agents?: AgentRegistry` | no | Role/description/language of agents for relevance, summary language and link evaluation. A watcher without `agentIds` is scored against all enabled agents (max 12). Without a registry, relevance is skipped and every new entry is kept. A watcher whose named agents no longer exist fails (warn event) instead of keeping everything. |
 | `fetch?`, `now?` | no | Injected in tests. |
 | `promptsDir?` | no | Default `<repo>/prompts/knowledge`. |
 | `officialHosts?` | no | Hosts whose RSS/page content counts as official, e.g. `["developers.google.com"]`. Default none. |

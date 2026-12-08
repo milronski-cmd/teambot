@@ -194,6 +194,15 @@ describe("runWatcher pipeline", () => {
     expect(model.named("knowledge_relevance")).toHaveLength(0);
   });
 
+  it("a watcher whose agents were all removed fails loudly instead of storing everything for nobody", async () => {
+    const events = fakeEvents();
+    const { svc, model } = setup({ handler, routes: redditRoutes, agents: fakeAgents([seo]), events: events.bus });
+    svc.upsertWatcher({ ...redditWatcher, agentIds: ["agt_gone"] });
+    await expect(svc.runWatcher("w_reddit")).rejects.toThrow(/agt_gone/);
+    expect(model.calls).toHaveLength(0);
+    expect(events.published).toHaveLength(1);
+  });
+
   it("ignores relevance scores for unknown agents or entries and clamps scores", async () => {
     const odd: ModelHandler = (name, input, req) =>
       name === "knowledge_relevance"
