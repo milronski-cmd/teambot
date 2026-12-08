@@ -344,6 +344,9 @@ describe("control and recovery", () => {
     const task = await s.orch.submit({ text: "Publiceer", toAgentId: s.seo.id, attachments: [] }, "user");
     await s.scheduler.idle();
     expect(s.orch.getTask(task.id)?.status).toBe("waiting-approval");
+    expect(s.orch.recover()).toBe(1);
+    await s.scheduler.idle();
+    expect(s.runtime.calls).toHaveLength(1);
     const st = s.orch.state(task.id);
     const run = { id: st.currentRunId!, agentId: s.seo.id, taskId: task.id, model: "fake:model", status: "succeeded" as const, skillsLoaded: [], usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, startedAt: "t" };
     s.events.publish({ type: "run.text", agentId: s.seo.id, taskId: task.id, runId: run.id, data: { delta: done("Gepubliceerd na akkoord.").text, messageId: "msg_1" } });
@@ -404,5 +407,47 @@ describe("goal review and chat", () => {
     expect(ctx(s.runtime.calls[1]!)).toContain("agent: Hallo! Waarmee kan ik helpen?");
     expect(s.runtime.calls[1]?.threadId).toBe(first.threadId);
     expect(s.registry.status(s.chief.id).state).toBe("idle");
+  });
+});
+
+describe("agent tools", () => {
+  it("lets the chief create a durable task from a chat that reports back in the same thread", async () => {
+    let created: { taskId: string } | undefined;
+    const s = setup(async (req) => {
+      if (!req.task && req.agent.isChiefOfStaff) {
+        const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+        created = (await tool.handler({ text: "Audit van de homepage", toAgent: "seo", doneWhen: ["Audit met cijfers"] }, { agent: req.agent, runId: "run_chat" })) as { taskId: string };
+        return { text: "Ik heb de SEO-specialist gevraagd een audit te doen." };
+      }
+      return done("Audit klaar: 3 problemen.");
+    });
+    const { threadId } = await s.orch.chat({ text: "Kun je de homepage laten checken?" });
+    await s.scheduler.idle();
+    const task = s.orch.getTask(created!.taskId)!;
+    expect(task.ownerAgentId).toBe(s.seo.id);
+    expect(task.createdBy).toBe(s.chief.id);
+    expect(task.status).toBe("done");
+    const texts = createThreadStore({ db: s.db }).messages(threadId).map((m) => m.text);
+    expect(texts.at(-1)).toBe("Audit klaar: 3 problemen.");
+  });
+
+  it("enforces mayContact and refuses task_create inside a task", async () => {
+    const s = setup(() => done());
+    const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+    await expect(tool.handler({ text: "Schrijf iets", toAgent: "content" }, { agent: s.seo, runId: "run_1" })).rejects.toThrow(/may not hand work/);
+    await expect(tool.handler({ text: "x", toAgent: "content" }, { agent: s.chief, runId: "run_1", taskId: "tsk_1" })).rejects.toThrow(/delegate/);
+    const ok = (await tool.handler({ text: "Vraag aan chef" , toAgent: "chief-of-staff" }, { agent: s.seo, runId: "run_1" })) as { owner: string };
+    expect(ok.owner).toBe("chief-of-staff");
+    expect(s.orch.tools().every((x) => x.descriptor.description.length > 20)).toBe(true);
+  });
+
+  it("resource_claim reports who holds a resource", async () => {
+    const s = setup(() => new Promise(() => undefined));
+    const a = await s.orch.submit({ text: "A", toAgentId: s.seo.id, attachments: [] }, "user");
+    const b = await s.orch.submit({ text: "B", toAgentId: s.content.id, attachments: [] }, "user");
+    const tool = s.orch.tools().find((x) => x.descriptor.id === "resource_claim")!;
+    expect(await tool.handler({ resources: ["site:q/page:/"] }, { agent: s.seo, runId: "r", taskId: a.id })).toMatchObject({ ok: true });
+    expect(await tool.handler({ resources: ["site:q/page:/"] }, { agent: s.content, runId: "r", taskId: b.id })).toMatchObject({ ok: false, heldBy: "seo" });
+    expect(s.orch.getTask(a.id)?.claims).toEqual(["site:q/page:/"]);
   });
 });

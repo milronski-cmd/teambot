@@ -23,7 +23,10 @@ export type PromptName =
   | "rework"
   | "subtask-results"
   | "delegation-refused"
-  | "chat";
+  | "chat"
+  | "tool-task-create"
+  | "tool-task-status"
+  | "tool-resource-claim";
 
 export interface Prompts {
   get(name: PromptName): string;

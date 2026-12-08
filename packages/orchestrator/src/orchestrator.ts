@@ -22,8 +22,11 @@ import {
   type Scheduler,
   type TaskOutcome,
   type ThreadStore,
+  type ToolDescriptor,
+  type ToolHandler,
   type Usage,
 } from "@teambot/contracts";
+import { z } from "zod";
 import type { Db } from "@teambot/store";
 import { createGoalService, GOAL_MARKER, type GoalReview, type GoalServiceImpl } from "./goals.ts";
 import { t, type Locale } from "./i18n.ts";
@@ -110,6 +113,8 @@ export interface OrchestratorImpl extends Orchestrator {
   subtasks(taskId: string): Task[];
   steps(taskId: string): StepRecord[];
   state(taskId: string): TaskState;
+  /** Tools for agents (register them in the ToolGate): task_create, task_status, resource_claim. */
+  tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[];
 }
 
 class StaleJob extends Error {}
@@ -625,6 +630,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return CONTINUE;
     }
 
+    // An approval-paused turn is finished by the engine (durably); a new turn would ask for the same approval again.
+    if (task.status === "waiting-approval" && st.currentRunId && !st.awaitedRun) return wait(runKey(st.currentRunId));
+
     if (st.consultTaskId) {
       const consult = store.get(st.consultTaskId);
       if (consult && !isTerminal(consult)) return wait(childrenKey(task.id));
@@ -1038,6 +1046,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   let watchdog: ReturnType<typeof setInterval> | undefined;
+  /** Thread of the chat turn an agent is in, so tasks it creates from the chat report back there. */
+  const chatThreadOf = new Map<string, string>();
 
   // ── chat ─────────────────────────────────────────────────────────────────────────────
   async function chat(input: { text: string; agentId?: string; threadId?: string; channel?: ChannelKind }): Promise<{ run: Run; threadId: string }> {
@@ -1057,10 +1067,12 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
     if (history.length) context.push(`Conversation so far:\n${history.map((m) => `${m.role}: ${m.text}`).join("\n")}`);
     setAgentStatus(agent.id, "working");
+    chatThreadOf.set(agent.id, threadId);
     let run: RunWithOutput;
     try {
       run = (await deps.runtime.run({ agent, input: input.text, threadId, context })) as RunWithOutput;
     } finally {
+      if (chatThreadOf.get(agent.id) === threadId) chatThreadOf.delete(agent.id);
       setAgentStatus(agent.id, "idle");
     }
     const text = takeOutput(run);
@@ -1068,8 +1080,77 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return { run, threadId };
   }
 
+
+  // ── tools for agents ─────────────────────────────────────────────────────────────────
+  const TaskCreateInput = z.object({
+    text: z.string().min(1),
+    toAgent: z.string().optional(),
+    doneWhen: z.array(z.string()).optional(),
+    priority: z.enum(["low", "normal", "high", "important"]).optional(),
+  });
+  const TaskStatusInput = z.object({ taskId: z.string().min(3) });
+  const ClaimInput = z.object({ resources: z.array(z.string().min(3)).min(1).max(10) });
+
+  function tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+    const descriptor = (id: string, description: string, schema: z.ZodType, action: ToolDescriptor["action"]): ToolDescriptor => ({
+      id,
+      name: id,
+      description,
+      inputSchema: jsonSchemaOf(schema),
+      capabilities: [],
+      action,
+      source: "core",
+      requiresChangeProposal: false,
+      deferred: false,
+    });
+    return [
+      {
+        descriptor: descriptor("task_create", p().get("tool-task-create"), TaskCreateInput, "write"),
+        handler: async (input, ctx) => {
+          const a = TaskCreateInput.parse(input);
+          if (ctx.taskId) throw new Error("inside a task, hand work to colleagues with outcome \"delegate\" in your result");
+          const target = a.toAgent ? registry.get(a.toAgent) : ctx.agent;
+          if (!target || !target.enabled) throw new Error(`unknown or disabled agent "${a.toAgent ?? ""}"`);
+          if (target.id !== ctx.agent.id && !(mayContact(ctx.agent, target) && teamAllows(ctx.agent, target))) {
+            throw new Error(`you may not hand work to "${target.slug}"`);
+          }
+          const threadId = chatThreadOf.get(ctx.agent.id);
+          const task = await submit(
+            { text: a.text, toAgentId: target.id, ...(a.doneWhen ? { doneWhen: a.doneWhen } : {}), ...(a.priority ? { priority: a.priority } : {}), attachments: [] },
+            ctx.agent.id,
+            threadId ? { threadId } : {},
+          );
+          return { taskId: task.id, owner: target.slug, title: task.title, doneWhen: task.doneWhen };
+        },
+      },
+      {
+        descriptor: descriptor("task_status", p().get("tool-task-status"), TaskStatusInput, "read"),
+        handler: async (input, ctx) => {
+          const { taskId } = TaskStatusInput.parse(input);
+          const task = store.get(taskId);
+          const visible = task && (ctx.agent.isChiefOfStaff || task.ownerAgentId === ctx.agent.id || task.createdBy === ctx.agent.id || (ctx.taskId !== undefined && isAncestor(ctx.taskId, task)));
+          if (!task || !visible) throw new Error(`no visible task ${taskId}`);
+          const brief = (x: Task) => ({ id: x.id, title: x.title, owner: registry.get(x.ownerAgentId)?.slug ?? x.ownerAgentId, status: x.status, step: x.step, result: x.result });
+          return { ...brief(task), doneWhen: task.doneWhen, subtasks: store.children(taskId).map(brief) };
+        },
+      },
+      {
+        descriptor: descriptor("resource_claim", p().get("tool-resource-claim"), ClaimInput, "read"),
+        handler: async (input, ctx) => {
+          const { resources } = ClaimInput.parse(input);
+          if (!ctx.taskId) throw new Error("resources can only be claimed for a task");
+          const res = claim(ctx.taskId, resources);
+          if (res.ok) return { ok: true, claimed: resources };
+          const holder = store.get(res.heldByTaskId);
+          return { ok: false, resource: res.resource, heldBy: registry.get(res.heldByAgentId)?.slug ?? res.heldByAgentId, task: holder?.title, advice: "wait for that task or coordinate through the chief of staff; do not change this resource now" };
+        },
+      },
+    ];
+  }
+
   return {
     submit,
+    tools,
     getTask: (id) => store.get(id),
     listTasks: (filter) => store.list(filter ?? {}),
     cancel,
