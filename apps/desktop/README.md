@@ -22,7 +22,9 @@ Wat werkt (en getest is):
   uit de instellingen gelezen). Electrons `globalShortcut` kent de Pause-toets niet ("conversion failure"), daarom
   registreert een klein PowerShell-hulpje (`resources/win-hotkey.ps1`) de toets met `RegisterHotKey`, voor zowel
   `VK_PAUSE` als `VK_CANCEL` (Ctrl+Pause komt als Ctrl+Break binnen). Het hulpje stopt vanzelf als de schil stopt.
-  Andere toetsen lopen via `globalShortcut`. Lukt registreren niet, dan zegt de schil dat (melding + menuregel).
+  Andere toetsen lopen via `globalShortcut`. Lukt registreren niet, dan zegt de schil dat (melding + menuregel, in
+  het Nederlands of Engels). Stopt het hulpje later vanzelf, dan registreert de schil de toets één keer stil opnieuw;
+  gaat het binnen 5 minuten weer mis, dan krijg je een melding.
 - **Alles stoppen** (`src/stop-all.ts`): `POST /api/v1/stop-all`; antwoordt een eigen Engine niet binnen 4 s, dan
   wordt dat proces hard gestopt en **niet** automatisch herstart (anders zouden duurzame jobs weer doorlopen).
 - **Lampje "agent bedient je pc"** (`src/pc-control.ts`, `src/ui/indicator.ts`): een smalle rode balk bovenaan het
@@ -85,8 +87,8 @@ Elke factory krijgt één deps-object. De schil praat met de Engine alleen over 
 | `createPcControlTracker` | · `holdMs, now, setTimer, clearTimer` |
 | `createNeedsYouNotifier` | `show, t` · `isDashboardFocused, maxPerWindow, windowMs, now, setTimer` |
 | `createStopAll` | `client` (stopAll), `supervisor` (kill, owns), `notify, t` · `onStopped, log, timeoutMs` |
-| `createStopHotkey` | `globalShortcut, onPress` · `win32, log, debounceMs, now` |
-| `createWin32HotkeyHelper` | `spawn, scriptPath, parentPid, bindings, onHotkey` · `log, readyTimeoutMs, powershell` |
+| `createStopHotkey` | `globalShortcut, onPress` · `win32, onChange, log, debounceMs, now` |
+| `createWin32HotkeyHelper` | `spawn, scriptPath, parentPid, bindings, onHotkey` · `onExit, log, readyTimeoutMs, powershell` |
 | `createTrayController` | `createTray, buildMenu, imageFromPng, t, actions` · `addRepresentation, openAtLogin` |
 | `createPcControlIndicator` | `createWindow, workArea, t, lang, onStop, hotkeyLabel, agentName` |
 | `createMainWindowController` | `createWindow, openExternal, baseUrl, t, lang, isQuitting, onRetry` · `prepareSession, onHiddenToTray, onHide, icon` |
@@ -105,7 +107,7 @@ telemetrie. Geen code uit Bloks of OpenBot. De schil heeft geen prompts (geen mo
 
 ## Tests
 
-`pnpm vitest run apps/desktop`: 76 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
+`pnpm vitest run apps/desktop`: 85 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
 tijdelijke `TEAMBOT_HOME`. Op Windows registreert één test echt een obscure sneltoets (Ctrl+Alt+Shift+F23) via
 `RegisterHotKey` en geeft hem meteen weer vrij. "Niets doen is goed"-gevallen: agents die alleen browser-/shell-/
 MCP-tools gebruiken geven geen lampje; samenvattingen, info en gewone wijzigingen geven geen melding.
