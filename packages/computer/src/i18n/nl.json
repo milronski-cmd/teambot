@@ -1,0 +1,4 @@
+{
+  "hostApproval.title": "{agent} wil je pc bedienen ({tool})",
+  "hostApproval.explanation": "{agent} heeft pc-toegang 'bedienen met goedkeuring' en wil {tool} uitvoeren op jouw scherm. De agent neemt muis en toetsenbord pas over als je even niets doet. Invoer: {input}"
+}
