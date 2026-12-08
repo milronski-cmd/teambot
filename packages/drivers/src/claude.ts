@@ -11,7 +11,7 @@ import { readJsonLines } from "./jsonl.ts";
 import { childEnv, killTree, locateCli, runCapture, spawnCli, Tail, type Launch } from "./proc.ts";
 import {
   askPermission, asNumber, asRecord, asString, composeTurn, describeCall, epochToIso, errorResult, LIMIT_WORDS, makeShared,
-  mcpNames, mcpToolId, planItems, UsageMeter, warn, type Shared,
+  mcpNames, mcpToolId, notifySession, planItems, UsageMeter, warn, type Shared,
 } from "./shared.ts";
 import { sha256 } from "./state.ts";
 import type { ClaudeCodeOptions, CommonDeps, DriverRunRequestWithContext, DriverRunResult, ManagedDriver, UsageWindow } from "./types.ts";
@@ -210,6 +210,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
           const sid = asString(o.session_id);
           if (sid) p.sessionId = sid;
           p.known = true;
+          notifySession(t.req, p.sessionId);
           p.apiKeySource = asString(o.apiKeySource) ?? p.apiKeySource;
           const failed = (Array.isArray(o.mcp_servers) ? o.mcp_servers : [])
             .map(asRecord)
@@ -496,6 +497,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ManagedDr
         const onAbort = () => stopTurn(proc);
         req.signal?.addEventListener("abort", onAbort, { once: true });
         proc.turn = turn;
+        if (proc.known) notifySession(req, proc.sessionId);
         write(proc, userMessage(proc, composed.text, randomUUID()));
       });
     },

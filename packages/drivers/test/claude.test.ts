@@ -159,6 +159,21 @@ describe("claude code driver", () => {
     expect(res.usage.outputTokens).toBe(10);
   });
 
+  it("tells the caller the session id as soon as the CLI confirms it, so a new session can be steered", async () => {
+    const { driver } = make();
+    let sessionId = "";
+    const r = request({
+      input: "[steer]",
+      onSession: (id) => { sessionId = id; },
+      onEvent: (e) => {
+        if (e.type === "text" && e.delta === "first ") void driver.steer!(sessionId, "new session steer");
+      },
+    });
+    const res = await driver.run(r.req);
+    expect(res.sessionId).toBe(sessionId);
+    expect(r.text()).toContain("steered: new session steer");
+  });
+
   it("refuses to steer when no turn runs", async () => {
     const { driver } = make();
     await expect(driver.steer!("nope", "x")).rejects.toThrow();

@@ -143,6 +143,14 @@ export function describeCall(toolId: string, input: Record<string, unknown>, tit
   return out.length > 600 ? `${out.slice(0, 597)}...` : out;
 }
 
+export function notifySession(req: DriverRunRequestWithContext, sessionId: string): void {
+  try {
+    req.onSession?.(sessionId);
+  } catch {
+    // a failing listener must not break the CLI protocol
+  }
+}
+
 /** Asks onPermission; anything but an explicit true (a throw, a stop) is a denial. */
 export async function askPermission(
   onPermission: DriverRunRequestWithContext["onPermission"],

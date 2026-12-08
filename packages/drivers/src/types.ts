@@ -11,6 +11,9 @@ export type { DriverRunRequest, McpServerConfig, Usage };
 // #5295/#7540). Drivers put it in the user message, after the stable system prompt and tools.
 export interface DriverRunRequestWithContext extends DriverRunRequest {
   context?: string[];
+  // CONTRACT-PROPOSAL: add `onSession?(sessionId)` to DriverRunRequest. steer(sessionId) needs the id while the turn
+  // runs, but run() only returns it at the end; drivers call this as soon as the CLI confirms its session.
+  onSession?: (sessionId: string) => void;
 }
 
 // CONTRACT-PROPOSAL: add `close(): Promise<void>` to ExternalAgentDriver so the composition root can stop warm CLI
