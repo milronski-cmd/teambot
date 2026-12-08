@@ -246,4 +246,17 @@ describe("route behaviour", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ waitingForYou: [], agents: [], costTodayUsd: 0 });
   });
+
+  it("settings never report a key the vault does not hold, also before the vault is wired", async () => {
+    t = makeApp();
+    const { vault: _v, ...rest } = t.fakes.services;
+    const app = createApp({ services: rest, sessionToken: TOKEN, responseValidation: "strict", remoteAddress: () => "127.0.0.1" });
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const cur = (await (await app.request(`http://127.0.0.1${P}/settings`, { headers })).json()) as { providers: Record<string, unknown> };
+    const body = JSON.stringify({ ...cur, providers: { openai: { enabled: true, hasKey: true } } });
+    const saved = (await (await app.request(`http://127.0.0.1${P}/settings`, { method: "PUT", headers, body })).json()) as { providers: Record<string, { hasKey: boolean }> };
+    expect(saved.providers.openai?.hasKey).toBe(false);
+    const read = (await (await app.request(`http://127.0.0.1${P}/settings`, { headers })).json()) as { providers: Record<string, { hasKey: boolean }> };
+    expect(read.providers.openai?.hasKey).toBe(false);
+  });
 });

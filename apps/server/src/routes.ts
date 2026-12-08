@@ -289,10 +289,10 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   });
 }
 
-/** `hasKey` always reflects the vault, never what a client sent. */
+/** `hasKey` always reflects the vault, never what a client sent (no vault wired yet: no keys). */
 function withKeyFlags(settings: ReturnType<NonNullable<AvailableServices["settings"]>["get"]>, s: AvailableServices) {
-  if (!s.vault) return settings;
-  const ids = new Set(s.vault.logins().filter((l) => l.service.startsWith("provider:")).map((l) => l.service.slice("provider:".length)));
+  const logins = s.vault?.logins() ?? [];
+  const ids = new Set(logins.filter((l) => l.service.startsWith("provider:")).map((l) => l.service.slice("provider:".length)));
   const providers = Object.fromEntries(Object.entries(settings.providers).map(([id, p]) => [id, { ...p, hasKey: ids.has(id) }]));
   for (const id of ids) if (!providers[id]) providers[id] = { enabled: true, hasKey: true };
   return { ...settings, providers };

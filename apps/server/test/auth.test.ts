@@ -87,6 +87,11 @@ describe("HTTP auth", () => {
     expect((await t.anon(`${P}/agents`, { headers: { cookie, origin: "http://localhost:5173" } })).status).toBe(200);
   });
 
+  it("answers 401, not 500, to a malformed cookie", async () => {
+    t = makeApp();
+    expect((await t.anon(`${P}/agents`, { headers: { cookie: "tb_session=%E0%A4%A" } })).status).toBe(401);
+  });
+
   it("CORS only reflects loopback origins", async () => {
     t = makeApp();
     const ok = await t.anon(`${P}/agents`, { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" } });
