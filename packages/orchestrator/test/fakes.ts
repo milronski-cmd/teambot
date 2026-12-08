@@ -126,7 +126,8 @@ export function createFakeScheduler() {
   return scheduler;
 }
 
-export type TurnReply = { text: string; status?: Run["status"]; usage?: Partial<Usage>; error?: string; useOutputField?: boolean } | Error;
+/** `ended`: the run is over even with a non-final status, like the engine's paused runs (run.finished before run() returns). */
+export type TurnReply = { text: string; status?: Run["status"]; usage?: Partial<Usage>; error?: string; useOutputField?: boolean; ended?: boolean } | Error;
 
 /** Runtime fake: a script decides each turn's answer; text is streamed as run.text events like the engine does. */
 export function createFakeRuntime(events: EventBus, script: (req: RunRequest, n: number) => TurnReply | Promise<TurnReply>) {
@@ -154,7 +155,7 @@ export function createFakeRuntime(events: EventBus, script: (req: RunRequest, n:
       events.publish({ type: "run.started", ...ids, data: run });
       if (!reply.useOutputField) events.publish({ type: "run.text", ...ids, data: { delta: reply.text, messageId: newId("msg") } });
       const final: Run & { output?: string } = { ...run, status: reply.status ?? "succeeded", ...(reply.error ? { error: reply.error } : {}), ...(reply.useOutputField ? { output: reply.text } : {}) };
-      if (final.status !== "waiting-approval" && final.status !== "paused") {
+      if (reply.ended || (final.status !== "waiting-approval" && final.status !== "paused")) {
         final.endedAt = nowIso();
         events.publish({ type: "run.finished", ...ids, data: final });
       }

@@ -451,3 +451,77 @@ describe("agent tools", () => {
     expect(s.orch.getTask(a.id)?.claims).toEqual(["site:q/page:/"]);
   });
 });
+
+describe("runtime edge cases", () => {
+  it("pauses the task and tells the user when the runtime ends a turn paused (budget or usage limit)", async () => {
+    const s = setup(() => ({ text: "", status: "paused", error: "Budget limit reached", ended: true }));
+    const task = await s.orch.submit({ text: "Werk", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("paused");
+    expect(s.scheduler.parked()).toHaveLength(0);
+    expect(s.notes.some((n) => n.reason === "needs-you" && n.body === "Budget limit reached")).toBe(true);
+  });
+
+  it("gives the user's answer a turn even when the question came on the last turn", async () => {
+    const s = setup((req, n) => (n === 1 ? reply({ outcome: "ask-user", summary: "Vraag", question: "Welke site?" }) : done("Gedaan voor site A.")), { limits: { maxTurns: 1 } });
+    const task = await s.orch.submit({ text: "Pas de site aan", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("waiting-user");
+    await s.orch.answer(task.id, "Site A");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.result?.summary).toBe("Gedaan voor site A.");
+    expect(s.runtime.calls).toHaveLength(2);
+  });
+
+  it("resume() does not start a second turn while one is in progress", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const s = setup(async () => {
+      await gate;
+      return done();
+    });
+    const task = await s.orch.submit({ text: "Werk", toAgentId: s.seo.id, attachments: [] }, "user");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.orch.getTask(task.id)?.status).toBe("running");
+    await s.orch.resume(task.id);
+    release();
+    await s.scheduler.idle();
+    expect(s.runtime.calls).toHaveLength(1);
+    expect(s.orch.getTask(task.id)?.status).toBe("done");
+  });
+
+  it("does not create subtasks under a parent that is no longer active", async () => {
+    const s = setup(() => new Promise(() => undefined));
+    const parent = await s.orch.submit({ text: "Werk", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.orch.cancel(parent.id);
+    await expect(s.orch.submit({ text: "Deel", toAgentId: s.content.id, attachments: [] }, s.seo.id, { parentTaskId: parent.id })).rejects.toThrow(/not active/);
+    expect(s.orch.subtasks(parent.id)).toHaveLength(0);
+  });
+
+  it("does not report an answer without a structured result as succeeded", async () => {
+    const s = setup(() => ({ text: "Ik heb het gedaan, denk ik." }));
+    const task = await s.orch.submit({ text: "Werk", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(final.status).toBe("done");
+    expect(final.result?.outcome).toBe("partially");
+    expect(s.runtime.calls).toHaveLength(2);
+    expect(ctx(s.runtime.calls[1]!)).toContain("was sent back once");
+  });
+
+  it("task_create reports back in the thread of the chat turn that called it", async () => {
+    const s = setup(() => done("Klaar."));
+    const threads = createThreadStore({ db: s.db });
+    const a = threads.create(s.chief.id, "A");
+    const b = threads.create(s.chief.id, "B");
+    const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
+    for (const [id, threadId] of [["run_a", a.id], ["run_b", b.id]] as const) {
+      s.events.publish({ type: "run.started", agentId: s.chief.id, runId: id, data: { id, agentId: s.chief.id, threadId, model: "fake", status: "running", skillsLoaded: [], usage, startedAt: "t" } });
+    }
+    const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+    await tool.handler({ text: "Audit van de homepage", toAgent: "seo" }, { agent: s.chief, runId: "run_a" });
+    await s.scheduler.idle();
+    expect(threads.messages(a.id).at(-1)?.text).toBe("Klaar.");
+    expect(threads.messages(b.id)).toHaveLength(0);
+  });
+});

@@ -48,6 +48,7 @@ describe("AgentRegistry", () => {
   it("installs templates as files and in the database; the chief of staff is unique", () => {
     const { registry, agentsDir, db, events } = setup();
     expect(registry.templates()).toHaveLength(9);
+    expect(() => registry.installTemplate("../agents/seo")).toThrow(/unknown agent template/);
     const chief = registry.ensureChiefOfStaff();
     expect(chief.isChiefOfStaff).toBe(true);
     expect(registry.ensureChiefOfStaff().id).toBe(chief.id);

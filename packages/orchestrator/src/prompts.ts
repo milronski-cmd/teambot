@@ -24,6 +24,8 @@ export type PromptName =
   | "subtask-results"
   | "delegation-refused"
   | "chat"
+  | "chat-history"
+  | "goal-review-context"
   | "tool-task-create"
   | "tool-task-status"
   | "tool-resource-claim";

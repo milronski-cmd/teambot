@@ -17,5 +17,7 @@
   "task.subtaskFailed": "Subtask failed: {{title}}",
   "goal.offTrack": "Goal behind schedule: {{title}}",
   "consult.title": "Advice requested: {{title}}",
-  "goalReview.title": "Goal review: {{title}}"
+  "goalReview.title": "Goal review: {{title}}",
+  "notify.paused": "Paused: {{title}}",
+  "task.untitled": "Task"
 }

@@ -53,6 +53,8 @@ export interface AgentRegistryImpl extends AgentRegistry {
 
 export const DEFAULT_MODEL = "role:act";
 const CHIEF_TEMPLATE = "chief-of-staff";
+/** Template slugs come from the API; they must stay inside the templates folder. */
+const SLUG = /^[a-z0-9-]+$/;
 
 export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl {
   const dir = deps.agentsDir ?? paths.agents();
@@ -190,6 +192,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   }
 
   function installTemplate(slug: string, overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+    if (!SLUG.test(slug)) throw new Error(`unknown agent template "${slug}"`);
     const targetSlug = overrides.slug ?? slug;
     const existing = get(targetSlug);
     if (existing) return existing;
@@ -250,10 +253,18 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   function watchDir(): () => void {
     mkdirSync(dir, { recursive: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const warn = (err: unknown) => deps.events?.publish({ type: "system", data: { level: "warn", message: `agents folder: ${err instanceof Error ? err.message : String(err)}` } });
     const w = watch(dir, () => {
       clearTimeout(timer);
-      timer = setTimeout(() => sync(), 300);
+      timer = setTimeout(() => {
+        try {
+          sync();
+        } catch (err) {
+          warn(err);
+        }
+      }, 300);
     });
+    w.on("error", warn);
     return () => {
       clearTimeout(timer);
       w.close();

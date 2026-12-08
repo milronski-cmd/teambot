@@ -17,5 +17,7 @@
   "task.subtaskFailed": "Subtaak mislukt: {{title}}",
   "goal.offTrack": "Doel achter op schema: {{title}}",
   "consult.title": "Advies gevraagd: {{title}}",
-  "goalReview.title": "Doelcontrole: {{title}}"
+  "goalReview.title": "Doelcontrole: {{title}}",
+  "notify.paused": "Gepauzeerd: {{title}}",
+  "task.untitled": "Taak"
 }

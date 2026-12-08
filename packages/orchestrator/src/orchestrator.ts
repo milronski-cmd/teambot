@@ -131,6 +131,8 @@ const userKey = (taskId: string) => `task:${taskId}:user`;
 const claimKey = (resource: string) => `claim:${resource}`;
 const runKey = (runId: string) => `run:${runId}`;
 
+const MAX_RUN_TEXTS = 500;
+
 const TASK_OUTCOMES: ReadonlySet<string> = new Set(["succeeded", "nothing-needed", "partially", "failed", "needs-decision"]);
 
 const addUsage = (a: Usage, b: Partial<Usage> | undefined): Usage => ({
@@ -149,7 +151,7 @@ const toEvidence = (e: EvidenceDraft, agentId: string): Evidence => ({
 
 const firstLine = (text: string, max = 80) => {
   const line = text.trim().split(/\r?\n/)[0] ?? "";
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line || "Taak";
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
 
 const significantWords = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4);
@@ -173,9 +175,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       if (!entry) {
         entry = { chunks: [], at: Date.now() };
         runText.set(e.runId, entry);
-        if (runText.size > 500) {
+        if (runText.size > MAX_RUN_TEXTS) {
           const cutoff = Date.now() - 3_600_000;
-          for (const [id, v] of runText) if (v.at < cutoff) runText.delete(id);
+          for (const [id, v] of runText) if (v.at < cutoff || runText.size > MAX_RUN_TEXTS) runText.delete(id);
         }
       }
       entry.chunks.push(e.data.delta);
@@ -188,15 +190,25 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return typeof run.output === "string" && run.output.length > 0 ? run.output : collected;
   };
 
+  /** Thread of each chat turn in progress, so tasks it creates report back in that thread. */
+  const runThread = new Map<string, string>();
   // The current run id lets cancel/pause stop a turn that is still going.
   events.subscribe(
     (e) => {
-      if (e.type !== "run.started" || !e.data.taskId) return;
+      if (e.type === "run.finished") {
+        runThread.delete(e.data.id);
+        return;
+      }
+      if (e.type !== "run.started") return;
+      if (!e.data.taskId) {
+        if (e.data.threadId) runThread.set(e.data.id, e.data.threadId);
+        return;
+      }
       const task = store.get(e.data.taskId);
       if (!task || isTerminal(task)) return;
       store.saveState({ ...store.state(e.data.taskId), currentRunId: e.data.id });
     },
-    (e) => e.type === "run.started",
+    (e) => e.type === "run.started" || e.type === "run.finished",
   );
 
   // Runs that returned before finishing (waiting for approval) resume the task when they end.
@@ -301,7 +313,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   // ── understand ───────────────────────────────────────────────────────────────────────
   async function understand(a: Assignment, owner: AgentDefinition): Promise<{ u: Understanding; usage?: Usage }> {
-    const fallback = Understanding.parse({ title: firstLine(a.text), type: a.type ?? "general", doneWhen: a.doneWhen ?? [] });
+    const fallback = Understanding.parse({ title: firstLine(a.text) || t(owner.language as Locale, "task.untitled"), type: a.type ?? "general", doneWhen: a.doneWhen ?? [] });
     let u = fallback;
     let usage: Usage | undefined;
     if (deps.models) {
@@ -334,6 +346,10 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   // ── submit ───────────────────────────────────────────────────────────────────────────
   async function submit(input: Assignment, from: "user" | string, opts: SubmitOptions = {}): Promise<Task> {
     const a = Assignment.parse(input);
+    if (opts.parentTaskId) {
+      const parent = store.get(opts.parentTaskId);
+      if (!parent || isTerminal(parent)) throw new Error(`parent task ${opts.parentTaskId} is not active`);
+    }
     const owner = a.toAgentId ? registry.get(a.toAgentId) : registry.chiefOfStaff();
     if (!owner || !owner.enabled) throw new Error(t(locale, "task.noAgent"));
     const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : await understand(a, owner);
@@ -433,7 +449,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       }),
       p().render("work-output", { schema: JSON.stringify(jsonSchemaOf(WorkOutput)), delegation: delegate ? "yes" : "no" }),
     ];
-    if (goalReview) ctx.push(`Goal review:\n${JSON.stringify(goalReview, null, 2)}`);
+    if (goalReview) ctx.push(p().render("goal-review-context", { review: JSON.stringify(goalReview, null, 2) }));
     if (deps.memory) {
       try {
         ctx.push(...(await deps.memory.contextFor(owner, task.goal)));
@@ -462,8 +478,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         });
         const parsed = WorkOutput.safeParse(res.json ?? parseStructured(res.text, WorkOutput));
         if (parsed.success) return { out: parsed.data, unstructured: false, usage: res.usage };
-      } catch {
-        // fall through to the unstructured result below
+      } catch (err) {
+        events.publish({ type: "system", data: { level: "warn", message: `output extraction failed: ${String(err)}` } });
       }
     }
     return { out: WorkOutput.parse({ outcome: "succeeded", summary: proseOf(text) }), unstructured: true };
@@ -497,9 +513,11 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return { errors, resolved };
   }
 
-  async function createSubtasks(task: Task, owner: AgentDefinition, resolved: { spec: SubtaskSpec; agent: AgentDefinition }[]): Promise<string[]> {
+  async function createSubtasks(task: Task, gen: number, owner: AgentDefinition, resolved: { spec: SubtaskSpec; agent: AgentDefinition }[]): Promise<string[]> {
     const ids: string[] = [];
     for (const { spec, agent } of resolved) {
+      // cancel/pause can run between two awaits; no new child for a parent that was stopped meanwhile.
+      guard(task.id, gen);
       const child = await submit(
         {
           text: spec.context ? `${spec.goal}\n\n${spec.context}` : spec.goal,
@@ -587,7 +605,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     let next: TaskState = { ...st, ladder: st.ladder + 1, lastFailure: reason };
     const lightweight = task.type === "consult";
     if (rung === "ask-colleague") {
-      const colleague = lightweight ? undefined : pickColleague(owner);
+      const colleague = lightweight || st.attempts >= limits.maxTurns ? undefined : pickColleague(owner);
       if (colleague) {
         store.recordStep(task.id, "ladder:ask-colleague", { reason, colleague: colleague.slug });
         const consult = await submit(
@@ -624,7 +642,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (task.status === "waiting-user") {
       if (st.answer === undefined) return wait(userKey(task.id));
       const fb = p().render("ladder-user-answer", { question: st.question ?? "", answer: st.answer || "-" });
-      const next: TaskState = { ...st, ladder: 0, feedback: [...st.feedback, fb].slice(-12) };
+      // The user's answer always gets at least one more turn, even when the question came on the last one.
+      const next: TaskState = { ...st, ladder: 0, attempts: Math.min(st.attempts, limits.maxTurns - 1), feedback: [...st.feedback, fb].slice(-12) };
       delete next.answer;
       delete next.question;
       store.saveState(next);
@@ -704,7 +723,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       task = store.get(task.id) ?? task;
       st = store.state(task.id);
       task = updateTask(task, { usage: addUsage(task.usage, run.usage) });
-      if (run.status === "waiting-approval" || run.status === "paused" || run.status === "running") {
+      // A run that has ended (endedAt) already emitted run.finished; waiting for it would park the task forever.
+      if (run.endedAt === undefined && (run.status === "waiting-approval" || run.status === "paused" || run.status === "running")) {
         store.saveState({ ...st, currentRunId: run.id });
         updateTask(task, { status: run.status === "waiting-approval" ? "waiting-approval" : "running" });
         setAgentStatus(owner.id, run.status === "waiting-approval" ? "waiting-approval" : "working", { taskId: task.id, runId: run.id });
@@ -716,6 +736,13 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (run.status === "failed" || run.status === "stopped") {
       if (ctl.signal.aborted) return EXIT;
       return climb(task, owner, st, run.error ?? `run ${run.status}`);
+    }
+    if (run.status === "paused" || run.status === "running" || run.status === "waiting-approval") {
+      // The runtime ended the turn without finishing it (budget or usage limit, no model): the user decides.
+      updateTask(task, { status: "paused" });
+      setAgentStatus(owner.id, "paused", { taskId: task.id, ...(run.error ? { detail: run.error } : {}) });
+      notify({ title: t(loc, "notify.paused", { title: task.title }), body: run.error ?? task.goal, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
+      return EXIT;
     }
 
     const { out, unstructured, usage } = await structure(text, task);
@@ -746,7 +773,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           return CONTINUE;
         }
         updateTask(task, { step: "delegate" });
-        const ids = await createSubtasks(task, owner, resolved);
+        const ids = await createSubtasks(task, st.gen, owner, resolved);
         guard(task.id, st.gen);
         store.recordStep(task.id, "delegate", { subtasks: ids });
         store.saveState({ ...st, subtaskIds: ids, delegationRounds: st.delegationRounds + 1, feedback: [], output: out });
@@ -791,6 +818,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
     const issues: string[] = [];
     if (!out.summary.trim()) issues.push(t(loc, "verify.noReason"));
+    if (st.unstructured) issues.push(t(loc, "verify.unstructured"));
     const needsEvidence = out.outcome === "succeeded" || out.outcome === "partially";
     if (needsEvidence && task.requiredEvidence.length > 0) {
       if (out.evidence.length === 0) for (const item of task.requiredEvidence) issues.push(t(loc, "verify.missingEvidence", { item }));
@@ -850,7 +878,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   async function advance(taskId: string, gen: number, ctl: Parameters<JobHandler>[1]): Promise<Step> {
-    for (let i = 0; i < 50; i++) {
+    const maxSteps = limits.maxTurns * 8 + 20;
+    for (let i = 0; i < maxSteps; i++) {
       guard(taskId, gen);
       const task = store.get(taskId);
       const st = store.state(taskId);
@@ -874,7 +903,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       }
       if (step.kind !== "continue") return step;
     }
-    throw new Error("task did not settle within 50 steps");
+    throw new Error(`task did not settle within ${maxSteps} steps`);
   }
 
   const handle: JobHandler = async (job: Job, ctl) => {
@@ -972,6 +1001,10 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (task.status === "paused") {
       updateTask(task, { status: "queued" });
       for (const child of store.children(taskId)) if (child.status === "paused") await resume(child.id);
+    } else if (task.status === "running") {
+      // A turn in progress: a second job would run the same agent on the same task twice.
+      const st = store.state(taskId);
+      if (!st.waitingOn && Date.now() - Date.parse(st.heartbeatAt ?? task.updatedAt) <= limits.staleMs) return;
     }
     enqueue(taskId);
   }
@@ -1055,7 +1088,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   async function chat(input: { text: string; agentId?: string; threadId?: string; channel?: ChannelKind }): Promise<{ run: Run; threadId: string }> {
     const agent = input.agentId ? registry.get(input.agentId) : registry.chiefOfStaff();
     if (!agent || !agent.enabled) throw new Error(t(locale, "task.noAgent"));
-    const threadId = input.threadId ?? threads.create(agent.id, firstLine(input.text, 60), input.channel ?? "app").id;
+    const threadId = input.threadId ?? threads.create(agent.id, firstLine(input.text, 60) || t(agent.language as Locale, "task.untitled"), input.channel ?? "app").id;
     const history = limits.chatHistory > 0 ? threads.messages(threadId, limits.chatHistory) : [];
     threads.append({ threadId, role: "user", text: input.text, cards: [] });
     const roster = contactable(agent).map((a) => `- ${a.slug} (${a.name}): ${a.role}`).join("\n") || "-";
@@ -1067,7 +1100,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         // recall is best effort for chat
       }
     }
-    if (history.length) context.push(`Conversation so far:\n${history.map((m) => `${m.role}: ${m.text}`).join("\n")}`);
+    if (history.length) context.push(p().render("chat-history", { history: history.map((m) => `${m.role}: ${m.text}`).join("\n") }));
     setAgentStatus(agent.id, "working");
     chatThreadOf.set(agent.id, threadId);
     let run: RunWithOutput;
@@ -1116,7 +1149,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           if (target.id !== ctx.agent.id && !(mayContact(ctx.agent, target) && teamAllows(ctx.agent, target))) {
             throw new Error(`you may not hand work to "${target.slug}"`);
           }
-          const threadId = chatThreadOf.get(ctx.agent.id);
+          const threadId = runThread.get(ctx.runId) ?? chatThreadOf.get(ctx.agent.id);
           const task = await submit(
             { text: a.text, toAgentId: target.id, ...(a.doneWhen ? { doneWhen: a.doneWhen } : {}), ...(a.priority ? { priority: a.priority } : {}), attachments: [] },
             ctx.agent.id,
