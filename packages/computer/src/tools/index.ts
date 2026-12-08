@@ -51,6 +51,25 @@ export interface ToolEntry {
 const REF = z.string().regex(/^[a-z]?\d*[a-z]\d+$/i, "a ref like e12 from browser_snapshot");
 const ACTION_TIMEOUT_MS = 15_000;
 
+/**
+ * After a click or Enter: if the page starts navigating within a moment (form submits are
+ * asynchronous), wait for the new document instead of reading the old one.
+ */
+async function act(page: Page, action: () => Promise<void>): Promise<void> {
+  let navigated = false;
+  const onNav = (frame: unknown) => {
+    if (frame === page.mainFrame()) navigated = true;
+  };
+  page.on("framenavigated", onNav);
+  try {
+    await action();
+    for (let i = 0; i < 10 && !navigated; i++) await new Promise((r) => setTimeout(r, 50));
+  } finally {
+    page.off("framenavigated", onNav);
+  }
+  if (navigated) await page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {});
+}
+
 function truncate(text: string, max: number): { text: string; truncated: boolean } {
   return text.length > max ? { text: `${text.slice(0, max)}\n…`, truncated: true } : { text, truncated: false };
 }
@@ -108,8 +127,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
 
   def("browser_click", z.object({ ref: REF }), { action: "write", capabilities: ["reads-untrusted", "external-change"] }, async ({ ref }, ctx) =>
     k.withPage(ctx, async (page) => {
-      await page.getByRef(ref).click({ timeout: ACTION_TIMEOUT_MS });
-      await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
+      await act(page, () => page.getByRef(ref).click({ timeout: ACTION_TIMEOUT_MS }));
       const info = await pageInfo(page);
       k.afterNavigation(ctx, info.url, page);
       return info;
@@ -123,10 +141,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
       k.withPage(ctx, async (page) => {
         const field = page.getByRef(ref);
         await field.fill(text, { timeout: ACTION_TIMEOUT_MS });
-        if (submit) {
-          await field.press("Enter", { timeout: ACTION_TIMEOUT_MS });
-          await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
-        }
+        if (submit) await act(page, () => field.press("Enter", { timeout: ACTION_TIMEOUT_MS }));
         return pageInfo(page);
       }),
   );

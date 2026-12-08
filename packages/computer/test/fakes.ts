@@ -22,6 +22,10 @@ class Emitter {
     };
     return this.on(ev, wrap);
   }
+  off(ev: string, fn: Handler): this {
+    this.handlers.set(ev, (this.handlers.get(ev) ?? []).filter((h) => h !== fn));
+    return this;
+  }
   emit(ev: string, ...args: unknown[]): void {
     for (const h of this.handlers.get(ev) ?? []) h(...args);
   }
@@ -40,6 +44,10 @@ export class FakeLocator {
   async click() {
     this.clicks++;
     this.page.log.push(`click ${this.selector}`);
+    if (this.page.clickNavigatesTo) {
+      this.page.currentUrl = this.page.clickNavigatesTo;
+      this.page.emit("framenavigated", this.page.mainFrame());
+    }
   }
   async fill(text: string) {
     this.filled.push(text);
@@ -69,6 +77,7 @@ export class FakePage extends Emitter {
   ctx: FakeContext;
   casting = false;
   onFrame: ((f: { data: Buffer; timestamp: number; viewportWidth: number; viewportHeight: number }) => void) | undefined;
+  clickNavigatesTo: string | undefined;
   /** Navigations to URLs matching this go to the login page instead. */
   redirectTo: string | undefined;
   constructor(ctx: FakeContext) {
@@ -77,6 +86,10 @@ export class FakePage extends Emitter {
   }
   context() {
     return this.ctx as unknown as BrowserContext;
+  }
+  readonly main = {};
+  mainFrame() {
+    return this.main;
   }
   isClosed() {
     return this.closed;

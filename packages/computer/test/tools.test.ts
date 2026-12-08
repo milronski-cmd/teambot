@@ -85,7 +85,8 @@ describe("browser tools", () => {
     const snap = (await tool("browser_snapshot").handler({}, ctxFor(a))) as { snapshot: string; truncated: boolean };
     expect(snap.truncated).toBe(true);
     expect(snap.snapshot).toContain("[ref=e2]");
-    await tool("browser_click").handler({ ref: "e2" }, ctxFor(a));
+    page.clickNavigatesTo = "https://example.org/next";
+    expect(await tool("browser_click").handler({ ref: "e2" }, ctxFor(a))).toMatchObject({ url: "https://example.org/next" });
     await tool("browser_type").handler({ ref: "f1e3", text: "hello", submit: true }, ctxFor(a));
     expect(page.log).toEqual(expect.arrayContaining(["click ref=e2", "fill ref=f1e3 hello", "press ref=f1e3 Enter"]));
     expect(await tool("browser_extract").handler({}, ctxFor(a))).toMatchObject({ text: "Hello page", truncated: false });
