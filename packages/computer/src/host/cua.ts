@@ -1,6 +1,5 @@
-// Adapted from OpenMausBot electron/cua.mjs and electron/cua-linux-runtime.cjs
-// (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors): driver discovery on Windows,
-// the embedded `serve` / `mcp --embedded --socket` pairing and the driver environment.
+// Adapted from OpenMausBot electron/cua.mjs, electron/cua-linux-runtime.cjs (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
+// Driver discovery on Windows, the embedded `serve` / `mcp --embedded --socket` pairing and the driver environment.
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,13 +66,3 @@ export function cuaMcpCommand(binary: string, socket: string): CuaCommand {
     env: { ...CUA_ENV, CUA_DRIVER_EMBEDDED: "1", CUA_DRIVER_HOST_BUNDLE_ID: HOST_BUNDLE_ID },
   };
 }
-
-/** Driver tools that only look. Everything else that is allowed takes mouse or keyboard. */
-export const HOST_READ_TOOLS = new Set([
-  "screenshot", "get_accessibility_tree", "get_window_state", "get_desktop_state", "list_windows", "list_apps", "get_screen_size", "zoom",
-]);
-
-/** Driver tools that act on the desktop and are offered to agents. Upkeep, recording and batch runners are not. */
-export const HOST_ACTION_TOOLS = new Set([
-  "click", "double_click", "right_click", "drag", "scroll", "type_text", "press_key", "hotkey", "move_cursor", "launch_app", "bring_to_front", "set_value",
-]);

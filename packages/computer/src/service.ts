@@ -143,7 +143,8 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   async function applyTo(rec: AgentComputer, context: BrowserContext): Promise<{ applied: string[]; missing: string[] }> {
     const all = deps.vault.logins().filter((l) => l.kind === "browser-session");
     const agent = agentOf(rec.agentId, rec.agent);
-    const permitted = permittedLogins(all, rec.agentId, agent);
+    // An agent the registry does not know gets no logins at all.
+    const permitted = deps.agents && !agent ? [] : permittedLogins(all, rec.agentId, agent);
     const permittedIds = new Set(permitted.map((l) => l.id));
     for (const l of all) {
       if (permittedIds.has(l.id)) continue;

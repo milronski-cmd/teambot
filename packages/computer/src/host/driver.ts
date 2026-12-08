@@ -1,3 +1,5 @@
+// Adapted from OpenMausBot electron/cua-linux-runtime.cjs (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
+// How the private cua-driver daemon is spawned (stdin kept open for parent liveness, no shell, hidden window).
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

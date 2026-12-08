@@ -1,6 +1,5 @@
-// Container argument layout adapted from OpenMausBot server/container-computer.ts
-// (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors): runtime preference on Windows,
-// podman keep-id, loopback-only viewer port, private IPC/cgroup namespaces, labels.
+// Adapted from OpenMausBot server/container-computer.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
+// Runtime preference on Windows, podman keep-id, loopback-only viewer port, private IPC/cgroup namespaces, labels.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

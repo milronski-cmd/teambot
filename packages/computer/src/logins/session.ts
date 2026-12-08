@@ -1,5 +1,4 @@
 import type { BrowserContext } from "playwright-core";
-import type { Login } from "@teambot/contracts";
 import { cookieDomainMatches, originMatches } from "../util/sites.ts";
 
 export interface StoredCookie {
@@ -78,10 +77,6 @@ export function looksLikeLoginWall(url: string, hasPasswordField: boolean): bool
   } catch {
     return false;
   }
-}
-
-export function statusFor(verdict: SessionVerdict): Login["status"] {
-  return verdict;
 }
 
 /**

@@ -107,6 +107,14 @@ describe("logins in agent browsers", () => {
     expect(events.seen).toEqual([]);
   });
 
+  it("gives an agent the registry does not know no logins at all", async () => {
+    vault.list = [login("lg_shop", { allowedAgentIds: ["agt_ghost"], status: "ok" })];
+    await storeSession("lg_shop", [cookie("sid", ".lg_shop.example", soon)]);
+    make();
+    expect(await svc.applyLogins("agt_ghost")).toEqual({ applied: [], missing: [] });
+    expect(launcher.last.cookieJar).toEqual([]);
+  });
+
   it("reports logins without a usable session as missing", async () => {
     vault.list = [
       login("lg_new", { allowedAgentIds: ["agt_1"] }),
