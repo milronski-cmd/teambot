@@ -11,12 +11,14 @@ export interface Win32HotkeyDeps {
   parentPid: number;
   bindings: Win32Binding[];
   onHotkey: () => void;
+  /** The helper exited after a successful start without stop(): the hotkey no longer works. */
+  onExit?: (reason: string) => void;
   log?: Log;
   readyTimeoutMs?: number;
   powershell?: string;
 }
 
-export type Win32HotkeyResult = { ok: true; registered: number } | { ok: false; reason: string };
+export type Win32HotkeyResult = { ok: true; registered: number } | { ok: false; reason: string; taken?: boolean };
 
 const ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
 
@@ -81,7 +83,7 @@ export function createWin32HotkeyHelper(deps: Win32HotkeyDeps): Win32HotkeyHelpe
               if (registered > 0) settle({ ok: true, registered });
               else {
                 const taken = failures.includes(ERROR_HOTKEY_ALREADY_REGISTERED);
-                settle({ ok: false, reason: taken ? "already in use by another program" : `RegisterHotKey failed (${failures.join(", ") || "unknown"})` });
+                settle(taken ? { ok: false, reason: "already in use by another program", taken } : { ok: false, reason: `RegisterHotKey failed (${failures.join(", ") || "unknown"})` });
                 proc.kill();
               }
             }
@@ -96,7 +98,10 @@ export function createWin32HotkeyHelper(deps: Win32HotkeyDeps): Win32HotkeyHelpe
         proc.on("exit", (code) => {
           if (child === proc) child = undefined;
           if (!settled) settle({ ok: false, reason: `helper exited (${code})${stderr ? `: ${stderr.trim().split(/\r?\n/)[0]}` : ""}` });
-          else if (!stopped) log.warn(`stop hotkey helper exited (${code})`);
+          else if (!stopped) {
+            log.warn(`stop hotkey helper exited (${code})`);
+            deps.onExit?.(`helper exited (${code})`);
+          }
         });
       });
     },

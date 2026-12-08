@@ -35,11 +35,11 @@ describe("tray", () => {
   it("says when the hotkey is not working and disables stop while the engine is down", () => {
     const items = trayMenuTemplate({
       t: nl, view: view({ engine: { kind: "failed", detail: "x" }, ownEngine: false }),
-      hotkey: { hotkey: "Ctrl+Alt+Pause", active: false, backend: "win32", reason: "already in use by another program" },
+      hotkey: { hotkey: "Ctrl+Alt+Pause", active: false, backend: "win32", problem: "taken", reason: "already in use by another program" },
       actions: actions(), openAtLogin: undefined,
     });
     expect(items.find((i) => i.label === "Alle agents stoppen")?.enabled).toBe(false);
-    expect(items.some((i) => i.label === "Stopsneltoets Ctrl+Alt+Pause werkt niet: already in use by another program")).toBe(true);
+    expect(items.some((i) => i.label === "Stopsneltoets Ctrl+Alt+Pause werkt niet: een ander programma gebruikt deze toets al")).toBe(true);
     expect(items.some((i) => i.label === "Starten bij aanmelden")).toBe(false);
     expect(items.at(-1)!.label).toBe("TeamBot afsluiten");
   });

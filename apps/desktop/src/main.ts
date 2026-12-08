@@ -105,6 +105,8 @@ async function main(): Promise<void> {
     fork: () => {
       const entry = join(here, bundled ? "engine-host.mjs" : "engine-host.ts");
       const child = utilityProcess.fork(entry, [], { env: engineEnv(), stdio: "pipe", serviceName: "TeamBot Engine" });
+      // Without a listener an "error" event would throw in the shell's main process; "exit" follows it anyway.
+      child.on("error", (type, location) => engineLog.raw(`engine utility process ${type} at ${location}\n`));
       child.stdout?.on("data", (d: Buffer) => engineLog.raw(String(d)));
       child.stderr?.on("data", (d: Buffer) => engineLog.raw(String(d)));
       return child;
@@ -168,13 +170,14 @@ async function main(): Promise<void> {
         lang: locale,
         ...hooks,
       }),
-    createHotkey: (onPress) =>
+    createHotkey: (onPress, onChange) =>
       createStopHotkey({
         globalShortcut,
         onPress,
+        onChange,
         log,
         ...(process.platform === "win32" && existsSync(hotkeyScript)
-          ? { win32: (bindings, onHotkey) => createWin32HotkeyHelper({ spawn, scriptPath: hotkeyScript, parentPid: process.pid, bindings, onHotkey, log }) }
+          ? { win32: (bindings, onHotkey, onExit) => createWin32HotkeyHelper({ spawn, scriptPath: hotkeyScript, parentPid: process.pid, bindings, onHotkey, onExit, log }) }
           : {}),
       }),
   });

@@ -4,7 +4,7 @@ import type { DesktopConfig } from "./config.ts";
 import type { EngineClient } from "./engine/client.ts";
 import { createEventStream as defaultEventStream, type EventStream, type EventStreamDeps } from "./engine/events.ts";
 import type { EngineState, EngineSupervisor } from "./engine/supervisor.ts";
-import type { HotkeyStatus, StopHotkey } from "./hotkey/index.ts";
+import { hotkeyProblemText, type HotkeyStatus, type StopHotkey } from "./hotkey/index.ts";
 import type { DesktopLocale, Translate } from "./i18n.ts";
 import { errorText, type Log } from "./log.ts";
 import { createNeedsYouNotifier, NOTIFICATION_EVENT_TYPES, type DesktopNotice } from "./notifications.ts";
@@ -17,6 +17,9 @@ import type { TrayActions, TrayController } from "./ui/tray.ts";
 import type { MainWindowController } from "./ui/window.ts";
 
 /** Event types the shell subscribes to; streaming deltas (run.text, run.reasoning) are not among them. */
+/** A stop hotkey whose helper died is re-registered at most this often; otherwise the user is told. */
+const HOTKEY_HEAL_INTERVAL_MS = 5 * 60_000;
+
 export const SHELL_EVENT_TYPES: ReadonlySet<string> = new Set([...STATUS_EVENT_TYPES, ...PC_CONTROL_EVENT_TYPES, ...NOTIFICATION_EVENT_TYPES]);
 
 export interface DesktopAppDeps {
@@ -32,7 +35,8 @@ export interface DesktopAppDeps {
   createTray: (actions: TrayActions) => TrayController;
   createWindow: (hooks: { onRetry: () => void; onHiddenToTray: () => void; onHide: () => void }) => MainWindowController;
   createIndicator: (hooks: { onStop: () => void; hotkeyLabel: () => string | undefined; agentName: (id: string | undefined) => string }) => PcControlIndicator;
-  createHotkey: (onPress: () => void) => StopHotkey;
+  /** onChange: the hotkey stopped working on its own (Win32 helper gone). */
+  createHotkey: (onPress: () => void, onChange: (s: HotkeyStatus) => void) => StopHotkey;
   openLogs: () => void;
   /** Called after cleanup to end the process (app.exit / app.quit). */
   exit: () => void;
@@ -84,7 +88,18 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
     onStopped: () => pc.clear(),
   });
 
-  const hotkey = deps.createHotkey(() => void stopAll());
+  let lastHeal = -Infinity;
+  const hotkey = deps.createHotkey(() => void stopAll(), (st) => {
+    if (quitting || st.active) return;
+    log.warn(`stop hotkey ${st.hotkey} stopped working: ${st.reason ?? "unknown"}`);
+    if (Date.now() - lastHeal > HOTKEY_HEAL_INTERVAL_MS) {
+      lastHeal = Date.now();
+      void applyHotkey(hotkeyText);
+      return;
+    }
+    deps.notify({ title: t("notify.hotkeyFailed.title"), body: t("notify.hotkeyFailed.body", { hotkey: st.hotkey, reason: hotkeyProblemText(t, st) }), urgent: false });
+    refreshTray();
+  });
 
   const actions: TrayActions = {
     open: () => mainWindow.show(),
@@ -122,7 +137,7 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
     const st: HotkeyStatus = await hotkey.set(text);
     if (!st.active && (before.active || before.hotkey !== st.hotkey || before.reason !== st.reason)) {
       log.warn(`stop hotkey ${st.hotkey || text} not active: ${st.reason ?? "unknown"}`);
-      deps.notify({ title: t("notify.hotkeyFailed.title"), body: t("notify.hotkeyFailed.body", { hotkey: st.hotkey || text, reason: st.reason ?? "" }), urgent: false });
+      deps.notify({ title: t("notify.hotkeyFailed.title"), body: t("notify.hotkeyFailed.body", { hotkey: st.hotkey || text, reason: hotkeyProblemText(t, st) }), urgent: false });
     } else if (st.active && !before.active) log.info(`stop hotkey ${st.hotkey} active (${st.backend})`);
     refreshTray();
   };

@@ -1,5 +1,5 @@
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
-import type { HotkeyStatus } from "../hotkey/index.ts";
+import { hotkeyProblemText, type HotkeyStatus } from "../hotkey/index.ts";
 import type { Translate } from "../i18n.ts";
 import type { StatusView, TrayLevel } from "../status.ts";
 import { trayIconPngs } from "./icons.ts";
@@ -60,7 +60,7 @@ export function trayMenuTemplate(input: { t: Translate; view: StatusView; hotkey
     },
   ];
   if (!hotkey.active && hotkey.hotkey) {
-    items.push({ label: t("tray.hotkeyUnavailable", { hotkey: hotkey.hotkey, reason: hotkey.reason ?? "" }), enabled: false });
+    items.push({ label: t("tray.hotkeyUnavailable", { hotkey: hotkey.hotkey, reason: hotkeyProblemText(t, hotkey) }), enabled: false });
   }
   items.push({ type: "separator" });
   if (view.engine.kind === "failed" || view.engine.kind === "stopped" || view.ownEngine) {

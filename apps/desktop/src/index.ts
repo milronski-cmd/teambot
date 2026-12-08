@@ -11,7 +11,7 @@ export { createStatusModel, engineLine, STATUS_EVENT_TYPES, type StatusModel, ty
 export { createPcControlTracker, HOST_CONTROL_EVENT, HOST_READ_TOOLS, isHostTool, PC_CONTROL_EVENT_TYPES, type PcControlTracker, type PcControlState } from "./pc-control.ts";
 export { createNeedsYouNotifier, NOTIFICATION_EVENT_TYPES, type NeedsYouNotifier, type NeedsYouNotifierDeps, type DesktopNotice } from "./notifications.ts";
 export { createStopAll, type StopAllDeps, type StopAllOutcome } from "./stop-all.ts";
-export { createStopHotkey, type StopHotkey, type StopHotkeyDeps, type HotkeyStatus } from "./hotkey/index.ts";
+export { createStopHotkey, hotkeyProblemText, type StopHotkey, type StopHotkeyDeps, type HotkeyStatus, type HotkeyProblem } from "./hotkey/index.ts";
 export { parseHotkey, formatHotkey, toElectronAccelerator, toWin32Bindings, type Hotkey, type Win32Binding } from "./hotkey/parse.ts";
 export { createWin32HotkeyHelper, parseHelperLine, type Win32HotkeyDeps, type Win32HotkeyHelper } from "./hotkey/win32-helper.ts";
 export { createTrayController, trayMenuTemplate, trayTooltip, type TrayController, type TrayDeps, type TrayActions } from "./ui/tray.ts";

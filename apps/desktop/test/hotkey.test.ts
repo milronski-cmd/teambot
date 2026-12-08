@@ -4,9 +4,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createStopHotkey, createWin32HotkeyHelper, formatHotkey, parseHelperLine, parseHotkey, toElectronAccelerator, toWin32Bindings,
-  type Win32HotkeyHelper,
+  createStopHotkey, createWin32HotkeyHelper, formatHotkey, hotkeyProblemText, parseHelperLine, parseHotkey, toElectronAccelerator, toWin32Bindings,
+  type HotkeyStatus, type Win32HotkeyHelper,
 } from "../src/index.ts";
+import { nl } from "./helpers.ts";
 
 describe("parseHotkey", () => {
   it("parses the default Ctrl+Alt+Pause and aliases", () => {
@@ -51,10 +52,10 @@ const fakeShortcut = (accept = true) => {
 };
 
 const fakeHelper = (result: Awaited<ReturnType<Win32HotkeyHelper["start"]>>) => {
-  const made: { bindings: unknown; fire: () => void; stop: ReturnType<typeof vi.fn> }[] = [];
-  const factory = (bindings: unknown, onHotkey: () => void): Win32HotkeyHelper => {
+  const made: { bindings: unknown; fire: () => void; exit: (reason: string) => void; stop: ReturnType<typeof vi.fn> }[] = [];
+  const factory = (bindings: unknown, onHotkey: () => void, onExit: (reason: string) => void): Win32HotkeyHelper => {
     const stop = vi.fn();
-    made.push({ bindings, fire: onHotkey, stop });
+    made.push({ bindings, fire: onHotkey, exit: onExit, stop });
     return { start: async () => result, stop };
   };
   return { made, factory };
@@ -92,14 +93,33 @@ describe("createStopHotkey", () => {
 
   it("reports why a hotkey is not active instead of throwing", async () => {
     const taken = createStopHotkey({ globalShortcut: fakeShortcut(false), onPress: () => {} });
-    expect(await taken.set("Ctrl+Alt+F12")).toMatchObject({ active: false, reason: "already in use by another program" });
+    expect(await taken.set("Ctrl+Alt+F12")).toMatchObject({ active: false, problem: "taken", reason: "already in use by another program" });
     const noWin32 = createStopHotkey({ globalShortcut: fakeShortcut(), onPress: () => {} });
-    expect(await noWin32.set("Ctrl+Alt+Pause")).toMatchObject({ active: false, backend: "none" });
-    expect(await noWin32.set("nonsense+")).toMatchObject({ active: false, reason: "not a valid hotkey" });
-    const helper = fakeHelper({ ok: false, reason: "already in use by another program" });
+    expect(await noWin32.set("Ctrl+Alt+Pause")).toMatchObject({ active: false, backend: "none", problem: "unsupported" });
+    expect(await noWin32.set("nonsense+")).toMatchObject({ active: false, problem: "invalid", reason: "not a valid hotkey" });
+    const helper = fakeHelper({ ok: false, reason: "already in use by another program", taken: true });
     const failing = createStopHotkey({ globalShortcut: fakeShortcut(), win32: helper.factory, onPress: () => {} });
-    expect(await failing.set("Ctrl+Alt+Pause")).toMatchObject({ active: false, backend: "win32", reason: "already in use by another program" });
+    const st = await failing.set("Ctrl+Alt+Pause");
+    expect(st).toMatchObject({ active: false, backend: "win32", problem: "taken" });
     expect(helper.made[0]!.stop).toHaveBeenCalled();
+    expect(hotkeyProblemText(nl, st)).toBe("een ander programma gebruikt deze toets al");
+    expect(hotkeyProblemText(nl, { hotkey: "X", active: false, backend: "win32", problem: "failed", reason: "RegisterHotKey failed (5)" })).toBe("registreren is mislukt (RegisterHotKey failed (5))");
+  });
+
+  it("reports a Win32 helper that stops on its own (the hotkey no longer works), but not one it stopped itself", async () => {
+    const helper = fakeHelper({ ok: true, registered: 2 });
+    const changes: HotkeyStatus[] = [];
+    const hk = createStopHotkey({ globalShortcut: fakeShortcut(), win32: helper.factory, onPress: () => {}, onChange: (s) => changes.push(s) });
+    await hk.set("Ctrl+Alt+Pause");
+    helper.made[0]!.exit("helper exited (1)");
+    expect(hk.status()).toMatchObject({ active: false, problem: "lost", reason: "helper exited (1)" });
+    expect(changes).toHaveLength(1);
+    await hk.set("Ctrl+Alt+Pause");
+    expect(hk.status().active).toBe(true);
+    await hk.set("Ctrl+Alt+F11");
+    helper.made[1]!.exit("helper exited (1)");
+    expect(changes).toHaveLength(1);
+    expect(hk.status()).toMatchObject({ active: true, hotkey: "Ctrl+Alt+F11" });
   });
 
   it("switching hotkeys releases the old registration", async () => {
@@ -153,12 +173,31 @@ describe("win32 hotkey helper protocol", () => {
     expect(child.kill).toHaveBeenCalled();
   });
 
+  it("tells the shell when a running helper exits on its own", async () => {
+    const child = fakeChild();
+    const onExit = vi.fn();
+    const helper = createWin32HotkeyHelper({ spawn: () => child as unknown as ChildProcess, scriptPath: "x", parentPid: 1, bindings: [{ mods: 1, vk: 19 }], onHotkey: () => {}, onExit });
+    const started = helper.start();
+    child.stdout.write("registered 1\nready\n");
+    await expect(started).resolves.toMatchObject({ ok: true });
+    child.emit("exit", 1);
+    expect(onExit).toHaveBeenCalledWith("helper exited (1)");
+    const again = fakeChild();
+    const stopped = createWin32HotkeyHelper({ spawn: () => again as unknown as ChildProcess, scriptPath: "x", parentPid: 1, bindings: [{ mods: 1, vk: 19 }], onHotkey: () => {}, onExit });
+    const s2 = stopped.start();
+    again.stdout.write("registered 1\nready\n");
+    await s2;
+    stopped.stop();
+    again.emit("exit", 1);
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
   it("explains a hotkey that another program holds", async () => {
     const child = fakeChild();
     const helper = createWin32HotkeyHelper({ spawn: () => child as unknown as ChildProcess, scriptPath: "x", parentPid: 1, bindings: [{ mods: 1, vk: 19 }], onHotkey: () => {} });
     const started = helper.start();
     child.stdout.write("failed 1 1409\nready\n");
-    await expect(started).resolves.toEqual({ ok: false, reason: "already in use by another program" });
+    await expect(started).resolves.toEqual({ ok: false, reason: "already in use by another program", taken: true });
   });
 
   it("fails cleanly when PowerShell cannot start", async () => {

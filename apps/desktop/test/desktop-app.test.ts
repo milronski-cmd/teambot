@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDesktopApp, createEventStream, type EventStream, createDesktopPrefs, createEngineClient, createEngineSupervisor, createStopHotkey, resolveDesktopConfig, silentLog,
-  SHELL_EVENT_TYPES, type DesktopNotice, type EngineChild, type EngineClient, type EngineState, type EngineSupervisor, type EventStreamDeps, type PcControlState, type TrayActions,
+  SHELL_EVENT_TYPES, type DesktopAppDeps, type DesktopNotice, type EngineChild, type EngineClient, type EngineState, type EngineSupervisor, type EventStreamDeps,
+  type HotkeyStatus, type PcControlState, type TrayActions,
 } from "../src/index.ts";
 import { startEngine, type FakeEngine } from "./fixtures/fake-engine.ts";
 import { nl, toolCall } from "./helpers.ts";
@@ -63,36 +64,60 @@ describe("createDesktopApp", () => {
   });
 });
 
-describe("createDesktopApp engine restarts", () => {
-  it("drops the cached session token before the window loads a (re)started engine", async () => {
+/** createDesktopApp with plain fakes (no engine, no Electron). */
+function fakeShell(over: Partial<DesktopAppDeps> = {}) {
+  let onState: ((s: EngineState) => void) | undefined;
+  const supervisor = {
+    start: async () => ({ kind: "idle" }) as EngineState, restart: vi.fn(), stop: vi.fn(async () => {}), kill: () => false, recheck: vi.fn(),
+    state: () => ({ kind: "idle" }) as EngineState, owns: () => true,
+    onState: (l: (s: EngineState) => void) => ((onState = l), () => {}),
+  } as unknown as EngineSupervisor;
+  const client = {
+    baseUrl: "http://127.0.0.1:1", health: async () => undefined, token: async () => undefined, invalidateToken: () => {},
+    stopAll: vi.fn(), settings: async () => undefined, agents: async () => [], approvals: async () => [], shutdown: async () => false,
+  } as unknown as EngineClient;
+  const home = mkdtempSync(join(tmpdir(), "tb-desktop-fake-"));
+  const notices: DesktopNotice[] = [];
+  const app = createDesktopApp({
+    config: resolveDesktopConfig({ env: { TEAMBOT_HOME: home, TEAMBOT_PORT: "1" }, argv: ["x", "--hidden"] }),
+    t: nl, log: silentLog, client, supervisor,
+    prefs: createDesktopPrefs({ file: join(home, "desktop.json") }),
+    autostart: { apply: async () => ({ loginItem: false, engine: "own" }), enabled: () => undefined, set: () => {} },
+    notify: (n) => notices.push(n), openLogs: () => {}, exit: () => {},
+    createTray: () => ({ update: vi.fn(), destroy: vi.fn() }),
+    createWindow: () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), destroy: vi.fn() }),
+    createIndicator: () => ({ update: vi.fn(), destroy: vi.fn() }),
+    createHotkey: () => ({ set: async (h: string) => ({ hotkey: h, active: true, backend: "electron" as const }), status: () => ({ hotkey: "", active: false, backend: "none" as const }), dispose: () => {} }),
+    createEventStream: () => ({ start: () => {}, close: () => {}, lastSeq: () => undefined, connected: () => false }),
+    ...over,
+  });
+  return { app, client, notices, emit: (s: EngineState) => onState!(s) };
+}
+
+describe("createDesktopApp with fakes", () => {
+  it("drops the cached session token before the window loads a (re)started engine", () => {
     const order: string[] = [];
-    let onState: ((s: EngineState) => void) | undefined;
-    const supervisor = {
-      start: async () => ({ kind: "idle" }) as EngineState, restart: vi.fn(), stop: vi.fn(async () => {}), kill: () => false, recheck: vi.fn(),
-      state: () => ({ kind: "idle" }) as EngineState, owns: () => true,
-      onState: (l: (s: EngineState) => void) => ((onState = l), () => {}),
-    } as unknown as EngineSupervisor;
-    const client = {
-      baseUrl: "http://127.0.0.1:1", health: async () => undefined, token: async () => undefined, invalidateToken: () => void order.push("invalidate"),
-      stopAll: vi.fn(), settings: async () => undefined, agents: async () => [], approvals: async () => [], shutdown: async () => false,
-    } as unknown as EngineClient;
-    const home = mkdtempSync(join(tmpdir(), "tb-desktop-restart-"));
-    createDesktopApp({
-      config: resolveDesktopConfig({ env: { TEAMBOT_HOME: home, TEAMBOT_PORT: "1" }, argv: ["x", "--hidden"] }),
-      t: nl, log: silentLog, client, supervisor,
-      prefs: createDesktopPrefs({ file: join(home, "desktop.json") }),
-      autostart: { apply: async () => ({ loginItem: false, engine: "own" }), enabled: () => undefined, set: () => {} },
-      notify: () => {}, openLogs: () => {}, exit: () => {},
-      createTray: () => ({ update: vi.fn(), destroy: vi.fn() }),
+    const shell = fakeShell({
       createWindow: () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: (s: EngineState) => void order.push(`window:${s.kind}`), destroy: vi.fn() }),
-      createIndicator: () => ({ update: vi.fn(), destroy: vi.fn() }),
-      createHotkey: () => ({ set: async (h: string) => ({ hotkey: h, active: true, backend: "electron" as const }), status: () => ({ hotkey: "", active: false, backend: "none" as const }), dispose: () => {} }),
-      createEventStream: () => ({ start: () => {}, close: () => {}, lastSeq: () => undefined, connected: () => false }),
     });
-    onState!({ kind: "running", mode: "own" });
-    onState!({ kind: "restarting", attempt: 1, delayMs: 1, detail: "crash" });
-    onState!({ kind: "running", mode: "own" });
+    shell.client.invalidateToken = () => void order.push("invalidate");
+    shell.emit({ kind: "running", mode: "own" });
+    shell.emit({ kind: "restarting", attempt: 1, delayMs: 1, detail: "crash" });
+    shell.emit({ kind: "running", mode: "own" });
     expect(order).toEqual(["invalidate", "window:running", "window:restarting", "invalidate", "window:running"]);
+  });
+
+  it("re-registers a stop hotkey whose helper died, quietly; a second loss soon after is told to the user", async () => {
+    let onChange: ((s: HotkeyStatus) => void) | undefined;
+    const set = vi.fn(async (h: string): Promise<HotkeyStatus> => ({ hotkey: h, active: true, backend: "win32" }));
+    const lost: HotkeyStatus = { hotkey: "Ctrl+Alt+Pause", active: false, backend: "win32", problem: "lost", reason: "helper exited (1)" };
+    const shell = fakeShell({ createHotkey: (_p, c) => ((onChange = c), { set, status: () => lost, dispose: () => {} }) });
+    onChange!(lost);
+    await vi.waitFor(() => expect(set).toHaveBeenCalledWith("Ctrl+Alt+Pause"));
+    expect(shell.notices).toHaveLength(0);
+    onChange!(lost);
+    expect(set).toHaveBeenCalledOnce();
+    expect(shell.notices.at(-1)?.body).toContain("het hulpje voor de sneltoets is gestopt");
   });
 });
 
