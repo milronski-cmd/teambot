@@ -195,8 +195,10 @@ describe("host tools", () => {
     const viewer = agent("agt_view", { pc: "view" });
     const shot = (await tool("computer_screenshot").handler({}, ctxFor(viewer))) as { images: { path: string }[] };
     expect(readFileSync(shot.images[0]!.path, "utf8")).toBe("png");
+    await tool("computer_accessibility_tree").handler({}, ctxFor(viewer));
+    await tool("computer_accessibility_tree").handler({ pid: 4, window_id: 7 }, ctxFor(viewer));
     await expect(tool("computer_click").handler({ x: 1, y: 2 }, ctxFor(viewer))).rejects.toThrow(/only look/);
-    expect(calls.map((c) => c.name)).toEqual(["screenshot"]);
+    expect(calls.map((c) => c.name)).toEqual(["screenshot", "get_accessibility_tree", "get_window_state"]);
   });
 
   it("asks approval at 'operate-with-approval' and remembers an always-for-agent answer", async () => {

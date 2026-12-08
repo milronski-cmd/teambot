@@ -238,7 +238,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
     );
   const loose = z.record(z.string(), z.unknown());
   hostTool("computer_screenshot", "screenshot", false, loose);
-  hostTool("computer_accessibility_tree", "get_window_state", false, loose);
+  hostTool("computer_accessibility_tree", (a) => (a["pid"] !== undefined && a["window_id"] !== undefined ? "get_window_state" : "get_accessibility_tree"), false, loose);
   hostTool("computer_click", "click", true, loose);
   hostTool("computer_type", "type_text", true, z.object({ text: z.string() }).catchall(z.unknown()));
   hostTool("computer_key", (a) => (Array.isArray(a["keys"]) ? "hotkey" : "press_key"), true,
