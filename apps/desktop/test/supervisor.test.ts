@@ -124,6 +124,33 @@ describe("createEngineSupervisor", () => {
     expect(env.sup.kill("again")).toBe(false);
   });
 
+  it("restart() during a pending retry really starts again (does not join the abandoned attempt)", async () => {
+    const env = setup({ onFork: (c, n) => setImmediate(() => (n === 1 ? c.emit("exit", 1) : env.listen(true))) });
+    const restarted = new Promise<EngineState>((resolve) => {
+      const off = env.sup.onState((s) => {
+        if (s.kind !== "restarting") return;
+        off();
+        resolve(env.sup.restart());
+      });
+    });
+    void env.sup.start();
+    await expect(restarted).resolves.toMatchObject({ kind: "running", mode: "own" });
+    expect(env.sup.state()).toMatchObject({ kind: "running", mode: "own" });
+  });
+
+  it("stop() during the wait for a service engine ends the wait and never reports the late engine", async () => {
+    let up = false;
+    const env = setup({ up: () => up, externalWaitMs: 60_000 });
+    const started = env.sup.start();
+    await vi.waitFor(() => expect(env.client.health).toHaveBeenCalled());
+    await env.sup.stop();
+    up = true;
+    await expect(started).resolves.toEqual({ kind: "stopped" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(env.sup.state()).toEqual({ kind: "stopped" });
+    expect(env.children).toHaveLength(0);
+  });
+
   it("recheck() forks an own engine when the external one is gone", async () => {
     let externalUp = true;
     const env = setup({ up: () => externalUp || env.children.length > 0 });

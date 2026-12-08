@@ -83,7 +83,7 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
   let readySince: number | undefined;
   let stopping = false;
   let generation = 0;
-  let starting: Promise<EngineState> | undefined;
+  let starting: { gen: number; promise: Promise<EngineState> } | undefined;
 
   const set = (s: EngineState) => {
     current = s;
@@ -156,18 +156,28 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
     const wasStable = readySince !== undefined && now() - readySince >= stableUptimeMs;
     readySince = undefined;
     log.warn(`engine exited after start (code ${code}): ${detail}`);
-    void run(gen, wasStable ? 0 : 1, detail);
+    void track(gen, run(gen, wasStable ? 0 : 1, detail));
   };
 
-  const attach = async (waitMs: number): Promise<EngineState | undefined> => {
+  /** One start sequence per generation: start() joins it, stop()/kill() end it by moving to the next generation. */
+  const track = (gen: number, p: Promise<EngineState>): Promise<EngineState> => {
+    const promise = p.finally(() => {
+      if (starting?.gen === gen) starting = undefined;
+    });
+    starting = { gen, promise };
+    return promise;
+  };
+
+  const attach = async (gen: number, waitMs: number): Promise<EngineState | undefined> => {
     if (deps.attachExisting === false) return undefined;
+    const stale = () => gen !== generation || stopping;
     const until = now() + waitMs;
     let h = await deps.client.health();
-    while (!h && now() < until) {
+    while (!h && now() < until && !stale()) {
       await sleep(Math.max(healthPollMs, 500));
       h = await deps.client.health();
     }
-    if (!h) return undefined;
+    if (!h || stale()) return undefined;
     const s: EngineState = h.version ? { kind: "running", mode: "external", version: h.version } : { kind: "running", mode: "external" };
     log.info(`attached to running engine at ${deps.client.baseUrl}`);
     set(s);
@@ -193,7 +203,7 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
         if (gen !== generation || stopping) return current;
       }
       if (n === 0) set({ kind: "starting", attempt: 0 });
-      const attached = await attach(n === 0 ? (deps.externalWaitMs?.() ?? 0) : 0);
+      const attached = await attach(gen, n === 0 ? (deps.externalWaitMs?.() ?? 0) : 0);
       if (gen !== generation || stopping) return current;
       if (attached) return attached;
       set({ kind: "starting", attempt: n });
@@ -230,14 +240,11 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
 
   const api: EngineSupervisor = {
     start() {
-      if (starting) return starting;
+      if (starting && starting.gen === generation && !stopping) return starting.promise;
       if (current.kind === "running") return Promise.resolve(current);
       stopping = false;
       const gen = ++generation;
-      starting = run(gen, 0).finally(() => {
-        starting = undefined;
-      });
-      return starting;
+      return track(gen, run(gen, 0));
     },
     async restart() {
       await api.stop();
