@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { Job } from "@teambot/contracts";
+import { Routine, type Job } from "@teambot/contracts";
 import { routineIdFor, WATCH_JOB_KIND } from "../src/index.ts";
 import { DEFAULT_PROMPTS_DIR } from "../src/model.ts";
 import { redditUrls } from "../src/sources.ts";
@@ -56,6 +56,16 @@ describe("scheduler integration", () => {
     expect(await handler(job({ routineId: routineIdFor("w_reddit") }), ctl)).toMatchObject({ newItems: 0 });
     await expect(handler(job({}), ctl)).rejects.toThrow(/no watcherId/);
     expect(svc.watchers()).toHaveLength(1);
+  });
+
+  it("removes routines of watchers that no longer exist and leaves other routines alone", () => {
+    const s = fakeScheduler();
+    const routine = (id: string) =>
+      Routine.parse({ id, name: id, agentId: "system", trigger: { kind: "cron", expr: "0 * * * *" }, instruction: "x", createdAt: "2026-12-01T00:00:00.000Z" });
+    s.scheduler.upsertRoutine(routine(routineIdFor("w_gone")));
+    s.scheduler.upsertRoutine(routine("rtn_daily_report"));
+    setup({ scheduler: s.scheduler });
+    expect([...s.routines.keys()]).toEqual(["rtn_daily_report"]);
   });
 
   it("uses a GitHub token from the vault without exposing it elsewhere", async () => {

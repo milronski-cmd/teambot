@@ -1,4 +1,4 @@
-import { decodeEntities, htmlToText, toIso } from "./text.ts";
+import { decodeEntities, htmlToText, stripElements, toIso } from "./text.ts";
 
 export interface FeedEntry {
   id: string;
@@ -21,12 +21,12 @@ export interface Feed {
  */
 export function parseFeed(xml: string): Feed {
   const cdata: string[] = [];
-  const src = xml.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, body: string) => `\u0000${cdata.push(body) - 1}\u0000`);
+  const src = protectCdata(xml, cdata);
   const restore = (s: string) => s.replace(/\u0000(\d+)\u0000/g, (_, i: string) => cdata[Number(i)] ?? "");
 
   const isAtom = /<feed\b/i.test(src) && !/<rss\b/i.test(src);
   const blocks = isAtom ? elements(src, "entry") : elements(src, "item");
-  const channel = isAtom ? src.replace(/<entry\b[\s\S]*?<\/entry>/gi, "") : src.replace(/<item\b[\s\S]*?<\/item>/gi, "");
+  const channel = stripElements(src, [isAtom ? "entry" : "item"]);
   const title = textOf(restore(inner(channel, "title") ?? ""));
 
   const entries: FeedEntry[] = [];
@@ -59,9 +59,46 @@ export function looksLikeFeed(text: string): boolean {
   return /<(rss|feed|rdf:RDF)\b/i.test(text.slice(0, 2000));
 }
 
+/*
+ * Security invariant: feeds are untrusted and can be megabytes. Every scan here is linear (forward searches, tag
+ * bodies limited by [^<>]); lazy [\s\S]*? patterns go quadratic on unclosed tags and would block the engine.
+ */
+
+function protectCdata(xml: string, store: string[]): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (;;) {
+    const open = xml.indexOf("<![CDATA[", at);
+    if (open < 0) break;
+    const close = xml.indexOf("]]>", open + 9);
+    if (close < 0) break;
+    parts.push(xml.slice(at, open), `\u0000${store.push(xml.slice(open + 9, close)) - 1}\u0000`);
+    at = close + 3;
+  }
+  parts.push(xml.slice(at));
+  return parts.join("");
+}
+
+/** Position of the first </name> at or after `from` (case-insensitive), or undefined. */
+function closeAt(xml: string, name: string, from: number): { index: number; end: number } | undefined {
+  const re = new RegExp(`</${escapeTag(name)}\\s*>`, "gi");
+  re.lastIndex = from;
+  const m = re.exec(xml);
+  return m ? { index: m.index, end: m.index + m[0].length } : undefined;
+}
+
 function elements(xml: string, tag: string): string[] {
-  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "gi");
-  return [...xml.matchAll(re)].map((m) => m[0]);
+  const open = new RegExp(`<${tag}\\b[^<>]*>`, "gi");
+  const out: string[] = [];
+  for (;;) {
+    const m = open.exec(xml);
+    if (!m) break;
+    const close = closeAt(xml, tag, m.index + m[0].length);
+    if (!close) break;
+    out.push(xml.slice(m.index, close.end));
+    open.lastIndex = close.end;
+  }
+  return out;
 }
 
 function escapeTag(name: string): string {
@@ -70,10 +107,12 @@ function escapeTag(name: string): string {
 
 /** Inner XML of the first <name> element (exact qualified name), or undefined. */
 function inner(xml: string, name: string): string | undefined {
-  const t = escapeTag(name);
-  const m = new RegExp(`<${t}(?:\\s[^>]*)?(?:/>|>([\\s\\S]*?)</${t}>)`, "i").exec(xml);
-  if (!m) return undefined;
-  return m[1] ?? "";
+  const open = new RegExp(`<${escapeTag(name)}(?:\\s[^<>]*)?\\/?>`, "i").exec(xml);
+  if (!open) return undefined;
+  if (open[0].endsWith("/>")) return "";
+  const from = open.index + open[0].length;
+  const close = closeAt(xml, name, from);
+  return close ? xml.slice(from, close.index) : undefined;
 }
 
 /** Entry text: decode escaped HTML, strip tags, decode again. */
@@ -89,12 +128,12 @@ function attrOf(tag: string, name: string): string | undefined {
 }
 
 function atomLink(block: string): string {
-  const links = [...block.matchAll(/<link\b[^>]*>/gi)].map((m) => m[0]);
+  const links = [...block.matchAll(/<link\b[^<>]*>/gi)].map((m) => m[0]);
   const alternate = links.find((l) => (attrOf(l, "rel") ?? "alternate") === "alternate") ?? links[0];
   return alternate ? (attrOf(alternate, "href") ?? "") : "";
 }
 
 function rdfAbout(block: string): string | undefined {
-  const m = /^<item\b[^>]*>/i.exec(block);
+  const m = /^<item\b[^<>]*>/i.exec(block);
   return m ? attrOf(m[0], "rdf:about") : undefined;
 }

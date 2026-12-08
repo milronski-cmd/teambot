@@ -45,6 +45,16 @@ export function applyConfirmation(item: KnowledgeItem, source: { url: string; tr
   return { ...item, trust, confirmations: [...item.confirmations, { url: source.url, at: source.at }] };
 }
 
+/**
+ * The trust a stored item lends when it confirms another item: what its own source is worth, not the level
+ * confirmations raised it to. Otherwise trust would spread from item to item (a Reddit post confirmed by Google would
+ * make every later similar post "official"), and only our own measured results may give "own-result".
+ * Items raised by confirmations fall back to the starting rule for their source, which can only under-state.
+ */
+export function sourceTrust(item: KnowledgeItem, officialHosts: string[]): Trust {
+  return item.confirmations.length === 0 ? item.trust : initialTrust(item.sourceKind, item.url, officialHosts);
+}
+
 /** Search weight. Community equals official; confirmations add up to +0.2. */
 export function trustWeight(item: KnowledgeItem): number {
   const base: Record<Trust, number> = { "own-result": 1.2, official: 1, community: 1, unverified: 0.85 };

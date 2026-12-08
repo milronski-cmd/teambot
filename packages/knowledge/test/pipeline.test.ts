@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GOOGLE_UPDATE_FEEDS, redditUrls } from "../src/sources.ts";
+import { createStore } from "../src/store.ts";
 import { agent, fakeAgents, fakeEvents, fixture, setup, watcher, type ModelHandler } from "./helpers.ts";
 
 const seo = agent("agt_seo", "SEO specialist", "Keeps 14 websites ranking in Google; watches algorithm updates, spam policies and Search Console.");
@@ -110,6 +111,63 @@ describe("runWatcher pipeline", () => {
     await svc.runWatcher("w_google");
     expect(model.named("knowledge_confirmations").length).toBeGreaterThan(0);
     for (const it of community) expect(svc.get(it.id)!.trust).toBe("community");
+  });
+
+  it("a raised item lends only the trust of its own source, so trust does not spread from item to item", async () => {
+    const confirmAll: ModelHandler = (name, input, req) =>
+      name === "knowledge_confirmations" ? { pairs: input.pairs.map((p: { p: number }) => ({ p: p.p, confirms: true })) } : handler(name, input, req);
+    const blogFeed = `<rss><channel><title>Blog</title><item><title>Spam update hits scaled AI pages</title><link>https://some-seo-blog.example/spam</link><description>Sites with scaled AI content lost impressions after the December spam update.</description></item></channel></rss>`;
+    const { svc, db } = setup({ handler: confirmAll, routes: { "https://some-seo-blog.example/feed": { body: blogFeed } }, agents: fakeAgents([seo]), limits: { lexicalThreshold: 0.1 } });
+    createStore(db).insertItem(
+      {
+        id: "kno_red",
+        url: "https://www.reddit.com/r/SEO/comments/x/spam_update/",
+        title: "Spam update hits scaled AI pages",
+        summary: "A Reddit user reports scaled AI pages lost impressions after the December spam update.",
+        sourceKind: "reddit",
+        trust: "own-result",
+        confirmations: [{ url: "chg_1", at: "2026-12-07T10:00:00.000Z" }],
+        relevance: {},
+        fetchedAt: "2026-12-08T10:00:00.000Z",
+        contentHash: "a".repeat(64),
+      },
+      undefined,
+    );
+    svc.upsertWatcher(watcher({ id: "w_blog", kind: "rss", target: "https://some-seo-blog.example/feed", agentIds: ["agt_seo"] }));
+    const [blog] = await svc.runWatcher("w_blog");
+    expect(blog!.trust).toBe("community");
+    expect(blog!.confirmations.map((c) => c.url)).toEqual(["https://www.reddit.com/r/SEO/comments/x/spam_update/"]);
+    expect(svc.get("kno_red")).toMatchObject({ trust: "own-result", confirmations: [{ url: "chg_1" }, { url: "https://some-seo-blog.example/spam" }] });
+  });
+
+  it("two watchers that find the same content at the same time store it once and neither run fails", async () => {
+    const feed = (link: string) =>
+      `<rss><channel><title>F</title><item><title>December spam update rolling out</title><link>${link}</link><description>Google started the December spam update today.</description></item></channel></rss>`;
+    const { svc } = setup({
+      handler,
+      agents: fakeAgents([seo]),
+      routes: { "https://a.example/feed": { body: feed("https://a.example/post") }, "https://b.example/feed": { body: feed("https://b.example/post") } },
+    });
+    svc.upsertWatcher(watcher({ id: "w_a", kind: "rss", target: "https://a.example/feed", agentIds: ["agt_seo"] }));
+    svc.upsertWatcher(watcher({ id: "w_b", kind: "rss", target: "https://b.example/feed", agentIds: ["agt_seo"] }));
+    const [a, b] = await Promise.all([svc.runWatcher("w_a"), svc.runWatcher("w_b")]);
+    expect(a.length + b.length).toBe(1);
+    expect(await svc.search("")).toHaveLength(1);
+  });
+
+  it("re-targeting a web page watcher starts a new baseline instead of reporting the other page as a change", async () => {
+    const one = "https://ex.org/one";
+    const two = "https://ex.org/two";
+    const { svc, model } = setup({
+      handler,
+      routes: { [one]: { body: fixture("page-v1.html"), contentType: "text/html" }, [two]: { body: fixture("page-v3-change.html"), contentType: "text/html" } },
+    });
+    svc.upsertWatcher(watcher({ id: "w_page", kind: "web-page", target: one }));
+    expect(await svc.runWatcher("w_page")).toEqual([]);
+    svc.upsertWatcher(watcher({ id: "w_page", kind: "web-page", target: two }));
+    expect(svc.watchers()[0]!.lastRunAt).toBe("2026-12-08T18:00:00.000Z");
+    expect(await svc.runWatcher("w_page")).toEqual([]);
+    expect(model.calls).toHaveLength(0);
   });
 
   it("reports a failing model as a warning, rethrows, and retries the same entries next run", async () => {

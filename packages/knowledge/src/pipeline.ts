@@ -5,7 +5,7 @@ import { generateJson } from "./model.ts";
 import { adapters } from "./sources.ts";
 import type { StoredItem } from "./store.ts";
 import { clip, contentHash, cosine, hostOf, jaccard, siteOf, urlKey } from "./text.ts";
-import { applyConfirmation, initialTrust } from "./trust.ts";
+import { applyConfirmation, initialTrust, sourceTrust } from "./trust.ts";
 import type { RawEntry } from "./types.ts";
 
 const RelevanceOut = z.object({
@@ -162,9 +162,12 @@ export async function runWatcherPipeline(ctx: Ctx, w: Watcher, signal?: AbortSig
         const keys = [`h:${s.fresh.hash}`, `k:${s.fresh.entry.key}`, ...(s.fresh.entry.sameUrlMayChange ? [] : [`u:${urlKey(s.fresh.entry.url)}`])];
         store.markSeen(keys, w.id, s.verdict, nowIso);
       }
-      source.commit?.();
       const current = store.watcher(w.id);
-      if (current) store.putWatcher({ ...current, lastRunAt: nowIso });
+      if (current) {
+        // A watcher removed or re-targeted during this run must not get a snapshot of what this run fetched.
+        if (current.kind === w.kind && current.target === w.target) source.commit?.();
+        store.putWatcher({ ...current, lastRunAt: nowIso });
+      }
       store.pruneSeen(new Date(ctx.now().getTime() - SEEN_RETENTION_DAYS * 86_400_000).toISOString());
     });
     return items;
@@ -215,24 +218,33 @@ export async function runWatcherPipeline(ctx: Ctx, w: Watcher, signal?: AbortSig
   });
   const confirmed = await checkConfirmations(ctx, pairs, signal);
 
-  const updatedExisting = new Map<string, KnowledgeItem>();
   const updatedFresh = new Map(items.map((it) => [it.id, it]));
-  pairs.forEach((p, i) => {
-    if (!confirmed[i]) return;
-    const ex = updatedExisting.get(p.existing.id) ?? p.existing;
-    const nextEx = applyConfirmation(ex, { url: p.fresh.url, trust: p.fresh.trust, at: nowIso });
-    if (nextEx) updatedExisting.set(ex.id, nextEx);
+  const confirmedPairs = pairs.filter((_, i) => confirmed[i]);
+  for (const p of confirmedPairs) {
     const fr = updatedFresh.get(p.fresh.id) ?? p.fresh;
-    const nextFr = applyConfirmation(fr, { url: p.existing.url, trust: p.existing.trust, at: nowIso });
+    const nextFr = applyConfirmation(fr, { url: p.existing.url, trust: sourceTrust(p.existing, officialHosts), at: nowIso });
     if (nextFr) updatedFresh.set(fr.id, nextFr);
-  });
+  }
   items = items.map((it) => updatedFresh.get(it.id) ?? it);
 
+  // Synchronous from here on: dedupe and existing items are re-read inside the transaction, so a concurrent run
+  // (another watcher, a forwarded link) cannot cause a duplicate or a lost confirmation.
+  const stored: KnowledgeItem[] = [];
   ctx.deps.db.tx(() => {
-    items.forEach((it, i) => store.insertItem(it, w.id, embeddings?.[i]));
-    for (const ex of updatedExisting.values()) store.updateItem(ex);
+    items.forEach((it, i) => {
+      if (!kept[i]?.entry.sameUrlMayChange && store.hasUrl(it.url)) return;
+      const saved = store.insertItem(it, w.id, embeddings?.[i]);
+      if (saved) stored.push(saved);
+    });
+    const storedIds = new Set(stored.map((it) => it.id));
+    for (const p of confirmedPairs) {
+      if (!storedIds.has(p.fresh.id)) continue;
+      const current = store.item(p.existing.id)?.item;
+      const next = current && applyConfirmation(current, { url: p.fresh.url, trust: p.fresh.trust, at: nowIso });
+      if (next) store.updateItem(next);
+    }
   });
-  return finish(items, seenVerdicts);
+  return finish(stored, seenVerdicts);
 }
 
 export async function githubToken(ctx: Ctx): Promise<string | undefined> {

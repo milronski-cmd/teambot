@@ -31,7 +31,8 @@ await knowledge.evaluateForwarded(url, "agt_seo");   // honest verdict; proposal
 | `limits?` | no | See `DEFAULT_LIMITS` in `src/types.ts` (entries per run 30, relevance threshold 0.6, 3 proposals per run, 25 open proposals per agent, 30-day proposal TTL, 15 s fetch timeout). |
 
 ## Watchers
-All fetches use `User-Agent: TeamBot/5`, a timeout, a 2 MB body cap and http(s) only.
+All fetches use `User-Agent: TeamBot/5`, a timeout, a 2 MB body cap and http(s) only. The HTML, feed and Markdown
+scanners are linear-time, so a hostile page (unclosed tags, `<` without `>`) cannot block the engine.
 
 | kind | `target` / `query` | Source |
 |---|---|---|
@@ -48,7 +49,9 @@ fetch → dedupe (content hash, normalized URL, source key; also across watchers
 (cheap model, only content is judged; the prompt and the input never carry a trust level) → summary with "who says
 it" → initial trust → confirmations → store. Entries no agent scores ≥ 0.6 are remembered as seen (so they are never
 judged or paid for again) but not stored as knowledge. A run that finds nothing new makes no model call and returns
-`[]`. When the model fails the run throws, nothing is marked seen, and the next run retries.
+`[]`. When the model fails the run throws, nothing is marked seen, and the next run retries. Concurrent runs that
+find the same content store it once (dedupe is re-checked inside the insert transaction). Changing a `web-page`
+watcher's target or kind starts a new baseline.
 
 ## Trust (enforced in `src/trust.ts`, not in a prompt)
 - Start: `google-updates`, a project's own GitHub releases and `officialHosts` → `official`; Reddit, Hacker News,
@@ -57,6 +60,9 @@ judged or paid for again) but not stored as knowledge. A run that finds nothing 
 - Rises with independent confirmations (another site; old.reddit.com = reddit.com): any confirmation lifts
   `unverified` → `community`; an official source lifts to `official`; our own result (`recordOwnResult`, e.g. a kept
   change) lifts to `own-result`. Each confirmation adds search weight (max +0.2).
+- A stored item that confirms another lends the trust of its own source, not the level it was raised to
+  (`sourceTrust`): a Reddit post confirmed by Google does not make the next similar post `official`, and
+  `own-result` never spreads.
 - Automatic confirmation: a new item similar to an item from another site in the last 90 days (embedding cosine
   ≥ 0.82, or word overlap without embeddings) is checked by the cheap model ("same concrete fact, not same topic");
   only a "yes" counts.

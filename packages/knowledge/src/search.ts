@@ -37,9 +37,14 @@ export async function searchKnowledge(ctx: Ctx, query: string, agentId: string |
   };
 
   const queryEmbedding = (await ctx.embed([q]))?.[0];
-  const candidates: StoredItem[] = queryEmbedding
-    ? ctx.store.allItems()
-    : [...fts.keys()].map((id) => ctx.store.item(id)).filter((s): s is StoredItem => s !== undefined);
+  const byId = new Map<string, StoredItem>();
+  if (queryEmbedding) for (const s of ctx.store.allItems()) byId.set(s.item.id, s);
+  for (const id of fts.keys()) {
+    if (byId.has(id)) continue;
+    const s = ctx.store.item(id);
+    if (s) byId.set(id, s);
+  }
+  const candidates = [...byId.values()];
 
   const scored: { item: KnowledgeItem; score: number }[] = [];
   for (const s of candidates) {

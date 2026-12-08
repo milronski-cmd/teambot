@@ -19,7 +19,9 @@ import type { KnowledgeDeps } from "./types.ts";
 
 /** Job kind the Scheduler runs for watcher routines. Payload: { watcherId } (or { routineId }). */
 export const WATCH_JOB_KIND = "knowledge.watch";
-export const routineIdFor = (watcherId: string) => `rtn_knowledge_${watcherId}`;
+const ROUTINE_PREFIX = "rtn_knowledge_";
+export const routineIdFor = (watcherId: string) => `${ROUTINE_PREFIX}${watcherId}`;
+const HEARTBEAT_MS = 15_000;
 
 /**
  * The contract plus the operations the API and other packages need that the contract does not have yet.
@@ -127,8 +129,11 @@ export function createKnowledgeService(deps: KnowledgeDeps): KnowledgeServiceImp
     watchers: () => store.watchers(),
 
     upsertWatcher(input) {
-      const w = Watcher.parse(input);
-      validateWatcher(w);
+      const parsed = Watcher.parse(input);
+      validateWatcher(parsed);
+      const previous = store.watcher(parsed.id);
+      const w = previous?.lastRunAt && !parsed.lastRunAt ? { ...parsed, lastRunAt: previous.lastRunAt } : parsed;
+      if (previous && (previous.kind !== w.kind || previous.target !== w.target)) store.clearSnapshot(w.id);
       const saved = store.putWatcher(w);
       syncRoutine(ctx, saved);
       return saved;
@@ -162,17 +167,34 @@ export function createKnowledgeService(deps: KnowledgeDeps): KnowledgeServiceImp
     recordOwnResult: (itemId, ref) => confirmWith(itemId, { url: ref, trust: "own-result" }),
 
     syncRoutines() {
-      for (const w of store.watchers()) syncRoutine(ctx, w);
+      const watchers = store.watchers();
+      for (const w of watchers) syncRoutine(ctx, w);
+      const scheduler = deps.scheduler;
+      if (!scheduler) return;
+      const live = new Set(watchers.map((w) => routineIdFor(w.id)));
+      for (const r of scheduler.routines()) if (r.id.startsWith(ROUTINE_PREFIX) && !live.has(r.id)) scheduler.removeRoutine(r.id);
     },
   };
 
   if (deps.scheduler) {
     deps.scheduler.registerHandler(WATCH_JOB_KIND, async (job, ctl) => {
-      const fromRoutine = typeof job.payload.routineId === "string" ? job.payload.routineId.replace(/^rtn_knowledge_/, "") : undefined;
-      const watcherId = typeof job.payload.watcherId === "string" ? job.payload.watcherId : fromRoutine;
+      const routineId = typeof job.payload.routineId === "string" && job.payload.routineId.startsWith(ROUTINE_PREFIX) ? job.payload.routineId : undefined;
+      const watcherId = typeof job.payload.watcherId === "string" ? job.payload.watcherId : routineId?.slice(ROUTINE_PREFIX.length);
       if (!watcherId) throw new Error(`${WATCH_JOB_KIND} job ${job.id} has no watcherId`);
-      const items = await runWatcher(watcherId, ctl.signal);
-      return { watcherId, newItems: items.length, itemIds: items.map((i) => i.id) };
+      const beat = setInterval(() => {
+        try {
+          ctl.heartbeat();
+        } catch {
+          // A throw inside a timer would be uncaught and take the engine down.
+        }
+      }, HEARTBEAT_MS);
+      beat.unref?.();
+      try {
+        const items = await runWatcher(watcherId, ctl.signal);
+        return { watcherId, newItems: items.length, itemIds: items.map((i) => i.id) };
+      } finally {
+        clearInterval(beat);
+      }
     });
     service.syncRoutines();
   }

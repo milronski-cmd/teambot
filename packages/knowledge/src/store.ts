@@ -65,6 +65,9 @@ export function createStore(db: Db) {
       db.run("DELETE FROM knowledge_snapshots WHERE watcher_id = ?", [id]);
       return db.run("DELETE FROM knowledge_watchers WHERE id = ?", [id]).changes > 0;
     },
+    clearSnapshot(watcherId: string): void {
+      db.run("DELETE FROM knowledge_snapshots WHERE watcher_id = ?", [watcherId]);
+    },
 
     // ── items
     item(id: string): StoredItem | undefined {
@@ -77,16 +80,18 @@ export function createStore(db: Db) {
     hasUrl(url: string): boolean {
       return db.get("SELECT 1 AS x FROM knowledge_items WHERE url_key = ?", [urlKey(url)]) !== undefined;
     },
-    insertItem(item: KnowledgeItem, watcherId: string | undefined, embedding?: number[]): KnowledgeItem {
+    /** Returns undefined when an item with the same content hash already exists (e.g. stored by a concurrent run). */
+    insertItem(item: KnowledgeItem, watcherId: string | undefined, embedding?: number[]): KnowledgeItem | undefined {
       const valid = KnowledgeItem.parse(item);
-      db.tx(() => {
-        db.run(
-          "INSERT INTO knowledge_items (id, url, url_key, content_hash, source_kind, trust, watcher_id, fetched_at, json, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      return db.tx(() => {
+        const inserted = db.run(
+          "INSERT INTO knowledge_items (id, url, url_key, content_hash, source_kind, trust, watcher_id, fetched_at, json, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(content_hash) DO NOTHING",
           [valid.id, valid.url, urlKey(valid.url), valid.contentHash, valid.sourceKind, valid.trust, watcherId ?? null, valid.fetchedAt, JSON.stringify(valid), embedding ? new Uint8Array(new Float32Array(embedding).buffer) : null],
         );
+        if (inserted.changes === 0) return undefined;
         db.run("INSERT INTO knowledge_fts (item_id, title, summary) VALUES (?, ?, ?)", [valid.id, valid.title, valid.summary]);
+        return valid;
       });
-      return valid;
     },
     updateItem(item: KnowledgeItem): KnowledgeItem {
       const valid = KnowledgeItem.parse(item);

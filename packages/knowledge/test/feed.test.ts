@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFeed } from "../src/feed.ts";
-import { htmlToText, pageToText, urlKey, siteOf } from "../src/text.ts";
+import { htmlToText, markdownToText, pageToText, urlKey, siteOf } from "../src/text.ts";
 import { fixture } from "./helpers.ts";
 
 describe("parseFeed", () => {
@@ -62,6 +62,24 @@ describe("text helpers", () => {
     expect(page.text).not.toContain("window.x");
     expect(page.text).not.toContain("Home");
     expect(htmlToText("a&nbsp;b &#x27;c&#39;")).toBe("a b 'c'");
+  });
+
+  it("drops comments and hidden elements; an unclosed script runs to the end, as in a browser", () => {
+    expect(htmlToText("<p>a</p><script>bad()</script><p>b <!-- hidden --> c</p>")).toBe("a\nb c");
+    expect(htmlToText("ok<SCRIPT type=x>never closed <p>secret</p>")).toBe("ok");
+    expect(markdownToText("Use `x` and [the docs](https://ex.org/a \"t\").\n```\ncode\n```\n![img](i.png) done")).toBe("Use x and the docs.\ndone");
+  });
+
+  it("stays linear on hostile markup (unclosed tags, '<' without '>')", () => {
+    const started = performance.now();
+    htmlToText("<a".repeat(400_000));
+    htmlToText("<script ".repeat(200_000));
+    htmlToText("<!--".repeat(200_000));
+    pageToText("<body>" + "<title><header>".repeat(100_000));
+    parseFeed(`<rss>${"<item><title><![CDATA[".repeat(100_000)}`);
+    parseFeed(`<feed><entry>${"<link ".repeat(200_000)}</entry></feed>`);
+    markdownToText("```[a](![".repeat(100_000));
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 
   it("normalizes URLs and sites for dedupe and independence", () => {
