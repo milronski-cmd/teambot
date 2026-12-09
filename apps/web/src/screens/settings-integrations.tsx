@@ -169,6 +169,7 @@ export function ChannelsTab({ settings }: { settings: Settings }) {
   const status = useApiQuery("channels");
   return (
     <div className="space-y-10">
+      {status.isLoading || status.isError || status.data?.length ? (
       <Section title={t("channels.status")} id="channel-status">
         {status.isLoading ? <LoadingRows rows={2} /> : null}
         {status.isError ? <ErrorState error={status.error} onRetry={() => void status.refetch()} /> : null}
@@ -182,14 +183,15 @@ export function ChannelsTab({ settings }: { settings: Settings }) {
           ))}
         </ul>
       </Section>
+      ) : null}
       <div className="grid gap-8 lg:grid-cols-2">
         <Section title={t("channelKind.telegram")} id="telegram">
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-xl border border-line bg-surface p-4 shadow-raised">
             <TelegramForm settings={settings} />
           </div>
         </Section>
         <Section title={t("channelKind.email")} id="email">
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-xl border border-line bg-surface p-4 shadow-raised">
             <Mail className="sr-only" aria-hidden="true" />
             <EmailForm settings={settings} />
           </div>

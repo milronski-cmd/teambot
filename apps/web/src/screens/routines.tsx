@@ -67,6 +67,8 @@ function startOfWeek(d: Date): Date {
 function WeekCalendar({ routines }: { routines: Routine[] }) {
   const { t, locale, fmt } = useI18n();
   const [offset, setOffset] = useState(0);
+  const [showSystem, setShowSystem] = useState(false);
+  const system = useMemo(() => new Set(routines.filter((r) => r.job).map((r) => r.id)), [routines]);
   const from = useMemo(() => {
     const s = startOfWeek(new Date());
     s.setDate(s.getDate() + offset * 7);
@@ -84,12 +86,18 @@ function WeekCalendar({ routines }: { routines: Routine[] }) {
     byDay.set(k, [...(byDay.get(k) ?? []), e]);
   }
   return (
-    <div className="rounded-xl border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+    <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-raised">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <p className="text-base font-medium text-ink">
           {fmt.date(from.toISOString())} – {fmt.date(new Date(to.getTime() - 1).toISOString())}
         </p>
         <div className="flex items-center gap-1">
+          {system.size ? (
+            <label className="me-2 flex items-center gap-2 text-sm text-ink-3">
+              <Switch checked={showSystem} onCheckedChange={setShowSystem} aria-label={t("routines.showSystem")} />
+              <span className="hidden sm:inline">{t("routines.showSystem")}</span>
+            </label>
+          ) : null}
           <Button size="icon-sm" variant="ghost" onClick={() => setOffset((o) => o - 1)} aria-label={t("routines.prevWeek")}>
             <ChevronLeft aria-hidden="true" />
           </Button>
@@ -104,26 +112,38 @@ function WeekCalendar({ routines }: { routines: Routine[] }) {
       {cal.isError ? <div className="p-4"><ErrorState error={cal.error} onRetry={() => void cal.refetch()} /></div> : null}
       <div className="grid grid-cols-1 divide-y divide-line sm:grid-cols-7 sm:divide-x sm:divide-y-0 rtl:divide-x-reverse">
         {days.map((d) => {
-          const list = byDay.get(d.toDateString()) ?? [];
+          const all = byDay.get(d.toDateString()) ?? [];
+          const list = showSystem ? all : all.filter((e) => !system.has(e.routineId));
+          const hidden = showSystem ? 0 : new Set(all.filter((e) => system.has(e.routineId)).map((e) => e.routineId)).size;
+          const groups = new Map<string, string[]>();
+          for (const e of [...list].sort((a, b) => a.at.localeCompare(b.at))) groups.set(e.routineId, [...(groups.get(e.routineId) ?? []), e.at]);
+          const entries = [...groups];
           const isToday = d.toDateString() === todayKey;
           return (
-            <div key={d.toISOString()} className="min-h-40 p-2">
+            <div key={d.toISOString()} className={cn("p-2 sm:min-h-32", isToday && "bg-accent-soft/30")}>
               <p className={cn("mb-2 px-1 text-xs", isToday ? "font-semibold text-accent-text" : "text-ink-3")}>
                 {names[d.getDay()]} {d.getDate()}
               </p>
               <ul className="space-y-1">
-                {list.slice(0, 8).map((e, i) => {
-                  const r = routines.find((x) => x.id === e.routineId);
+                {entries.slice(0, 6).map(([routineId, times]) => {
+                  const r = routines.find((x) => x.id === routineId);
                   const a = agents.data?.find((x) => x.agent.id === r?.agentId)?.agent;
                   return (
-                    <li key={i} className="flex items-center gap-1.5 rounded-md bg-sunken px-1.5 py-1" title={r?.name}>
-                      {a ? <AgentAvatar agent={a} size="sm" className="size-4 text-[8px]" /> : null}
-                      <span className="tabular text-2xs text-ink-3">{fmt.time(e.at)}</span>
-                      <span className="min-w-0 truncate text-2xs text-ink-2">{r?.name ?? e.routineId}</span>
+                    <li key={routineId} className="rounded-md bg-sunken px-1.5 py-1" title={r?.name}>
+                      <span className="flex items-center gap-1.5">
+                        {a ? <AgentAvatar agent={a} size="xs" /> : null}
+                        <span className="min-w-0 truncate text-2xs font-medium text-ink-2">{r?.name ?? routineId}</span>
+                      </span>
+                      <span className="tabular mt-0.5 flex flex-wrap gap-x-1.5 text-2xs text-ink-3">
+                        {times.map((at) => (
+                          <time key={at} dateTime={at}>{fmt.time(at)}</time>
+                        ))}
+                      </span>
                     </li>
                   );
                 })}
-                {list.length > 8 ? <li className="px-1.5 text-2xs text-ink-3">{t("routines.more", { count: list.length - 8 })}</li> : null}
+                {entries.length > 6 ? <li className="px-1.5 text-2xs text-ink-3">{t("routines.more", { count: entries.length - 6 })}</li> : null}
+                {hidden > 0 ? <li className="px-1.5 text-2xs text-ink-3">{t("routines.systemRuns", { count: hidden })}</li> : null}
               </ul>
             </div>
           );
@@ -374,7 +394,7 @@ function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
   });
   const id = (s: string) => `${r.id}-${s}`;
   return (
-    <article className={cn("rounded-xl border border-line bg-surface p-4", !r.enabled && "opacity-70")}>
+    <article className={cn("rounded-xl border border-line bg-surface p-4 shadow-raised", !r.enabled && "opacity-70")}>
       <div className="flex flex-wrap items-start gap-3">
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
@@ -388,7 +408,7 @@ function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
             ) : null}
           </div>
           <p className="mt-0.5 text-sm text-ink-2">{describeTrigger(r.trigger, t, locale)} · {agent?.name ?? r.agentId ?? t("routines.system")}</p>
-          <p className="mt-1.5 text-sm text-ink-3">{r.instruction}</p>
+          {r.instruction ? <p className="mt-1.5 line-clamp-2 text-sm text-ink-3" title={r.instruction}>{r.instruction}</p> : null}
           <p className="mt-1.5 text-xs text-ink-3">
             {r.lastRunAt ? t("routines.lastRun", { when: fmt.relative(r.lastRunAt) }) : t("routines.neverRan")}
             {r.nextRunAt ? ` · ${t("routines.nextRun", { when: fmt.dateTime(r.nextRunAt) })}` : ""}
@@ -431,6 +451,8 @@ export function RoutinesScreen() {
   const { t } = useI18n();
   const routines = useApiQuery("routines");
   const [editing, setEditing] = useState<Routine | "new" | null>(null);
+  const own = routines.data?.filter((r) => !r.job) ?? [];
+  const system = routines.data?.filter((r) => r.job) ?? [];
   return (
     <Page wide>
       <PageHeader
@@ -448,17 +470,26 @@ export function RoutinesScreen() {
       {routines.data ? (
         <div className="space-y-10">
           <WeekCalendar routines={routines.data} />
-          <Section title={t("routines.all", { count: routines.data.length })} id="routines-all">
-            {routines.data.length ? (
-              <div className="grid gap-3 lg:grid-cols-2">
-                {routines.data.map((r) => (
+          <Section title={t("routines.own")} count={own.length} id="routines-own">
+            {own.length ? (
+              <div className="grid gap-3 xl:grid-cols-2">
+                {own.map((r) => (
                   <RoutineRow key={r.id} r={r} onEdit={() => setEditing(r)} />
                 ))}
               </div>
             ) : (
-              <EmptyState title={t("routines.empty")} />
+              <EmptyState compact title={t("routines.empty")} body={t("routines.emptyBody")} />
             )}
           </Section>
+          {system.length ? (
+            <Section title={t("routines.systemTitle")} count={system.length} description={t("routines.systemBody")} id="routines-system">
+              <div className="grid gap-3 xl:grid-cols-2">
+                {system.map((r) => (
+                  <RoutineRow key={r.id} r={r} onEdit={() => setEditing(r)} />
+                ))}
+              </div>
+            </Section>
+          ) : null}
           <JobTimeline routines={routines.data} />
         </div>
       ) : null}

@@ -154,18 +154,28 @@ function KpiTile({ kpi, readings }: { kpi: Kpi; readings: KpiReading[] }) {
   const good = delta === undefined ? undefined : kpi.direction === "up" ? delta >= 0 : delta <= 0;
   const digits = Number.isInteger(kpi.target) && (kpi.current === undefined || Number.isInteger(kpi.current)) ? 0 : 1;
   return (
-    <div className="rounded-lg border border-line p-4">
+    <div className="rounded-lg border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
-        <p className="text-sm text-ink-2">{kpi.name}</p>
+        <p className="text-sm font-medium text-ink-2">{kpi.name}</p>
         <Sparkline values={values} direction={kpi.direction} label={t("goals.trend", { name: kpi.name })} />
       </div>
-      <p className="mt-1 flex items-baseline gap-1.5">
-        <span className="tabular text-2xl font-semibold tracking-[-0.01em] text-ink">{kpi.current === undefined ? "—" : fmt.number(kpi.current, digits)}</span>
-        <span className="tabular text-sm text-ink-3">
-          / {fmt.number(kpi.target, digits)} {kpi.unit}
-        </span>
-      </p>
-      {p !== undefined ? <Progress value={p} label={kpi.name} className="mt-3" tone={p >= 1 ? "success" : "accent"} /> : <p className="mt-3 text-xs text-ink-3">{t("goals.notMeasured")}</p>}
+      {kpi.current === undefined ? (
+        <p className="mt-1 text-md font-medium text-ink-3">{t("goals.notMeasuredShort")}</p>
+      ) : (
+        <p className="mt-1 flex items-baseline gap-1.5">
+          <span className="tabular text-2xl font-semibold tracking-[-0.01em] text-ink">{fmt.number(kpi.current, digits)}</span>
+          <span className="tabular text-sm text-ink-3">
+            / {fmt.number(kpi.target, digits)} {kpi.unit}
+          </span>
+        </p>
+      )}
+      {kpi.current === undefined ? (
+        <p className="tabular mt-0.5 text-xs text-ink-3">
+          {t("goals.targetLine", { target: `${fmt.number(kpi.target, digits)} ${kpi.unit}`.trim() })}
+          {kpi.baseline !== undefined ? ` · ${t("goals.baselineLine", { baseline: fmt.number(kpi.baseline, digits) })}` : ""}
+        </p>
+      ) : null}
+      {p !== undefined ? <Progress value={p} label={kpi.name} className="mt-3" tone={p >= 1 ? "success" : "accent"} /> : null}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         {delta !== undefined ? (
           <span className={good ? "inline-flex items-center gap-1 text-xs text-success-text" : "inline-flex items-center gap-1 text-xs text-warning-text"}>

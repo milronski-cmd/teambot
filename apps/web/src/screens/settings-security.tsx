@@ -5,7 +5,7 @@ import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { cn } from "../lib/cn.ts";
 import { useHalted, useResumeAll } from "../app/kill-switch.tsx";
-import { EmptyState, ErrorState, LoadingRows, Section } from "../components/common.tsx";
+import { EmptyState, ErrorState, LoadingRows, Section, agentName } from "../components/common.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 
@@ -53,6 +53,8 @@ const AUDIT_PAGE = 100;
 export function SecurityTab() {
   const { t, fmt } = useI18n();
   const audit = useApiQuery("audit");
+  const agents = useApiQuery("listAgents");
+  const actor = (a: string) => (a === "user" ? t("security.actorYou") : a.startsWith("agent:") ? agentName(agents.data, a.slice(6)) : a);
   const [shown, setShown] = useState(AUDIT_PAGE);
   const rows = [...(audit.data ?? [])].reverse();
   const rest = rows.length - shown;
@@ -63,7 +65,7 @@ export function SecurityTab() {
       <AuditCheck />
       {audit.isLoading ? <LoadingRows rows={4} /> : null}
       {audit.isError ? <ErrorState error={audit.error} onRetry={() => void audit.refetch()} /> : null}
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-raised">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-line text-ink-3">
@@ -79,7 +81,7 @@ export function SecurityTab() {
               <tr key={e.seq} className="border-b border-line last:border-0">
                 <td className="tabular px-4 py-2 text-ink-3">{e.seq}</td>
                 <td className="px-4 py-2 text-ink-2">{fmt.dateTime(e.at)}</td>
-                <td className="px-4 py-2 text-ink">{e.actor}</td>
+                <td className="px-4 py-2 text-ink" title={e.actor}>{actor(e.actor)}</td>
                 <td className="px-4 py-2 text-ink-2">
                   <span className="font-mono text-xs">{e.action}</span>
                   {e.subject ? <span className="text-ink-3"> · {e.subject}</span> : null}
