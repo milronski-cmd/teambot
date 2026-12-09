@@ -74,7 +74,7 @@ const BASE_TOOLS = new Set(Object.entries(PLATFORM_TOOLS).filter(([, t]) => t.ba
 /**
  * ToolGate fake with the v2 contract semantics the engine relies on: base platform tools are always visible,
  * pending approvals return approvalId and a re-submit with approvalId runs the call, handlers get lookupCall over
- * the calls of the same run or task. Records every call.
+ * the calls of the same run or task. Like the real gate it enforces access on call too. Records every call.
  */
 export class FakeGate implements ToolGate {
   readonly tools = new Map<string, { d: ToolDescriptor; h: ToolHandler }>();
@@ -94,7 +94,7 @@ export class FakeGate implements ToolGate {
   }
   toolsFor(agent: Agent): ToolDescriptor[] {
     const allowed = agent.access.tools;
-    return [...this.tools.values()].map((t) => t.d).filter((d) => BASE_TOOLS.has(d.id) || allowed.includes("*") || allowed.includes(d.id));
+    return [...this.tools.values()].map((t) => t.d).filter((d) => !this.denied.has(d.id) && (BASE_TOOLS.has(d.id) || allowed.includes("*") || allowed.includes(d.id)));
   }
   search(agent: Agent, query: string, limit = 10): ToolDescriptor[] {
     this.searches.push(query);
@@ -113,6 +113,8 @@ export class FakeGate implements ToolGate {
     const t = this.tools.get(call.toolId);
     if (this.stopped) return { ...base, ok: false, error: "halted", gate: "denied" };
     if (!t) return { ...base, ok: false, error: "unknown tool", gate: "denied" };
+    const allowed = ctx.agent.access.tools;
+    if (!BASE_TOOLS.has(call.toolId) && !allowed.includes("*") && !allowed.includes(call.toolId)) return { ...base, ok: false, error: "no access", gate: "denied" };
     if (this.denied.has(call.toolId)) return { ...base, ok: false, error: "policy: never", gate: "denied" };
     const approvalId = this.pending.get(call.toolId);
     if (approvalId && call.approvalId !== approvalId) return { ...base, ok: false, error: "waiting for approval", gate: "pending-approval", approvalId };

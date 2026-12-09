@@ -10,7 +10,7 @@ The outcome is one of: succeeded, nothing-needed, partially, failed, needs-decis
 
 - `outcome`: succeeded, nothing-needed, partially, failed, needs-decision, delegate or stuck.
 - `summary`: Short summary of the result for the user.
-- `evidence`: List of evidence items {claim, value?, source, sourceKind?, trust?}. source is the callId of the tool call that produced the data (preferred), a URL, or another reference such as a file. sourceKind is optional: tool, web, document, user or agent. trust is one of official, community, unverified, own-result.
+- `evidence`: List of evidence items {claim, value?, source, sourceKind?, trust?}. source is the callId of the tool call that produced the data (preferred), a URL, or another reference such as a file; the form {kind, ref, title?, url?} that change_propose and council_deliberate take works too. sourceKind is optional: tool, web, document, user or agent. trust is one of official, community, unverified, own-result.
 - `findings`: Optional list of short findings (what you learned).
 - `plan`: Optional list of next steps, in order.
 - `subtasks`: Only with outcome "delegate": list of {agent, title, goal, context?, type?, doneWhen?, requiredEvidence?, claims?}. agent is the id or slug of the colleague; claims are keys of things the subtask will change.

@@ -59,7 +59,7 @@ describe("deferred tools through the bridge", () => {
     const called = lastToolResult(h.model.requests[3] as GenerateRequest) as { results: { ok: boolean; callId?: string }[] };
     expect(called.results.map((r) => r.ok)).toEqual([true, false]);
     expect(called.results[0]?.callId).toBe(gate.calls[0]?.id);
-    expect(gate.calls.map((c) => c.toolId)).toEqual(["mcp:gmail:send_email"]);
+    expect(gate.calls.map((c) => c.toolId)).toEqual(["mcp:gmail:send_email", "unknown_tool"]);
     expect(gate.calls[0]?.input).toEqual({ to: "a@b.nl", subject: "Hi" });
     expect(h.events.some((e) => e.type === "run.tool.call")).toBe(false);
   });
@@ -71,9 +71,11 @@ describe("deferred tools through the bridge", () => {
     expect(gate.calls.map((c) => c.toolId)).toEqual(["mcp:github:create_issue"]);
   });
 
-  it("does not let tool_search or tool_call reach tools outside the agent's access", async () => {
+  it("does not let tool_search show, or tool_call run, tools outside the agent's access (the gate refuses and records)", async () => {
     const gate = gateWithCatalog();
     gate.search = () => catalogTools;
+    let ran = 0;
+    gate.register(catalogTools[3]!, async () => ++ran);
     const h = harness(
       [callTool("tool_search", { queries: "issue" }), callTool("tool_call", { calls: [{ name: "mcp:github:create_issue", arguments: {} }] }), say("ok")],
       { tools: gate },
@@ -81,7 +83,10 @@ describe("deferred tools through the bridge", () => {
     await h.runtime.run({ agent: makeAgent({ access: { tools: ["mcp:gmail:send_email"] } }), input: "x" });
     const search = lastToolResult(h.model.requests[1] as GenerateRequest) as { results: { matches: string[] }[] };
     expect(search.results[0]?.matches).toEqual(["mcp:gmail:send_email"]);
-    expect(gate.calls).toHaveLength(0);
+    const called = lastToolResult(h.model.requests[2] as GenerateRequest) as { results: { ok: boolean; error?: unknown }[] };
+    expect(called.results).toMatchObject([{ ok: false, error: { error: "no access", gate: "denied" } }]);
+    expect(gate.calls.map((c) => c.toolId)).toEqual(["mcp:github:create_issue"]);
+    expect(ran).toBe(0);
   });
 
   it("lists by first sentence, then ids, then counts per source within the budget", () => {

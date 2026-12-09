@@ -167,10 +167,17 @@ export async function executeToolCall(ctx: EngineCtx, st: ActiveRun, offer: Tool
       return { output: { error: errorMessage(err) }, isError: true };
     }
   }
-  const desc = offer.index.get(call.toolId);
-  if (!desc) return { output: { error: `Unknown tool "${call.toolId}". Use only the tools you were offered.` }, isError: true };
-  return gatedCall(ctx, st, desc, call.input, prompts, call.id);
+  return gatedCall(ctx, st, offer.index.get(call.toolId) ?? notOffered(call.toolId), call.input, prompts, call.id);
 }
+
+/**
+ * A tool the agent was not offered still goes to the ToolGate: the gate refuses it with its reason (unknown tool, no
+ * access, never-list, policy "never") and records the attempt in the run trace and the audit log, so a model that
+ * calls a forbidden tool anyway (a hallucination or an injected instruction) is visible, not silently dropped.
+ */
+const notOffered = (toolId: string): GatedTool => ({ id: toolId, requiresChangeProposal: false });
+
+type GatedTool = Pick<ToolDescriptor, "id" | "requiresChangeProposal">;
 
 function guarded(st: ActiveRun, call: { toolId: string; input: Record<string, unknown> }, out: ToolOutcome): ToolOutcome {
   const verdict = st.guard.afterCall(call.toolId, call.input, out.output);
@@ -214,9 +221,8 @@ async function bridgeCall(ctx: EngineCtx, st: ActiveRun, offer: ToolOffer, promp
     stopped: () => loop?.kind === "loop" || st.end !== undefined || st.signal.aborted,
     skipped: (c) => ({ name: c.toolId, ok: false, error: SKIPPED, isError: true }),
     run: async (c) => {
-      const desc = offer.index.get(c.toolId);
-      if (!desc || BRIDGE.has(c.toolId)) return { name: c.toolId, ok: false, error: `Unknown tool "${c.toolId}". Find tools with tool_search first.`, isError: true };
-      const out = await gatedCall(ctx, st, desc, c.input, prompts, c.id);
+      if (BRIDGE.has(c.toolId)) return { name: c.toolId, ok: false, error: `${c.toolId} cannot be called through tool_call.`, isError: true };
+      const out = await gatedCall(ctx, st, offer.index.get(c.toolId) ?? notOffered(c.toolId), c.input, prompts, c.id);
       if (out.loop && out.loop.kind !== "ok" && loop?.kind !== "loop") loop = out.loop;
       return { name: c.toolId, callId: c.id, ok: !out.isError, ...(out.isError ? { error: out.output } : { output: out.output }), isError: out.isError };
     },
@@ -239,7 +245,7 @@ class ApprovalWaitError extends Error {
  * One real tool call through the ToolGate (which traces it, checks the change proposal and marks it applied):
  * approval wait through callWithApproval (the run shows waiting-approval meanwhile) and loop detection.
  */
-async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: ToolDescriptor, rawInput: Record<string, unknown>, prompts: Prompts, callId: string): Promise<ToolOutcome> {
+async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: GatedTool, rawInput: Record<string, unknown>, prompts: Prompts, callId: string): Promise<ToolOutcome> {
   const { limits } = ctx;
   const input = { ...rawInput };
   let changeProposalId: string | undefined;

@@ -73,7 +73,7 @@ describe("native turn loop", () => {
     expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: "policy: never", gate: "denied" });
   });
 
-  it("rejects unknown tools and malformed arguments without calling the gate", async () => {
+  it("sends a call to a tool it did not offer to the gate (refused and recorded there), and rejects malformed arguments itself", async () => {
     const gate = new FakeGate();
     let ran = 0;
     gate.register(tool("count"), async () => ++ran);
@@ -82,9 +82,22 @@ describe("native turn loop", () => {
       { tools: gate },
     );
     await h.runtime.run({ agent: makeAgent(), input: "x" });
-    expect(gate.calls).toHaveLength(0);
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("Unknown tool") });
+    expect(gate.calls.map((c) => c.toolId)).toEqual(["rm_rf"]);
+    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: "unknown tool", gate: "denied" });
     expect(lastToolResult(h.model.requests[2] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("not valid JSON") });
+    expect(ran).toBe(0);
+  });
+
+  it("lets the gate refuse a forbidden tool the agent was not offered, so the attempt is on record", async () => {
+    const gate = new FakeGate();
+    let ran = 0;
+    gate.register(tool("publish_page", { action: "publish" }), async () => ++ran);
+    gate.denied.add("publish_page");
+    const h = harness([callTool("publish_page"), say("Not allowed.")], { tools: gate });
+    await h.runtime.run({ agent: makeAgent(), input: "Publish" });
+    expect((h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id)).not.toContain("publish_page");
+    expect(gate.calls.map((c) => c.toolId)).toEqual(["publish_page"]);
+    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: "policy: never", gate: "denied" });
     expect(ran).toBe(0);
   });
 

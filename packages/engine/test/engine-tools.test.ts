@@ -53,6 +53,35 @@ describe("task_report", () => {
     expect(byUser?.source).toMatchObject({ kind: "user", ref: "chat" });
   });
 
+  it("takes evidence in the council tools' object form too, with the same verification", async () => {
+    const gate = new FakeGate();
+    gate.register(tool("gsc_position"), async () => ({ position: 3 }));
+    let callId = "";
+    const h = harness(
+      [
+        callTool("gsc_position", { page: "/" }),
+        (req: GenerateRequest) => {
+          callId = lastCallId(req) ?? "";
+          return callTool("task_report", {
+            outcome: "nothing-needed",
+            summary: "Stable",
+            evidence: [
+              { claim: "Position 3", value: 3, source: { kind: "tool", ref: callId, title: "Search Console", at: "2020-01-01T00:00:00.000Z" }, trust: "official" },
+              { claim: "No crawl errors", source: { kind: "tool", ref: "tcl_never_made", title: "crawler" }, trust: "official" },
+              { claim: "Docs say so", source: { kind: "web", url: "https://developers.google.com/search" }, trust: "official" },
+            ],
+          });
+        },
+      ],
+      { tools: gate, now: () => new Date("2026-12-09T12:00:00.000Z") },
+    );
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
+    const [byTool, unknown, byWeb] = run.report?.evidence ?? [];
+    expect(byTool).toEqual({ claim: "Position 3", value: "3", trust: "official", source: { kind: "tool", ref: callId, title: "Search Console", at: gate.calls[0]?.at } });
+    expect(unknown).toEqual({ claim: "No crawl errors", trust: "unverified", source: { kind: "agent", ref: "tcl_never_made", title: "crawler", at: "2026-12-09T12:00:00.000Z" } });
+    expect(byWeb?.source).toEqual({ kind: "web", url: "https://developers.google.com/search", at: "2026-12-09T12:00:00.000Z" });
+  });
+
   it("refuses nothing-needed without evidence", async () => {
     const h = harness([
       callTool("task_report", { outcome: "nothing-needed", summary: "All fine" }),

@@ -2,32 +2,51 @@ import { z } from "zod";
 import { TaskOutcome, Trust, type Evidence, type RecordedCall } from "@teambot/contracts";
 import type { ToolDoc } from "./prompts.ts";
 
-/** Evidence as the model writes it; turned into contract Evidence by toEvidence. */
+const SourceKind = z.enum(["tool", "api", "web", "document", "user", "agent"]);
+
+/**
+ * Evidence as the model writes it; turned into contract Evidence by toEvidence. `source` is either a plain reference
+ * or the object form the council's tools (change_propose, council_deliberate) take, so evidence can be cited the
+ * same way in every platform tool.
+ */
 export const EvidenceInput = z.object({
   claim: z.string().min(1),
-  value: z.string().optional(),
-  /** The callId of the tool call that produced the data, a URL, or another reference (file, document). */
-  source: z.string().min(1),
-  sourceKind: z.enum(["tool", "web", "document", "user", "agent"]).optional(),
+  value: z.union([z.string(), z.number()]).optional(),
+  /** The callId of the tool call that produced the data, a URL, another reference (file, document), or {kind, ref, title, url}. */
+  source: z.union([
+    z.string().min(1),
+    z.object({ kind: SourceKind, ref: z.string().optional(), title: z.string().optional(), url: z.string().optional() }),
+  ]),
+  sourceKind: SourceKind.optional(),
   trust: Trust.optional(),
 });
 export type EvidenceInput = z.infer<typeof EvidenceInput>;
 
 /**
- * Contract Evidence from model input. A source that is a recorded tool call of this run or task becomes tool
- * evidence stamped with that call's time; tool evidence the gate never saw is downgraded to kind "agent".
- * Agents never set the time of evidence themselves.
+ * Contract Evidence from model input. A source that is a successful recorded tool call of this run or task becomes
+ * tool evidence stamped with that call's time; tool evidence the gate never saw (or that failed) is downgraded to
+ * kind "agent". Agents never set the time of evidence themselves.
  */
 export function toEvidence(e: EvidenceInput, lookupCall: (callId: string) => RecordedCall | undefined, nowIso: string): Evidence {
-  const base = { claim: e.claim, ...(e.value !== undefined ? { value: e.value } : {}), trust: e.trust ?? "unverified" };
-  const call = lookupCall(e.source);
-  if (call) return { ...base, source: { kind: "tool", ref: call.id, title: call.toolId, at: call.at } };
-  if (/^https?:\/\//i.test(e.source)) {
+  const base = { claim: e.claim, ...(e.value !== undefined ? { value: String(e.value) } : {}) };
+  const trust = e.trust ?? "unverified";
+  const obj = typeof e.source === "string" ? undefined : e.source;
+  const ref = obj ? obj.ref : (e.source as string);
+  const call = ref ? lookupCall(ref) : undefined;
+  if (call?.ok) return { ...base, trust, source: { kind: "tool", ref: call.id, title: obj?.title ?? call.toolId, at: call.at } };
+  if (obj) {
+    const rest = { ...(obj.ref ? { ref: obj.ref } : {}), ...(obj.title ? { title: obj.title } : {}), ...(obj.url ? { url: obj.url } : {}), at: nowIso };
+    // The council's rule (verifyEvidence): "tool" without a successful gated call is the agent's own claim.
+    if (obj.kind === "tool") return { ...base, trust: "unverified", source: { kind: "agent", ...rest } };
+    return { ...base, trust, source: { kind: obj.kind, ...rest } };
+  }
+  const text = e.source as string;
+  if (/^https?:\/\//i.test(text)) {
     const kind = e.sourceKind === "document" ? "document" : "web";
-    return { ...base, source: { kind, url: e.source, at: nowIso } };
+    return { ...base, trust, source: { kind, url: text, at: nowIso } };
   }
   const kind = e.sourceKind === "user" || e.sourceKind === "document" ? e.sourceKind : "agent";
-  return { ...base, source: { kind, ref: e.source, at: nowIso } };
+  return { ...base, trust, source: { kind, ref: text, at: nowIso } };
 }
 
 export const SubtaskInput = z.object({
