@@ -67,6 +67,7 @@ describe("i18n", () => {
     const f = formatters("nl");
     expect(f.money(1.5)).toMatch(/1,50/);
     expect(f.number(2400)).toBe("2.400");
+    expect([f.metric(0.021), f.metric(6.4), f.metric(862), f.metric(1234.56)]).toEqual(["0,021", "6,4", "862", "1.234,6"]);
     expect(f.relative("2026-12-09T08:00:00.000Z", new Date("2026-12-09T10:00:00.000Z"))).toBe("2 uur geleden");
     expect(f.date(undefined)).toBe("—");
   });

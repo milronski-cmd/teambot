@@ -41,6 +41,8 @@ export interface Formatters {
   relative(iso: string | undefined, now?: Date): string;
   money(usd: number): string;
   number(n: number, digits?: number): string;
+  /** A measured value of unknown scale (a CTR of 0.021, a position of 6.4, 862 clicks) without losing its digits. */
+  metric(n: number): string;
   percent(fraction: number): string;
 }
 
@@ -78,6 +80,10 @@ export function formatters(locale: Locale): Formatters {
     },
     number(n, digits = 0) {
       return new Intl.NumberFormat(tag, { maximumFractionDigits: digits }).format(n);
+    },
+    metric(n) {
+      const small = n !== 0 && Math.abs(n) < 10;
+      return new Intl.NumberFormat(tag, small ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 1 }).format(n);
     },
     percent(fraction) {
       return new Intl.NumberFormat(tag, { style: "percent", maximumFractionDigits: 0 }).format(fraction);

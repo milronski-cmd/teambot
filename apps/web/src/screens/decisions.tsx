@@ -44,7 +44,7 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
               <div>
                 <dt className="inline text-ink-3">{t("changes.measured")}: </dt>
                 <dd className="tabular inline text-ink-2">
-                  {fmt.number(c.baseline, 2)} → {c.result === undefined ? "…" : fmt.number(c.result, 2)}
+                  {fmt.metric(c.baseline)} → {c.result === undefined ? "…" : fmt.metric(c.result)}
                 </dd>
               </div>
             ) : null}

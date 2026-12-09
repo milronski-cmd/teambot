@@ -116,7 +116,7 @@ export function ChangeCard({ changeId }: { changeId: string }) {
       </p>
       {c.baseline !== undefined && c.result !== undefined ? (
         <p className="tabular mt-1 text-[13px] text-ink-2">
-          {fmt.number(c.baseline, 1)} → {fmt.number(c.result, 1)} ({c.metric})
+          {fmt.metric(c.baseline)} → {fmt.metric(c.result)} ({c.metric})
         </p>
       ) : null}
       {c.rejectionReason ? <p className="mt-1 text-[13px] text-ink-3">{c.rejectionReason}</p> : null}
