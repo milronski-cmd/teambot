@@ -3,6 +3,7 @@ import { ChevronDown, CircleSlash, MessageSquareWarning, Minus, Plus, Scale, Tri
 import type { Critique, Decision, DecisionRecord } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
+import { ModelName } from "./model-name.tsx";
 import { cn } from "../lib/cn.ts";
 import { AgentAvatar, EvidenceList } from "./common.tsx";
 import { ApprovalItem } from "./approval.tsx";
@@ -131,7 +132,7 @@ export function DecisionCard({ item, defaultOpen = false, compact = false }: { i
           <div className="rounded-lg bg-sunken p-4">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="text-sm font-semibold text-ink-2">{t("decision.critic")}</h4>
-              <span className="font-mono text-xs text-ink-3">{critique.criticModel}</span>
+              <ModelName refId={critique.criticModel} className="text-xs" />
               <Badge tone={VERDICT_TONE[critique.verdict]}>{t(`criticVerdict.${critique.verdict}`)}</Badge>
               <Badge tone={NECESSITY_TONE[critique.necessity]}>{t(`necessity.${critique.necessity}`)}</Badge>
             </div>

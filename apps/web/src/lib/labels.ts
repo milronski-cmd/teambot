@@ -1,0 +1,58 @@
+import type { Locale, ModelChoice, ModelRole, ProviderStatus } from "@teambot/contracts";
+import { translate } from "../i18n/i18n.tsx";
+import { humanize } from "./step-log.ts";
+
+/**
+ * A task type (free kebab-case text the engine's understand step picks, e.g. "seo-audit") as a label: the translation
+ * when we have one, otherwise the id made readable. "general" means no particular type and gets no label.
+ */
+export function taskTypeLabel(locale: Locale, type: string | undefined): string | undefined {
+  if (!type || type === "general") return undefined;
+  const key = `taskType.${type}`;
+  const label = translate(locale, key);
+  return label === key ? humanize(type) : label;
+}
+
+const KNOWN_PROVIDERS: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  xai: "xAI",
+  openrouter: "OpenRouter",
+  ollama: "Ollama",
+  "openai-compatible": "OpenAI-compatible",
+  transformers: "Transformers.js",
+  cli: "CLI",
+  acp: "ACP",
+};
+
+export interface ModelName {
+  /** Provider label ("Anthropic", the name of the person's own endpoint). */
+  provider?: string;
+  /** Model name without the provider prefix ("claude-sonnet-5-5"). */
+  model?: string;
+  /** The routing role when the ref was "role:<role>". */
+  role?: ModelRole;
+  /** The ref as stored ("role:act", "anthropic:claude-…"). */
+  ref: string;
+}
+
+/** Resolves "role:act" through the routing table and names the provider, so people see a model, not a ref. */
+export function modelName(ref: string, ctx: { routing?: Partial<Record<ModelRole, ModelChoice>>; providers?: ProviderStatus[]; providerLabels?: Record<string, string | undefined> }): ModelName {
+  let role: ModelRole | undefined;
+  let target = ref;
+  if (ref.startsWith("role:")) {
+    role = ref.slice(5) as ModelRole;
+    const routed = ctx.routing?.[role]?.primary;
+    if (!routed) return { role, ref };
+    target = routed;
+  }
+  const i = target.indexOf(":");
+  if (i < 0) return { model: target, ref, ...(role ? { role } : {}) };
+  const providerId = target.slice(0, i);
+  let model = target.slice(i + 1);
+  if (providerId === "openai-compatible" && model.includes("#")) model = model.slice(model.indexOf("#") + 1);
+  const status = ctx.providers?.find((p) => p.id === providerId) ?? (providerId === "cli" || providerId === "acp" ? ctx.providers?.find((p) => p.id === model) : undefined);
+  const provider = ctx.providerLabels?.[providerId] ?? status?.label ?? KNOWN_PROVIDERS[providerId] ?? humanize(providerId);
+  return { provider, model, ref, ...(role ? { role } : {}) };
+}

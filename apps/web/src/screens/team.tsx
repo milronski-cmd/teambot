@@ -16,6 +16,8 @@ import { Input, Label, NativeSelect, Textarea } from "../components/ui/input.tsx
 import { Switch } from "../components/ui/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
+import { ModelName } from "../components/model-name.tsx";
+import { Segmented } from "../components/ui/segmented.tsx";
 import { describeTrigger } from "./routines.tsx";
 
 type AgentNodeData = { agent: AgentDefinition; status: AgentStatus; onOpen: (id: string) => void };
@@ -89,10 +91,11 @@ function OrgChart({ items, onOpen }: { items: { agent: AgentDefinition; status: 
     return { nodes, edges };
   }, [items, all, onOpen]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AgentNode>(layoutNodes.nodes);
+  const depth = new Set(layoutNodes.nodes.map((n) => n.position.y)).size;
   useEffect(() => setNodes(layoutNodes.nodes), [layoutNodes, setNodes]);
   const edges = layoutNodes.edges;
   return (
-    <div className="h-[560px] overflow-hidden rounded-xl border border-line bg-sunken" role="figure" aria-label={t("team.orgChart")}>
+    <div className={cn("overflow-hidden rounded-xl border border-line bg-sunken", depth <= 2 ? "h-[360px]" : depth <= 3 ? "h-[460px]" : "h-[580px]")} role="figure" aria-label={t("team.orgChart")}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -160,7 +163,7 @@ function AgentTable({ items, onOpen }: { items: { agent: AgentDefinition; status
                 <AgentStateLabel state={status.state} />
                 {status.detail ? <span className="block max-w-xs truncate text-xs text-ink-3">{status.detail}</span> : null}
               </td>
-              <td className="px-4 py-2.5 font-mono text-xs text-ink-2">{agent.model.primary}</td>
+              <td className="px-4 py-2.5 text-sm"><ModelName refId={agent.model.primary} /></td>
               <td className="px-4 py-2.5 text-ink-2">{t(`autonomy.${agent.autonomy}`)}</td>
               <td className="tabular px-4 py-2.5 text-end text-ink-2">{fmt.money(status.spentTodayUsd)}</td>
             </tr>
@@ -229,10 +232,20 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
           )}
         </Field>
         <Field label={t("team.model")}>
-          <span className="font-mono text-xs">{agent.model.primary}</span>
-          {agent.model.fallback.length ? <span className="block font-mono text-xs text-ink-3">{t("team.fallback")}: {agent.model.fallback.join(", ")}</span> : null}
+          <ModelName refId={agent.model.primary} />
+          {agent.model.fallback.length ? (
+            <span className="mt-1 block text-xs text-ink-3">
+              {t("team.fallback")}:{" "}
+              {agent.model.fallback.map((f, i) => (
+                <span key={f}>
+                  {i ? ", " : ""}
+                  <ModelName refId={f} className="inline-flex text-xs" />
+                </span>
+              ))}
+            </span>
+          ) : null}
         </Field>
-        {agent.criticModel ? <Field label={t("team.critic")}><span className="font-mono text-xs">{agent.criticModel}</span></Field> : null}
+        {agent.criticModel ? <Field label={t("team.critic")}><ModelName refId={agent.criticModel} /></Field> : null}
         <Field label={t("team.spentToday")}>{fmt.money(status.spentTodayUsd)}</Field>
         <Field label={t("team.policy")}>
           <ul className="space-y-0.5">
@@ -565,7 +578,7 @@ function CreateAgentDialog({ onClose, onCreated }: { onClose: () => void; onCrea
               </NativeSelect>
             </div>
             <dl className="divide-y divide-line rounded-lg border border-line px-3">
-              <Field label={t("team.model")}><span className="font-mono text-xs">{draft.model.primary}</span></Field>
+              <Field label={t("team.model")}><ModelName refId={draft.model.primary} /></Field>
               <Field label={t("team.tabSkills")}>{draft.skills.length ? draft.skills.join(", ") : t("team.noSkillsYet")}</Field>
             </dl>
             <div className="flex justify-between gap-2">
@@ -731,35 +744,16 @@ export function TeamScreen() {
         description={t("team.description")}
         actions={
           <>
-            <div className="flex rounded-lg border border-line bg-surface p-0.5" role="group" aria-label={t("team.view")}>
-              <button
-                type="button"
-                aria-pressed={view === "chart"}
-                onClick={() => void navigate({ search: (s) => ({ ...s, view: "chart" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "chart" && "bg-hover text-ink")}
-              >
-                <Network className="size-4" aria-hidden="true" />
-                {t("team.viewChart")}
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "list"}
-                onClick={() => void navigate({ search: (s) => ({ ...s, view: "list" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "list" && "bg-hover text-ink")}
-              >
-                <LayoutList className="size-4" aria-hidden="true" />
-                {t("team.viewList")}
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "teams"}
-                onClick={() => void navigate({ search: (s) => ({ ...s, view: "teams" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "teams" && "bg-hover text-ink")}
-              >
-                <Users className="size-4" aria-hidden="true" />
-                {t("team.viewTeams")}
-              </button>
-            </div>
+            <Segmented
+              label={t("team.view")}
+              value={view}
+              onChange={(v) => void navigate({ search: (s) => ({ ...s, view: v }) })}
+              options={[
+                { value: "chart", label: t("team.viewChart"), icon: <Network aria-hidden="true" /> },
+                { value: "list", label: t("team.viewList"), icon: <LayoutList aria-hidden="true" /> },
+                { value: "teams", label: t("team.viewTeams"), icon: <Users aria-hidden="true" /> },
+              ]}
+            />
             <Button variant="primary" onClick={() => void navigate({ search: (s) => ({ ...s, create: true }) })}>
               <UserPlus aria-hidden="true" />
               {t("team.newAgent")}

@@ -3,6 +3,7 @@ import { Gavel, History } from "lucide-react";
 import { ChangeRejection, type ChangeLedgerStats, type ChangeRecord } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
+import { resourceLabel } from "../lib/step-log.ts";
 import { Page } from "../app/shell.tsx";
 import { AgentAvatar, EmptyState, ErrorState, EvidenceList, LoadingRows, PageHeader } from "../components/common.tsx";
 import { DecisionCard } from "../components/decision.tsx";
@@ -18,7 +19,7 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
   const agents = useApiQuery("listAgents");
   const agent = agents.data?.find((x) => x.agent.id === c.agentId)?.agent;
   return (
-    <article className="rounded-xl border border-line bg-surface p-4">
+    <article className="rounded-xl border border-line bg-surface p-4 shadow-raised">
       <div className="flex items-start gap-3">
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
@@ -28,7 +29,7 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
             <Badge tone="outline">{t(`changeKind.${c.kind}`)}</Badge>
             {c.rejectionCode ? <Badge tone="neutral">{t(`changeRejection.${c.rejectionCode}`)}</Badge> : null}
             {c.necessity && c.necessity !== "needed" ? <Badge tone="warning">{t(`necessity.${c.necessity}`)}</Badge> : null}
-            <span className="truncate font-mono text-xs text-ink-3">{c.resource}</span>
+            <span className="truncate text-xs text-ink-3" title={c.resource}>{resourceLabel(c.resource)}</span>
           </div>
           <p className="mt-2 text-base text-ink">{c.problem}</p>
           <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
