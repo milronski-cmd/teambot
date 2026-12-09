@@ -3,41 +3,63 @@ import { fileURLToPath } from "node:url";
 import type {
   AgentDefinition,
   AgentRegistry,
+  CreateSkillInput,
   EventBus,
   GenerateRequest,
+  Job,
+  JobControl,
   JobHandler,
   Login,
+  MemoryDraft,
+  MemoryItem,
+  MemoryService,
   ModelGateway,
-  NewEvent,
   Routine,
   Scheduler,
-  TeamBotEvent,
+  SkillAction,
+  SkillMeta,
+  SkillService,
+  SkillVersionState,
   Vault,
   Watcher,
 } from "@teambot/contracts";
-import { Db } from "@teambot/store";
-import { createKnowledgeService, type KnowledgeDeps } from "../src/index.ts";
+import { Db, EventLog } from "@teambot/store";
+import { createKnowledgeService, type KnowledgeDeps, type LookupFn } from "../src/index.ts";
 
 export const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8");
 
 export interface Route {
   status?: number;
-  body: string;
+  body: string | Uint8Array;
   contentType?: string;
+  headers?: Record<string, string>;
 }
 
 /** Fake fetch: only the listed URLs answer; anything else fails, so tests can never reach the network. */
-export function fakeFetch(routes: Record<string, Route | (() => Route)>) {
-  const calls: { url: string; headers: Record<string, string> }[] = [];
+export function fakeFetch(routes: Record<string, Route | ((init?: RequestInit) => Route)>) {
+  const calls: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
   const fn = async (input: string, init?: RequestInit): Promise<Response> => {
     const headers = Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
-    calls.push({ url: input, headers });
+    calls.push({ url: input, method: init?.method ?? "GET", headers, ...(typeof init?.body === "string" ? { body: init.body } : {}) });
     const r = routes[input];
     if (!r) throw new TypeError(`fetch failed: no fixture for ${input}`);
-    const route = typeof r === "function" ? r() : r;
-    return new Response(route.body, { status: route.status ?? 200, headers: { "content-type": route.contentType ?? "text/plain" } });
+    const route = typeof r === "function" ? r(init) : r;
+    return new Response(route.body as BodyInit, { status: route.status ?? 200, headers: { "content-type": route.contentType ?? "text/plain", ...route.headers } });
   };
   return { fn, calls };
+}
+
+export const PUBLIC_TEST_ADDRESS = "93.184.215.14";
+
+/** Fake DNS: every host is public unless listed. Tests never resolve real names. */
+export function fakeLookup(overrides: Record<string, string> = {}): LookupFn & { calls: string[] } {
+  const calls: string[] = [];
+  const fn = async (host: string) => {
+    calls.push(host);
+    const address = overrides[host] ?? PUBLIC_TEST_ADDRESS;
+    return [{ address, family: address.includes(":") ? 6 : 4 }];
+  };
+  return Object.assign(fn, { calls });
 }
 
 export type ModelHandler = (name: string, input: any, req: GenerateRequest) => unknown;
@@ -53,8 +75,9 @@ export function bowEmbed(text: string, dims = 96): number[] {
   return v;
 }
 
-export function fakeModels(handler: ModelHandler, opts: { embed?: boolean } = {}) {
+export function fakeModels(handler: ModelHandler, opts: { embed?: boolean; embedModel?: () => string } = {}) {
   const calls: { name: string; input: any; req: GenerateRequest }[] = [];
+  const embeds: { texts: string[]; kind?: string }[] = [];
   const models: ModelGateway = {
     async *stream() {
       throw new Error("not used");
@@ -67,9 +90,10 @@ export function fakeModels(handler: ModelHandler, opts: { embed?: boolean } = {}
       const json = await handler(name, input, req);
       return { text: JSON.stringify(json), json, usage: { inputTokens: 10, outputTokens: 10, cachedInputTokens: 0, costUsd: 0 }, model: "fake:cheap" };
     },
-    async embed(texts) {
+    async embed(texts, o) {
       if (!opts.embed) throw new Error("no embedding model");
-      return texts.map((t) => bowEmbed(t));
+      embeds.push({ texts, ...(o?.kind ? { kind: o.kind } : {}) });
+      return { vectors: texts.map((t) => bowEmbed(t)), model: opts.embedModel?.() ?? "fake:embed" };
     },
     async resolve() {
       return "fake:cheap";
@@ -78,7 +102,7 @@ export function fakeModels(handler: ModelHandler, opts: { embed?: boolean } = {}
       return [];
     },
   };
-  return { models, calls, named: (n: string) => calls.filter((c) => c.name === n) };
+  return { models, calls, embeds, named: (n: string) => calls.filter((c) => c.name === n) };
 }
 
 export function agent(id: string, role: string, description = "", extra: Partial<AgentDefinition> = {}): AgentDefinition {
@@ -100,7 +124,7 @@ export function agent(id: string, role: string, description = "", extra: Partial
       sitesBlocked: [],
       pc: "none",
       mayContact: { agents: ["*"], user: true, external: false },
-      policy: { read: "always", write: "ask", publish: "ask", "spend-money": "ask", "message-people": "ask", "system-change": "ask" },
+      policy: { read: "always", internal: "always", write: "ask", publish: "ask", "spend-money": "ask", "message-people": "ask", "system-change": "ask" },
     },
     autonomy: 1,
     budget: {},
@@ -122,21 +146,24 @@ export function fakeAgents(list: AgentDefinition[]): AgentRegistry {
     teams: () => [],
     upsertTeam: (t) => t,
     status: (id) => ({ agentId: id, state: "idle", spentTodayUsd: 0 }),
+    templates: () => [],
+    installTemplate: () => {
+      throw new Error("not used");
+    },
+    draftAgent: async () => {
+      throw new Error("not used");
+    },
   };
 }
 
+/** The real EventLog (so every published event is validated against the contract), plus a list of what was published. */
 export function fakeEvents() {
-  const published: NewEvent[] = [];
-  const bus: EventBus = {
-    publish(e) {
-      published.push(e as NewEvent);
-      return { ...(e as object), id: "evt_x", seq: published.length, at: new Date().toISOString() } as TeamBotEvent;
-    },
-    subscribe: () => () => undefined,
-    since: () => [],
-    lastSeq: () => published.length,
-  };
-  return { bus, published };
+  const bus: EventBus = new EventLog(Db.memory());
+  const published: { type: string; data: unknown }[] = [];
+  bus.subscribe((e) => {
+    published.push({ type: e.type, data: e.data });
+  });
+  return { bus, published, of: (type: string) => published.filter((e) => e.type === type) };
 }
 
 export function fakeScheduler() {
@@ -148,15 +175,45 @@ export function fakeScheduler() {
       throw new Error("not used");
     },
     signal: () => 0,
+    getJob: () => undefined,
+    jobs: () => [],
+    cancel: () => false,
+    pause: () => undefined,
+    resume: () => undefined,
     routines: () => [...routines.values()],
     upsertRoutine: (r) => (routines.set(r.id, r), r),
     removeRoutine: (id) => void routines.delete(id),
     calendar: () => [],
+    handleWebhook: () => ({ matched: 0, jobIds: [] }),
     start: () => undefined,
     stop: async () => undefined,
   };
   return { scheduler, handlers, routines };
 }
+
+export function job(kind: string, payload: Record<string, unknown>): Job {
+  return {
+    id: "job_1",
+    queue: "knowledge",
+    kind,
+    payload,
+    status: "running",
+    attempts: 1,
+    maxAttempts: 3,
+    runAt: "2026-12-08T18:00:00.000Z",
+    createdAt: "2026-12-08T18:00:00.000Z",
+    updatedAt: "2026-12-08T18:00:00.000Z",
+  };
+}
+
+export const jobControl = (): JobControl => ({
+  heartbeat() {},
+  signal: new AbortController().signal,
+  wait(): never {
+    throw new Error("no wait");
+  },
+  checkpoint() {},
+});
 
 export function fakeVault(secrets: Record<string, Record<string, string>>, logins: Login[]): Vault {
   return {
@@ -166,6 +223,139 @@ export function fakeVault(secrets: Record<string, Record<string, string>>, login
     getSecret: async (id) => secrets[id],
     removeLogin: async () => undefined,
   };
+}
+
+export function login(id: string, service: string): Login {
+  return { id, label: service, service, kind: "api-key", sites: [], allowedAgentIds: [], concurrency: "parallel", status: "ok", createdAt: "2026-12-01T00:00:00.000Z" };
+}
+
+const notUsed = () => {
+  throw new Error("not used");
+};
+
+/** In-memory MemoryService: write and forget are real, the rest is not used by knowledge. */
+export function fakeMemory() {
+  const items = new Map<string, MemoryItem>();
+  const writes: { draft: MemoryDraft; actor: string }[] = [];
+  const forgotten: { id: string; actor: string }[] = [];
+  let n = 0;
+  const memory: MemoryService = {
+    write(draft, actor) {
+      writes.push({ draft, actor });
+      const item = { ...draft, id: `mem_${++n}`, createdAt: "2026-12-08T18:00:00.000Z", updatedAt: "2026-12-08T18:00:00.000Z" } as MemoryItem;
+      items.set(item.id, item);
+      return item;
+    },
+    forget(id, actor) {
+      if (!items.delete(id)) throw Object.assign(new Error(`unknown ${id}`), { status: 404, code: "not-found" });
+      forgotten.push({ id, actor });
+    },
+    get: (id) => items.get(id),
+    supersede: notUsed,
+    search: notUsed,
+    contextFor: notUsed,
+    captureFromTurn: notUsed,
+    journal: notUsed,
+    history: notUsed,
+    undo: notUsed,
+    undoBatch: notUsed,
+    dream: notUsed,
+  };
+  return { memory, items, writes, forgotten };
+}
+
+/**
+ * Skills service double that behaves like the real one where knowledge depends on it: versions are numbered,
+ * proposeVersion runs a new version as shadow (or rejects it) and publishes skill.version, act promote/rollback/archive.
+ */
+export function fakeSkills(bus: EventBus, initial: Record<string, string>, opts: { verdict?: "shadow" | "rejected" | "proposed" | "silent" } = {}) {
+  interface Rec {
+    meta: SkillMeta;
+    versions: { version: number; body: string; state: SkillVersionState | "active" }[];
+  }
+  const recs = new Map<string, Rec>();
+  const created: { input: CreateSkillInput; actor: string }[] = [];
+  const actions: { skillId: string; action: SkillAction }[] = [];
+  const meta = (id: string, version: number, status: SkillMeta["status"] = "active"): SkillMeta => ({
+    id,
+    name: id,
+    description: `${id} skill`,
+    version: String(version),
+    path: `skills/${id}`,
+    source: { kind: "builtin" },
+    trust: "official",
+    requiredForTaskTypes: [],
+    requiresTools: [],
+    pinned: false,
+    status,
+    triggers: { should: [], shouldNot: [] },
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  });
+  for (const [id, body] of Object.entries(initial)) recs.set(id, { meta: meta(id, 1), versions: [{ version: 1, body, state: "active" }] });
+  const rec = (id: string) => {
+    const r = recs.get(id);
+    if (!r) throw Object.assign(new Error(`Unknown skill ${id}`), { status: 404, code: "not-found" });
+    return r;
+  };
+  const emit = (skillId: string, version: number, state: SkillVersionState, reason?: string) =>
+    bus.publish({ type: "skill.version", data: { skillId, version: String(version), state, ...(reason ? { reason } : {}) } });
+  const activeBody = (r: Rec) => r.versions.find((v) => v.state === "active")!.body;
+
+  const skills: SkillService = {
+    list: () => [...recs.values()].map((r) => r.meta),
+    get: (id) => recs.get(id)?.meta,
+    async body(id) {
+      return activeBody(rec(id));
+    },
+    async proposeVersion(id, newBody, rationale) {
+      const r = rec(id);
+      if (opts.verdict === "silent") return r.meta;
+      const version = r.versions.length + 1;
+      const state = opts.verdict ?? "shadow";
+      r.versions.push({ version, body: newBody, state });
+      emit(id, version, state, state === "rejected" ? "trigger evals 3/5 < 4/5" : rationale.slice(0, 20));
+      return r.meta;
+    },
+    async create(input, actor) {
+      created.push({ input, actor });
+      const id = input.name;
+      recs.set(id, { meta: meta(id, 1, "shadow"), versions: [{ version: 1, body: input.body, state: "shadow" }] });
+      emit(id, 1, "shadow");
+      return { meta: recs.get(id)!.meta, scan: { skillId: id, verdict: "clean", findings: [], scannedAt: "2026-12-08T18:00:00.000Z" } };
+    },
+    async act(id, action) {
+      actions.push({ skillId: id, action });
+      const r = rec(id);
+      if (action === "promote") {
+        const shadow = r.versions.find((v) => v.state === "shadow")!;
+        r.versions.forEach((v) => v.state === "active" && (v.state = "restored"));
+        shadow.state = "active";
+        r.meta = { ...r.meta, version: String(shadow.version), status: "active" };
+        emit(id, shadow.version, "promoted");
+      } else if (action === "rollback") {
+        const current = r.versions.find((v) => v.state === "active")!;
+        const previous = r.versions.filter((v) => v.version < current.version).at(-1)!;
+        current.state = "rolled-back";
+        previous.state = "active";
+        r.meta = { ...r.meta, version: String(previous.version) };
+        emit(id, current.version, "rolled-back");
+        emit(id, previous.version, "restored");
+      } else if (action === "archive") {
+        r.meta = { ...r.meta, status: "archived" };
+      }
+      return r.meta;
+    },
+    offer: notUsed,
+    load: notUsed,
+    loadsForRun: notUsed,
+    assertRequiredLoaded: notUsed,
+    feedback: notUsed,
+    recordOutcome: notUsed,
+    stats: notUsed,
+    install: notUsed,
+    curate: notUsed,
+  };
+  return { skills, recs, created, actions, activeBody: (id: string) => activeBody(rec(id)), promote: (id: string) => skills.act(id, "promote") };
 }
 
 export function watcher(w: Partial<Watcher> & Pick<Watcher, "id" | "kind" | "target">): Watcher {
@@ -187,12 +377,14 @@ export const emptyAnswers: ModelHandler = (name) =>
     knowledge_forwarded: { verdict: "unsure", reasoning: "Too little to judge.", proposals: [] },
   })[name];
 
-export function setup(over: Partial<KnowledgeDeps> & { handler?: ModelHandler; embed?: boolean; routes?: Record<string, Route | (() => Route)> } = {}) {
+export function setup(
+  over: Partial<KnowledgeDeps> & { handler?: ModelHandler; embed?: boolean; embedModel?: () => string; routes?: Record<string, Route | ((init?: RequestInit) => Route)> } = {},
+) {
   const db = Db.memory();
-  const fm = fakeModels(over.handler ?? emptyAnswers, { embed: over.embed ?? false });
+  const fm = fakeModels(over.handler ?? emptyAnswers, { embed: over.embed ?? false, ...(over.embedModel ? { embedModel: over.embedModel } : {}) });
   const ff = fakeFetch(over.routes ?? {});
   const c = clock();
-  const { handler: _h, embed: _e, routes: _r, ...rest } = over;
-  const svc = createKnowledgeService({ db, models: fm.models, fetch: ff.fn, now: c.now, ...rest });
+  const { handler: _h, embed: _e, embedModel: _m, routes: _r, ...rest } = over;
+  const svc = createKnowledgeService({ db, models: fm.models, fetch: ff.fn, lookup: fakeLookup(), now: c.now, ...rest });
   return { svc, db, model: fm, http: ff, clock: c };
 }

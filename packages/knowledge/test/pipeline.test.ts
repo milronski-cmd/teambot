@@ -25,7 +25,12 @@ const handler: ModelHandler = (name, input) => {
   }
   if (name === "knowledge_summaries") return { items: input.entries.map((e: { i: number; title: string; site: string }) => ({ i: e.i, summary: `${e.site} reports: ${e.title}.` })) };
   if (name === "knowledge_confirmations") {
-    return { pairs: input.pairs.map((p: { p: number; a: { title: string }; b: { title: string } }) => ({ p: p.p, confirms: /spam update/i.test(p.a.title) && /spam update/i.test(p.b.title) })) };
+    return {
+      pairs: input.pairs.map((p: { p: number; a: { title: string }; b: { title: string } }) => ({
+        p: p.p,
+        relation: /spam update/i.test(p.a.title) && /spam update/i.test(p.b.title) ? "confirms" : "unrelated",
+      })),
+    };
   }
   throw new Error(`unexpected call ${name}`);
 };
@@ -115,10 +120,10 @@ describe("runWatcher pipeline", () => {
 
   it("a raised item lends only the trust of its own source, so trust does not spread from item to item", async () => {
     const confirmAll: ModelHandler = (name, input, req) =>
-      name === "knowledge_confirmations" ? { pairs: input.pairs.map((p: { p: number }) => ({ p: p.p, confirms: true })) } : handler(name, input, req);
+      name === "knowledge_confirmations" ? { pairs: input.pairs.map((p: { p: number }) => ({ p: p.p, relation: "confirms" })) } : handler(name, input, req);
     const blogFeed = `<rss><channel><title>Blog</title><item><title>Spam update hits scaled AI pages</title><link>https://some-seo-blog.example/spam</link><description>Sites with scaled AI content lost impressions after the December spam update.</description></item></channel></rss>`;
     const { svc, db } = setup({ handler: confirmAll, routes: { "https://some-seo-blog.example/feed": { body: blogFeed } }, agents: fakeAgents([seo]), limits: { lexicalThreshold: 0.1 } });
-    createStore(db).insertItem(
+    createStore(db, () => new Date()).insertItem(
       {
         id: "kno_red",
         url: "https://www.reddit.com/r/SEO/comments/x/spam_update/",
@@ -248,5 +253,105 @@ describe("runWatcher pipeline", () => {
     expect(() => svc.upsertWatcher(watcher({ id: "w_bad", kind: "rss", target: "not a url" }))).toThrow();
     expect(() => svc.upsertWatcher(watcher({ id: "w_bad2", kind: "github", target: "just-a-name" }))).toThrow();
     await expect(svc.runWatcher("nope")).rejects.toThrow(/Unknown watcher/);
+  });
+
+  it("publishes knowledge.added for each stored item with the agents it matters to", async () => {
+    const events = fakeEvents();
+    const { svc } = setup({ handler, routes: redditRoutes, agents: fakeAgents([seo, cal]), events: events.bus });
+    svc.upsertWatcher(redditWatcher);
+    const items = await svc.runWatcher("w_reddit");
+    expect(events.of("knowledge.added")).toEqual(items.map((i) => ({ type: "knowledge.added", data: { itemId: i.id, watcherId: "w_reddit", agentIds: ["agt_seo"] } })));
+    await svc.runWatcher("w_reddit");
+    expect(events.of("knowledge.added")).toHaveLength(items.length);
+  });
+
+  it("the watcher's own trust sets the starting level; sourceTrust keeps it when confirmations raise trust", async () => {
+    const { svc } = setup({ handler, routes: { ...redditRoutes, ...googleRoutes }, agents: fakeAgents([seo]), embed: true, limits: { similarityThreshold: 0.2 } });
+    svc.upsertWatcher({ ...redditWatcher, trust: "unverified" });
+    svc.upsertWatcher(watcher({ id: "w_google", kind: "google-updates", target: "", agentIds: ["agt_seo"] }));
+    const community = await svc.runWatcher("w_reddit");
+    expect(community.every((i) => i.trust === "unverified" && i.sourceTrust === "unverified")).toBe(true);
+    await svc.runWatcher("w_google");
+    const spamPost = svc.get(community.find((i) => i.title.startsWith("December spam update"))!.id)!;
+    expect(spamPost).toMatchObject({ trust: "official", sourceTrust: "unverified" });
+  });
+
+  it("google-updates: a failing feed does not drop the other feed; it is retried next run", async () => {
+    let statusUp = false;
+    const events = fakeEvents();
+    const { svc, model } = setup({
+      handler,
+      agents: fakeAgents([seo]),
+      events: events.bus,
+      routes: {
+        [GOOGLE_UPDATE_FEEDS[0]!]: { body: fixture("google-search-blog.xml") },
+        [GOOGLE_UPDATE_FEEDS[1]!]: () => (statusUp ? { body: fixture("google-status.atom") } : { status: 503, body: "" }),
+      },
+    });
+    svc.upsertWatcher(watcher({ id: "w_google", kind: "google-updates", target: "default" }));
+    const first = await svc.runWatcher("w_google");
+    expect(first.map((i) => i.title)).toEqual(["Deeper insights into your Search generative AI and property group performance in Search Console"]);
+    expect(events.of("system")).toEqual([{ type: "system", data: { level: "warn", message: expect.stringContaining("status.search.google.com") } }]);
+    statusUp = true;
+    const second = await svc.runWatcher("w_google");
+    expect(second.map((i) => i.title)).toEqual(["UPDATE: December 2026 spam update"]);
+    expect(model.named("knowledge_relevance")).toHaveLength(2);
+  });
+
+  it("google-updates: when every feed fails the run fails", async () => {
+    const { svc } = setup({ handler, agents: fakeAgents([seo]), routes: { [GOOGLE_UPDATE_FEEDS[0]!]: { status: 500, body: "" }, [GOOGLE_UPDATE_FEEDS[1]!]: { status: 503, body: "" } } });
+    svc.upsertWatcher(watcher({ id: "w_google", kind: "google-updates", target: "" }));
+    await expect(svc.runWatcher("w_google")).rejects.toThrow(/All feeds failed/);
+  });
+
+  it("a contradiction by an equally trusted independent source lowers trust and is recorded on both items", async () => {
+    const contradict: ModelHandler = (name, input, req) =>
+      name === "knowledge_confirmations" ? { pairs: input.pairs.map((p: { p: number }) => ({ p: p.p, relation: "contradicts" })) } : handler(name, input, req);
+    const forum = `<rss><channel><title>Forum</title><item><title>December spam update was rolled back</title><link>https://forum.example/t/1</link><description>Several members report the December spam update was rolled back and scaled AI pages recovered.</description></item></channel></rss>`;
+    const { svc } = setup({ handler: contradict, routes: { ...redditRoutes, "https://forum.example/latest.rss": { body: forum } }, agents: fakeAgents([seo]), limits: { lexicalThreshold: 0.1 } });
+    svc.upsertWatcher(redditWatcher);
+    svc.upsertWatcher(watcher({ id: "w_forum", kind: "forum", target: "https://forum.example/latest.rss", agentIds: ["agt_seo"] }));
+    const reddit = await svc.runWatcher("w_reddit");
+    const spamPost = reddit.find((i) => i.title.startsWith("December spam update"))!;
+    const [forumPost] = await svc.runWatcher("w_forum");
+    expect(forumPost!.trust).toBe("unverified");
+    expect(svc.get(spamPost.id)!.trust).toBe("unverified");
+    const [hit] = await svc.searchDetailed("spam update scaled", "agt_seo", 1);
+    expect(hit!.disputes).toBeGreaterThan(0);
+  });
+
+  it("official knowledge contradicted by a community post keeps its trust (the dispute is only recorded)", async () => {
+    const contradict: ModelHandler = (name, input, req) =>
+      name === "knowledge_confirmations" ? { pairs: input.pairs.map((p: { p: number }) => ({ p: p.p, relation: "contradicts" })) } : handler(name, input, req);
+    const { svc } = setup({ handler: contradict, routes: { ...redditRoutes, ...googleRoutes }, agents: fakeAgents([seo]), embed: true, limits: { similarityThreshold: 0.2 } });
+    svc.upsertWatcher(watcher({ id: "w_google", kind: "google-updates", target: "", agentIds: ["agt_seo"] }));
+    svc.upsertWatcher(redditWatcher);
+    const official = await svc.runWatcher("w_google");
+    await svc.runWatcher("w_reddit");
+    for (const it of official) expect(svc.get(it.id)!.trust).toBe("official");
+  });
+
+  it("with a registry but no enabled agent, a run makes no model call and stores nothing", async () => {
+    const { svc, model } = setup({ handler, routes: redditRoutes, agents: fakeAgents([{ ...seo, enabled: false }]) });
+    svc.upsertWatcher({ ...redditWatcher, agentIds: [] });
+    expect(await svc.runWatcher("w_reddit")).toEqual([]);
+    svc.upsertWatcher(redditWatcher);
+    expect(await svc.runWatcher("w_reddit")).toEqual([]);
+    expect(model.calls).toHaveLength(0);
+    expect(svc.watchers()[0]!.lastRunAt).toBeDefined();
+  });
+
+  it("stores the embedding model with the vectors and re-embeds items of an older model in a later run", async () => {
+    let embedModel = "fake:embed-a";
+    const { svc, db, model } = setup({ handler, routes: { ...redditRoutes, ...googleRoutes }, agents: fakeAgents([seo]), embed: true, embedModel: () => embedModel });
+    svc.upsertWatcher(redditWatcher);
+    svc.upsertWatcher(watcher({ id: "w_google", kind: "google-updates", target: "", agentIds: ["agt_seo"] }));
+    await svc.runWatcher("w_reddit");
+    const models = () => db.all<{ m: string }>("SELECT embedding_model AS m FROM knowledge_items ORDER BY m").map((r) => r.m);
+    expect(models()).toEqual(["fake:embed-a", "fake:embed-a"]);
+    expect(model.embeds.every((e) => e.kind === "passage")).toBe(true);
+    embedModel = "fake:embed-b";
+    await svc.runWatcher("w_google");
+    expect(new Set(models())).toEqual(new Set(["fake:embed-b"]));
   });
 });

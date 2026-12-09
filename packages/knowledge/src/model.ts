@@ -6,7 +6,7 @@ import type { ModelGateway, ModelRole } from "@teambot/contracts";
 
 export const DEFAULT_PROMPTS_DIR = fileURLToPath(new URL("../../../prompts/knowledge/", import.meta.url));
 
-export type PromptName = "relevance" | "summarize" | "confirm" | "reflect" | "evaluate-forwarded";
+export type PromptName = "relevance" | "summarize" | "confirm" | "reflect" | "evaluate-forwarded" | "tools";
 
 export function createPromptLoader(dir: string = DEFAULT_PROMPTS_DIR) {
   const cache = new Map<string, string>();
@@ -18,6 +18,26 @@ export function createPromptLoader(dir: string = DEFAULT_PROMPTS_DIR) {
     }
     return body.replace(/\{\{(\w+)\}\}/g, (m, key: string) => vars[key] ?? m);
   };
+}
+
+/** "## <name>" sections of a prompt file (the header comment and text before the first section are ignored). */
+export function promptSections(body: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let name: string | undefined;
+  let lines: string[] = [];
+  const flush = () => {
+    if (name) out.set(name, lines.join("\n").trim());
+  };
+  for (const line of body.split(/\r?\n/)) {
+    const m = /^##\s+(\S+)\s*$/.exec(line);
+    if (m?.[1]) {
+      flush();
+      name = m[1];
+      lines = [];
+    } else lines.push(line);
+  }
+  flush();
+  return out;
 }
 
 export class ModelOutputError extends Error {

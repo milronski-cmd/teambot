@@ -3,18 +3,24 @@ import { hostOf, siteOf } from "./text.ts";
 
 /**
  * Trust rules (enforced here, not in a prompt):
- *  - Starting level by source: Google Search Central / a project's own releases / configured official hosts are
- *    "official"; Reddit, Hacker News, GitHub, forums and YouTube are "community"; anything else is "unverified".
+ *  - Starting level: the watcher's own `trust` when the person set one; otherwise by source: Google Search Central,
+ *    a project's own releases and configured official hosts are "official"; Reddit, Hacker News, GitHub, forums and
+ *    YouTube are "community"; anything else is "unverified". The starting level is kept as `sourceTrust`.
  *  - Community knowledge is never filtered or scored down for being community: in search it weighs the same as official.
  *  - Trust rises: one independent confirmation (another site) lifts "unverified" to "community"; a confirmation by an
  *    official source lifts to "official"; a confirmation by our own results lifts to "own-result".
- *  - Each independent confirmation also adds weight in search.
+ *  - Trust falls: an independent source that contradicts an item and is at least as trusted as the item's current
+ *    level lowers it one level (never below "unverified"). Weaker sources are recorded as disputes only. Our own
+ *    results are never lowered by outside sources.
+ *  - Search weight: confirmations add up to +0.2, disputes take off up to -0.3.
  */
 export const TRUST_RANK: Record<Trust, number> = { unverified: 0, community: 1, official: 2, "own-result": 3 };
 
 const COMMUNITY_KINDS = new Set<KnowledgeItem["sourceKind"]>(["reddit", "hackernews", "github", "forum", "youtube"]);
+const LOWER: Record<Trust, Trust> = { "own-result": "own-result", official: "community", community: "unverified", unverified: "unverified" };
 
-export function initialTrust(sourceKind: KnowledgeItem["sourceKind"], url: string, officialHosts: string[], hint?: Trust): Trust {
+export function initialTrust(sourceKind: KnowledgeItem["sourceKind"], url: string, officialHosts: string[], hint?: Trust, watcherTrust?: Trust): Trust {
+  if (watcherTrust) return watcherTrust;
   if (hint) return hint;
   if (sourceKind === "google-updates") return "official";
   const host = hostOf(url);
@@ -46,17 +52,30 @@ export function applyConfirmation(item: KnowledgeItem, source: { url: string; tr
 }
 
 /**
- * The trust a stored item lends when it confirms another item: what its own source is worth, not the level
- * confirmations raised it to. Otherwise trust would spread from item to item (a Reddit post confirmed by Google would
- * make every later similar post "official"), and only our own measured results may give "own-result".
- * Items raised by confirmations fall back to the starting rule for their source, which can only under-state.
+ * Trust after an independent contradiction. Returns the lowered item, or undefined when trust stays (weaker source,
+ * same site, or an own result).
  */
-export function sourceTrust(item: KnowledgeItem, officialHosts: string[]): Trust {
-  return item.confirmations.length === 0 ? item.trust : initialTrust(item.sourceKind, item.url, officialHosts);
+export function applyContradiction(item: KnowledgeItem, source: { url: string; trust: Trust }): KnowledgeItem | undefined {
+  const site = siteOf(source.url);
+  if (!site || site === siteOf(item.url) || item.trust === "own-result") return undefined;
+  if (TRUST_RANK[source.trust] < TRUST_RANK[item.trust]) return undefined;
+  const lowered = LOWER[item.trust];
+  return lowered === item.trust ? undefined : { ...item, trust: lowered };
 }
 
-/** Search weight. Community equals official; confirmations add up to +0.2. */
-export function trustWeight(item: KnowledgeItem): number {
+/**
+ * The trust a stored item lends when it confirms or contradicts another item: what its own source is worth
+ * (`sourceTrust`), not the level confirmations raised it to. Otherwise trust would spread from item to item (a Reddit
+ * post confirmed by Google would make every later similar post "official"), and only our own measured results may give
+ * "own-result". Items stored before sourceTrust existed fall back to the starting rule for their source.
+ */
+export function sourceTrust(item: KnowledgeItem, officialHosts: string[]): Trust {
+  const own = item.sourceTrust ?? (item.confirmations.length === 0 ? item.trust : initialTrust(item.sourceKind, item.url, officialHosts));
+  return own === "own-result" ? "official" : own;
+}
+
+/** Search weight. Community equals official; confirmations add up to +0.2, disputes take off up to -0.3. */
+export function trustWeight(item: KnowledgeItem, disputes = 0): number {
   const base: Record<Trust, number> = { "own-result": 1.2, official: 1, community: 1, unverified: 0.85 };
-  return base[item.trust] + Math.min(0.2, 0.05 * item.confirmations.length);
+  return base[item.trust] + Math.min(0.2, 0.05 * item.confirmations.length) - Math.min(0.3, 0.1 * disputes);
 }

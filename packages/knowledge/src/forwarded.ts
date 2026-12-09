@@ -2,12 +2,13 @@ import { z } from "zod";
 import { newId, type KnowledgeItem, type LearningProposal } from "@teambot/contracts";
 import type { Ctx } from "./context.ts";
 import { looksLikeFeed, parseFeed } from "./feed.ts";
+import { HttpError } from "./http.ts";
 import { t } from "./i18n.ts";
 import { generateJson } from "./model.ts";
-import { acceptDrafts, expireOldProposals, ProposalDraft, validDrafts } from "./reflect.ts";
+import { acceptDrafts, expireOldProposals, ProposalDraft, skillBodies, validDrafts } from "./reflect.ts";
 import { searchKnowledge } from "./search.ts";
 import { parseRepo } from "./sources.ts";
-import { clip, contentHash, hostOf, htmlToText, pageToText, sha256 } from "./text.ts";
+import { clip, contentHash, hostOf, htmlToText, pageToText, tokens } from "./text.ts";
 import { initialTrust } from "./trust.ts";
 
 const EvaluateOut = z.object({
@@ -25,6 +26,8 @@ export interface ForwardedDoc {
 }
 
 const MAX_TEXT = 12_000;
+const SKILLS_SHOWN = 2;
+const SKILL_BODY_CHARS = 5000;
 
 export async function readForwarded(ctx: Ctx, url: string): Promise<ForwardedDoc> {
   const repo = hostOf(url) === "github.com" ? parseRepo(url) : undefined;
@@ -62,6 +65,24 @@ export async function readForwarded(ctx: Ctx, url: string): Promise<ForwardedDoc
   return { title: url, text: clip(htmlToText(res.text), MAX_TEXT), kind: "page" };
 }
 
+/** The agent's own skills that the forwarded text is most about (share of a skill's name/description words found in it). */
+function skillsAbout(ctx: Ctx, skillIds: string[], text: string): string[] {
+  const skills = ctx.deps.skills;
+  if (!skills) return [];
+  const words = new Set(tokens(text));
+  return skillIds
+    .flatMap((id) => {
+      const meta = skills.get(id);
+      if (!meta) return [];
+      const own = [...new Set(tokens(`${meta.name} ${meta.description}`))];
+      const score = own.length ? own.filter((w) => words.has(w)).length / own.length : 0;
+      return score >= 0.2 ? [{ id, score }] : [];
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, SKILLS_SHOWN)
+    .map((s) => s.id);
+}
+
 export async function evaluateForwardedLink(
   ctx: Ctx,
   url: string,
@@ -73,19 +94,22 @@ export async function evaluateForwardedLink(
   try {
     doc = await readForwarded(ctx, url);
   } catch (err) {
+    if (err instanceof HttpError && err.reason === "blocked") return { verdict: "unsure", reasoning: t(lang, "forwarded.blocked", { url }), proposals: [] };
     return { verdict: "unsure", reasoning: t(lang, "forwarded.fetchFailed", { url, error: err instanceof Error ? err.message : String(err) }), proposals: [] };
   }
   if (doc.text.replace(/\s+/g, "").length < 40) return { verdict: "unsure", reasoning: t(lang, "forwarded.empty", { url }), proposals: [] };
 
   const known = await searchKnowledge(ctx, `${doc.title} ${clip(doc.text, 300)}`, agentId, 5);
   const material = `${doc.title}\n${doc.text}`;
+  const bodies = await skillBodies(ctx, skillsAbout(ctx, agent?.skills ?? [], material));
   const out = await generateJson(ctx.deps.models, {
     role: ctx.role("evaluate"),
     name: "knowledge_forwarded",
     system: ctx.prompt("evaluate-forwarded", { language: lang === "nl" ? "Dutch" : "English", maxProposals: String(ctx.limits.maxProposalsPerRun) }),
     input: {
-      agent: agent ? { name: agent.name, role: agent.role, description: clip(agent.description || agent.instructions, 800), skills: agent.skills } : { id: agentId },
+      agent: agent ? { name: agent.name, role: agent.role, description: clip(agent.description || agent.instructions, 800), skills: agent.skills, inTeam: Boolean(agent.teamId) } : { id: agentId },
       alreadyKnown: known.map((k) => ({ title: k.title, summary: k.summary, url: k.url, trust: k.trust })),
+      skills: [...bodies].map(([id, body]) => ({ id, body: clip(body, SKILL_BODY_CHARS) })),
       forwarded: { url, kind: doc.kind, title: doc.title, text: doc.text },
     },
     schema: EvaluateOut,
@@ -97,25 +121,27 @@ export async function evaluateForwardedLink(
 
   const hash = contentHash(doc.title, doc.text);
   if (!ctx.store.hasHash(hash) && !ctx.store.hasUrl(url)) {
+    const trust = initialTrust(doc.kind === "github-repo" ? "github" : "user-forwarded", url, ctx.deps.officialHosts ?? []);
     const item: KnowledgeItem = {
       id: newId("kno"),
       url,
       title: clip(doc.title, 300),
       summary: clip(out.summary.trim() || out.reasoning, 1200),
       sourceKind: "user-forwarded",
-      trust: initialTrust(doc.kind === "github-repo" ? "github" : "user-forwarded", url, ctx.deps.officialHosts ?? []),
+      trust,
+      sourceTrust: trust,
       confirmations: [],
       relevance: { [agentId]: 1 },
-      fetchedAt: ctx.now().toISOString(),
+      fetchedAt: ctx.nowIso(),
       contentHash: hash,
     };
-    const embedding = (await ctx.embed([`${item.title}\n${item.summary}`]))?.[0];
-    ctx.store.insertItem(item, undefined, embedding);
+    const emb = await ctx.embed([`${item.title}\n${item.summary}`], "passage");
+    const vector = emb?.vectors[0];
+    const saved = ctx.store.insertItem(item, undefined, vector && emb ? { vector, model: emb.model } : undefined);
+    if (saved) ctx.publish({ type: "knowledge.added", data: { itemId: saved.id, agentIds: [agentId] } });
   }
 
   expireOldProposals(ctx);
-  // CONTRACT-PROPOSAL: LearningProposal.runId is required, but a forwarded link has no run. We use a stable
-  // pseudo run id "fwd_<hash of url>" until the contract gets an optional runId plus a source field.
-  const proposals = acceptDrafts(ctx, validDrafts(out.proposals), { runId: `fwd_${sha256(url).slice(0, 20)}`, agentId, material, loadedSkills: agent?.skills ?? [] });
+  const proposals = acceptDrafts(ctx, validDrafts(out.proposals), { agentId, material, skills: bodies, sourceUrl: url });
   return { verdict: "useful", reasoning: out.reasoning, proposals };
 }
