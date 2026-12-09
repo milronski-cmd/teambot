@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { Menu, Moon, Search, Sun, X } from "lucide-react";
 import { useApiQuery, useConnectionState, useServices } from "../api/hooks.ts";
@@ -7,8 +7,35 @@ import { useTheme } from "../lib/theme.tsx";
 import { cn } from "../lib/cn.ts";
 import { KeyHint } from "../components/common.tsx";
 import { Toaster } from "../components/toaster.tsx";
-import { CommandBar, useCommandBar } from "./command-bar.tsx";
+import { HaltedBanner, KillSwitch } from "./kill-switch.tsx";
 import { NAV, type NavItem } from "./nav.ts";
+
+const CommandBar = lazy(() => import("./command-bar.tsx").then((m) => ({ default: m.CommandBar })));
+
+/** Ctrl/Cmd+K toggles the command bar; its code loads the first time it opens. */
+function useCommandBar() {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setLoaded(true);
+        setOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return {
+    open,
+    loaded,
+    setOpen(v: boolean) {
+      if (v) setLoaded(true);
+      setOpen(v);
+    },
+  };
+}
 
 function Logo() {
   return (
@@ -92,6 +119,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: 
         ))}
       </nav>
       <div className="space-y-3 border-t border-line px-2.5 pt-3">
+        <KillSwitch />
         <ConnectionIndicator />
         <div className="flex items-center gap-1">
           <button
@@ -150,11 +178,16 @@ export function AppShell() {
             <Search className="size-5" aria-hidden="true" />
           </button>
         </div>
+        <HaltedBanner />
         <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus:outline-none">
           <Outlet />
         </main>
       </div>
-      <CommandBar open={bar.open} onOpenChange={bar.setOpen} />
+      {bar.loaded ? (
+        <Suspense fallback={null}>
+          <CommandBar open={bar.open} onOpenChange={bar.setOpen} />
+        </Suspense>
+      ) : null}
       <Toaster />
     </div>
   );

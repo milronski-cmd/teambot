@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowUp, Plus, Square, WifiOff } from "lucide-react";
+import { ArrowUp, Navigation, Plus, Square, WifiOff } from "lucide-react";
 import type { AgentDefinition, Message } from "@teambot/contracts";
 import { useApiMutation, useApiQuery, useLiveReplies, useServices } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
@@ -102,10 +102,19 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
   const stop = useApiMutation("stopRun", {
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
+  const steer = useApiMutation("steer", {
+    onSuccess: () => toast({ title: t("runs.steered"), tone: "success" }),
+    onError: (err) => toast({ title: t("runs.steerFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
 
   const send = () => {
     const value = text.trim();
     if (!value || chat.isPending) return;
+    if (streaming) {
+      steer.mutate({ params: { id: streaming.runId }, body: { text: value } }, { onError: () => setText((cur) => cur || value) });
+      setText("");
+      return;
+    }
     const body: { text: string; threadId?: string; agentId?: string } = { text: value };
     if (threadId) body.threadId = threadId;
     else if (target && target !== chiefId) body.agentId = target;
@@ -145,14 +154,21 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
-            placeholder={t("chat.placeholder")}
+            placeholder={streaming ? t("chat.steerPlaceholder") : t("chat.placeholder")}
             className="max-h-48 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-ink placeholder:text-ink-3 focus:outline-none"
             style={{ fieldSizing: "content" } as React.CSSProperties}
           />
           {streaming ? (
-            <Button variant="secondary" size="icon" onClick={() => stop.mutate({ params: { id: streaming.runId } })} aria-label={t("chat.stop")} title={t("chat.stop")}>
-              <Square className="fill-current" aria-hidden="true" />
-            </Button>
+            <>
+              {text.trim() ? (
+                <Button variant="primary" size="icon" onClick={send} disabled={steer.isPending} aria-label={t("runs.steer")} title={t("runs.steer")}>
+                  <Navigation aria-hidden="true" />
+                </Button>
+              ) : null}
+              <Button variant="secondary" size="icon" onClick={() => stop.mutate({ params: { id: streaming.runId } })} aria-label={t("chat.stop")} title={t("chat.stop")}>
+                <Square className="fill-current" aria-hidden="true" />
+              </Button>
+            </>
           ) : (
             <Button variant="primary" size="icon" onClick={send} disabled={!text.trim() || chat.isPending} aria-label={t("chat.send")} title={t("chat.send")}>
               <ArrowUp aria-hidden="true" />

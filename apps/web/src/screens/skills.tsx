@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { AlertTriangle, BookOpen, Download, Lightbulb, Newspaper, Pin, Search, ShieldAlert } from "lucide-react";
-import type { SkillMeta, SkillScanReport, SkillStats } from "@teambot/contracts";
+import { AlertTriangle, BookOpen, Download, Lightbulb, Link2, Newspaper, Pencil, Pin, Plus, Search, ShieldAlert, Trash2 } from "lucide-react";
+import { WatcherKind, newId, type SkillAction, type SkillMeta, type SkillScanReport, type SkillStats, type Watcher } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
@@ -14,7 +14,8 @@ import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
 import { Input, Label, NativeSelect } from "../components/ui/input.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
-import type { SkillAction } from "../api/actions.ts";
+import { Switch } from "../components/ui/switch.tsx";
+import { useDebounced } from "../lib/use-debounced.ts";
 import { LearningItem } from "./inbox.tsx";
 
 const STATUS_TONE: Record<SkillMeta["status"], BadgeTone> = { active: "success", shadow: "accent", quarantine: "warning", disabled: "neutral", archived: "neutral" };
@@ -71,6 +72,8 @@ function SkillSheet({ id, onClose }: { id: string; onClose: () => void }) {
                   <Button size="sm" onClick={() => run("disable")}>{t("skills.disable")}</Button>
                 )}
                 {meta.status === "shadow" ? <Button size="sm" variant="primary" onClick={() => run("promote")}>{t("skills.promote")}</Button> : null}
+                {meta.status !== "archived" ? <Button size="sm" onClick={() => run("rollback")}>{t("skills.rollback")}</Button> : null}
+                {meta.status !== "archived" ? <Button size="sm" variant="ghost" onClick={() => run("archive")}>{t("skills.archive")}</Button> : null}
               </div>
               <div className="rounded-xl border border-line p-4">
                 <Markdown text={q.data!.body.replace(/^---[\s\S]*?---\s*/, "")} />
@@ -203,14 +206,154 @@ function SkillsTab() {
   );
 }
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** "Is this useful?": a link the user forwards; the agent judges it and may propose a lesson or skill. */
+function ForwardLink() {
+  const { t } = useI18n();
+  const [url, setUrl] = useState("");
+  const forward = useApiMutation("forwardLink", {
+    invalidate: ["learning", "knowledge"],
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  const r = forward.data;
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (url.trim()) forward.mutate({ body: { url: url.trim() } });
+        }}
+      >
+        <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" aria-label={t("knowledge.forwardLabel")} />
+        <Button type="submit" size="sm" disabled={!url.trim() || forward.isPending}>
+          <Link2 aria-hidden="true" />
+          {forward.isPending ? t("knowledge.forwarding") : t("knowledge.forward")}
+        </Button>
+      </form>
+      <p className="mt-2 text-xs text-ink-3">{t("knowledge.forwardHelp")}</p>
+      {r ? (
+        <div role="status" className="mt-3 space-y-2 border-t border-line pt-3">
+          <Badge tone={r.verdict === "useful" ? "success" : r.verdict === "unsure" ? "warning" : "neutral"}>{t(`forwardVerdict.${r.verdict}`)}</Badge>
+          <p className="text-[13px] text-ink-2">{r.reasoning}</p>
+          {r.proposals.map((p) => <LearningItem key={p.id} p={p} />)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function WatcherDialog({ watcher, onClose }: { watcher?: Watcher; onClose: () => void }) {
+  const { t } = useI18n();
+  const agents = useApiQuery("listAgents");
+  const [draft, setDraft] = useState<Watcher>(() => watcher ?? { id: newId("wch"), kind: "rss", target: "", agentIds: [], cron: "0 */6 * * *", enabled: true });
+  const save = useApiMutation("saveWatcher", {
+    invalidate: ["watchers"],
+    onSuccess: () => {
+      toast({ title: t("knowledge.watcherSaved"), tone: "success" });
+      onClose();
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
+      <DialogContent title={watcher ? t("knowledge.editWatcher") : t("knowledge.newWatcher")} closeLabel={t("common.close")}>
+        <form
+          className="space-y-4 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate({ params: { id: draft.id }, body: { ...draft, target: draft.target.trim() } });
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="w-kind">{t("knowledge.kind")}</Label>
+            <NativeSelect id="w-kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as Watcher["kind"] })}>
+              {WatcherKind.options.map((k) => <option key={k} value={k}>{t(`watcherKind.${k}`)}</option>)}
+            </NativeSelect>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="w-target">{t("knowledge.target")}</Label>
+            <Input id="w-target" value={draft.target} onChange={(e) => setDraft({ ...draft, target: e.target.value })} required placeholder={t("knowledge.targetPlaceholder")} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="w-cron">{t("knowledge.cron")}</Label>
+            <Input id="w-cron" value={draft.cron} onChange={(e) => setDraft({ ...draft, cron: e.target.value })} className="font-mono" />
+          </div>
+          <fieldset className="space-y-1.5">
+            <legend className="text-[13px] font-medium text-ink-2">{t("knowledge.forAgents")}</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {agents.data?.map(({ agent }) => (
+                <label key={agent.id} className="flex items-center gap-1.5 text-[13px] text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.agentIds.includes(agent.id)}
+                    onChange={(e) => setDraft({ ...draft, agentIds: e.target.checked ? [...draft.agentIds, agent.id] : draft.agentIds.filter((x) => x !== agent.id) })}
+                  />
+                  {agent.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+            {t("knowledge.enabled")}
+            <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label={t("knowledge.enabled")} />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={!draft.target.trim() || save.isPending}>{t("common.save")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Watchers() {
+  const { t, fmt } = useI18n();
+  const watchers = useApiQuery("watchers");
+  const [editing, setEditing] = useState<Watcher | "new" | null>(null);
+  const remove = useApiMutation("deleteWatcher", {
+    invalidate: ["watchers"],
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  return (
+    <Section title={t("knowledge.watchers")} id="watchers" action={<Button size="sm" variant="ghost" onClick={() => setEditing("new")}><Plus aria-hidden="true" />{t("knowledge.newWatcher")}</Button>}>
+      {watchers.isError ? <ErrorState error={watchers.error} onRetry={() => void watchers.refetch()} /> : null}
+      <ul className="space-y-2">
+        {watchers.data?.map((w) => (
+          <li key={w.id} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-[13px] text-ink">{w.target}</p>
+              <p className="text-xs text-ink-3">
+                {t(`watcherKind.${w.kind}`)}
+                {w.lastRunAt ? ` · ${fmt.relative(w.lastRunAt)}` : ""}
+                {!w.enabled ? ` · ${t("knowledge.off")}` : ""}
+              </p>
+            </div>
+            <button type="button" onClick={() => setEditing(w)} className="rounded p-1 text-ink-3 hover:bg-hover hover:text-ink" aria-label={t("knowledge.editWatcherNamed", { target: w.target })}>
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => remove.mutate({ params: { id: w.id } })} className="rounded p-1 text-ink-3 hover:bg-hover hover:text-danger-text" aria-label={t("knowledge.deleteWatcherNamed", { target: w.target })}>
+              <Trash2 className="size-3.5" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {editing ? <WatcherDialog {...(editing === "new" ? {} : { watcher: editing })} onClose={() => setEditing(null)} /> : null}
+    </Section>
+  );
+}
+
 function KnowledgeTab() {
   const { t, fmt } = useI18n();
   const [q, setQ] = useState("");
-  const knowledge = useApiQuery("knowledge", { query: { q: q.trim() || undefined } });
-  const watchers = useApiQuery("watchers");
+  const query = useDebounced(q.trim());
+  const knowledge = useApiQuery("knowledge", { query: { q: query || undefined } });
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]">
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-3">
+        <ForwardLink />
         <div className="relative">
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("knowledge.search")} aria-label={t("knowledge.search")} className="ps-9" />
@@ -235,20 +378,7 @@ function KnowledgeTab() {
           ))}
         </ul>
       </div>
-      <Section title={t("knowledge.watchers")} id="watchers">
-        <ul className="space-y-2">
-          {watchers.data?.map((w) => (
-            <li key={w.id} className="rounded-lg border border-line px-3 py-2">
-              <p className="text-[13px] text-ink">{w.target}</p>
-              <p className="text-xs text-ink-3">
-                {t(`watcherKind.${w.kind}`)}
-                {w.lastRunAt ? ` · ${fmt.relative(w.lastRunAt)}` : ""}
-                {!w.enabled ? ` · ${t("knowledge.off")}` : ""}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </Section>
+      <Watchers />
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { toast } from "../components/toaster.tsx";
-import type { LearningAction } from "../api/actions.ts";
+import type { LearningAction } from "@teambot/contracts";
 
 function QuestionItem({ q, agents }: { q: Message; agents: Parameters<typeof agentName>[0] }) {
   const { t, fmt } = useI18n();
@@ -79,11 +79,18 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
           <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-xs text-ink-2">{p.diff}</pre>
           {actions && p.status === "proposed" ? (
             <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="primary" onClick={() => send("accept")} disabled={act.isPending}>
-                {t("learning.accept")}
+              <Button size="sm" variant="primary" onClick={() => send("approve")} disabled={act.isPending}>
+                {t("learning.approve")}
               </Button>
               <Button size="sm" onClick={() => send("reject")} disabled={act.isPending}>
                 {t("learning.reject")}
+              </Button>
+            </div>
+          ) : null}
+          {actions && (p.status === "active" || p.status === "shadow") ? (
+            <div className="mt-3 flex gap-2">
+              <Button size="sm" onClick={() => send("rollback")} disabled={act.isPending}>
+                {t("learning.rollback")}
               </Button>
             </div>
           ) : null}

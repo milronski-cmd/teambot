@@ -52,3 +52,21 @@ export function orgLayout(agents: Pick<AgentDefinition, "id" | "reportsTo" | "is
   for (const a of order) if (!positions.has(a.id)) visit(a.id, 0, new Set());
   return { positions, edges };
 }
+
+/**
+ * Whether `agentId` may report to `managerId`: not to itself, not to someone who (indirectly) reports to it, and the
+ * chief of staff reports to nobody. `managerId` undefined means "reports to nobody", always allowed.
+ */
+export function canReportTo(agents: Pick<AgentDefinition, "id" | "reportsTo" | "isChiefOfStaff">[], agentId: string, managerId: string | undefined): boolean {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const agent = byId.get(agentId);
+  if (!agent) return false;
+  if (managerId === undefined) return true;
+  if (agent.isChiefOfStaff || managerId === agentId || !byId.has(managerId)) return false;
+  const seen = new Set<string>();
+  for (let cur: string | undefined = managerId; cur && !seen.has(cur); cur = byId.get(cur)?.reportsTo) {
+    if (cur === agentId) return false;
+    seen.add(cur);
+  }
+  return true;
+}

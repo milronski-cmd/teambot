@@ -8,6 +8,7 @@ import {
   KeyRound,
   ListChecks,
   MessageSquare,
+  Monitor,
   Settings,
   Sun,
   Target,
@@ -26,6 +27,7 @@ export type NavPath =
   | "/skills"
   | "/memory"
   | "/routines"
+  | "/computers"
   | "/logins"
   | "/settings";
 
@@ -47,6 +49,7 @@ export const NAV: NavItem[] = [
   { to: "/skills", label: "nav.skills", icon: BookOpen, group: "knowledge" },
   { to: "/memory", label: "nav.memory", icon: Brain, group: "knowledge" },
   { to: "/routines", label: "nav.routines", icon: CalendarClock, group: "knowledge" },
+  { to: "/computers", label: "nav.computers", icon: Monitor, group: "manage" },
   { to: "/logins", label: "nav.logins", icon: KeyRound, group: "manage" },
   { to: "/settings", label: "nav.settings", icon: Settings, group: "manage" },
 ];

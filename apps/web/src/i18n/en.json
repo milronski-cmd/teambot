@@ -18,7 +18,8 @@
     "skip": "Skip to content",
     "menu": "Menu",
     "waitingCount_one": "{count} waiting for you",
-    "waitingCount_other": "{count} waiting for you"
+    "waitingCount_other": "{count} waiting for you",
+    "computers": "Computers"
   },
   "connection": {
     "connecting": "Connecting…",
@@ -63,7 +64,8 @@
     "back": "Back",
     "actionFailed": "That did not work",
     "cancel": "Cancel",
-    "you": "you"
+    "you": "you",
+    "optional": "optional"
   },
   "agentState": {
     "idle": "Idle",
@@ -110,7 +112,8 @@
   },
   "notice": {
     "budget": "Budget reached: {scope}",
-    "budgetBody": "${spent} of ${limit} used. Work is paused until you raise the budget."
+    "budgetBody": "{spent} of {limit} used. Work is paused until you raise the budget.",
+    "tokens": "{n} tokens"
   },
   "approval": {
     "approved": "Approved",
@@ -165,13 +168,18 @@
     "dataGaps": "What we do not know yet",
     "assumptions": "Assumptions",
     "final": "Decision",
-    "dissent": "Dissent: {text}"
+    "dissent": "Dissent: {text}",
+    "needsDataHint": "This proposal had no evidence from a data source, or the critic asked for data first. Nothing will be executed.",
+    "warnings": "Warnings",
+    "recommended": "Advice",
+    "yourOption": "Your idea"
   },
   "decisionStatus": {
     "proposed": "Proposal",
     "approved": "Approved",
     "rejected": "Rejected",
-    "executed": "Executed"
+    "executed": "Executed",
+    "needs-data": "Needs data"
   },
   "decisionKind": {
     "money": "Money",
@@ -198,7 +206,9 @@
   "cards": {
     "approvalGone": "This request has already been handled.",
     "decisionGone": "This decision is no longer available.",
-    "openDecision": "View decision"
+    "openDecision": "View decision",
+    "changeGone": "This change no longer exists.",
+    "openChanges": "Open the change log"
   },
   "goals": {
     "title": "Goals",
@@ -211,7 +221,35 @@
     "lowerIsBetter": "Lower is better",
     "owner": "Owner: {name}",
     "done": "Done",
-    "open": "Open"
+    "open": "Open",
+    "new": "New goal",
+    "edit": "Edit {title}",
+    "saved": "{title} saved",
+    "delete": "Delete {title}",
+    "deleteBody": "The goal and its readings disappear. Tasks already running for it stay.",
+    "deleteConfirm": "Delete",
+    "deleted": "{title} deleted",
+    "fieldTitle": "Goal",
+    "ownerField": "Owner",
+    "statusField": "Status",
+    "review": "Review (cron)",
+    "cronInvalid": "Not a valid cron expression",
+    "kpis": "Measurable targets (KPIs)",
+    "addKpi": "Add KPI",
+    "removeKpi": "Remove KPI {name}",
+    "kpiName": "Name",
+    "kpiTarget": "Target",
+    "kpiUnit": "Unit",
+    "kpiDirection": "Direction",
+    "kpiMeasure": "How it is measured",
+    "kpiBaseline": "Baseline",
+    "higherBetter": "Higher is better",
+    "milestones": "Milestones",
+    "addMilestone": "Add milestone",
+    "milestoneTitle": "Milestone",
+    "milestoneDue": "Date",
+    "milestoneDone": "{title} done",
+    "removeMilestone": "Remove milestone {title}"
   },
   "goalStatus": {
     "active": "Active",
@@ -228,12 +266,13 @@
     "placeholder": "Write a message…",
     "stop": "Stop",
     "send": "Send",
-    "hint": "Enter to send, Shift+Enter for a new line",
+    "hint": "Enter sends, Shift+Enter for a new line. While a reply runs, Enter steers it.",
     "threads": "Conversations",
     "new": "New conversation",
     "newWith": "New conversation with {name}",
     "emptyTitle": "How can {name} help?",
-    "emptyBody": "Ask for an overview, hand over a task or have a decision prepared."
+    "emptyBody": "Ask for an overview, hand over a task or have a decision prepared.",
+    "steerPlaceholder": "Steer while the reply is running…"
   },
   "today": {
     "greetingNight": "Good night",
@@ -279,8 +318,9 @@
     "send": "Send"
   },
   "learning": {
-    "accept": "Accept",
-    "reject": "Reject"
+    "reject": "Reject",
+    "approve": "Approve",
+    "rollback": "Roll back"
   },
   "learningStatus": {
     "proposed": "Proposal",
@@ -351,7 +391,26 @@
     "role": "Role",
     "fieldDescription": "Description",
     "noSkillsYet": "No skills yet; the agent learns them along the way.",
-    "create": "Create agent"
+    "create": "Create agent",
+    "viewTeams": "Teams",
+    "newTeam": "New team",
+    "editTeam": "Edit {name}",
+    "teamSaved": "{name} saved",
+    "lead": "Lead",
+    "noTeam": "No team",
+    "noMembers": "No members yet.",
+    "moveTo": "Team of {name}",
+    "teamBudget": "Budget {amount} per day",
+    "install": "Add",
+    "installTemplate": "Add {name}",
+    "cannotReport": "{name} cannot report to {manager} (that would make a loop).",
+    "nowReports": "{name} now reports to {manager}",
+    "delete": "Delete",
+    "deleteHelp": "Delete this agent. Its reports move to its own manager.",
+    "deleteTitle": "Delete {name}?",
+    "deleteBody": "The agent stops and leaves the team. Memories, results and the audit log are kept.",
+    "deleteConfirm": "Yes, delete",
+    "deleted": "{name} deleted"
   },
   "autonomy": {
     "0": "Advice only",
@@ -371,7 +430,8 @@
     "publish": "Publish",
     "spend-money": "Spend money",
     "message-people": "Message people",
-    "system-change": "Change system"
+    "system-change": "Change system",
+    "internal": "Internal (own TeamBot data)"
   },
   "policy": {
     "always": "Allowed",
@@ -416,7 +476,9 @@
     "sourceKind": "Source",
     "file": "File",
     "ref": "Address",
-    "scanAndInstall": "Scan and install"
+    "scanAndInstall": "Scan and install",
+    "rollback": "Previous version",
+    "archive": "Archive"
   },
   "skillStatus": {
     "active": "Active",
@@ -456,7 +518,22 @@
     "confirmations_other": "{count} confirmations",
     "fetched": "fetched {when}",
     "watchers": "Sources we follow",
-    "off": "off"
+    "off": "off",
+    "forward": "Judge",
+    "forwarding": "Working…",
+    "forwardLabel": "Link to judge",
+    "forwardHelp": "Paste a link (article, repo, video). An agent says whether it adds anything and proposes something if it does.",
+    "newWatcher": "Add source",
+    "editWatcher": "Edit source",
+    "editWatcherNamed": "Edit {target}",
+    "deleteWatcherNamed": "Delete {target}",
+    "watcherSaved": "Source saved",
+    "kind": "Kind",
+    "target": "What to follow",
+    "targetPlaceholder": "Feed URL, subreddit, repo or search terms",
+    "cron": "How often (cron)",
+    "forAgents": "For agents",
+    "enabled": "On"
   },
   "watcherKind": {
     "rss": "RSS",
@@ -508,7 +585,28 @@
     "undo": "Undo",
     "undone": "Undone",
     "undoneBadge": "Undone",
-    "journalEmpty": "No changes yet"
+    "journalEmpty": "No changes yet",
+    "add": "Remember",
+    "addTitle": "Remember something",
+    "addBody": "A fact, preference or lesson the agents should know. You are the source.",
+    "added": "Remembered",
+    "kind": "Kind",
+    "scope": "For whom",
+    "titleField": "Title",
+    "pinField": "Always include (pin)",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "why": "Why do I know this?",
+    "historyTitle": "Why do I know this?",
+    "historyEmpty": "No history.",
+    "system": "Memory (nightly)",
+    "batch_one": "Nightly cleanup: {count} change",
+    "batch_other": "Nightly cleanup: {count} changes",
+    "undoBatch": "Undo the whole night",
+    "batchUndone_one": "{count} change undone",
+    "batchUndone_other": "{count} changes undone",
+    "batchFailed_one": "{count} could not be undone",
+    "batchFailed_other": "{count} could not be undone"
   },
   "memoryKind": {
     "profile": "Profile",
@@ -552,7 +650,36 @@
     "enabled": "On",
     "quietWhenNothing": "Only report when there is something",
     "wakePc": "Wake PC",
-    "catchUp": "Missed?"
+    "catchUp": "Missed?",
+    "new": "New routine",
+    "edit": "Edit {name}",
+    "delete": "Delete {name}",
+    "saved": "{name} saved",
+    "deleted": "{name} deleted",
+    "name": "Name",
+    "agent": "Agent",
+    "pickAgent": "Pick an agent",
+    "system": "System routine",
+    "systemJob": "System routine ({kind}); no agent or instruction.",
+    "instruction": "Instruction",
+    "instructionPlaceholder": "What should the agent do, and when is it done?",
+    "when": "When",
+    "cron": "Cron expression",
+    "everyMinutes": "Every this many minutes",
+    "at": "At",
+    "goal": "Goal",
+    "hookPath": "Path",
+    "hookHelp": "A POST to /api/v1/hooks/{path} starts this routine.",
+    "jobs": "Recently run",
+    "noJobs": "Nothing has run yet.",
+    "nothingFound": "Nothing found",
+    "needsYou": "Waiting for you",
+    "attempts": "{n} attempts",
+    "hookExternal": "Allow callers from outside (Zapier, a form, another app)",
+    "hookToken": "Token",
+    "hookNewToken": "New token",
+    "hookTokenHelp": "Send it as header x-teambot-hook-token or as ?token=. Keep it like a password.",
+    "hookSessionOnly": "Without a token only a call with a valid TeamBot session starts this routine."
   },
   "catchUp": {
     "skip": "Skip",
@@ -613,7 +740,23 @@
     "busy": "Running",
     "inputOutput": "Input and output",
     "tokens": "{input} in / {output} out",
-    "duration": "{minutes} min"
+    "duration": "{minutes} min",
+    "view": "View",
+    "view_tasks": "Tasks",
+    "view_runs": "All runs",
+    "agentFilter": "Agent",
+    "statusFilter": "Status",
+    "forTask": "Task",
+    "chatTurn": "Chat",
+    "steer": "Steer",
+    "steerPlaceholder": "Extra instruction for this run…",
+    "steered": "Passed on; the agent takes it into its next step",
+    "steerFailed": "Steering failed",
+    "question": "Question from the agent",
+    "waitingForYou": "This task is waiting for your answer.",
+    "answer": "Answer",
+    "stepLog": "Step log",
+    "retryAt": "retrying at {at}"
   },
   "taskStep": {
     "understand": "Understand",
@@ -655,7 +798,8 @@
     "decision": "Decision",
     "change": "Change",
     "message": "Message",
-    "finished": "End"
+    "finished": "End",
+    "status": "Status"
   },
   "decisions": {
     "title": "Decisions",
@@ -675,7 +819,19 @@
     "rejected": "Rejected: {reason}",
     "lesson": "Learned: {lesson}",
     "evidenceAndRollback": "Evidence and rollback plan",
-    "rollback": "Rollback: {plan}"
+    "rollback": "Rollback: {plan}",
+    "statsTitle": "Busyness meter",
+    "period": "Period",
+    "last30": "Last 30 days",
+    "last90": "Last 90 days",
+    "allTime": "All time",
+    "busyRate": "Needlessly busy",
+    "busyHelp": "Share of proposals that were not needed or fell in the cooldown, plus applied changes without effect. This number should go down.",
+    "stat_proposed": "Proposed",
+    "stat_rejected": "Rejected",
+    "stat_applied": "Applied",
+    "stat_kept": "Kept",
+    "stat_reverted": "Reverted"
   },
   "changeStatus": {
     "proposed": "Proposal",
@@ -720,7 +876,27 @@
     "stationFailed": "Login screen could not be opened",
     "stationTitle": "Log in to {label}",
     "stationBody": "An isolated browser is ready for you. Log in there; TeamBot only keeps the session.",
-    "openStation": "Open login screen"
+    "openStation": "Open login screen",
+    "new": "Add login",
+    "edit": "Edit {label}",
+    "saved": "{label} saved",
+    "label": "Name",
+    "service": "Service",
+    "kind": "Kind",
+    "sitesHelp": "The sites this session belongs to; the login window opens the first one.",
+    "checkUrl": "Check page",
+    "loggedInSelector": "Selector when logged in",
+    "concurrencyMax": "At most a number at once",
+    "maxAtOnce": "At once",
+    "setSecret": "Set secret",
+    "secretTitle": "Secret for {label}",
+    "secretBody": "Goes encrypted into the vault. Agents and this screen cannot read it afterwards.",
+    "secretSaved": "Secret saved",
+    "oauthNote": "OAuth connections are started from TeamBot itself, not from this screen.",
+    "stationLive": "Live view of the login window for {label}",
+    "stationDone": "I am logged in",
+    "stationSaved": "Session for {label} saved",
+    "stationNotSaved": "Session not saved"
   },
   "loginKind": {
     "oauth": "OAuth",
@@ -766,7 +942,28 @@
     "routing": "Which model for which work",
     "role": "Work",
     "primary": "First choice",
-    "fallbacks": "Fallback"
+    "fallbacks": "Fallback",
+    "tabChannels": "Channels",
+    "tabMcp": "MCP servers",
+    "tabQuality": "Quality",
+    "denyTools": "Never allowed",
+    "denyToolsHint": "Tools no agent may use, whatever its own access says. Patterns such as shell or mcp:wordpress:delete_*.",
+    "denyEmpty": "No forbidden tools.",
+    "denyAdd": "Add",
+    "denyRemove": "Remove {pattern}",
+    "benchedUntil": "Skipped until {when}",
+    "providerEnabled": "{label} on",
+    "customNew": "Own endpoint",
+    "customEdit": "Edit {label}",
+    "customEditShort": "Edit",
+    "customRemove": "Remove {label}",
+    "customBadge": "OpenAI-compatible",
+    "customHelp": "Your own OpenAI-compatible server, such as DeepSeek, Groq or llama.cpp on your network.",
+    "customId": "Id",
+    "customLabel": "Name",
+    "customUrl": "Base URL",
+    "customNeedsKey": "Needs an API key",
+    "customModels": "Use its models as {id}:<model>."
   },
   "providerKind": {
     "api": "API",
@@ -798,11 +995,32 @@
     "lastSeen": "last seen {when}",
     "revoke": "Unpair",
     "revoked": "Device unpaired",
-    "revokedBadge": "Unpaired"
+    "revokedBadge": "Unpaired",
+    "push": "Push notifications",
+    "pairedNow": "{name} is paired"
   },
   "channels": {
     "title": "Chat channels",
-    "notYet": "Connecting Telegram, WhatsApp and email is not possible from the dashboard yet. Use the server configuration for now."
+    "status": "Status",
+    "telegramEnabled": "Telegram on",
+    "botLogin": "Bot token (login)",
+    "botLoginHelp": "Create a login with service \"telegram\" and put the BotFather token in it:",
+    "noLogin": "None",
+    "takesNotifications": "Notifications through this channel",
+    "emailEnabled": "Email on",
+    "emailNotifications": "Notifications by email",
+    "address": "Address of the agents",
+    "smtpHost": "SMTP server",
+    "smtpPort": "SMTP port",
+    "imapEnabled": "Also receive mail (IMAP)",
+    "imapHost": "IMAP server",
+    "imapPort": "IMAP port",
+    "senders": "Paired senders",
+    "sendersHelp": "Who may talk to the agents through a chat channel. An unknown sender first sends the pairing code.",
+    "pairSender": "Pair a sender",
+    "sendCode": "Have the sender send this code to the bot.",
+    "noSenders": "Nobody paired yet.",
+    "senderRevoked": "Sender revoked"
   },
   "security": {
     "intro": "Every sensitive action goes into a log that cannot be changed unnoticed: each line points to the previous one.",
@@ -811,10 +1029,225 @@
     "when": "When",
     "actor": "Who",
     "action": "What",
-    "hash": "Check code"
+    "hash": "Check code",
+    "verifyAgain": "Check again",
+    "resumeTitle": "After the kill switch",
+    "resumeHelp": "Was everything stopped (also from your phone)? Turn it back on here.",
+    "resumeHalted": "Everything is stopped. Resume to let the agents work again.",
+    "showMore_one": "Show {count} more line ({rest} older)",
+    "showMore_other": "Show {count} more lines ({rest} older)"
   },
   "notFound": {
     "title": "This page does not exist",
     "body": "The link may be old. Go back to the overview."
+  },
+  "pair": {
+    "title": "Pair this browser",
+    "body": "This browser is not on the PC that runs TeamBot. Create a pairing code on the PC (Settings > Devices) and enter it here.",
+    "code": "Pairing code",
+    "name": "Name of this device",
+    "defaultName": "Browser",
+    "submit": "Pair",
+    "failed": "Pairing failed: {error}"
+  },
+  "killSwitch": {
+    "button": "Stop everything",
+    "confirmTitle": "Stop everything?",
+    "confirmBody": "All agents stop at once: running runs are aborted, tasks paused, computers released and the scheduler halted. Nothing is deleted.",
+    "confirm": "Yes, stop everything",
+    "doneTitle": "Everything is stopped",
+    "doneBody": "Nothing continues until you press Resume.",
+    "pausedTasks_one": "{count} task paused",
+    "pausedTasks_other": "{count} tasks paused",
+    "stoppedRuns_one": "{count} run stopped",
+    "stoppedRuns_other": "{count} runs stopped",
+    "releasedComputers_one": "{count} computer released",
+    "releasedComputers_other": "{count} computers released",
+    "error": "{target}: {error}",
+    "failed": "Stopping failed",
+    "halted": "Everything has been stopped since {when}. Agents do nothing until you resume.",
+    "resume": "Resume",
+    "resumed": "Resumed",
+    "resumedBody": "The agents and the scheduler are running again."
+  },
+  "changeRejection": {
+    "invalid": "Invalid",
+    "missing-evidence": "No evidence",
+    "cooldown": "Cooldown",
+    "not-needed": "Not needed"
+  },
+  "channelKind": {
+    "app": "App",
+    "telegram": "Telegram",
+    "email": "Email",
+    "whatsapp": "WhatsApp",
+    "signal": "Signal",
+    "slack": "Slack",
+    "discord": "Discord",
+    "voice": "Voice"
+  },
+  "channelState": {
+    "running": "Running",
+    "stopped": "Off",
+    "error": "Error"
+  },
+  "senderRole": {
+    "owner": "Owner",
+    "member": "Member"
+  },
+  "providerState": {
+    "ok": "Working",
+    "no-key": "No key",
+    "disabled": "Off",
+    "auth-failed": "Key rejected",
+    "unreachable": "Unreachable",
+    "benched": "Temporarily skipped",
+    "not-installed": "Not installed",
+    "logged-out": "Logged out"
+  },
+  "mcp": {
+    "title": "MCP servers",
+    "intro": "External tools through the Model Context Protocol. Every tool goes through the same gate as the built-in ones: access, approval and audit apply here too.",
+    "new": "Add server",
+    "edit": "Edit {label}",
+    "remove": "Remove {label}",
+    "enabled": "{label} on",
+    "empty": "No MCP servers yet.",
+    "help": "TeamBot starts a stdio server itself; an http server already runs somewhere.",
+    "id": "Id",
+    "idInvalid": "Lower-case letters, digits, - and _; \"teambot\" is reserved.",
+    "label": "Name",
+    "transport": "Connection",
+    "http": "HTTP (URL)",
+    "stdio": "Program (stdio)",
+    "command": "Command",
+    "args": "Arguments",
+    "requireChange": "Changing tools through the change log",
+    "saved": "{label} saved",
+    "tools_one": "{count} tool",
+    "tools_other": "{count} tools",
+    "deferred": "through tool search",
+    "retry": "Retrying at {when} (attempt {attempts})",
+    "signIn": "Sign in",
+    "signInStarted": "Sign-in started",
+    "signInBody": "Finish signing in in the new window; the status updates itself.",
+    "stderr": "Last output"
+  },
+  "mcpState": {
+    "connected": "Connected",
+    "connecting": "Connecting…",
+    "idle": "Idle",
+    "disabled": "Off",
+    "failed": "Failed",
+    "needs-auth": "Sign-in needed"
+  },
+  "quality": {
+    "empty": "No evaluation yet",
+    "emptyBody": "Run the evals (pnpm evals) to see whether TeamBot still contradicts, loads its skills and does nothing when nothing is needed.",
+    "pass": "Passed",
+    "fail": "Failed",
+    "summary": "{passed} of {total} cases passed, {failed} failed",
+    "mode_offline": "Offline (recorded replies)",
+    "mode_live": "Live",
+    "regressions": "Regressions since the previous run",
+    "metrics": "Metrics",
+    "metric": "Metric",
+    "value": "Value",
+    "threshold": "Threshold",
+    "delta": "Change",
+    "result": "Result",
+    "higherBetter": "higher is better",
+    "lowerBetter": "lower is better",
+    "noData": "No data"
+  },
+  "computers": {
+    "title": "Computers",
+    "description": "The agents' computers and who operates your own PC. Watch live or stop it at once.",
+    "hostTitle": "Your PC",
+    "hostFree": "No agent is using your mouse and keyboard.",
+    "hostInUse": "{agent} is operating your PC (since {since}).",
+    "hostWaiting": "{agent} is waiting until you step away from your PC.",
+    "hostWaitingHelp": "Agents only use your mouse and keyboard while you are away from the PC, or when you say it is fine now.",
+    "hostStopped": "Stopped; agents may not operate your PC until {until}.",
+    "hostQueue": "Waiting: {agents}",
+    "hostAllow": "Go ahead (10 min)",
+    "hostLift": "Allow again",
+    "hostStop": "Stop",
+    "agentComputers": "The agents' computers",
+    "empty": "No computers running",
+    "emptyBody": "An agent gets its own browser or container as soon as its task needs one.",
+    "since": "since {when}",
+    "watch": "Watch live",
+    "liveOf": "Live view of {agent}'s computer",
+    "openViewer": "Open the viewer in a new tab",
+    "noLiveDemo": "The live view needs a real TeamBot server.",
+    "liveFailed": "The live view is not available."
+  },
+  "computerKind": {
+    "container": "Container",
+    "browser-profile": "Browser profile",
+    "host": "Your PC"
+  },
+  "computerState": {
+    "starting": "Starting",
+    "ready": "Ready",
+    "busy": "Busy",
+    "sleeping": "Sleeping",
+    "stopped": "Stopped",
+    "error": "Error"
+  },
+  "forwardVerdict": {
+    "useful": "Useful",
+    "not-useful": "Not useful",
+    "unsure": "Unsure"
+  },
+  "secretField": {
+    "token": "Bot token",
+    "apiKey": "API key",
+    "username": "Username",
+    "password": "Password",
+    "totp": "2FA secret (TOTP)"
+  },
+  "stationState": {
+    "saved": "The session was saved.",
+    "cancelled": "The login window was closed.",
+    "failed": "The login window failed."
+  },
+  "runOutcome": {
+    "succeeded": "Succeeded",
+    "nothing-needed": "Nothing needed",
+    "partially": "Partially",
+    "failed": "Failed",
+    "needs-decision": "Needs a decision",
+    "delegate": "Delegated",
+    "ask-user": "Question for you",
+    "stuck": "Stuck",
+    "paused": "Paused"
+  },
+  "runReason": {
+    "loop-detected": "Loop detected",
+    "max-steps": "Maximum steps",
+    "no-report": "No report",
+    "budget-exceeded": "Out of budget",
+    "paused-for-model": "Waiting for the model",
+    "usage-limit": "Usage limit reached",
+    "interrupted": "Interrupted"
+  },
+  "triggerKind": {
+    "cron": "At set times",
+    "interval": "On an interval",
+    "once": "Once",
+    "webhook": "Through a webhook",
+    "feed": "New in a feed",
+    "page-change": "Page changes",
+    "goal-check": "Goal check"
+  },
+  "jobStatus": {
+    "queued": "Queued",
+    "running": "Running",
+    "waiting": "Waiting",
+    "succeeded": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
   }
 }

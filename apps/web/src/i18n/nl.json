@@ -18,7 +18,8 @@
     "skip": "Naar de inhoud",
     "menu": "Menu",
     "waitingCount_one": "{count} wacht op jou",
-    "waitingCount_other": "{count} wachten op jou"
+    "waitingCount_other": "{count} wachten op jou",
+    "computers": "Computers"
   },
   "connection": {
     "connecting": "Verbinden…",
@@ -63,7 +64,8 @@
     "back": "Terug",
     "actionFailed": "Dat lukte niet",
     "cancel": "Annuleren",
-    "you": "jij"
+    "you": "jij",
+    "optional": "optioneel"
   },
   "agentState": {
     "idle": "Vrij",
@@ -110,7 +112,8 @@
   },
   "notice": {
     "budget": "Budget bereikt: {scope}",
-    "budgetBody": "${spent} van ${limit} gebruikt. Werk is gepauzeerd tot je het budget verhoogt."
+    "budgetBody": "{spent} van {limit} gebruikt. Werk is gepauzeerd tot je het budget verhoogt.",
+    "tokens": "{n} tokens"
   },
   "approval": {
     "approved": "Goedgekeurd",
@@ -165,13 +168,18 @@
     "dataGaps": "Wat we nog niet weten",
     "assumptions": "Aannames",
     "final": "Besluit",
-    "dissent": "Afwijkende mening: {text}"
+    "dissent": "Afwijkende mening: {text}",
+    "needsDataHint": "Dit voorstel had geen bewijs uit een databron, of de criticus vroeg eerst om data. Er wordt niets uitgevoerd.",
+    "warnings": "Waarschuwingen",
+    "recommended": "Advies",
+    "yourOption": "Jouw idee"
   },
   "decisionStatus": {
     "proposed": "Voorstel",
     "approved": "Goedgekeurd",
     "rejected": "Afgewezen",
-    "executed": "Uitgevoerd"
+    "executed": "Uitgevoerd",
+    "needs-data": "Data nodig"
   },
   "decisionKind": {
     "money": "Geld",
@@ -198,7 +206,9 @@
   "cards": {
     "approvalGone": "Dit verzoek is al afgehandeld.",
     "decisionGone": "Deze beslissing is niet meer beschikbaar.",
-    "openDecision": "Bekijk beslissing"
+    "openDecision": "Bekijk beslissing",
+    "changeGone": "Deze wijziging bestaat niet meer.",
+    "openChanges": "Naar het wijzigingslog"
   },
   "goals": {
     "title": "Doelen",
@@ -211,7 +221,35 @@
     "lowerIsBetter": "Lager is beter",
     "owner": "Eigenaar: {name}",
     "done": "Klaar",
-    "open": "Open"
+    "open": "Open",
+    "new": "Nieuw doel",
+    "edit": "{title} bewerken",
+    "saved": "{title} opgeslagen",
+    "delete": "{title} verwijderen",
+    "deleteBody": "Het doel en zijn metingen verdwijnen. Taken die er al voor liepen blijven bestaan.",
+    "deleteConfirm": "Verwijderen",
+    "deleted": "{title} verwijderd",
+    "fieldTitle": "Doel",
+    "ownerField": "Eigenaar",
+    "statusField": "Status",
+    "review": "Controle (cron)",
+    "cronInvalid": "Geen geldige cron-uitdrukking",
+    "kpis": "Meetbare doelen (KPI's)",
+    "addKpi": "KPI toevoegen",
+    "removeKpi": "KPI {name} verwijderen",
+    "kpiName": "Naam",
+    "kpiTarget": "Doelwaarde",
+    "kpiUnit": "Eenheid",
+    "kpiDirection": "Richting",
+    "kpiMeasure": "Hoe gemeten",
+    "kpiBaseline": "Startwaarde",
+    "higherBetter": "Hoger is beter",
+    "milestones": "Mijlpalen",
+    "addMilestone": "Mijlpaal toevoegen",
+    "milestoneTitle": "Mijlpaal",
+    "milestoneDue": "Datum",
+    "milestoneDone": "{title} afgerond",
+    "removeMilestone": "Mijlpaal {title} verwijderen"
   },
   "goalStatus": {
     "active": "Actief",
@@ -228,12 +266,13 @@
     "placeholder": "Schrijf een bericht…",
     "stop": "Stoppen",
     "send": "Versturen",
-    "hint": "Enter om te versturen, Shift+Enter voor een nieuwe regel",
+    "hint": "Enter verstuurt, Shift+Enter voor een nieuwe regel. Tijdens een antwoord stuurt Enter het antwoord bij.",
     "threads": "Gesprekken",
     "new": "Nieuw gesprek",
     "newWith": "Nieuw gesprek met {name}",
     "emptyTitle": "Waar kan {name} mee helpen?",
-    "emptyBody": "Vraag een overzicht, geef een taak of laat een beslissing voorbereiden."
+    "emptyBody": "Vraag een overzicht, geef een taak of laat een beslissing voorbereiden.",
+    "steerPlaceholder": "Bijsturen terwijl het antwoord loopt…"
   },
   "today": {
     "greetingNight": "Goedenacht",
@@ -279,8 +318,9 @@
     "send": "Versturen"
   },
   "learning": {
-    "accept": "Overnemen",
-    "reject": "Afwijzen"
+    "reject": "Afwijzen",
+    "approve": "Goedkeuren",
+    "rollback": "Terugdraaien"
   },
   "learningStatus": {
     "proposed": "Voorstel",
@@ -351,7 +391,26 @@
     "role": "Rol",
     "fieldDescription": "Beschrijving",
     "noSkillsYet": "Nog geen skills; die leert de agent onderweg.",
-    "create": "Agent aanmaken"
+    "create": "Agent aanmaken",
+    "viewTeams": "Teams",
+    "newTeam": "Nieuw team",
+    "editTeam": "{name} bewerken",
+    "teamSaved": "{name} opgeslagen",
+    "lead": "Leider",
+    "noTeam": "Zonder team",
+    "noMembers": "Nog geen leden.",
+    "moveTo": "Team van {name}",
+    "teamBudget": "Budget {amount} per dag",
+    "install": "Toevoegen",
+    "installTemplate": "{name} toevoegen",
+    "cannotReport": "{name} kan niet aan {manager} rapporteren (dat maakt een kring).",
+    "nowReports": "{name} rapporteert nu aan {manager}",
+    "delete": "Verwijderen",
+    "deleteHelp": "Verwijder deze agent. Zijn medewerkers gaan naar zijn eigen leidinggevende.",
+    "deleteTitle": "{name} verwijderen?",
+    "deleteBody": "De agent stopt en verdwijnt uit het team. Herinneringen, resultaten en het logboek blijven bewaard.",
+    "deleteConfirm": "Ja, verwijderen",
+    "deleted": "{name} verwijderd"
   },
   "autonomy": {
     "0": "Alleen advies",
@@ -371,7 +430,8 @@
     "publish": "Publiceren",
     "spend-money": "Geld uitgeven",
     "message-people": "Mensen berichten",
-    "system-change": "Systeem aanpassen"
+    "system-change": "Systeem aanpassen",
+    "internal": "Intern (eigen TeamBot-data)"
   },
   "policy": {
     "always": "Mag",
@@ -416,7 +476,9 @@
     "sourceKind": "Bron",
     "file": "Bestand",
     "ref": "Adres",
-    "scanAndInstall": "Scannen en installeren"
+    "scanAndInstall": "Scannen en installeren",
+    "rollback": "Vorige versie",
+    "archive": "Archiveren"
   },
   "skillStatus": {
     "active": "Actief",
@@ -456,7 +518,22 @@
     "confirmations_other": "{count} bevestigingen",
     "fetched": "opgehaald {when}",
     "watchers": "Bronnen die we volgen",
-    "off": "uit"
+    "off": "uit",
+    "forward": "Beoordelen",
+    "forwarding": "Bezig…",
+    "forwardLabel": "Link om te laten beoordelen",
+    "forwardHelp": "Plak een link (artikel, repo, video). Een agent zegt of het iets toevoegt en doet zo nodig een voorstel.",
+    "newWatcher": "Bron toevoegen",
+    "editWatcher": "Bron bewerken",
+    "editWatcherNamed": "{target} bewerken",
+    "deleteWatcherNamed": "{target} verwijderen",
+    "watcherSaved": "Bron opgeslagen",
+    "kind": "Soort",
+    "target": "Wat volgen",
+    "targetPlaceholder": "Feed-URL, subreddit, repo of zoekterm",
+    "cron": "Hoe vaak (cron)",
+    "forAgents": "Voor agents",
+    "enabled": "Aan"
   },
   "watcherKind": {
     "rss": "RSS",
@@ -508,7 +585,28 @@
     "undo": "Ongedaan maken",
     "undone": "Ongedaan gemaakt",
     "undoneBadge": "Ongedaan",
-    "journalEmpty": "Nog geen wijzigingen"
+    "journalEmpty": "Nog geen wijzigingen",
+    "add": "Onthouden",
+    "addTitle": "Iets laten onthouden",
+    "addBody": "Een feit, voorkeur of les die de agents moeten weten. Jij bent de bron.",
+    "added": "Onthouden",
+    "kind": "Soort",
+    "scope": "Voor wie",
+    "titleField": "Titel",
+    "pinField": "Altijd meenemen (vastzetten)",
+    "pin": "Vastzetten",
+    "unpin": "Losmaken",
+    "why": "Waarom weet ik dit?",
+    "historyTitle": "Waarom weet ik dit?",
+    "historyEmpty": "Geen geschiedenis.",
+    "system": "Geheugen (nachtelijk)",
+    "batch_one": "Nachtelijke opruiming: {count} wijziging",
+    "batch_other": "Nachtelijke opruiming: {count} wijzigingen",
+    "undoBatch": "Hele nacht ongedaan maken",
+    "batchUndone_one": "{count} wijziging ongedaan gemaakt",
+    "batchUndone_other": "{count} wijzigingen ongedaan gemaakt",
+    "batchFailed_one": "{count} kon niet",
+    "batchFailed_other": "{count} konden niet"
   },
   "memoryKind": {
     "profile": "Profiel",
@@ -552,7 +650,36 @@
     "enabled": "Aan",
     "quietWhenNothing": "Alleen melden als er iets is",
     "wakePc": "Pc wekken",
-    "catchUp": "Gemist?"
+    "catchUp": "Gemist?",
+    "new": "Nieuwe routine",
+    "edit": "{name} bewerken",
+    "delete": "{name} verwijderen",
+    "saved": "{name} opgeslagen",
+    "deleted": "{name} verwijderd",
+    "name": "Naam",
+    "agent": "Agent",
+    "pickAgent": "Kies een agent",
+    "system": "Systeemroutine",
+    "systemJob": "Systeemroutine ({kind}); geen agent of instructie.",
+    "instruction": "Opdracht",
+    "instructionPlaceholder": "Wat moet de agent doen, en wanneer is het klaar?",
+    "when": "Wanneer",
+    "cron": "Cron-uitdrukking",
+    "everyMinutes": "Elke zoveel minuten",
+    "at": "Op",
+    "goal": "Doel",
+    "hookPath": "Pad",
+    "hookHelp": "POST naar /api/v1/hooks/{path} start deze routine.",
+    "jobs": "Recent uitgevoerd",
+    "noJobs": "Nog niets uitgevoerd.",
+    "nothingFound": "Niets gevonden",
+    "needsYou": "Wacht op jou",
+    "attempts": "{n} pogingen",
+    "hookExternal": "Ook aanroepen van buiten (Zapier, formulier, andere app)",
+    "hookToken": "Token",
+    "hookNewToken": "Nieuw token",
+    "hookTokenHelp": "Stuur dit mee als header x-teambot-hook-token of als ?token=. Bewaar het als een wachtwoord.",
+    "hookSessionOnly": "Zonder token start alleen een aanroep met een geldige TeamBot-sessie deze routine."
   },
   "catchUp": {
     "skip": "Overslaan",
@@ -613,7 +740,23 @@
     "busy": "Bezig",
     "inputOutput": "Invoer en uitvoer",
     "tokens": "{input} in / {output} uit",
-    "duration": "{minutes} min"
+    "duration": "{minutes} min",
+    "view": "Weergave",
+    "view_tasks": "Taken",
+    "view_runs": "Alle runs",
+    "agentFilter": "Agent",
+    "statusFilter": "Status",
+    "forTask": "Taak",
+    "chatTurn": "Chat",
+    "steer": "Bijsturen",
+    "steerPlaceholder": "Extra instructie voor deze run…",
+    "steered": "Doorgegeven; de agent neemt het mee in de volgende stap",
+    "steerFailed": "Bijsturen mislukt",
+    "question": "Vraag van de agent",
+    "waitingForYou": "Deze taak wacht op jouw antwoord.",
+    "answer": "Antwoord",
+    "stepLog": "Stappen-log",
+    "retryAt": "nieuwe poging om {at}"
   },
   "taskStep": {
     "understand": "Begrijpen",
@@ -655,7 +798,8 @@
     "decision": "Beslissing",
     "change": "Wijziging",
     "message": "Bericht",
-    "finished": "Einde"
+    "finished": "Einde",
+    "status": "Status"
   },
   "decisions": {
     "title": "Beslissingen",
@@ -675,7 +819,19 @@
     "rejected": "Afgewezen: {reason}",
     "lesson": "Geleerd: {lesson}",
     "evidenceAndRollback": "Bewijs en terugdraaiplan",
-    "rollback": "Terugdraaien: {plan}"
+    "rollback": "Terugdraaien: {plan}",
+    "statsTitle": "Bezigheidsmeter",
+    "period": "Periode",
+    "last30": "Laatste 30 dagen",
+    "last90": "Laatste 90 dagen",
+    "allTime": "Alles",
+    "busyRate": "Onnodig bezig",
+    "busyHelp": "Aandeel voorstellen dat niet nodig was of in de rusttijd viel, plus doorgevoerde wijzigingen zonder effect. Dit getal moet omlaag.",
+    "stat_proposed": "Voorgesteld",
+    "stat_rejected": "Afgewezen",
+    "stat_applied": "Doorgevoerd",
+    "stat_kept": "Behouden",
+    "stat_reverted": "Teruggedraaid"
   },
   "changeStatus": {
     "proposed": "Voorstel",
@@ -720,7 +876,27 @@
     "stationFailed": "Inlogscherm kon niet worden geopend",
     "stationTitle": "Inloggen bij {label}",
     "stationBody": "Er is een afgeschermde browser voor je klaargezet. Log daar in; TeamBot bewaart alleen de sessie.",
-    "openStation": "Open inlogscherm"
+    "openStation": "Open inlogscherm",
+    "new": "Login toevoegen",
+    "edit": "{label} bewerken",
+    "saved": "{label} opgeslagen",
+    "label": "Naam",
+    "service": "Dienst",
+    "kind": "Soort",
+    "sitesHelp": "De sites waar deze sessie bij hoort; het inlogvenster opent de eerste.",
+    "checkUrl": "Controle-pagina",
+    "loggedInSelector": "Selector als ingelogd",
+    "concurrencyMax": "Maximaal aantal tegelijk",
+    "maxAtOnce": "Tegelijk",
+    "setSecret": "Geheim instellen",
+    "secretTitle": "Geheim voor {label}",
+    "secretBody": "Gaat versleuteld naar de kluis. Agents en dit scherm kunnen het daarna niet meer lezen.",
+    "secretSaved": "Geheim opgeslagen",
+    "oauthNote": "OAuth-koppelingen worden vanuit TeamBot zelf gestart, niet vanuit dit scherm.",
+    "stationLive": "Live beeld van het inlogvenster voor {label}",
+    "stationDone": "Ik ben ingelogd",
+    "stationSaved": "Sessie voor {label} bewaard",
+    "stationNotSaved": "Sessie niet bewaard"
   },
   "loginKind": {
     "oauth": "OAuth",
@@ -766,7 +942,28 @@
     "routing": "Welk model voor welk werk",
     "role": "Werk",
     "primary": "Eerste keus",
-    "fallbacks": "Reserve"
+    "fallbacks": "Reserve",
+    "tabChannels": "Kanalen",
+    "tabMcp": "MCP-servers",
+    "tabQuality": "Kwaliteit",
+    "denyTools": "Nooit toegestaan",
+    "denyToolsHint": "Tools die geen enkele agent mag gebruiken, wat zijn eigen rechten ook zeggen. Patronen zoals shell of mcp:wordpress:delete_*.",
+    "denyEmpty": "Geen verboden tools.",
+    "denyAdd": "Toevoegen",
+    "denyRemove": "{pattern} verwijderen",
+    "benchedUntil": "Tijdelijk overgeslagen tot {when}",
+    "providerEnabled": "{label} aan",
+    "customNew": "Eigen endpoint",
+    "customEdit": "{label} bewerken",
+    "customEditShort": "Bewerken",
+    "customRemove": "{label} verwijderen",
+    "customBadge": "OpenAI-compatibel",
+    "customHelp": "Een eigen OpenAI-compatibele server, zoals DeepSeek, Groq of llama.cpp op je netwerk.",
+    "customId": "Id",
+    "customLabel": "Naam",
+    "customUrl": "Basis-URL",
+    "customNeedsKey": "Heeft een API-sleutel nodig",
+    "customModels": "Modellen gebruik je als {id}:<model>."
   },
   "providerKind": {
     "api": "API",
@@ -798,11 +995,32 @@
     "lastSeen": "laatst gezien {when}",
     "revoke": "Ontkoppelen",
     "revoked": "Apparaat ontkoppeld",
-    "revokedBadge": "Ontkoppeld"
+    "revokedBadge": "Ontkoppeld",
+    "push": "Pushmeldingen",
+    "pairedNow": "{name} is gekoppeld"
   },
   "channels": {
     "title": "Chatkanalen",
-    "notYet": "Telegram, WhatsApp en e-mail koppelen kan nog niet vanuit het dashboard. Gebruik voorlopig de configuratie van de server."
+    "status": "Status",
+    "telegramEnabled": "Telegram aan",
+    "botLogin": "Bot-token (login)",
+    "botLoginHelp": "Maak een login met dienst \"telegram\" en zet daar het token van BotFather in:",
+    "noLogin": "Geen",
+    "takesNotifications": "Meldingen via dit kanaal",
+    "emailEnabled": "E-mail aan",
+    "emailNotifications": "Meldingen via e-mail",
+    "address": "Adres van de agents",
+    "smtpHost": "SMTP-server",
+    "smtpPort": "SMTP-poort",
+    "imapEnabled": "Ook mail ontvangen (IMAP)",
+    "imapHost": "IMAP-server",
+    "imapPort": "IMAP-poort",
+    "senders": "Gekoppelde afzenders",
+    "sendersHelp": "Wie de agents via een chatkanaal mag aanspreken. Een onbekende afzender stuurt eerst de koppelcode.",
+    "pairSender": "Afzender koppelen",
+    "sendCode": "Laat de afzender deze code naar de bot sturen.",
+    "noSenders": "Nog niemand gekoppeld.",
+    "senderRevoked": "Afzender ingetrokken"
   },
   "security": {
     "intro": "Elke gevoelige actie komt in een logboek dat niet ongemerkt kan worden aangepast: elke regel verwijst naar de vorige.",
@@ -811,10 +1029,225 @@
     "when": "Wanneer",
     "actor": "Wie",
     "action": "Wat",
-    "hash": "Controlecode"
+    "hash": "Controlecode",
+    "verifyAgain": "Opnieuw controleren",
+    "resumeTitle": "Na de noodknop",
+    "resumeHelp": "Is alles gestopt (ook vanaf je telefoon)? Hier zet je het weer aan.",
+    "resumeHalted": "Alles staat stil. Hervat om de agents weer te laten werken.",
+    "showMore_one": "Toon nog {count} regel ({rest} ouder)",
+    "showMore_other": "Toon nog {count} regels ({rest} ouder)"
   },
   "notFound": {
     "title": "Deze pagina bestaat niet",
     "body": "Misschien is de link oud. Ga terug naar het overzicht."
+  },
+  "pair": {
+    "title": "Deze browser koppelen",
+    "body": "Deze browser draait niet op de PC met TeamBot. Maak op de PC een koppelcode (Instellingen > Apparaten) en vul die hier in.",
+    "code": "Koppelcode",
+    "name": "Naam van dit apparaat",
+    "defaultName": "Browser",
+    "submit": "Koppelen",
+    "failed": "Koppelen mislukt: {error}"
+  },
+  "killSwitch": {
+    "button": "Alles stoppen",
+    "confirmTitle": "Alles stoppen?",
+    "confirmBody": "Alle agents stoppen direct: lopende runs worden afgebroken, taken gepauzeerd, computers vrijgegeven en de planner staat stil. Niets wordt verwijderd.",
+    "confirm": "Ja, stop alles",
+    "doneTitle": "Alles staat stil",
+    "doneBody": "Niets gaat verder tot je op Hervatten drukt.",
+    "pausedTasks_one": "{count} taak gepauzeerd",
+    "pausedTasks_other": "{count} taken gepauzeerd",
+    "stoppedRuns_one": "{count} run gestopt",
+    "stoppedRuns_other": "{count} runs gestopt",
+    "releasedComputers_one": "{count} computer vrijgegeven",
+    "releasedComputers_other": "{count} computers vrijgegeven",
+    "error": "{target}: {error}",
+    "failed": "Stoppen mislukt",
+    "halted": "Alles staat stil sinds {when}. Agents doen niets tot je hervat.",
+    "resume": "Hervatten",
+    "resumed": "Hervat",
+    "resumedBody": "De agents en de planner draaien weer."
+  },
+  "changeRejection": {
+    "invalid": "Ongeldig",
+    "missing-evidence": "Geen bewijs",
+    "cooldown": "Rusttijd",
+    "not-needed": "Niet nodig"
+  },
+  "channelKind": {
+    "app": "App",
+    "telegram": "Telegram",
+    "email": "E-mail",
+    "whatsapp": "WhatsApp",
+    "signal": "Signal",
+    "slack": "Slack",
+    "discord": "Discord",
+    "voice": "Spraak"
+  },
+  "channelState": {
+    "running": "Actief",
+    "stopped": "Uit",
+    "error": "Fout"
+  },
+  "senderRole": {
+    "owner": "Eigenaar",
+    "member": "Lid"
+  },
+  "providerState": {
+    "ok": "Werkt",
+    "no-key": "Geen sleutel",
+    "disabled": "Uit",
+    "auth-failed": "Sleutel geweigerd",
+    "unreachable": "Niet bereikbaar",
+    "benched": "Tijdelijk overgeslagen",
+    "not-installed": "Niet geïnstalleerd",
+    "logged-out": "Uitgelogd"
+  },
+  "mcp": {
+    "title": "MCP-servers",
+    "intro": "Externe tools via het Model Context Protocol. Elke tool gaat door dezelfde poort als de eigen tools: rechten, goedkeuring en audit gelden ook hier.",
+    "new": "Server toevoegen",
+    "edit": "{label} bewerken",
+    "remove": "{label} verwijderen",
+    "enabled": "{label} aan",
+    "empty": "Nog geen MCP-servers.",
+    "help": "Een stdio-server start TeamBot zelf; een http-server draait al ergens.",
+    "id": "Id",
+    "idInvalid": "Kleine letters, cijfers, - en _; \"teambot\" is gereserveerd.",
+    "label": "Naam",
+    "transport": "Verbinding",
+    "http": "HTTP (URL)",
+    "stdio": "Programma (stdio)",
+    "command": "Commando",
+    "args": "Argumenten",
+    "requireChange": "Wijzigende tools via het wijzigingslog",
+    "saved": "{label} opgeslagen",
+    "tools_one": "{count} tool",
+    "tools_other": "{count} tools",
+    "deferred": "via tool-zoeken",
+    "retry": "Nieuwe poging om {when} (poging {attempts})",
+    "signIn": "Inloggen",
+    "signInStarted": "Inloggen gestart",
+    "signInBody": "Rond het inloggen af in het nieuwe venster; de status werkt zichzelf bij.",
+    "stderr": "Laatste uitvoer"
+  },
+  "mcpState": {
+    "connected": "Verbonden",
+    "connecting": "Verbinden…",
+    "idle": "Wacht",
+    "disabled": "Uit",
+    "failed": "Mislukt",
+    "needs-auth": "Inloggen nodig"
+  },
+  "quality": {
+    "empty": "Nog geen evaluatie",
+    "emptyBody": "Draai de evals (pnpm evals) om te zien of TeamBot nog tegenspreekt, zijn skills laadt en niets doet als niets nodig is.",
+    "pass": "Geslaagd",
+    "fail": "Gezakt",
+    "summary": "{passed} van {total} cases geslaagd, {failed} mislukt",
+    "mode_offline": "Offline (opgenomen antwoorden)",
+    "mode_live": "Live",
+    "regressions": "Achteruitgang sinds de vorige meting",
+    "metrics": "Meetwaarden",
+    "metric": "Meetwaarde",
+    "value": "Waarde",
+    "threshold": "Grens",
+    "delta": "Verschil",
+    "result": "Uitslag",
+    "higherBetter": "hoger is beter",
+    "lowerBetter": "lager is beter",
+    "noData": "Geen data"
+  },
+  "computers": {
+    "title": "Computers",
+    "description": "De computers van de agents en wie jouw eigen PC bedient. Kijk live mee of stop het meteen.",
+    "hostTitle": "Jouw PC",
+    "hostFree": "Geen agent bedient je muis en toetsenbord.",
+    "hostInUse": "{agent} bedient je PC (sinds {since}).",
+    "hostWaiting": "{agent} wacht tot je even weg bent van je PC.",
+    "hostWaitingHelp": "Agents gebruiken je muis en toetsenbord alleen als je niet achter de PC zit, of als je zegt dat het nu mag.",
+    "hostStopped": "Gestopt; agents mogen je PC niet bedienen tot {until}.",
+    "hostQueue": "In de rij: {agents}",
+    "hostAllow": "Mag nu (10 min)",
+    "hostLift": "Weer toestaan",
+    "hostStop": "Stop",
+    "agentComputers": "Computers van de agents",
+    "empty": "Geen computers actief",
+    "emptyBody": "Een agent krijgt een eigen browser of container zodra zijn taak dat nodig heeft.",
+    "since": "sinds {when}",
+    "watch": "Live meekijken",
+    "liveOf": "Live beeld van de computer van {agent}",
+    "openViewer": "Open de viewer in een nieuw tabblad",
+    "noLiveDemo": "Live beeld is er alleen met een echte TeamBot-server.",
+    "liveFailed": "Het live beeld is niet beschikbaar."
+  },
+  "computerKind": {
+    "container": "Container",
+    "browser-profile": "Browserprofiel",
+    "host": "Jouw PC"
+  },
+  "computerState": {
+    "starting": "Start op",
+    "ready": "Klaar",
+    "busy": "Bezig",
+    "sleeping": "Slaapt",
+    "stopped": "Gestopt",
+    "error": "Fout"
+  },
+  "forwardVerdict": {
+    "useful": "Nuttig",
+    "not-useful": "Niet nuttig",
+    "unsure": "Twijfel"
+  },
+  "secretField": {
+    "token": "Bot-token",
+    "apiKey": "API-sleutel",
+    "username": "Gebruikersnaam",
+    "password": "Wachtwoord",
+    "totp": "2FA-sleutel (TOTP)"
+  },
+  "stationState": {
+    "saved": "De sessie is bewaard.",
+    "cancelled": "Het inlogvenster is gesloten.",
+    "failed": "Het inlogvenster is mislukt."
+  },
+  "runOutcome": {
+    "succeeded": "Gelukt",
+    "nothing-needed": "Niets nodig",
+    "partially": "Deels",
+    "failed": "Mislukt",
+    "needs-decision": "Beslissing nodig",
+    "delegate": "Gedelegeerd",
+    "ask-user": "Vraag aan jou",
+    "stuck": "Vastgelopen",
+    "paused": "Gepauzeerd"
+  },
+  "runReason": {
+    "loop-detected": "Herhaling gedetecteerd",
+    "max-steps": "Maximaal aantal stappen",
+    "no-report": "Geen rapport",
+    "budget-exceeded": "Budget op",
+    "paused-for-model": "Wacht op het model",
+    "usage-limit": "Gebruikslimiet bereikt",
+    "interrupted": "Onderbroken"
+  },
+  "triggerKind": {
+    "cron": "Op vaste tijden",
+    "interval": "Met een interval",
+    "once": "Eén keer",
+    "webhook": "Via een webhook",
+    "feed": "Nieuw in een feed",
+    "page-change": "Pagina verandert",
+    "goal-check": "Doelcontrole"
+  },
+  "jobStatus": {
+    "queued": "In de rij",
+    "running": "Bezig",
+    "waiting": "Wacht",
+    "succeeded": "Klaar",
+    "failed": "Mislukt",
+    "cancelled": "Geannuleerd"
   }
 }

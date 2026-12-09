@@ -4,3 +4,4 @@ export { createSseEvents, type ConnectionState, type LiveEvents, type SseEventsD
 export { createSseParser, type SseMessage } from "./live/sse-parser.ts";
 export { createMockBackend, type MockBackend, type MockBackendDeps } from "./mock/backend.ts";
 export { MemoryBus } from "./mock/bus.ts";
+export { resolveCredential, pairBrowser, forgetDeviceToken, streamUrl, DEVICE_TOKEN_KEY, type Credential } from "./api/session.ts";

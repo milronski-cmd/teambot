@@ -38,6 +38,13 @@ const rules: { match: RegExp; reply: (ctx: { costToday: string }) => DemoReply }
     }),
   },
   {
+    match: /wijzig|change|titel|title|faq/i,
+    reply: () => ({
+      text: "De laatste gemeten wijziging: de nieuwe titel van /kosten op zonnepaneel-gids.nl. De CTR ging van **2,6%** naar **3,4%**; hij blijft staan.",
+      cards: [{ type: "change", data: { changeId: "chg_title" } }],
+    }),
+  },
+  {
     match: /seo|audit|posit|rank/i,
     reply: () => ({
       text: "De SEO-audit van warmtepomp-wijzer.nl is bijna klaar. Tot nu toe de drie grootste problemen, elk met bewijs:",

@@ -1,6 +1,6 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import type { ApiResponse } from "@teambot/contracts";
+import type { ApiResponse, EventOf, TeamBotEventType } from "@teambot/contracts";
 import type { ApiClient, ApiInput, ApiKey } from "./client.ts";
 import type { ConnectionState, LiveEvents } from "../live/events.ts";
 import type { LiveReplies, LiveReply } from "../live/live-replies.ts";
@@ -11,6 +11,11 @@ export interface Services {
   replies: LiveReplies;
   /** True when running on the mock layer (VITE_MOCK=1); shown as a "demo" marker. */
   demo: boolean;
+  /**
+   * URL of a live MJPEG route (LiveRoutes.computerLive / stationLive) usable as <img src>, with ?access_token.
+   * Undefined when there is no server to stream from (demo layer).
+   */
+  liveUrl(path: string): string | undefined;
 }
 
 export const ServicesContext = createContext<Services | null>(null);
@@ -72,4 +77,19 @@ export function useLiveReplies(threadId: string | undefined): readonly LiveReply
     () => replies.replies(threadId),
     () => replies.replies(threadId),
   );
+}
+
+/** Calls `handler` for live events of the given types while the component is mounted. */
+export function useLiveEvent<T extends TeamBotEventType>(types: readonly T[], handler: (e: EventOf<T>) => void): void {
+  const { events } = useServices();
+  const ref = useRef(handler);
+  ref.current = handler;
+  const key = types.join(",");
+  useEffect(() => {
+    const wanted = new Set<string>(key.split(","));
+    return events.subscribe(
+      (e) => ref.current(e as EventOf<T>),
+      (e) => wanted.has(e.type),
+    );
+  }, [events, key]);
 }

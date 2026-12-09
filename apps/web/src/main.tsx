@@ -1,22 +1,9 @@
 import "./styles.css";
-import "@xyflow/react/dist/style.css";
+import { createRoot } from "react-dom/client";
 import { createDashboard } from "./app/dashboard.tsx";
-import { createApiClient, httpTransport } from "./api/client.ts";
+import { ApiError, createApiClient, httpTransport, type Transport } from "./api/client.ts";
+import { forgetDeviceToken, resolveCredential, streamUrl, type Credential } from "./api/session.ts";
 import { createSseEvents } from "./live/events.ts";
-
-/**
- * Token for the HTTP API. The server (or the desktop shell) can provide it in a
- * <meta name="teambot-token"> tag; otherwise a token saved after pairing is used.
- */
-function readToken(): string | undefined {
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="teambot-token"]')?.content;
-  if (meta) return meta;
-  try {
-    return localStorage.getItem("teambot.token") ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 async function start() {
   const el = document.getElementById("root");
@@ -29,9 +16,34 @@ async function start() {
     return;
   }
   const baseUrl = import.meta.env.VITE_API_BASE ?? "";
-  const api = createApiClient({ transport: httpTransport({ baseUrl, token: readToken }) });
-  const events = createSseEvents({ baseUrl, token: readToken });
-  createDashboard({ api, events, history }).mount(el);
+  const credential = await resolveCredential({ baseUrl });
+  if (!credential) {
+    const { PairScreen } = await import("./app/pair-screen.tsx");
+    createRoot(el).render(<PairScreen baseUrl={baseUrl} onPaired={() => location.reload()} />);
+    return;
+  }
+  const token = () => credential.token;
+  const http = httpTransport({ baseUrl, token });
+  const transport: Transport = async (req) => {
+    try {
+      return await http(req);
+    } catch (err) {
+      if (revoked(credential, err)) {
+        forgetDeviceToken();
+        location.reload();
+      }
+      throw err;
+    }
+  };
+  const api = createApiClient({ transport });
+  const events = createSseEvents({ baseUrl, token });
+  const liveUrl = (path: string) => streamUrl(baseUrl, path, credential.token);
+  createDashboard({ api, events, history, liveUrl }).mount(el);
+}
+
+/** A paired browser whose device was revoked gets 401 on every call: it has to pair again. */
+function revoked(credential: Credential, err: unknown): boolean {
+  return credential.kind === "device" && err instanceof ApiError && err.kind === "http" && err.status === 401;
 }
 
 void start();

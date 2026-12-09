@@ -12,6 +12,16 @@ const ROUTES: [path: string, heading: string, expectText: string | RegExp][] = [
   ["/settings?tab=providers", "Instellingen", "Welk model voor welk werk"],
   ["/settings?tab=security", "Instellingen", "Logboek is aaneengesloten"],
   ["/team", "Team", "Organogram"],
+  ["/team?view=teams", "Team", "Websites"],
+  ["/computers", "Computers", "Jouw PC"],
+  ["/decisions", "Beslissingen", "Spreekt je tegen"],
+  ["/decisions?tab=changes", "Beslissingen", /Afgewezen door de drukte-rem|Wijzigingen/],
+  ["/runs", "Runs", "Alle runs"],
+  ["/memory", "Geheugen", "Onthouden"],
+  ["/settings?tab=devices", "Instellingen", "Koppelcode maken"],
+  ["/settings?tab=channels", "Instellingen", "Telegram aan"],
+  ["/settings?tab=mcp", "Instellingen", "MCP-servers"],
+  ["/settings?tab=quality", "Instellingen", /cases geslaagd/],
 ];
 
 describe("every screen renders on the mock backend without load errors", () => {

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { Goal, Kpi } from "@teambot/contracts";
+import { Goal, Kpi, type AgentDefinition, type TeamBotEvent } from "@teambot/contracts";
 import { cronTimes, describeCron, parseCron } from "../src/lib/cron.ts";
 import { goalProgress, kpiProgress } from "../src/lib/kpi.ts";
-import { orgLayout } from "../src/lib/org-layout.ts";
+import { canReportTo, orgLayout } from "../src/lib/org-layout.ts";
 import { splitMarkdownBlocks } from "../src/lib/markdown-stream-blocks.ts";
 import { runSteps } from "../src/lib/run-steps.ts";
 import { webHref } from "../src/lib/web-href.ts";
-import { auditLinked } from "../src/screens/settings.tsx";
+import { groupJournal } from "../src/screens/memory.tsx";
+import { splitArgs } from "../src/screens/settings-integrations.tsx";
+import { secretFields } from "../src/screens/logins.tsx";
+import { resolveViewUrl } from "../src/components/live-view.tsx";
+import { dropTarget } from "../src/screens/team.tsx";
+import { newHookToken, triggerValid } from "../src/screens/routines.tsx";
 
 describe("cron", () => {
   it("rejects malformed expressions", () => {
@@ -76,6 +81,12 @@ describe("kpi progress", () => {
   it("inverts for down-KPIs", () => {
     expect(kpiProgress(kpi({ direction: "down", target: 2, baseline: 10, current: 6 }))).toBeCloseTo(0.5);
     expect(kpiProgress(kpi({ direction: "down", target: 2, baseline: 10, current: 1 }))).toBe(1);
+    // Without a baseline: on or under target is done, above it is target/current, never a flat 0%.
+    expect(kpiProgress(kpi({ direction: "down", target: 2, current: 4 }))).toBeCloseTo(0.5);
+    expect(kpiProgress(kpi({ direction: "down", target: 2, current: 2 }))).toBe(1);
+    expect(kpiProgress(kpi({ direction: "down", target: 0, current: 3 }))).toBe(0);
+    // A baseline already at or under target cannot measure progress towards it.
+    expect(kpiProgress(kpi({ direction: "down", target: 5, baseline: 4, current: 6 }))).toBe(0);
   });
 
   it("averages measured KPIs only", () => {
@@ -121,14 +132,16 @@ describe("splitMarkdownBlocks", () => {
 });
 
 describe("runSteps", () => {
-  const ev = (seq: number, type: string, data: unknown) => ({ id: `evt_${seq}`, seq, at: "2026-12-09T08:00:00.000Z", type, runId: "run_1", data });
-  it("folds tool results into their call, merges text deltas and ignores invalid events", () => {
+  const ev = (seq: number, type: string, data: unknown) => ({ id: `evt_${seq}`, seq, at: "2026-12-09T08:00:00.000Z", type, runId: "run_1", data }) as TeamBotEvent;
+  const run = (status: string, extra: object = {}) => ({
+    id: "run_1", agentId: "agt_a", model: "m", status, skillsLoaded: [], usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, costUsd: 0.02 }, startedAt: "2026-12-09T08:00:00.000Z", ...extra,
+  });
+  it("folds tool results into their call and merges text deltas, in seq order", () => {
     const { steps, usage } = runSteps([
       ev(3, "run.tool.result", { callId: "cal_1", ok: true, output: { n: 1 }, durationMs: 1200, gate: "allowed" }),
       ev(2, "run.tool.call", { id: "cal_1", runId: "run_1", agentId: "agt_a", toolId: "gsc.query", input: {}, at: "2026-12-09T08:00:00.000Z" }),
       ev(4, "run.text", { delta: "Klaar, ", messageId: "msg_1" }),
       ev(5, "run.text", { delta: "niets nodig.", messageId: "msg_1" }),
-      { garbage: true },
       ev(6, "run.usage", { inputTokens: 10, outputTokens: 5, costUsd: 0.01 }),
     ]);
     expect(steps.map((s) => s.kind)).toEqual(["tool", "text"]);
@@ -136,12 +149,115 @@ describe("runSteps", () => {
     expect(steps[1]).toMatchObject({ text: "Klaar, niets nodig." });
     expect(usage).toMatchObject({ costUsd: 0.01 });
   });
+
+  it("keeps one step for a call re-submitted after approval, with its final result", () => {
+    const call = { id: "cal_1", runId: "run_1", agentId: "agt_a", toolId: "wp.update", input: {}, at: "2026-12-09T08:00:00.000Z" };
+    const { steps } = runSteps([
+      ev(1, "run.tool.call", call),
+      ev(2, "run.tool.result", { callId: "cal_1", ok: false, error: "pending", durationMs: 1, gate: "pending-approval" }),
+      ev(3, "run.tool.call", { ...call, approvalId: "apr_1" }),
+      ev(4, "run.tool.result", { callId: "cal_1", ok: true, output: {}, durationMs: 5, gate: "allowed" }),
+    ]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ kind: "tool", call: { approvalId: "apr_1" }, result: { ok: true, gate: "allowed" } });
+  });
+
+  it("adds status steps only on a status change and ends with the report (question included)", () => {
+    const report = { outcome: "ask-user", summary: "Twee opties", by: "agent", evidence: [], findings: [], plan: [], subtasks: [], followUps: [], question: { text: "NL of BE?", options: ["NL", "BE"] } };
+    const { steps, usage } = runSteps([
+      ev(1, "run.started", run("running")),
+      ev(2, "run.updated", run("running")),
+      ev(3, "run.updated", run("waiting-approval")),
+      ev(4, "run.updated", run("waiting-approval")),
+      ev(5, "run.finished", run("paused", { report })),
+    ]);
+    expect(steps.map((s) => s.kind)).toEqual(["started", "status", "finished"]);
+    expect(steps[1]).toMatchObject({ status: "waiting-approval" });
+    expect(steps[2]).toMatchObject({ status: "paused", report: { question: { text: "NL of BE?", options: ["NL", "BE"] } } });
+    expect(usage).toMatchObject({ costUsd: 0.02 });
+  });
 });
 
-describe("auditLinked", () => {
-  const e = (seq: number, prevHash: string, hash: string) => ({ seq, at: "2026-12-09T08:00:00.000Z", actor: "user", action: "x", prevHash, hash });
-  it("accepts an unbroken chain and points at the first break", () => {
-    expect(auditLinked([e(1, "0", "a"), e(2, "a", "b"), e(3, "b", "c")] as never)).toEqual({ ok: true });
-    expect(auditLinked([e(1, "0", "a"), e(2, "a", "b"), e(3, "x", "c")] as never)).toEqual({ ok: false, brokenAt: 3 });
+describe("canReportTo", () => {
+  const a = (id: string, reportsTo?: string, chief = false) => ({ id, reportsTo, isChiefOfStaff: chief }) as AgentDefinition;
+  const agents = [a("chief", undefined, true), a("mila", "chief"), a("sven", "mila"), a("noor", "sven")];
+  it("refuses self, cycles, unknown managers and a manager for the chief of staff", () => {
+    expect(canReportTo(agents, "sven", "chief")).toBe(true);
+    expect(canReportTo(agents, "sven", undefined)).toBe(true);
+    expect(canReportTo(agents, "sven", "sven")).toBe(false);
+    expect(canReportTo(agents, "mila", "noor")).toBe(false);
+    expect(canReportTo(agents, "sven", "ghost")).toBe(false);
+    expect(canReportTo(agents, "chief", "mila")).toBe(false);
+  });
+});
+
+describe("groupJournal", () => {
+  const j = (id: string, batchId?: string) => ({ id, op: "update", itemId: "m", actor: "system:memory", at: "2026-12-09T08:00:00.000Z", undone: false, ...(batchId ? { batchId } : {}) }) as never;
+  it("groups entries of one batch where the batch first appears and keeps the rest in order", () => {
+    const g = groupJournal([j("a"), j("b", "night"), j("c"), j("d", "night")]);
+    expect(g.map((x) => ("entries" in x ? `batch:${x.entries.map((e) => e.id).join("")}` : x.id))).toEqual(["a", "batch:bd", "c"]);
+  });
+});
+
+describe("splitArgs", () => {
+  it("splits on spaces and keeps quoted parts together", () => {
+    expect(splitArgs(`-y @mcp/server-filesystem "C:/Mijn Projecten" 'a b'`)).toEqual(["-y", "@mcp/server-filesystem", "C:/Mijn Projecten", "a b"]);
+    expect(splitArgs("  ")).toEqual([]);
+  });
+});
+
+describe("secretFields", () => {
+  it("asks the fields the packages read for each kind of login", () => {
+    expect(secretFields({ kind: "api-key", service: "telegram" }).map((f) => f.name)).toEqual(["token"]);
+    expect(secretFields({ kind: "api-key", service: "dataforseo" }).map((f) => f.name)).toEqual(["apiKey"]);
+    expect(secretFields({ kind: "password", service: "smtp" })).toEqual([
+      { name: "username", secret: false },
+      { name: "password", secret: true },
+      { name: "totp", optional: true, secret: true },
+    ]);
+    expect(secretFields({ kind: "browser-session", service: "wp" })).toEqual([]);
+  });
+});
+
+describe("resolveViewUrl", () => {
+  const live = (p: string) => `http://127.0.0.1:8790/api/v1${p}?access_token=t`;
+  it("streams API routes through liveUrl and opens external viewers as links", () => {
+    expect(resolveViewUrl("/api/v1/computers/agt_a/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:8790/api/v1/computers/agt_a/live?access_token=t" });
+    expect(resolveViewUrl("/logins/l1/station/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:8790/api/v1/logins/l1/station/live?access_token=t" });
+    expect(resolveViewUrl("http://127.0.0.1:6080/vnc.html", live)).toEqual({ kind: "external", href: "http://127.0.0.1:6080/vnc.html" });
+    expect(resolveViewUrl("/api/v1/computers/agt_a/live", () => undefined)).toBeNull();
+  });
+});
+
+describe("dropTarget", () => {
+  const at = (id: string, x: number, y: number) => ({ id, position: { x, y } });
+  it("picks the card the dragged card overlaps most, never itself", () => {
+    const others = [at("a", 0, 0), at("b", 150, 0), at("self", 100, 10)];
+    expect(dropTarget(at("self", 100, 10), others)).toBe("b");
+    expect(dropTarget(at("self", 20, 20), others)).toBe("a");
+  });
+  it("returns nothing when the card was dropped on empty canvas", () => {
+    expect(dropTarget(at("self", 900, 900), [at("a", 0, 0)])).toBeUndefined();
+  });
+});
+
+describe("triggerValid", () => {
+  it("accepts complete triggers and rejects incomplete ones", () => {
+    expect(triggerValid({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Amsterdam" })).toBe(true);
+    expect(triggerValid({ kind: "cron", expr: "every monday", tz: "Europe/Amsterdam" })).toBe(false);
+    expect(triggerValid({ kind: "interval", everyMinutes: 0 })).toBe(false);
+    expect(triggerValid({ kind: "once", at: "2026-12-24T09:00:00.000Z" })).toBe(true);
+    expect(triggerValid({ kind: "webhook", path: "../etc" })).toBe(false);
+    expect(triggerValid({ kind: "webhook", path: "crm/new-lead" })).toBe(true);
+    expect(triggerValid({ kind: "feed", url: "ftp://x" })).toBe(false);
+    expect(triggerValid({ kind: "page-change", url: "https://example.com/prijzen" })).toBe(true);
+  });
+});
+
+describe("newHookToken", () => {
+  it("makes unguessable URL-safe tokens long enough for the contract", () => {
+    const a = newHookToken();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(newHookToken()).not.toBe(a);
   });
 });

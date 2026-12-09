@@ -8,7 +8,7 @@ import { ServicesContext, type Services } from "../api/hooks.ts";
 import type { LiveEvents } from "../live/events.ts";
 import { LiveReplies } from "../live/live-replies.ts";
 import { connectLive, type LiveNotice } from "../live/sync.ts";
-import { I18nProvider, translate, useI18n } from "../i18n/i18n.tsx";
+import { I18nProvider, formatters, translate, useI18n } from "../i18n/i18n.tsx";
 import { ThemeProvider } from "../lib/theme.tsx";
 import { toast } from "../components/toaster.tsx";
 import { createAppRouter, type HistoryKind } from "./router.tsx";
@@ -27,6 +27,11 @@ export interface DashboardDeps {
   /** Marks the UI as running on demo data. */
   demo?: boolean;
   queryClient?: QueryClient;
+  /**
+   * Builds the URL of a live MJPEG route (path without the /api/v1 prefix) with ?access_token, for <img src>.
+   * Omit it when there is no server to stream from; the dashboard then says the live view is unavailable.
+   */
+  liveUrl?: (path: string) => string | undefined;
 }
 
 export interface Dashboard {
@@ -41,7 +46,11 @@ export interface Dashboard {
 function noticeToast(n: LiveNotice, locale: Locale) {
   if (n.kind === "notification") toast({ title: n.title, body: n.body, tone: n.urgent ? "danger" : "info" });
   else if (n.kind === "system") toast({ title: n.message, tone: n.level === "error" ? "danger" : "warning" });
-  else toast({ title: translate(locale, "notice.budget", { scope: n.scope }), body: translate(locale, "notice.budgetBody", { spent: n.spentUsd.toFixed(2), limit: n.limitUsd.toFixed(2) }), tone: "warning" });
+  else {
+    const f = formatters(locale);
+    const amount = (v: number) => (n.unit === "usd" ? f.money(v) : translate(locale, "notice.tokens", { n: f.number(v) }));
+    toast({ title: translate(locale, "notice.budget", { scope: n.scope }), body: translate(locale, "notice.budgetBody", { spent: amount(n.spent), limit: amount(n.limit) }), tone: "warning" });
+  }
 }
 
 function LiveBridge({ services, queryClient }: { services: Services; queryClient: QueryClient }) {
@@ -65,7 +74,7 @@ export function createDashboard(deps: DashboardDeps): Dashboard {
     deps.queryClient ??
     new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: true, retry: 1 }, mutations: { retry: 0 } } });
   const replies = new LiveReplies();
-  const services: Services = { api: deps.api, events: deps.events, replies, demo: deps.demo ?? false };
+  const services: Services = { api: deps.api, events: deps.events, replies, demo: deps.demo ?? false, liveUrl: deps.liveUrl ?? (() => undefined) };
   const router = createAppRouter({ ...(deps.history ? { history: deps.history } : {}), ...(deps.initialPath ? { initialPath: deps.initialPath } : {}) });
 
   function App() {

@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
-import { ChevronDown, CircleSlash, MessageSquareWarning, Minus, Plus, Scale } from "lucide-react";
-import type { Critique, Decision, Proposal } from "@teambot/contracts";
+import { ChevronDown, CircleSlash, MessageSquareWarning, Minus, Plus, Scale, TriangleAlert } from "lucide-react";
+import type { Critique, Decision, DecisionRecord } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { cn } from "../lib/cn.ts";
@@ -9,11 +9,7 @@ import { ApprovalItem } from "./approval.tsx";
 import { Badge, type BadgeTone } from "./ui/badge.tsx";
 import { Progress } from "./ui/progress.tsx";
 
-export interface DecisionBundle {
-  decision: Decision;
-  proposal: Proposal;
-  critique: Critique;
-}
+export type DecisionBundle = DecisionRecord;
 
 export function ContradictsBadge() {
   const { t } = useI18n();
@@ -27,7 +23,7 @@ export function ContradictsBadge() {
 
 const VERDICT_TONE: Record<Critique["verdict"], BadgeTone> = { agree: "success", disagree: "danger", "needs-data": "warning" };
 const NECESSITY_TONE: Record<Critique["necessity"], BadgeTone> = { needed: "neutral", questionable: "warning", "not-needed": "accent" };
-const STATUS_TONE: Record<Decision["status"], BadgeTone> = { proposed: "warning", approved: "success", rejected: "neutral", executed: "success" };
+const STATUS_TONE: Record<Decision["status"], BadgeTone> = { proposed: "warning", "needs-data": "warning", approved: "success", rejected: "neutral", executed: "success" };
 
 /** Proposal + critic + data, with the contradiction made visible. */
 export function DecisionCard({ item, defaultOpen = false, compact = false }: { item: DecisionBundle; defaultOpen?: boolean; compact?: boolean }) {
@@ -38,7 +34,8 @@ export function DecisionCard({ item, defaultOpen = false, compact = false }: { i
   const agents = useApiQuery("listAgents");
   const approvals = useApiQuery("approvals", undefined, { enabled: decision.needsUserApproval && decision.status === "proposed" });
   const agent = agents.data?.find((x) => x.agent.id === proposal.agentId)?.agent;
-  const approval = approvals.data?.find((a) => a.status === "pending" && a.payload.decisionId === decision.id);
+  // decision.approvalId links the decision to its approval; older records only carry payload.decisionId.
+  const approval = approvals.data?.find((a) => a.status === "pending" && (a.id === decision.approvalId || a.payload.decisionId === decision.id));
 
   return (
     <article className="rounded-xl border border-line bg-surface" aria-label={proposal.question}>
@@ -59,6 +56,17 @@ export function DecisionCard({ item, defaultOpen = false, compact = false }: { i
           <p className="mt-1 text-sm leading-relaxed text-ink">
             <span className="font-medium">{t("decision.advice")}</span> {proposal.recommendation}
           </p>
+          {decision.status === "needs-data" ? <p className="mt-2 text-[13px] text-warning-text">{t("decision.needsDataHint")}</p> : null}
+          {decision.warnings.length ? (
+            <ul className="mt-2 space-y-1" aria-label={t("decision.warnings")}>
+              {decision.warnings.map((w, i) => (
+                <li key={i} className="flex gap-2 text-[13px] text-warning-text">
+                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  {w}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <div className="mt-3 flex max-w-sm items-center gap-3">
             <span className="shrink-0 text-xs text-ink-3">{t("decision.confidence")}</span>
             <Progress value={proposal.confidence} label={t("decision.confidence")} />
@@ -85,8 +93,12 @@ export function DecisionCard({ item, defaultOpen = false, compact = false }: { i
             <h4 className="mb-3 text-[13px] font-semibold text-ink-2">{t("decision.options")}</h4>
             <div className="grid gap-3 lg:grid-cols-2">
               {proposal.options.map((o, i) => (
-                <div key={i} className="rounded-lg border border-line p-4">
-                  <p className="text-sm font-semibold text-ink">{o.title}</p>
+                <div key={i} className={cn("rounded-lg border p-4", proposal.recommendedOptionIndex === i ? "border-accent" : "border-line")}>
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+                    {o.title}
+                    {proposal.recommendedOptionIndex === i ? <Badge tone="accent">{t("decision.recommended")}</Badge> : null}
+                    {o.isUserIdea ? <Badge tone="outline">{t("decision.yourOption")}</Badge> : null}
+                  </p>
                   <p className="mt-0.5 text-[13px] text-ink-2">{o.description}</p>
                   <ul className="mt-3 space-y-1">
                     {o.pros.map((p, j) => (

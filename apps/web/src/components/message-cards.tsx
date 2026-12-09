@@ -1,25 +1,15 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { Link } from "@tanstack/react-router";
-import { Id, type Message } from "@teambot/contracts";
+import { CardData, type ChangeRecord, type Message } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { ApprovalItem } from "./approval.tsx";
 import { DecisionCard } from "./decision.tsx";
 import { Progress } from "./ui/progress.tsx";
 import { kpiProgress } from "../lib/kpi.ts";
+import { Badge, type BadgeTone } from "./ui/badge.tsx";
 
-// CONTRACT-PROPOSAL: Message.cards is { type: string; data: Record<string, unknown> }. The dashboard renders these
-// card types; moving them into contracts/src/channel.ts as a discriminated union would let the engine produce them typed.
-export const TableCardData = z.object({
-  title: z.string().optional(),
-  columns: z.array(z.string()),
-  rows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))),
-});
-export const ApprovalCardData = z.object({ approvalId: Id });
-export const ProposalCardData = z.object({ decisionId: Id });
-export const GoalCardData = z.object({ goalId: Id });
-
-function TableCard({ data }: { data: z.infer<typeof TableCardData> }) {
+function TableCard({ data }: { data: z.infer<typeof CardData.table> }) {
   return (
     <figure className="overflow-hidden rounded-xl border border-line">
       {data.title ? <figcaption className="border-b border-line bg-sunken px-4 py-2 text-[13px] font-semibold text-ink-2">{data.title}</figcaption> : null}
@@ -102,6 +92,38 @@ function GoalCard({ goalId }: { goalId: string }) {
   );
 }
 
+const CHANGE_TONE: Record<ChangeRecord["status"], BadgeTone> = { proposed: "warning", rejected: "neutral", applied: "accent", measuring: "accent", kept: "success", reverted: "danger" };
+
+/** A change from the ledger: what, why, the expected effect and (once measured) the verdict. */
+export function ChangeCard({ changeId }: { changeId: string }) {
+  const { t, fmt } = useI18n();
+  const changes = useApiQuery("changes");
+  const c = changes.data?.find((x) => x.id === changeId);
+  if (!c) return changes.isLoading ? null : <p className="text-[13px] text-ink-3">{t("cards.changeGone")}</p>;
+  return (
+    <div className="rounded-xl border border-line p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={CHANGE_TONE[c.status]}>{t(`changeStatus.${c.status}`)}</Badge>
+        {c.verdict ? <Badge tone="outline">{t(`changeVerdict.${c.verdict}`)}</Badge> : null}
+        <span className="font-mono text-xs text-ink-3">{c.resource}</span>
+      </div>
+      <p className="mt-2 text-sm text-ink">{c.problem}</p>
+      <p className="mt-1 text-[13px] text-ink-2">
+        {t("changes.expected")}: {c.expectedEffect}
+      </p>
+      {c.baseline !== undefined && c.result !== undefined ? (
+        <p className="tabular mt-1 text-[13px] text-ink-2">
+          {fmt.number(c.baseline, 1)} → {fmt.number(c.result, 1)} ({c.metric})
+        </p>
+      ) : null}
+      {c.rejectionReason ? <p className="mt-1 text-[13px] text-ink-3">{c.rejectionReason}</p> : null}
+      <Link to="/decisions" className="mt-2 inline-block text-[13px] text-accent-text hover:underline">
+        {t("cards.openChanges")}
+      </Link>
+    </div>
+  );
+}
+
 function GenericCard({ card }: { card: Message["cards"][number] }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl border border-line p-4 text-[13px]">
@@ -121,17 +143,20 @@ export function MessageCards({ cards }: { cards: Message["cards"] }) {
     <div className="mt-3 space-y-3">
       {cards.map((card, i) => {
         if (card.type === "table") {
-          const p = TableCardData.safeParse(card.data);
+          const p = CardData.table.safeParse(card.data);
           if (p.success) return <TableCard key={i} data={p.data} />;
         } else if (card.type === "approval") {
-          const p = ApprovalCardData.safeParse(card.data);
+          const p = CardData.approval.safeParse(card.data);
           if (p.success) return <ApprovalCard key={i} approvalId={p.data.approvalId} />;
         } else if (card.type === "proposal") {
-          const p = ProposalCardData.safeParse(card.data);
+          const p = CardData.proposal.safeParse(card.data);
           if (p.success) return <ProposalCard key={i} decisionId={p.data.decisionId} />;
         } else if (card.type === "goal") {
-          const p = GoalCardData.safeParse(card.data);
+          const p = CardData.goal.safeParse(card.data);
           if (p.success) return <GoalCard key={i} goalId={p.data.goalId} />;
+        } else if (card.type === "change") {
+          const p = CardData.change.safeParse(card.data);
+          if (p.success) return <ChangeCard key={i} changeId={p.data.changeId} />;
         }
         return <GenericCard key={i} card={card} />;
       })}

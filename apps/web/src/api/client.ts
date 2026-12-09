@@ -34,12 +34,15 @@ export class ApiError extends Error {
   readonly status: number;
   readonly key: ApiKey;
   readonly kind: "http" | "contract" | "input" | "network";
-  constructor(key: ApiKey, kind: ApiError["kind"], status: number, message: string) {
+  /** Machine-readable error code from the server body ({ error: code, message }). */
+  readonly code: string | undefined;
+  constructor(key: ApiKey, kind: ApiError["kind"], status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.key = key;
     this.kind = kind;
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -111,7 +114,7 @@ export function httpTransport(deps: HttpTransportDeps = {}): Transport {
     const headers: Record<string, string> = { accept: "application/json" };
     const token = typeof deps.token === "function" ? deps.token() : deps.token;
     if (token) headers.authorization = `Bearer ${token}`;
-    const init: RequestInit = { method: req.method, headers };
+    const init: RequestInit = { method: req.method, headers, credentials: "same-origin" };
     if (req.body !== undefined) {
       headers["content-type"] = "application/json";
       init.body = JSON.stringify(req.body);
@@ -134,11 +137,10 @@ export function httpTransport(deps: HttpTransportDeps = {}): Transport {
       }
     }
     if (!res.ok) {
-      const message =
-        json && typeof json === "object" && "error" in json && typeof (json as { error: unknown }).error === "string"
-          ? (json as { error: string }).error
-          : `${res.status} ${res.statusText}`;
-      throw new ApiError(req.key, "http", res.status, message);
+      const { error, message } = (json && typeof json === "object" ? json : {}) as { error?: unknown; message?: unknown };
+      const code = typeof error === "string" ? error : undefined;
+      const text = typeof message === "string" && message ? message : (code ?? `${res.status} ${res.statusText}`);
+      throw new ApiError(req.key, "http", res.status, text, code);
     }
     return json;
   };
