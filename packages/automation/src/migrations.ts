@@ -41,4 +41,7 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX automation_summary_routine ON automation_summary(routine_id, at);
 
    CREATE TABLE automation_deliveries (key TEXT PRIMARY KEY, at TEXT NOT NULL);`,
+  // Signal keys are single-use: a delivered key stays known (delivered_at) so a repeated signal is ignored.
+  `ALTER TABLE automation_signals ADD COLUMN delivered_at TEXT;
+   CREATE INDEX automation_jobs_finished ON automation_jobs(status, finished_at);`,
 ];

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseHtml } from "node-html-parser";
+import { assertWatchableUrl, charsetOf, discardBody, MAX_BODY_BYTES, readCapped } from "./net.ts";
 import type { FetchLike } from "./types.ts";
 
 export interface FeedItem {
@@ -13,16 +14,23 @@ export interface FeedItem {
   published?: string;
 }
 
-const MAX_BODY = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 30_000;
 
+/**
+ * GET a watched url: SSRF check first (no local or private hosts), 30 s timeout, at most 2 MB read from the stream
+ * (a response without a stream body is cut to 2 MB after text()).
+ */
 export async function fetchText(fetchFn: FetchLike, url: string, signal?: AbortSignal): Promise<string> {
-  if (!/^https?:\/\//i.test(url)) throw new Error(`only http(s) urls can be watched: ${url}`);
+  assertWatchableUrl(url);
   const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   const res = await fetchFn(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { "user-agent": "TeamBot-watcher" } });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  if (!res.ok) {
+    await discardBody(res.body);
+    throw new Error(`HTTP ${res.status} for ${url}`);
+  }
+  if (res.body) return readCapped(res.body, MAX_BODY_BYTES, charsetOf(res.headers?.get("content-type")));
   const text = await res.text();
-  return text.length > MAX_BODY ? text.slice(0, MAX_BODY) : text;
+  return text.length > MAX_BODY_BYTES ? text.slice(0, MAX_BODY_BYTES) : text;
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };

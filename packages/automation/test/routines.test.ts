@@ -77,7 +77,7 @@ describe("routines: time triggers", () => {
 
   it("uses the goal's review cron for goal-check routines", async () => {
     const { scheduler, clock } = makeEnv({
-      deps: { goals: { get: (id: string) => (id === "gol_traffic" ? ({ reviewCron: "0 9 * * 2" } as never) : undefined) } },
+      deps: { goals: { get: (id: string) => (id === "gol_traffic" ? ({ reviewCron: "0 9 * * 2", status: "active" } as never) : undefined) } },
     });
     const r = scheduler.upsertRoutine(routine({ trigger: { kind: "goal-check", goalId: "gol_traffic" } }));
     expect(r.nextRunAt).toBe("2026-12-08T08:00:00.000Z");
@@ -208,15 +208,68 @@ describe("routines: calendar, pause, wake timers", () => {
 });
 
 describe("routines: event triggers", () => {
-  it("webhook: fires matching routines, dedupes deliveries, refuses huge bodies", () => {
+  it("webhook: fires matching routines for authenticated callers, dedupes deliveries, refuses huge bodies", () => {
     const { scheduler } = makeEnv();
     scheduler.upsertRoutine(routine({ id: "rtn_hook", trigger: { kind: "webhook", path: "/github/push/" } }));
-    expect(scheduler.handleWebhook("unknown", {})).toEqual({ matched: 0, jobIds: [] });
-    const res = scheduler.handleWebhook("github/push", { ref: "main" }, { deliveryId: "d1" });
+    expect(scheduler.handleWebhook("unknown", {}, { authenticated: true })).toEqual({ matched: 0, jobIds: [] });
+    const res = scheduler.handleWebhook("github/push", { ref: "main" }, { deliveryId: "d1", authenticated: true });
     expect(res.matched).toBe(1);
     expect(scheduler.getJob(res.jobIds[0]!)!.payload).toMatchObject({ event: { path: "github/push", body: { ref: "main" } }, eventSource: "webhook:github/push" });
-    expect(scheduler.handleWebhook("/github/push", { ref: "main" }, { deliveryId: "d1" })).toMatchObject({ duplicate: true, jobIds: [] });
-    expect(scheduler.handleWebhook("github/push", { blob: "x".repeat(300_000) })).toMatchObject({ error: "too-large" });
+    expect(scheduler.handleWebhook("/github/push", { ref: "main" }, { deliveryId: "d1", authenticated: true })).toMatchObject({ duplicate: true, jobIds: [] });
+    expect(() => scheduler.handleWebhook("github/push", { blob: "x".repeat(300_000) }, { authenticated: true })).toThrow(
+      expect.objectContaining({ code: "payload-too-large", status: 413 }),
+    );
+  });
+
+  it("webhook: a caller without a session needs the routine's token", () => {
+    const { scheduler } = makeEnv();
+    const token = "s3cret-token-0123456789";
+    scheduler.upsertRoutine(routine({ id: "rtn_tok", trigger: { kind: "webhook", path: "orders", token } }));
+    scheduler.upsertRoutine(routine({ id: "rtn_open", trigger: { kind: "webhook", path: "orders" } }));
+    const unauthorized = expect.objectContaining({ code: "unauthorized", status: 401 });
+    expect(() => scheduler.handleWebhook("orders", { n: 1 })).toThrow(unauthorized);
+    expect(() => scheduler.handleWebhook("orders", { n: 1 }, { token: "wrong-token-0123456789" })).toThrow(unauthorized);
+    expect(() => scheduler.handleWebhook("nowhere", { n: 1 }, { token })).toThrow(unauthorized);
+    expect(scheduler.jobs()).toHaveLength(0);
+
+    const res = scheduler.handleWebhook("orders", { n: 1 }, { token });
+    expect(res.matched).toBe(1);
+    expect(scheduler.getJob(res.jobIds[0]!)!.routineId).toBe("rtn_tok");
+    expect(scheduler.handleWebhook("orders", { n: 2 }, { authenticated: true }).matched).toBe(2);
+  });
+
+  it("webhook: a burst while a run is still queued becomes one run with the newest body", async () => {
+    const { scheduler } = makeEnv();
+    scheduler.upsertRoutine(routine({ id: "rtn_hook", trigger: { kind: "webhook", path: "orders" } }));
+    scheduler.upsertRoutine(routine({ id: "rtn_other", agentId: "agt_other", trigger: { kind: "webhook", path: "other" } }));
+    const fired: string[] = [];
+    const first = scheduler.handleWebhook("orders", { order: 1 }, { authenticated: true });
+    const second = scheduler.handleWebhook("orders", { order: 2 }, { authenticated: true });
+    const third = scheduler.handleWebhook("orders", { order: 3 }, { authenticated: true });
+    scheduler.handleWebhook("other", { x: 1 }, { authenticated: true });
+    expect(second.jobIds).toEqual(first.jobIds);
+    expect(third.jobIds).toEqual(first.jobIds);
+    const jobs = scheduler.jobs({ routineId: "rtn_hook" });
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.payload).toMatchObject({ event: { body: { order: 3 } }, coalesced: 2 });
+    expect(scheduler.jobs({ routineId: "rtn_other" })).toHaveLength(1);
+
+    scheduler.registerHandler(ROUTINE_JOB_KIND, async (job, ctl) => {
+      if (job.routineId === "rtn_hook") fired.push(String((job.payload.event as { body: { order: number } }).body.order));
+      if (!job.payload.taskId) {
+        ctl.checkpoint({ taskId: `tsk_${job.id}` });
+        ctl.wait(`task:tsk_${job.id}`);
+      }
+      return { nothing: true };
+    });
+    await scheduler.tick();
+    expect(scheduler.getJob(first.jobIds[0]!)!.status).toBe("waiting");
+    const during = scheduler.handleWebhook("orders", { order: 4 }, { authenticated: true });
+    expect(during.jobIds).not.toEqual(first.jobIds);
+    expect(scheduler.handleWebhook("orders", { order: 5 }, { authenticated: true }).jobIds).toEqual(during.jobIds);
+    expect(scheduler.getJob(first.jobIds[0]!)!.payload.event).toMatchObject({ body: { order: 3 } });
+    expect(scheduler.getJob(during.jobIds[0]!)!.payload.event).toMatchObject({ body: { order: 5 } });
+    expect(fired).toEqual(["3"]);
   });
 
   it("app-event: a signal app:<source>:<event> fires the routine", () => {
@@ -288,7 +341,7 @@ describe("routines: quiet results", () => {
 describe("routines: a broken routine is isolated", () => {
   it("a goal whose review cron stops parsing is reported once and does not block other work", async () => {
     let reviewCron = "0 9 * * 2";
-    const { scheduler, clock, bus } = makeEnv({ deps: { goals: { get: () => ({ reviewCron }) as never } } });
+    const { scheduler, clock, bus } = makeEnv({ deps: { goals: { get: () => ({ reviewCron, status: "active" }) as never } } });
     const system: string[] = [];
     bus.subscribe((e) => system.push(e.type === "system" ? e.data.message : ""), (e) => e.type === "system");
     scheduler.upsertRoutine(routine({ id: "rtn_goal", trigger: { kind: "goal-check", goalId: "gol_x" } }));

@@ -292,7 +292,7 @@ describe("durable job queue", () => {
     expect(scheduler.getJob(r.id)!.status).toBe("cancelled");
   });
 
-  it("housekeeping removes only old finished jobs, never waiting or failed work (Hermes #132401)", async () => {
+  it("housekeeping never deletes unfinished work and keeps dead letters visible for the retention period (Hermes #132401)", async () => {
     const { scheduler, clock } = makeEnv({ options: { retentionDays: 30 } });
     scheduler.registerHandler("park", async (_j, ctl) => ctl.wait("approval:apr_long"));
     scheduler.registerHandler("ok", async () => "fine");
@@ -302,12 +302,24 @@ describe("durable job queue", () => {
     const waiting = scheduler.enqueue("system", "park", {});
     const finished = scheduler.enqueue("system", "ok", {});
     const failed = scheduler.enqueue("system", "bad", {});
+    const later = scheduler.enqueue("system", "later-kind", {});
     await scheduler.tick();
-    clock.advance(60 * 86_400_000);
+
+    clock.advance(29 * 86_400_000);
+    await scheduler.tick();
+    expect(scheduler.getJob(finished.id)!.status).toBe("succeeded");
+    expect(scheduler.deadLetters().map((j) => j.id)).toEqual([failed.id]);
+
+    clock.advance(2 * 86_400_000);
     await scheduler.tick();
     expect(scheduler.getJob(finished.id)).toBeUndefined();
+    expect(scheduler.getJob(failed.id)).toBeUndefined();
+    expect(scheduler.deadLetters()).toEqual([]);
+
+    clock.advance(60 * 86_400_000);
+    await scheduler.tick();
     expect(scheduler.getJob(waiting.id)!.status).toBe("waiting");
-    expect(scheduler.getJob(failed.id)!.status).toBe("failed");
+    expect(scheduler.getJob(later.id)!.status).toBe("queued");
   });
 
   it("leaves jobs of an unknown kind queued until a handler is registered", async () => {
