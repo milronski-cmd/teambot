@@ -66,4 +66,10 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX memory_journal_batch ON memory_journal(batch);
    CREATE TABLE memory_forgotten (hash TEXT PRIMARY KEY, at TEXT NOT NULL);
    CREATE TABLE memory_files (path TEXT PRIMARY KEY, hash TEXT NOT NULL, synced_at TEXT NOT NULL);`,
+  // use_days: distinct UTC days with a recall (promotion gate). auto: entity created implicitly (capture, a name in
+  // entityIds, an entity item) rather than by the person; orphaned auto entities are pruned.
+  `ALTER TABLE memory_items ADD COLUMN use_days INTEGER NOT NULL DEFAULT 0;
+   UPDATE memory_items SET use_days = 1 WHERE use_count > 0;
+   ALTER TABLE memory_entities ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX memory_journal_at ON memory_journal(at);`,
 ];

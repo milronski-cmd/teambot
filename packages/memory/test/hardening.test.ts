@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryTools, MemoryError } from "../src/index.ts";
 import { writeFileAtomic } from "../src/markdown.ts";
-import { agent, fact, fakeModels, makeEnv, userSource, type Env } from "./helpers.ts";
+import { agent, fact, fakeModels, makeEnv, toolCtx, userSource, type Env } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
@@ -23,7 +23,7 @@ function codeOf(fn: () => unknown): string | undefined {
 
 function toolCaller(e: Env, a = agent()) {
   const by = Object.fromEntries(createMemoryTools(e.memory).map((t) => [t.descriptor.id, t]));
-  return (id: string, input: Record<string, unknown>) => by[id]!.handler(input, { agent: a, runId: "run_1" }) as Promise<Record<string, unknown>>;
+  return (id: string, input: Record<string, unknown>) => by[id]!.handler(input, toolCtx(a)) as Promise<Record<string, unknown>>;
 }
 
 describe("entities", () => {
@@ -66,7 +66,7 @@ describe("bounded core edits", () => {
     env.memory.write(fact("De gebruiker wil korte antwoorden."), "user");
     env.memory.editCore({ kind: "profile" }, [{ action: "add", content: "De gebruiker heet Ronnie." }], "user");
     const f = env.memory.write(fact("Hosting is TransIP for every site.", { scope: { level: "private", agentId: odd.id }, confidence: 0.9 }), "user");
-    env.db.run("UPDATE memory_items SET use_count = 5 WHERE id = ?", [f.id]);
+    env.db.run("UPDATE memory_items SET use_count = 5, use_days = 3 WHERE id = ?", [f.id]);
     expect((await env.memory.contextFor(odd, ""))[0]).toContain("Ronnie");
     expect((await env.memory.dream()).promoted).toBe(0);
     const res = await toolCaller(env, odd)("memory", { target: "memory", operations: [{ action: "add", content: "Sites: 14." }] });
@@ -151,7 +151,7 @@ describe("dream promotion", () => {
     env = makeEnv();
     const held = env.memory.write({ kind: "profile", scope: { level: "global" }, content: "The user lives in Utrecht.", source: userSource() }, "user");
     const f = env.memory.write(fact("The user lives in Utrecht!", { tags: ["about-user"], confidence: 0.9 }), "user");
-    env.db.run("UPDATE memory_items SET use_count = 5 WHERE id = ?", [f.id]);
+    env.db.run("UPDATE memory_items SET use_count = 5, use_days = 3 WHERE id = ?", [f.id]);
     const res = await env.memory.dream();
     expect(res).toMatchObject({ promoted: 0, merged: 1 });
     expect(env.memory.coreEntries({ kind: "profile" }).entries.map((e) => e.id)).toEqual([held.id]);
@@ -189,7 +189,7 @@ describe("embedding outages", () => {
     const warnings: string[] = [];
     let hang = false;
     const embed = models.embed.bind(models);
-    models.embed = (texts) => (hang ? new Promise<number[][]>(() => {}) : embed(texts));
+    models.embed = (texts, o) => (hang ? new Promise<never>(() => {}) : embed(texts, o));
     env = makeEnv({ models, limits: { embedTimeoutMs: 200 }, log: (level, message) => void (level === "warn" && warnings.push(message)) });
     hang = true;
     env.memory.write(fact("De prijs van een warmtepomp is gestegen."), "user");

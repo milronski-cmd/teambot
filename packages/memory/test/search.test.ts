@@ -25,14 +25,17 @@ describe("keyword search without any model", () => {
     expect((await env.memory.search({ query: "chat-send" })).length).toBe(1);
   });
 
-  it("empty query browses pinned first, then recent", async () => {
+  it("an empty query returns the most recent items first", async () => {
     env = makeEnv();
-    env.memory.write(fact("Old fact."), "user");
-    advance(env, 1000);
     const pinned = env.memory.write(fact("Pinned fact.", { pinned: true }), "user");
+    advance(env, 1000);
+    const old = env.memory.write(fact("Older fact."), "user");
+    advance(env, 1000);
+    const newest = env.memory.write(fact("Newest fact."), "user");
     const hits = await env.memory.search({ query: "" });
-    expect(hits[0]).toMatchObject({ item: { id: pinned.id }, why: "pinned" });
-    expect(hits[1]?.why).toBe("recent");
+    expect(hits.map((h) => h.item.id)).toEqual([newest.id, old.id, pinned.id]);
+    expect(hits.map((h) => h.why)).toEqual(["recent", "recent", "pinned"]);
+    expect((await env.memory.search({ query: "  ", limit: 1 })).map((h) => h.item.id)).toEqual([newest.id]);
   });
 });
 
@@ -109,20 +112,30 @@ describe("ranking signals", () => {
 });
 
 describe("visibility", () => {
-  it("an agent sees global, its own private and its team's items only", async () => {
-    env = makeEnv();
+  it("an agent sees global, its own private and its team's items only (team from the registry)", async () => {
+    const registry = { get: (id: string) => (id === "agt_seo" ? agent({ teamId: "tem_seo" }) : undefined) };
+    env = makeEnv({ agents: registry });
     const g = env.memory.write(fact("Warmtepomp feit global."), "user");
     const mine = env.memory.write(fact("Warmtepomp feit mine.", { scope: { level: "private", agentId: "agt_seo" } }), "user");
     env.memory.write(fact("Warmtepomp feit other agent.", { scope: { level: "private", agentId: "agt_other" } }), "user");
     const team = env.memory.write(fact("Warmtepomp feit team.", { scope: { level: "team", teamId: "tem_seo" } }), "user");
     env.memory.write(fact("Warmtepomp feit other team.", { scope: { level: "team", teamId: "tem_sales" } }), "user");
-    const hits = await env.memory.search({ query: "warmtepomp feit", agentId: "agt_seo", scope: { teamId: "tem_seo" } });
-    expect(hits.map((h) => h.item.id).sort()).toEqual([g.id, mine.id, team.id].sort());
-    const registry = { get: (id: string) => (id === "agt_seo" ? agent({ teamId: "tem_seo" }) : undefined) };
-    env.cleanup();
-    env = makeEnv({ agents: registry });
+    const ids = async (q: Parameters<typeof env.memory.search>[0]) => (await env.memory.search(q)).map((h) => h.item.id).sort();
+    expect(await ids({ query: "warmtepomp feit", agentId: "agt_seo" })).toEqual([g.id, mine.id, team.id].sort());
+    expect(await ids({ query: "warmtepomp feit", agentId: "agt_seo", scope: { level: "team" } })).toEqual([team.id]);
+    expect(await ids({ query: "warmtepomp feit", agentId: "agt_seo", scope: { teamId: "tem_sales" } })).toEqual([]);
+    expect(await ids({ query: "warmtepomp feit", agentId: "agt_other" })).toHaveLength(2);
+    expect(await ids({ query: "warmtepomp feit" })).toHaveLength(5);
+  });
+
+  it("without a registry an agent's team is unknown, so it sees global and its own private items", async () => {
+    env = makeEnv();
+    const g = env.memory.write(fact("Warmtepomp feit global."), "user");
+    const mine = env.memory.write(fact("Warmtepomp feit mine.", { scope: { level: "private", agentId: "agt_seo" } }), "user");
     env.memory.write(fact("Warmtepomp feit team.", { scope: { level: "team", teamId: "tem_seo" } }), "user");
-    expect((await env.memory.search({ query: "warmtepomp", agentId: "agt_seo" })).length).toBe(1);
+    const hits = await env.memory.search({ query: "warmtepomp feit", agentId: "agt_seo", scope: { teamId: "tem_seo" } });
+    expect(hits).toEqual([]);
+    expect((await env.memory.search({ query: "warmtepomp feit", agentId: "agt_seo" })).map((h) => h.item.id).sort()).toEqual([g.id, mine.id].sort());
   });
 
   it("project scope keeps unscoped items and the project's own items", async () => {

@@ -86,7 +86,7 @@ describe("profile and core memory in Markdown", () => {
     expect(env.memory.journal(10).filter((e) => e.op === "create")).toHaveLength(1);
   });
 
-  it("hand edits win: update, add and delete are mirrored and journaled as user:file", () => {
+  it("hand edits win: update, add and delete are mirrored and journaled as the user", () => {
     env = makeEnv();
     const a = env.memory.write({ kind: "core", scope: coreScope, content: "Sites: 14.", source: userSource() }, "agent");
     const b = env.memory.write({ kind: "core", scope: coreScope, content: "CMS: WordPress.", source: userSource() }, "agent");
@@ -97,7 +97,7 @@ describe("profile and core memory in Markdown", () => {
     const entries = env.memory.coreEntries({ kind: "core", scope: coreScope }).entries;
     expect(entries.map((e) => e.content)).toEqual(["Sites: 15.", "Hosting: TransIP."]);
     expect(readFileSync(memFile(env), "utf8")).toContain(`Hosting: TransIP. <!-- ${entries[1]!.id} -->`);
-    const ops = env.memory.journal(10).filter((e) => e.actor === "user:file").map((e) => e.op).sort();
+    const ops = env.memory.journal(10).filter((e) => e.actor === "user").map((e) => e.op).sort();
     expect(ops).toEqual(["create", "delete", "update"]);
     const del = env.memory.journal(10).find((e) => e.op === "delete")!;
     env.memory.undo(del.id, "user");

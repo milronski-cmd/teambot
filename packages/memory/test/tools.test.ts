@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryTools } from "../src/index.ts";
-import { agent, fact, makeEnv, type Env } from "./helpers.ts";
+import { agent, fact, makeEnv, toolCtx, type Env } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
 
 const seo = agent({ teamId: "tem_seo" });
-const ctx = { agent: seo, runId: "run_1" };
+const ctx = toolCtx(seo);
 
 function tools(e: Env) {
   const list = createMemoryTools(e.memory);

@@ -95,3 +95,11 @@ export const CONTRADICTIONS: ContradictionCase[] = [
 ];
 
 export const FORGET_KEYS = ["dog", "invoices", "quotes"];
+
+/** Same meaning, other words or language: capture must at least ask the model whether these are duplicates. */
+export const PARAPHRASES: [string, string][] = [
+  ["De gebruiker wil korte antwoorden.", "The user prefers brief replies."],
+  ["Rapportages gaan elke vrijdag naar de gebruiker.", "Reports go to the user every Friday."],
+  ["WordPress is the CMS on all fourteen sites.", "Alle veertien sites draaien op WordPress."],
+  ["The user's dog is called Max.", "De hond van de gebruiker heet Max."],
+];

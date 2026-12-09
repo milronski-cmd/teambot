@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentDefinition, type GenerateRequest, type ModelGateway, type ModelRole } from "@teambot/contracts";
+import { AgentDefinition, type EmbedKind, type GenerateRequest, type ModelGateway, type ModelRole, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createMemoryService, type MemoryDeps, type TeamBotMemory } from "../src/index.ts";
 import { keywords } from "../src/text.ts";
@@ -68,25 +68,33 @@ export function fakeEmbed(text: string): number[] {
   return v.map((x) => x / n);
 }
 
-export type GenerateHandler = (req: GenerateRequest, kind: "capture" | "contradiction" | "lessons" | "other", input: string) => unknown;
+export type PromptKind = "capture" | "contradiction" | "lessons" | "consolidate" | "other";
+export type GenerateHandler = (req: GenerateRequest, kind: PromptKind, input: string) => unknown;
 
-export function promptKind(req: GenerateRequest): "capture" | "contradiction" | "lessons" | "other" {
+export function promptKind(req: GenerateRequest): PromptKind {
   const s = req.system ?? "";
   if (s.includes("extract durable memories")) return "capture";
   if (s.includes("compare one NEW memory")) return "contradiction";
   if (s.includes("You review episodes")) return "lessons";
+  if (s.includes("You tidy up one bounded memory file")) return "consolidate";
   return "other";
 }
 
 export interface FakeModels extends ModelGateway {
   calls: GenerateRequest[];
   embedCalls: number;
+  /** kind passed to every embed() call, in order. */
+  embedKinds: (EmbedKind | undefined)[];
+  /** Model the fake reports; change it to simulate switching embedding models. */
+  embedModel: string;
 }
 
 export function fakeModels(opts: { generate?: GenerateHandler; embed?: "ok" | "fail" | "none" } = {}): FakeModels {
   const m: FakeModels = {
     calls: [],
     embedCalls: 0,
+    embedKinds: [],
+    embedModel: "fake:embed-a",
     async *stream() {},
     async generate(req) {
       m.calls.push(req);
@@ -95,10 +103,11 @@ export function fakeModels(opts: { generate?: GenerateHandler; embed?: "ok" | "f
       if (json instanceof Error) throw json;
       return { text: JSON.stringify(json), json, usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, model: "fake:cheap" };
     },
-    async embed(texts) {
+    async embed(texts, o) {
       m.embedCalls++;
+      m.embedKinds.push(o?.kind);
       if (opts.embed === "fail") throw new Error("embedding offline");
-      return texts.map(fakeEmbed);
+      return { vectors: texts.map(fakeEmbed), model: m.embedModel };
     },
     async resolve(role: ModelRole) {
       return `fake:${role}`;
@@ -160,6 +169,11 @@ export const agentSource = (at = "2026-12-08T10:00:00.000Z") => ({ kind: "agent"
 
 export function fact(content: string, over: Record<string, unknown> = {}) {
   return { kind: "fact" as const, scope: { level: "global" as const }, content, source: userSource(), ...over };
+}
+
+/** What the ToolGate hands a tool handler (no approvals, no spend, no recorded calls in these tests). */
+export function toolCtx(a: AgentDefinition, runId = "run_1"): ToolContext {
+  return { agent: a, runId, reportCost: () => {}, lookupCall: () => undefined };
 }
 
 export const advance = (env: Env, ms: number) => {

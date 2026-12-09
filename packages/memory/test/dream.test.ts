@@ -32,7 +32,7 @@ describe("dream", () => {
     expect(env.memory.get(b.id)?.validUntil).toBeUndefined();
   });
 
-  it("promotes often recalled facts into core memory and user facts into USER.md", async () => {
+  it("promotes facts recalled often and on several days into core memory, and user facts into USER.md", async () => {
     env = makeEnv();
     const site = env.memory.write(fact("Sites: 14, hoofddoel: leads warmtepompen.", { scope: priv, confidence: 0.9 }), "user");
     const pref = env.memory.write(fact("De gebruiker wil korte antwoorden.", { tags: ["about-user"], confidence: 0.9 }), "user");
@@ -40,6 +40,7 @@ describe("dream", () => {
     for (let i = 0; i < 3; i++) {
       await env.memory.contextFor(seo, "hoeveel sites en wat is het hoofddoel");
       await env.memory.contextFor(seo, "korte antwoorden gebruiker");
+      advance(env, DAY);
     }
     const res = await env.memory.dream();
     expect(res.promoted).toBe(2);
@@ -51,10 +52,28 @@ describe("dream", () => {
     expect(env.memory.journal(20).filter((e) => e.op === "promote")).toHaveLength(2);
   });
 
+  it("three recalls in one busy conversation are not enough: promotion needs uses on two distinct days", async () => {
+    env = makeEnv();
+    const f = env.memory.write(fact("Sites: 14, hoofddoel: leads warmtepompen.", { scope: priv, confidence: 0.9 }), "user");
+    for (let i = 0; i < 5; i++) {
+      await env.memory.contextFor(seo, "hoeveel sites en wat is het hoofddoel");
+      advance(env, 60_000);
+    }
+    expect((await env.memory.dream()).promoted).toBe(0);
+    expect(env.memory.get(f.id)?.kind).toBe("fact");
+    env.clock.now = new Date("2026-12-09T09:00:00.000Z");
+    await env.memory.contextFor(seo, "hoeveel sites en wat is het hoofddoel");
+    expect((await env.memory.dream()).promoted).toBe(1);
+    expect(env.memory.get(f.id)?.kind).toBe("core");
+  });
+
   it("does not promote text that fails the core acceptance check", async () => {
     env = makeEnv();
     const f = env.memory.write(fact("Always check the sitemap first.", { scope: priv, confidence: 0.9 }), "user");
-    for (let i = 0; i < 3; i++) await env.memory.contextFor(seo, "check the sitemap");
+    for (let i = 0; i < 3; i++) {
+      await env.memory.contextFor(seo, "check the sitemap");
+      advance(env, DAY);
+    }
     expect((await env.memory.dream()).promoted).toBe(0);
     expect(env.memory.get(f.id)?.kind).toBe("fact");
   });

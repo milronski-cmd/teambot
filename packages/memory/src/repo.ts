@@ -11,6 +11,8 @@ export interface StoredItem {
   file?: string;
   position?: number;
   useCount: number;
+  /** Distinct (UTC) days on which the item was recalled. */
+  useDays: number;
   lastUsedAt?: string;
   untrusted: boolean;
 }
@@ -37,6 +39,7 @@ interface ItemRow {
   file: string | null;
   position: number | null;
   use_count: number;
+  use_days: number;
   last_used_at: string | null;
   untrusted: number;
 }
@@ -53,7 +56,19 @@ interface JournalRow {
   batch: string | null;
 }
 
-const ITEM_COLS = "i.rid, i.json, i.file, i.position, i.use_count, i.last_used_at, i.untrusted";
+const ITEM_COLS = "i.rid, i.json, i.file, i.position, i.use_count, i.use_days, i.last_used_at, i.untrusted";
+
+/** Errors SQLite raises for a MATCH expression it cannot parse; every other SQL error is a real failure. */
+const FTS_QUERY_ERROR = /^(?:fts5: |unterminated string|unknown special query|malformed MATCH)/;
+
+function ftsOnly<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof Error && FTS_QUERY_ERROR.test(err.message)) return fallback;
+    throw err;
+  }
+}
 
 export const embedText = (item: MemoryItem): string => (item.title ? `${item.title}\n${item.content}` : item.content);
 
@@ -66,7 +81,13 @@ export class Repo {
   }
 
   private stored(r: ItemRow): StoredItem {
-    const out: StoredItem = { rid: r.rid, item: MemoryItem.parse(JSON.parse(r.json)), useCount: r.use_count, untrusted: r.untrusted === 1 };
+    const out: StoredItem = {
+      rid: r.rid,
+      item: MemoryItem.parse(JSON.parse(r.json)),
+      useCount: r.use_count,
+      useDays: r.use_days,
+      untrusted: r.untrusted === 1,
+    };
     if (r.file !== null) out.file = r.file;
     if (r.position !== null) out.position = r.position;
     if (r.last_used_at !== null) out.lastUsedAt = r.last_used_at;
@@ -75,6 +96,11 @@ export class Repo {
 
   byId(id: string): StoredItem | undefined {
     const r = this.db.get<ItemRow>(`SELECT ${ITEM_COLS} FROM memory_items i WHERE i.id = ?`, [id]);
+    return r ? this.stored(r) : undefined;
+  }
+
+  byRid(rid: number): StoredItem | undefined {
+    const r = this.db.get<ItemRow>(`SELECT ${ITEM_COLS} FROM memory_items i WHERE i.rid = ?`, [rid]);
     return r ? this.stored(r) : undefined;
   }
 
@@ -180,12 +206,20 @@ export class Repo {
     return out;
   }
 
+  /** Counts a recall; use_days grows once per UTC day (SQLite evaluates the SET list against the old row). */
   bumpUse(rids: number[], at: string): void {
-    for (const rid of rids) this.db.run("UPDATE memory_items SET use_count = use_count + 1, last_used_at = ? WHERE rid = ?", [at, rid]);
+    for (const rid of rids) {
+      this.db.run(
+        `UPDATE memory_items SET use_count = use_count + 1,
+           use_days = use_days + CASE WHEN last_used_at IS NULL OR substr(last_used_at, 1, 10) <> substr(?, 1, 10) THEN 1 ELSE 0 END,
+           last_used_at = ? WHERE rid = ?`,
+        [at, at, rid],
+      );
+    }
   }
 
-  setUse(id: string, useCount: number, lastUsedAt: string | undefined): void {
-    this.db.run("UPDATE memory_items SET use_count = ?, last_used_at = ? WHERE id = ?", [useCount, lastUsedAt ?? null, id]);
+  setUse(id: string, useCount: number, useDays: number, lastUsedAt: string | undefined): void {
+    this.db.run("UPDATE memory_items SET use_count = ?, use_days = ?, last_used_at = ? WHERE id = ?", [useCount, useDays, lastUsedAt ?? null, id]);
   }
 
   findByHash(hash: string, filter: Filter): StoredItem[] {
@@ -230,24 +264,20 @@ export class Repo {
 
   keyword(match: string, filter: Filter, limit: number): { rid: number; bm25: number }[] {
     const w = where(filter);
-    try {
-      return this.db.all<{ rid: number; bm25: number }>(
-        `SELECT i.rid AS rid, bm25(memory_fts, 3.0, 1.0, 1.5) AS bm25 FROM memory_fts JOIN memory_items i ON i.rid = memory_fts.rowid
-         WHERE memory_fts MATCH ? AND ${w.sql} ORDER BY bm25 LIMIT ?`,
-        [match, ...w.params, limit],
-      );
-    } catch {
-      return [];
-    }
+    return ftsOnly(
+      () =>
+        this.db.all<{ rid: number; bm25: number }>(
+          `SELECT i.rid AS rid, bm25(memory_fts, 3.0, 1.0, 1.5) AS bm25 FROM memory_fts JOIN memory_items i ON i.rid = memory_fts.rowid
+           WHERE memory_fts MATCH ? AND ${w.sql} ORDER BY bm25 LIMIT ?`,
+          [match, ...w.params, limit],
+        ),
+      [],
+    );
   }
 
   /** Number of items whose text matches an FTS expression (for IDF). */
   docFreq(match: string): number {
-    try {
-      return this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_fts WHERE memory_fts MATCH ?", [match])?.n ?? 0;
-    } catch {
-      return 0;
-    }
+    return ftsOnly(() => this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_fts WHERE memory_fts MATCH ?", [match])?.n ?? 0, 0);
   }
 
   docCount(): number {
@@ -275,11 +305,17 @@ export class Repo {
     return this.db.get<{ vec: Uint8Array }>("SELECT vec FROM memory_vectors WHERE rid = ? AND model = ?", [rid, model])?.vec;
   }
 
-  missingVectors(model: string, skip: Set<number>, limit: number): { rid: number; text: string; textHash: string }[] {
+  /** The embedding model most stored vectors belong to (the model in use before a restart). */
+  dominantVectorModel(): string | undefined {
+    return this.db.get<{ model: string }>("SELECT model, COUNT(*) AS n FROM memory_vectors GROUP BY model ORDER BY n DESC LIMIT 1")?.model;
+  }
+
+  /** Items without a current vector: none yet, text changed, or (when model is known) made by another model. */
+  missingVectors(model: string | undefined, skip: Set<number>, limit: number): { rid: number; text: string; textHash: string }[] {
     const rows = this.db.all<{ rid: number; json: string; text_hash: string }>(
       `SELECT i.rid, i.json, i.text_hash FROM memory_items i LEFT JOIN memory_vectors v ON v.rid = i.rid
-       WHERE v.rid IS NULL OR v.text_hash != i.text_hash OR v.model != ? ORDER BY i.rid LIMIT ?`,
-      [model, limit + skip.size],
+       WHERE v.rid IS NULL OR v.text_hash != i.text_hash OR (? IS NOT NULL AND v.model != ?) ORDER BY i.rid LIMIT ?`,
+      [model ?? null, model ?? null, limit + skip.size],
     );
     return rows
       .filter((r) => !skip.has(r.rid))
@@ -298,8 +334,10 @@ export class Repo {
     return true;
   }
 
-  countVectors(): number {
-    return this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_vectors")?.n ?? 0;
+  countVectors(model?: string): number {
+    return model === undefined
+      ? (this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_vectors")?.n ?? 0)
+      : (this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM memory_vectors WHERE model = ?", [model])?.n ?? 0);
   }
 
   // ── entities ───────────────────────────────────────────────────────────────────────────
@@ -313,16 +351,25 @@ export class Repo {
     return r ? Entity.parse(JSON.parse(r.json)) : undefined;
   }
 
-  putEntity(e: Entity, norm: string, at: string): void {
+  /** auto = created implicitly; an explicit upsert (auto false) marks an entity as kept for good. */
+  putEntity(e: Entity, norm: string, at: string, auto: boolean): void {
     this.db.run(
-      `INSERT INTO memory_entities (id, type, name, norm, json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET type = excluded.type, name = excluded.name, norm = excluded.norm, json = excluded.json, updated_at = excluded.updated_at`,
-      [e.id, e.type, e.name, norm, toJson(e), at],
+      `INSERT INTO memory_entities (id, type, name, norm, json, updated_at, auto) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET type = excluded.type, name = excluded.name, norm = excluded.norm, json = excluded.json,
+         updated_at = excluded.updated_at, auto = CASE WHEN excluded.auto = 0 THEN 0 ELSE memory_entities.auto END`,
+      [e.id, e.type, e.name, norm, toJson(e), at, auto ? 1 : 0],
     );
   }
 
-  linkEntity(rid: number, entityId: string): void {
-    this.db.run("INSERT OR IGNORE INTO memory_item_entities (rid, entity_id) VALUES (?, ?)", [rid, entityId]);
+  /** Implicitly created entities no item links to any more. */
+  orphanAutoEntities(): string[] {
+    return this.db
+      .all<{ id: string }>("SELECT id FROM memory_entities WHERE auto = 1 AND id NOT IN (SELECT entity_id FROM memory_item_entities)")
+      .map((r) => r.id);
+  }
+
+  removeEntities(ids: string[]): void {
+    for (const id of ids) this.db.run("DELETE FROM memory_entities WHERE id = ?", [id]);
   }
 
   itemsForEntities(entityIds: string[], filter: Filter, limit: number): { rid: number; entityId: string }[] {
@@ -336,16 +383,12 @@ export class Repo {
   }
 
   ridsMatching(match: string): number[] {
-    try {
-      return this.db.all<{ rid: number }>("SELECT rowid AS rid FROM memory_fts WHERE memory_fts MATCH ?", [match]).map((r) => r.rid);
-    } catch {
-      return [];
-    }
+    return ftsOnly(() => this.db.all<{ rid: number }>("SELECT rowid AS rid FROM memory_fts WHERE memory_fts MATCH ?", [match]).map((r) => r.rid), []);
   }
 
   // ── journal ────────────────────────────────────────────────────────────────────────────
 
-  addJournal(e: MemoryJournalEntry, batch?: string): void {
+  addJournal(e: MemoryJournalEntry): void {
     this.db.run("INSERT INTO memory_journal (id, op, item_id, before_json, after_json, actor, at, undone, batch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
       e.id,
       e.op,
@@ -355,12 +398,12 @@ export class Repo {
       e.actor,
       e.at,
       e.undone ? 1 : 0,
-      batch ?? null,
+      e.batchId ?? null,
     ]);
   }
 
-  private entry(r: JournalRow): MemoryJournalEntry & { batch?: string } {
-    const e = MemoryJournalEntry.parse({
+  private entry(r: JournalRow): MemoryJournalEntry {
+    return MemoryJournalEntry.parse({
       id: r.id,
       op: r.op,
       itemId: r.item_id,
@@ -368,16 +411,20 @@ export class Repo {
       after: r.after_json ? fromJson(r.after_json, undefined) : undefined,
       actor: r.actor,
       at: r.at,
+      batchId: r.batch ?? undefined,
       undone: r.undone === 1,
     });
-    return r.batch ? { ...e, batch: r.batch } : e;
   }
 
   journal(limit: number): MemoryJournalEntry[] {
     return this.db.all<JournalRow>("SELECT * FROM memory_journal ORDER BY seq DESC LIMIT ?", [limit]).map((r) => this.entry(r));
   }
 
-  journalEntry(id: string): (MemoryJournalEntry & { batch?: string }) | undefined {
+  history(itemId: string): MemoryJournalEntry[] {
+    return this.db.all<JournalRow>("SELECT * FROM memory_journal WHERE item_id = ? ORDER BY seq DESC", [itemId]).map((r) => this.entry(r));
+  }
+
+  journalEntry(id: string): MemoryJournalEntry | undefined {
     const r = this.db.get<JournalRow>("SELECT * FROM memory_journal WHERE id = ?", [id]);
     return r ? this.entry(r) : undefined;
   }
@@ -407,6 +454,15 @@ export class Repo {
   /** Forget is a real delete: earlier journal snapshots of the item lose their content too. */
   scrubJournal(itemId: string): void {
     this.db.run("UPDATE memory_journal SET before_json = NULL, after_json = NULL WHERE item_id = ?", [itemId]);
+  }
+
+  /** Drops journal entries older than cutoff, except the newest entry of every item that still exists. */
+  pruneJournal(cutoff: string): number {
+    return this.db.run(
+      `DELETE FROM memory_journal WHERE at < ? AND seq NOT IN (
+         SELECT MAX(j.seq) FROM memory_journal j JOIN memory_items i ON i.id = j.item_id GROUP BY j.item_id)`,
+      [cutoff],
+    ).changes;
   }
 
   // ── forgotten + files ──────────────────────────────────────────────────────────────────
