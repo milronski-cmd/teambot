@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLATFORM_TOOLS, type AgentDefinition, type ToolContext } from "@teambot/contracts";
+import { PLATFORM_TOOLS, ToolFailure, type AgentDefinition, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createGatewayTools, createNotifier, type PushMessage } from "../src/index.ts";
 import { quietLog } from "./helpers.ts";
@@ -23,7 +23,12 @@ function setup(agentLimits?: { changesPerDay?: number; infoPerDay?: number }) {
   });
   const [tool] = createGatewayTools(notifier);
   const ctx = { agent: { id: "agt_seo", name: "SEO" } as AgentDefinition, runId: "run_1", taskId: "tsk_1", reportCost: () => {}, lookupCall: () => undefined } as ToolContext;
-  const call = (input: Record<string, unknown>) => tool!.handler(input, ctx);
+  /** What the model gets: the output, or the detail of a ToolFailure (a failed call for the gate). */
+  const call = (input: Record<string, unknown>) =>
+    tool!.handler(input, ctx).catch((err: unknown) => {
+      if (err instanceof ToolFailure) return { failed: true, ...(err.output as object) };
+      throw err;
+    });
   return { tool: tool!, call, notifier, pushed };
 }
 
@@ -46,7 +51,7 @@ describe("notify tool", () => {
       { title: "  ", reason: "info" },
       { reason: "info" },
     ]) {
-      expect(await call(input)).toMatchObject({ success: false, code: "invalid" });
+      expect(await call(input)).toMatchObject({ failed: true, success: false, code: "invalid" });
     }
     await notifier.idle();
     expect(pushed).toEqual([]);
@@ -73,6 +78,6 @@ describe("notify tool", () => {
     expect(capped.status).toBe("summary");
     expect(capped.note).toMatch(/limit of important-change/);
     expect(await call({ title: "Twee", reason: "important-change" })).toMatchObject({ success: true, status: "duplicate" });
-    expect(await call({ title: "Drie", reason: "info" })).toMatchObject({ success: false, code: "rate-limited" });
+    expect(await call({ title: "Drie", reason: "info" })).toMatchObject({ failed: true, success: false, code: "rate-limited" });
   });
 });

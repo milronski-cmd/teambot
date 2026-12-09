@@ -202,3 +202,9 @@ taken (with the reason). Where it landed is in brackets. The per-package to-do l
 - No new features beyond docs/PLAN.md: no import routes, no per-device notification preferences, no team budgets.
 - `services.ts` keeps only what another package or the HTTP API calls. Lifecycle (`start`, `stop`, `close`,
   `recover`, `sweep`, `refresh`) stays on each package's own extended type and is called by the composition root.
+
+## 16. Fixes from the verify report (VERIFY-REPORT.md section 6)
+
+| Proposal | Sources | Decision |
+|---|---|---|
+| Tool failures the model can act on | verify 6.6 (memory tool failures looked successful in the run timeline) | **Adopt** `ToolFailure(message, output)` [tools.ts]: a handler throws it for an expected failure; the gate answers `ok: false`, `error` = message, `output` = the detail (current entries, closest matches, who holds a claim). The run trace, the call record (`lookupCall`, so a failed call is never tool evidence) and the audit log say not ok; the engine passes the detail to the model as before. Returning `{ success: false }` as a normal output is no longer allowed: memory tools, `notify`, `knowledge_search` and a refused `resource_claim` throw it now. |

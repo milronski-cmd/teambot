@@ -987,7 +987,7 @@ describe("agent tools", () => {
     const b = await s.orch.submit({ text: "B", toAgentId: s.content.id, attachments: [] }, "user");
     const tool = s.orch.tools().find((x) => x.descriptor.id === "resource_claim")!;
     expect(await tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.seo, "r", { taskId: a.id }))).toMatchObject({ ok: true });
-    expect(await tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.content, "r", { taskId: b.id }))).toMatchObject({ ok: false, heldBy: "seo" });
+    await expect(tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.content, "r", { taskId: b.id }))).rejects.toMatchObject({ name: "ToolFailure", output: { ok: false, heldBy: "seo" } });
     expect(s.orch.getTask(a.id)?.claims).toEqual(["site:q/page:/"]);
   });
 

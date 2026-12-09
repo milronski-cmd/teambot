@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { ToolFailure } from "@teambot/contracts";
 import { createMemoryTools } from "../src/index.ts";
-import { agent, fact, makeEnv, toolCtx, type Env } from "./helpers.ts";
+import { agent, fact, failureAsData, makeEnv, toolCtx, type Env } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
@@ -11,7 +12,7 @@ const ctx = toolCtx(seo);
 function tools(e: Env) {
   const list = createMemoryTools(e.memory);
   const by = Object.fromEntries(list.map((t) => [t.descriptor.id, t]));
-  return { list, call: (id: string, input: Record<string, unknown>) => by[id]!.handler(input, ctx) as Promise<Record<string, unknown>> };
+  return { list, call: (id: string, input: Record<string, unknown>) => failureAsData(by[id]!.handler(input, ctx)) };
 }
 
 describe("memory tools", () => {
@@ -46,6 +47,18 @@ describe("memory tools", () => {
     expect(over).toMatchObject({ success: false, code: "over-budget", currentEntries: ["Sites: 14, CMS: WordPress."] });
     expect(await call("memory", { target: "memory", operations: [{ action: "add", content: "Always reply in Dutch." }] })).toMatchObject({ success: false, code: "imperative" });
     expect(await call("memory", { target: "nope", operations: [] })).toMatchObject({ success: false, code: "invalid" });
+  });
+
+  it("a failed memory call throws a ToolFailure (a failed call for the gate and the timeline) with the detail for the model", async () => {
+    env = makeEnv({ limits: { coreChars: 40 } });
+    const handler = (id: string) => createMemoryTools(env.memory).find((t) => t.descriptor.id === id)!.handler;
+    await handler("memory")({ target: "memory", operations: [{ action: "add", content: "Sites: 14, CMS: WordPress." }] }, ctx);
+    const over = await handler("memory")({ target: "memory", operations: [{ action: "add", content: "Hosting: TransIP, Amsterdam." }] }, ctx).catch((e: unknown) => e);
+    expect(over).toBeInstanceOf(ToolFailure);
+    expect(over).toMatchObject({ message: expect.stringContaining("chars"), output: { success: false, code: "over-budget", currentEntries: ["Sites: 14, CMS: WordPress."] } });
+    await expect(handler("memory_save")({ kind: "fact", content: "Actie loopt deze week.", validUntil: "2001-01-01" }, ctx)).rejects.toBeInstanceOf(ToolFailure);
+    await expect(handler("memory_source")({ id: "mem_none" }, ctx)).rejects.toMatchObject({ output: { code: "not-found" } });
+    await expect(handler("memory_search")({ query: "" }, ctx)).rejects.toMatchObject({ output: { code: "invalid" } });
   });
 
   it("memory_save + memory_search + memory_source: save with source, find it, explain where it came from", async () => {

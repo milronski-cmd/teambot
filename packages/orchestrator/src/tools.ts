@@ -3,6 +3,7 @@ import {
   nowIso,
   PLATFORM_TOOLS,
   ServiceError,
+  ToolFailure,
   type AgentDefinition,
   type AgentRegistry,
   type AgentRuntime,
@@ -105,13 +106,14 @@ export function createAgentTools(d: AgentToolDeps): { descriptor: ToolDescriptor
     const res = d.claim(ctx.taskId, resources);
     if (res.ok) return { ok: true, claimed: resources };
     const holder = d.store.get(res.heldByTaskId);
-    return {
+    const heldBy = d.registry.get(res.heldByAgentId)?.slug ?? res.heldByAgentId;
+    throw new ToolFailure(`${res.resource} is claimed by ${heldBy}`, {
       ok: false,
       resource: res.resource,
-      heldBy: d.registry.get(res.heldByAgentId)?.slug ?? res.heldByAgentId,
+      heldBy,
       task: holder?.title,
       advice: "wait for that task or coordinate through the chief of staff; do not change this resource now",
-    };
+    });
   };
 
   const kpiRecord: ToolHandler = async (input, ctx) => {

@@ -7,6 +7,7 @@ const CHECK_TEXT = "Controleer of de titel van de pagina /prijzen aangepast moet
 const AUDIT_TEXT = "Doe een SEO-audit van example.nl.";
 const REMEMBER_TEXT = "Onthoud: onze nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.";
 const RECALL_TEXT = "Wanneer gaat de nieuwsbrief de deur uit?";
+const EXPIRED_TEXT = "Onthoud tot vorig jaar: de actie loopt nog.";
 
 const report = (args: Record<string, unknown>): Reply => ({ toolCalls: [{ name: "task_report", args }] });
 const lastError = (req: ModelRequest) => req.results.at(-1)?.content ?? "";
@@ -62,6 +63,11 @@ const brain: Brain = (req) => {
       return { toolCalls: [{ name: "memory_save", args: { kind: "fact", content: "De nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.", scope: "global" } }] };
     }
     return { text: "Genoteerd." };
+  }
+  if (req.agent === "Chef-staf" && req.userText === EXPIRED_TEXT) {
+    const saved = req.results.find((r) => r.name === "memory_save");
+    if (!saved) return { toolCalls: [{ name: "memory_save", args: { kind: "fact", content: "De actie loopt nog.", validUntil: "2001-01-01" } }] };
+    return { text: saved.content.includes("validUntil must be a date in the future") ? "Dat kon ik niet onthouden: de datum ligt in het verleden." : "Genoteerd." };
   }
   if (req.agent === "Chef-staf" && req.userText === RECALL_TEXT) {
     return { text: req.system.includes("dinsdag om 9 uur") ? "Op dinsdag om 9 uur." : "Dat weet ik niet." };
@@ -156,6 +162,16 @@ describe("anti-busy rules, enforced by the real engine and change ledger", () =>
       return (s.stats?.runsSucceeded ?? 0) > 0 ? s : undefined;
     });
     expect(skill.stats).toMatchObject({ loads: 1, runsSucceeded: 1 });
+  }, 60_000);
+
+  test("a failed memory call is a failed step in the run timeline, and the model gets the reason", async () => {
+    const chat = await engine.api<{ run: Run; threadId: string }>("/chat", { json: { text: EXPIRED_TEXT } });
+    const reply = await waitFor("the reply", async () => (await engine.api<Message[]>(`/threads/${chat.threadId}/messages`)).find((m) => m.role === "agent"));
+    expect(reply.text).toBe("Dat kon ik niet onthouden: de datum ligt in het verleden.");
+    const { events } = await engine.api<{ run: Run; events: TeamBotEvent[] }>(`/runs/${chat.run.id}`);
+    const call = events.find((e) => e.type === "run.tool.call" && e.data.toolId === "memory_save");
+    const result = events.find((e) => e.type === "run.tool.result" && e.data.callId === (call?.data as { id: string } | undefined)?.id);
+    expect(result?.data).toMatchObject({ ok: false, gate: "allowed", error: "validUntil must be a date in the future (ISO 8601).", output: { code: "invalid" } });
   }, 60_000);
 
   test("memory written in a chat is found again by search and recalled in a later run", async () => {

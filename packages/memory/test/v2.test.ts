@@ -1,7 +1,7 @@
 import { errorStatus, PLATFORM_TOOLS, type ChatMessage, type GenerateRequest } from "@teambot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryTools, MemoryError } from "../src/index.ts";
-import { agent, fact, fakeModels, makeEnv, promptKind, toolCtx, userSource, type Env } from "./helpers.ts";
+import { agent, fact, failureAsData, fakeModels, makeEnv, promptKind, toolCtx, userSource, type Env } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
@@ -23,7 +23,7 @@ function codeOf(fn: () => unknown): string | undefined {
 
 function tools(e: Env, a = seo) {
   const by = Object.fromEntries(createMemoryTools(e.memory).map((t) => [t.descriptor.id, t]));
-  return (id: string, input: Record<string, unknown>) => by[id]!.handler(input, toolCtx(a)) as Promise<Record<string, unknown>>;
+  return (id: string, input: Record<string, unknown>) => failureAsData(by[id]!.handler(input, toolCtx(a)));
 }
 
 describe("embeddings carry their model", () => {

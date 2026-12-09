@@ -1,6 +1,7 @@
 import {
   CHANGE_PROPOSAL_FIELD,
   ToolCall,
+  ToolFailure,
   ToolDescriptor,
   actor,
   newId,
@@ -692,7 +693,8 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const gate: Gate = err instanceof GateAbort && err.kind !== "timeout" ? "denied" : "allowed";
-        return { gate, ok: false, error: redactValues(message, secrets) };
+        const detail = err instanceof ToolFailure && err.output !== undefined ? { output: redactValues(err.output, secrets) } : {};
+        return { gate, ok: false, error: redactValues(message, secrets), ...detail };
       }
     } finally {
       clearTimeout(timer);

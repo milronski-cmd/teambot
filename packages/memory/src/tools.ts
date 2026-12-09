@@ -1,8 +1,8 @@
 /*
- * The "memory" tool contract (one target + an operations batch, errors returned as data the model can act on) is
+ * The "memory" tool contract (one target + an operations batch, errors carried as data the model can act on) is
  * ported from Hermes Agent tools/memory_tool.py (MIT License, Copyright (c) 2025 Nous Research).
  */
-import { actor, PLATFORM_TOOLS, type MemoryScope, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { actor, PLATFORM_TOOLS, ToolFailure, type MemoryScope, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import type { CoreTarget } from "./core.ts";
 import { MemoryError } from "./errors.ts";
@@ -39,9 +39,15 @@ const SaveInput = z.object({
 
 const SourceInput = z.object({ id: z.string().min(3) });
 
-function failure(err: unknown): Record<string, unknown> {
-  if (err instanceof MemoryError) return { success: false, code: err.code, error: err.message, ...err.detail };
-  if (err instanceof z.ZodError) return { success: false, code: "invalid", error: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+/** An expected failure as a ToolFailure: a failed call for the gate, with the detail the model can act on. */
+function fail(code: string, error: string, detail: Record<string, unknown> = {}): ToolFailure {
+  return new ToolFailure(error, { success: false, code, error, ...detail });
+}
+
+function failure(err: unknown): never {
+  if (err instanceof ToolFailure) throw err;
+  if (err instanceof MemoryError) throw fail(err.code, err.message, err.detail);
+  if (err instanceof z.ZodError) throw fail("invalid", err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   throw err;
 }
 
@@ -82,14 +88,14 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       let target: CoreTarget;
       if (args.target === "user") target = { kind: "profile" };
       else if (args.target === "team") {
-        if (!ctx.agent.teamId) return { success: false, code: "invalid", error: "You are not in a team; use target 'memory'." };
+        if (!ctx.agent.teamId) throw fail("invalid", "You are not in a team; use target 'memory'.");
         target = { kind: "core", scope: { level: "team", teamId: ctx.agent.teamId } };
       } else target = { kind: "core", scope: { level: "private", agentId: ctx.agent.id } };
       const ops = args.operations.map((o) => ({ action: o.action, content: o.content ?? o.new_text, old_text: o.old_text }));
       const res = memory.editCore(target, ops, actor.agent(ctx.agent.id));
       return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: describe("memory.saved") };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -122,7 +128,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         ...(fenced ? { note: describe("memory_search.untrusted") } : {}),
       };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -132,7 +138,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       const now = memory.clock();
       const at = now.toISOString();
       const until = args.validUntil ? Date.parse(args.validUntil) : Number.NaN;
-      if (args.validUntil && !(until > now.getTime())) return { success: false, code: "invalid", error: "validUntil must be a date in the future (ISO 8601)." };
+      if (args.validUntil && !(until > now.getTime())) throw fail("invalid", "validUntil must be a date in the future (ISO 8601).");
       const item = memory.write(
         {
           kind: args.kind,
@@ -149,7 +155,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       );
       return { success: true, id: item.id };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -162,7 +168,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         (item.scope.level === "global" ||
           (item.scope.level === "private" && item.scope.agentId === ctx.agent.id) ||
           (item.scope.level === "team" && !!ctx.agent.teamId && item.scope.teamId === ctx.agent.teamId));
-      if (!item || !visible || memory.flagged(id)) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
+      if (!item || !visible || memory.flagged(id)) throw fail("not-found", `No memory ${id} visible to you.`);
       const history = memory.history(id);
       const web = isWebSourced(item);
       return {
@@ -174,7 +180,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         replaced: history.filter((e) => e.op === "supersede").length,
       };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 

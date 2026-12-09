@@ -78,6 +78,21 @@ export const ToolResult = z.object({
 });
 export type ToolResult = z.infer<typeof ToolResult>;
 
+/**
+ * Thrown by a ToolHandler for an expected failure the model can act on (invalid input, not found, over a limit). The
+ * gate turns it into ToolResult ok false with `message` as error and `output` (structured detail such as the current
+ * entries or the closest matches) as output, so the run trace, the call record behind ToolContext.lookupCall (tool
+ * evidence) and the model all see a failed call. Never return a failure as a normal output: it would count as done.
+ */
+export class ToolFailure extends Error {
+  readonly output: unknown;
+  constructor(message: string, output?: unknown) {
+    super(message);
+    this.name = "ToolFailure";
+    this.output = output;
+  }
+}
+
 export const ApprovalScope = z.enum(["once", "task", "always-for-agent"]);
 export type ApprovalScope = z.infer<typeof ApprovalScope>;
 

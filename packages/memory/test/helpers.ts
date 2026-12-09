@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentDefinition, type EmbedKind, type GenerateRequest, type ModelGateway, type ModelRole, type ToolContext } from "@teambot/contracts";
+import { AgentDefinition, ToolFailure, type EmbedKind, type GenerateRequest, type ModelGateway, type ModelRole, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createMemoryService, type MemoryDeps, type TeamBotMemory } from "../src/index.ts";
 import { keywords } from "../src/text.ts";
@@ -179,3 +179,14 @@ export function toolCtx(a: AgentDefinition, runId = "run_1"): ToolContext {
 export const advance = (env: Env, ms: number) => {
   env.clock.now = new Date(env.clock.now.getTime() + ms);
 };
+
+/** A tool call's result as the model gets it: the output, or for a ToolFailure its detail (what the gate passes on). */
+export function failureAsData(p: Promise<unknown>): Promise<Record<string, unknown>> {
+  return p.then(
+    (out) => out as Record<string, unknown>,
+    (err: unknown) => {
+      if (err instanceof ToolFailure) return err.output as Record<string, unknown>;
+      throw err;
+    },
+  );
+}

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryTools, MemoryError } from "../src/index.ts";
 import { writeFileAtomic } from "../src/markdown.ts";
-import { agent, fact, fakeModels, makeEnv, toolCtx, userSource, type Env } from "./helpers.ts";
+import { agent, fact, failureAsData, fakeModels, makeEnv, toolCtx, userSource, type Env } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
@@ -23,7 +23,7 @@ function codeOf(fn: () => unknown): string | undefined {
 
 function toolCaller(e: Env, a = agent()) {
   const by = Object.fromEntries(createMemoryTools(e.memory).map((t) => [t.descriptor.id, t]));
-  return (id: string, input: Record<string, unknown>) => by[id]!.handler(input, toolCtx(a)) as Promise<Record<string, unknown>>;
+  return (id: string, input: Record<string, unknown>) => failureAsData(by[id]!.handler(input, toolCtx(a)));
 }
 
 describe("entities", () => {

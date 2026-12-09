@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PLATFORM_TOOLS, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
 import { createPromptLoader, promptSections } from "./model.ts";
 import type { KnowledgeServiceImpl } from "./service.ts";
 
@@ -31,7 +31,10 @@ export function createKnowledgeTools(knowledge: KnowledgeServiceImpl, opts: { pr
   };
   const handler: ToolHandler = async (input, ctx) => {
     const parsed = SearchInput.safeParse(input);
-    if (!parsed.success) return { success: false, code: "invalid", error: parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") };
+    if (!parsed.success) {
+      const error = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+      throw new ToolFailure(error, { success: false, code: "invalid", error });
+    }
     const hits = await knowledge.searchDetailed(parsed.data.query, ctx.agent.id, parsed.data.limit);
     return {
       success: true,

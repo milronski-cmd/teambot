@@ -64,11 +64,11 @@ describe("knowledge_search tool", () => {
     expect(empty.results).toEqual([]);
   });
 
-  it("refuses bad input with a tool error instead of throwing", async () => {
+  it("refuses bad input as a failed call (ToolFailure) with the detail for the model", async () => {
     const { svc } = setup();
     const [tool] = createKnowledgeTools(svc);
-    expect(await tool!.handler({ query: "  " }, toolCtx())).toMatchObject({ success: false, code: "invalid" });
-    expect(await tool!.handler({ query: "x", limit: 50 }, toolCtx())).toMatchObject({ success: false, code: "invalid" });
+    await expect(tool!.handler({ query: "  " }, toolCtx())).rejects.toMatchObject({ name: "ToolFailure", output: { success: false, code: "invalid" } });
+    await expect(tool!.handler({ query: "x", limit: 50 }, toolCtx())).rejects.toMatchObject({ name: "ToolFailure", output: { success: false, code: "invalid" } });
   });
 });
 

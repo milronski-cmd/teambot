@@ -1,4 +1,4 @@
-import { PLATFORM_TOOLS, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import { promptSections } from "./prompts.ts";
 import type { TeamBotNotifier } from "./types.ts";
@@ -33,7 +33,8 @@ export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAg
   const handler: ToolHandler = async (input, ctx) => {
     const parsed = NotifyInput.safeParse(input);
     if (!parsed.success) {
-      return { success: false, code: "invalid", error: parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") };
+      const error = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+      throw new ToolFailure(error, { success: false, code: "invalid", error });
     }
     const notice = parsed.data;
     const status = notifier.notifyFromAgent(
@@ -41,7 +42,7 @@ export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAg
       { title: notice.title, reason: notice.reason, ...(notice.body ? { body: notice.body } : {}), ...(notice.priority ? { priority: notice.priority } : {}) },
       { runId: ctx.runId, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) },
     );
-    if (status === "rate-limited") return { success: false, code: "rate-limited", error: say("notify.rate-limited") };
+    if (status === "rate-limited") throw new ToolFailure(say("notify.rate-limited"), { success: false, code: "rate-limited", error: say("notify.rate-limited") });
     const capped = status === "summary" && notice.reason === "important-change";
     return { success: true, status, note: say(capped ? "notify.summary-capped" : `notify.${status}`) };
   };
