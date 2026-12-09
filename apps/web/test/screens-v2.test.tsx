@@ -34,6 +34,22 @@ describe("Waiting for you", () => {
   });
 });
 
+describe("Planned follow-up", () => {
+  it("shows the planned date of a queued follow-up check instead of 'in de wachtrij'", async () => {
+    const { I18nProvider } = await import("../src/i18n/i18n.tsx");
+    const { TaskStatusBadge } = await import("../src/components/common.tsx");
+    const startAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    render(
+      <I18nProvider locale="nl">
+        <TaskStatusBadge status="queued" startAt={startAt} />
+        <TaskStatusBadge status="queued" />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/^Gepland voor /)).toBeInTheDocument();
+    expect(screen.getByText("In de wachtrij")).toBeInTheDocument();
+  });
+});
+
 describe("Computers", () => {
   it("shows who waits for the PC, lets it go ahead and says the live view needs a server in demo mode", async () => {
     const { user, mock } = renderApp("/computers");

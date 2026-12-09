@@ -16,6 +16,7 @@ import {
   type Approval,
   type BudgetService,
   type ChangeLedger,
+  type ChangeRecord,
   type ChannelKind,
   type Clock,
   type EventBus,
@@ -200,6 +201,9 @@ const firstLine = (text: string, max = 80) => {
   const line = text.trim().split(/\r?\n/)[0] ?? "";
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
+
+/** A follow-up this close to the measurement date of a change the task made is that measurement (see scheduleFollowUps). */
+const MEASURE_MATCH_MS = 3 * 86_400_000;
 
 /** Ids of tool calls and runs ("tcl_…", "run_…"), with a label before them ("callId", "call ids:") and lists of them. */
 const RUN_REF_ID = String.raw`\b(?:tcl|run)_[0-9a-z]{8,}\b`;
@@ -646,6 +650,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         priority: n.a.priority ?? "normal",
         budget: n.a.budget ?? {},
         ...(n.a.deadline ? { deadline: n.a.deadline } : {}),
+        ...(n.state?.startAt ? { startAt: n.state.startAt } : {}),
         status: "queued",
         step: "research",
         claims: [...new Set(n.u.resources.map(normalizeResourceKey))],
@@ -876,6 +881,19 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   /** Follow-ups with a time become check tasks for the same agent, enqueued to start at that time. */
+  /**
+   * The change ledger's measurement that a follow-up at `at` would repeat: a change this task (or a subtask) carried out
+   * whose measureAt is within MEASURE_MATCH_MS of it. The ledger measures it then; a check task would do it twice.
+   */
+  function ledgerMeasurement(task: Task, at: string): ChangeRecord | undefined {
+    if (!deps.changes) return undefined;
+    const tasks = new Set([task.id, ...store.children(task.id).map((c) => c.id)]);
+    const ms = Date.parse(at);
+    return deps.changes
+      .list({ status: ["applied", "measuring"] })
+      .find((c) => c.taskId !== undefined && tasks.has(c.taskId) && c.measureAt !== undefined && Math.abs(Date.parse(c.measureAt) - ms) <= MEASURE_MATCH_MS);
+  }
+
   function scheduleFollowUps(task: Task, st: TaskState): void {
     if (task.status !== "done" || task.routineId || st.followUpDepth >= limits.maxFollowUpDepth) return;
     const owner = registry.get(task.ownerAgentId);
@@ -885,6 +903,11 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       .slice(0, limits.maxFollowUps);
     for (const f of due) {
       const startAt = new Date(Date.parse(f.at as string)).toISOString();
+      const measured = ledgerMeasurement(task, startAt);
+      if (measured) {
+        store.recordStep(task.id, "follow-up", { skipped: "measured-by-ledger", title: f.title, at: startAt, changeId: measured.id, measureAt: measured.measureAt });
+        continue;
+      }
       const child = store.tx(() =>
         insertTask({
           a: Assignment.parse({

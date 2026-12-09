@@ -56,7 +56,9 @@ function setup(
     ...(opts.budget ? { budget: opts.budget } : {}),
     ...(opts.locale ? { locale: opts.locale } : {}),
     ...(opts.skills ? { skills: opts.skills } : {}),
-    ...(opts.changes ? { changes: { list: (f: { agentId?: string } = {}) => opts.changes!.filter((c) => !f.agentId || c.agentId === f.agentId) } } : {}),
+    ...(opts.changes
+      ? { changes: { list: (f: { agentId?: string; status?: ChangeRecord["status"][] } = {}) => opts.changes!.filter((c) => (!f.agentId || c.agentId === f.agentId) && (!f.status || f.status.includes(c.status))) } }
+      : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
@@ -1013,6 +1015,35 @@ describe("follow-ups", () => {
     await s.scheduler.idle();
     expect(s.orch.getTask(follow[0]!.id)?.result?.outcome).toBe("nothing-needed");
     expect(s.orch.listTasks({ agentId: s.seo.id })).toHaveLength(2);
+  });
+
+  it("leaves the measurement of a change to the ledger: no check task on its date; a kept follow-up shows its planned date (run 2)", async () => {
+    const clock = createClock();
+    const day = 24 * HOUR;
+    const measureAt = new Date(clock().getTime() + 28 * day).toISOString();
+    const changes: ChangeRecord[] = [];
+    const s = setup(
+      (req, _n, run) => {
+        changes.push(ChangeRecord.parse({
+          id: "chg_kosten", agentId: run.agentId, taskId: req.task!.id, resource: "site:warmtewijzer.example/page:/warmtepomp-kosten/", kind: "page-meta", problem: "CTR 1,2%",
+          expectedEffect: "CTR omhoog", metric: "gsc:ctr page=/warmtepomp-kosten/ 28d", measureAfterDays: 28, rollbackPlan: "Oude titel terug", status: "measuring",
+          appliedAt: clock().toISOString(), measureAt, createdAt: clock().toISOString(),
+        }));
+        const followUps = [
+          // The agent's own plan to measure after 4 weeks: the date as a day, as Haiku wrote it in run 2.
+          { title: "Meting na 4 weken: CTR en klikken van /warmtepomp-kosten/", at: measureAt.slice(0, 10) + "T00:00:00.000Z" },
+          { title: "Controleer of Google de nieuwe titel toont", at: new Date(clock().getTime() + 7 * day).toISOString() },
+        ];
+        return report({ outcome: "succeeded", summary: "Titel staat live.", evidence: [ev("Titel live", "tool")], followUps });
+      },
+      { clock, changes },
+    );
+    const task = await s.orch.submit({ text: "Verbeter de titel van /warmtepomp-kosten/", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    const follow = s.orch.listTasks({ agentId: s.seo.id }).filter((x) => x.id !== task.id);
+    expect(follow.map((x) => x.title)).toEqual(["Controleer of Google de nieuwe titel toont"]);
+    expect(follow[0]).toMatchObject({ status: "queued", startAt: new Date(clock().getTime() + 7 * day).toISOString() });
+    expect(s.orch.steps(task.id).find((x) => x.step === "follow-up" && (x.output as { skipped?: string }).skipped)?.output).toMatchObject({ skipped: "measured-by-ledger", changeId: "chg_kosten", measureAt });
   });
 
   it("does not schedule follow-ups for routine tasks", async () => {

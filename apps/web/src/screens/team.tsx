@@ -449,7 +449,7 @@ function ResultsTab({ agent }: { agent: AgentDefinition }) {
           <button type="button" onClick={() => void navigate({ to: "/runs", search: { task: task.id } })} className="w-full py-2.5 text-start hover:bg-hover">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-base text-ink">{task.title}</span>
-              {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}
+              {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} startAt={task.startAt} />}
             </span>
             {task.result ? <span className="mt-0.5 block text-xs text-ink-2">{task.result.summary}</span> : null}
             <span className="block text-xs text-ink-3">{fmt.relative(task.updatedAt)}</span>

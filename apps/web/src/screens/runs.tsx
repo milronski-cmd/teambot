@@ -430,7 +430,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
     <div className="space-y-7">
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <TaskStatusBadge status={task.status} />
+          <TaskStatusBadge status={task.status} startAt={task.startAt} />
           {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : null}
           {task.priority !== "normal" ? <Badge tone="outline">{t(`priority.${task.priority}`)}</Badge> : null}
           {type ? <Badge tone="outline">{type}</Badge> : null}
@@ -490,7 +490,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
               <li key={s.id}>
                 <button type="button" onClick={() => void navigate({ search: { task: s.id } })} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-hover">
                   <span className="text-ink">{s.title}</span>
-                  <TaskStatusBadge status={s.status} />
+                  <TaskStatusBadge status={s.status} startAt={s.startAt} />
                 </button>
               </li>
             ))}
@@ -591,7 +591,7 @@ function TaskRow({ task, selected, owner, onOpen }: { task: Task; selected: bool
       >
         <span className="flex items-start justify-between gap-3">
           <span className="line-clamp-2 min-w-0 text-sm font-medium text-ink">{task.title}</span>
-          <span className="shrink-0">{task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}</span>
+          <span className="shrink-0">{task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} startAt={task.startAt} />}</span>
         </span>
         <span className="mt-0.5 block text-xs text-ink-3">
           {owner} · {fmt.relative(task.updatedAt)}

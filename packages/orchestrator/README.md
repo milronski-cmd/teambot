@@ -136,7 +136,9 @@ Extras: `start({ watchdogMs })`, `stop()`, `recover()`, `sweep()`, `claim(taskId
    and notify (needs-decision/failed → needs-you, partially → important-change, succeeded/nothing-needed → summary);
    routine tasks do not notify (the automation reports routine results, quiet when nothing happened). Follow-ups with a
    future `at` (done, non-routine tasks, at most 3, at most 3 generations) become check tasks for the same agent that
-   start at that time.
+   start at that time (`Task.startAt`, shown as the planned date). A follow-up within 3 days of the `measureAt` of a
+   change the task (or a subtask) carried out is skipped (step `follow-up` with `skipped: "measured-by-ledger"`): the
+   change ledger measures that change itself, so it is not measured twice.
 
 **Stuck ladder:** retry → other approach → ask a colleague (consult subtask to the agent's lead or the chief) → ask
 the user → failed. Agents that may not contact the user fail honestly instead. `maxTurns` caps everything, except that

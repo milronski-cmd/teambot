@@ -92,6 +92,7 @@
   },
   "taskStatus": {
     "queued": "Queued",
+    "planned": "Planned for {date}",
     "running": "Running",
     "waiting-approval": "Waiting for approval",
     "waiting-user": "Waiting for you",
