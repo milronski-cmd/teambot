@@ -266,12 +266,13 @@
     "placeholder": "Write a message…",
     "stop": "Stop",
     "send": "Send",
-    "hint": "Enter to send, Shift+Enter for a new line",
+    "hint": "Enter sends, Shift+Enter for a new line. While a reply runs, Enter steers it.",
     "threads": "Conversations",
     "new": "New conversation",
     "newWith": "New conversation with {name}",
     "emptyTitle": "How can {name} help?",
-    "emptyBody": "Ask for an overview, hand over a task or have a decision prepared."
+    "emptyBody": "Ask for an overview, hand over a task or have a decision prepared.",
+    "steerPlaceholder": "Steer while the reply is running…"
   },
   "today": {
     "greetingNight": "Good night",
@@ -673,7 +674,12 @@
     "noJobs": "Nothing has run yet.",
     "nothingFound": "Nothing found",
     "needsYou": "Waiting for you",
-    "attempts": "{n} attempts"
+    "attempts": "{n} attempts",
+    "hookExternal": "Allow callers from outside (Zapier, a form, another app)",
+    "hookToken": "Token",
+    "hookNewToken": "New token",
+    "hookTokenHelp": "Send it as header x-teambot-hook-token or as ?token=. Keep it like a password.",
+    "hookSessionOnly": "Without a token only a call with a valid TeamBot session starts this routine."
   },
   "catchUp": {
     "skip": "Skip",
@@ -1027,7 +1033,9 @@
     "verifyAgain": "Check again",
     "resumeTitle": "After the kill switch",
     "resumeHelp": "Was everything stopped (also from your phone)? Turn it back on here.",
-    "resumeHalted": "Everything is stopped. Resume to let the agents work again."
+    "resumeHalted": "Everything is stopped. Resume to let the agents work again.",
+    "showMore_one": "Show {count} more line ({rest} older)",
+    "showMore_other": "Show {count} more lines ({rest} older)"
   },
   "notFound": {
     "title": "This page does not exist",

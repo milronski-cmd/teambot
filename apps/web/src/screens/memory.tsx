@@ -159,6 +159,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
   const { t, fmt } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.content);
+  const [scope, setScope] = useState<MemoryScope>(item.scope);
   const [confirm, setConfirm] = useState(false);
   const [history, setHistory] = useState(false);
   const save = useApiMutation("memorySave", {
@@ -194,14 +195,18 @@ function MemoryCard({ item }: { item: MemoryItem }) {
           className="mt-2 space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate({ params: { id: item.id }, body: { ...item, content: draft } });
+            save.mutate({ params: { id: item.id }, body: { ...item, content: draft, scope } });
           }}
         >
           <Label htmlFor={`mem-${item.id}`} className="sr-only">{t("memory.content")}</Label>
           <Textarea id={`mem-${item.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} autoFocus />
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`mem-scope-${item.id}`} className="text-xs">{t("memory.scope")}</Label>
+            <ScopeSelect id={`mem-scope-${item.id}`} value={scope} onChange={setScope} />
+          </div>
           <div className="flex gap-2">
             <Button type="submit" size="sm" variant="primary" disabled={!draft.trim() || save.isPending}>{t("common.save")}</Button>
-            <Button size="sm" onClick={() => { setEditing(false); setDraft(item.content); }}>{t("common.cancel")}</Button>
+            <Button size="sm" onClick={() => { setEditing(false); setDraft(item.content); setScope(item.scope); }}>{t("common.cancel")}</Button>
           </div>
         </form>
       ) : (

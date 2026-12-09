@@ -266,12 +266,13 @@
     "placeholder": "Schrijf een bericht…",
     "stop": "Stoppen",
     "send": "Versturen",
-    "hint": "Enter om te versturen, Shift+Enter voor een nieuwe regel",
+    "hint": "Enter verstuurt, Shift+Enter voor een nieuwe regel. Tijdens een antwoord stuurt Enter het antwoord bij.",
     "threads": "Gesprekken",
     "new": "Nieuw gesprek",
     "newWith": "Nieuw gesprek met {name}",
     "emptyTitle": "Waar kan {name} mee helpen?",
-    "emptyBody": "Vraag een overzicht, geef een taak of laat een beslissing voorbereiden."
+    "emptyBody": "Vraag een overzicht, geef een taak of laat een beslissing voorbereiden.",
+    "steerPlaceholder": "Bijsturen terwijl het antwoord loopt…"
   },
   "today": {
     "greetingNight": "Goedenacht",
@@ -673,7 +674,12 @@
     "noJobs": "Nog niets uitgevoerd.",
     "nothingFound": "Niets gevonden",
     "needsYou": "Wacht op jou",
-    "attempts": "{n} pogingen"
+    "attempts": "{n} pogingen",
+    "hookExternal": "Ook aanroepen van buiten (Zapier, formulier, andere app)",
+    "hookToken": "Token",
+    "hookNewToken": "Nieuw token",
+    "hookTokenHelp": "Stuur dit mee als header x-teambot-hook-token of als ?token=. Bewaar het als een wachtwoord.",
+    "hookSessionOnly": "Zonder token start alleen een aanroep met een geldige TeamBot-sessie deze routine."
   },
   "catchUp": {
     "skip": "Overslaan",
@@ -1027,7 +1033,9 @@
     "verifyAgain": "Opnieuw controleren",
     "resumeTitle": "Na de noodknop",
     "resumeHelp": "Is alles gestopt (ook vanaf je telefoon)? Hier zet je het weer aan.",
-    "resumeHalted": "Alles staat stil. Hervat om de agents weer te laten werken."
+    "resumeHalted": "Alles staat stil. Hervat om de agents weer te laten werken.",
+    "showMore_one": "Toon nog {count} regel ({rest} ouder)",
+    "showMore_other": "Toon nog {count} regels ({rest} ouder)"
   },
   "notFound": {
     "title": "Deze pagina bestaat niet",

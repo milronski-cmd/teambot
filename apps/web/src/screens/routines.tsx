@@ -155,6 +155,12 @@ function defaultTrigger(kind: TriggerKind, goalId: string | undefined): Trigger 
   }
 }
 
+/** 32 random characters for a webhook token (the contract asks for at least 16). */
+export function newHookToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
 /** Local datetime-local value for an ISO time. */
 const localInput = (iso: string) => {
   const d = new Date(iso);
@@ -263,6 +269,31 @@ function RoutineDialog({ routine, onClose }: { routine?: Routine; onClose: () =>
               <Label htmlFor="r-path">{t("routines.hookPath")}</Label>
               <Input id="r-path" value={tr.path} onChange={(e) => setTrigger({ ...tr, path: e.target.value.trim() })} className="font-mono" placeholder="nieuwe-lead" />
               <p className="text-xs text-ink-3">{t("routines.hookHelp", { path: tr.path || "…" })}</p>
+              <label className="flex items-center gap-2 pt-1 text-sm text-ink-2">
+                <Switch
+                  checked={!!tr.token}
+                  onCheckedChange={(on) => {
+                    if (on) setTrigger({ ...tr, token: newHookToken() });
+                    else {
+                      const { token: _off, ...rest } = tr;
+                      setTrigger(rest);
+                    }
+                  }}
+                />
+                {t("routines.hookExternal")}
+              </label>
+              {tr.token ? (
+                <div className="space-y-1">
+                  <Label htmlFor="r-token">{t("routines.hookToken")}</Label>
+                  <div className="flex gap-2">
+                    <Input id="r-token" readOnly value={tr.token} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
+                    <Button size="sm" onClick={() => setTrigger({ ...tr, token: newHookToken() })}>{t("routines.hookNewToken")}</Button>
+                  </div>
+                  <p className="text-xs text-ink-3">{t("routines.hookTokenHelp")}</p>
+                </div>
+              ) : (
+                <p className="text-xs text-ink-3">{t("routines.hookSessionOnly")}</p>
+              )}
             </div>
           ) : tr.kind === "feed" || tr.kind === "page-change" ? (
             <div className="space-y-1.5">

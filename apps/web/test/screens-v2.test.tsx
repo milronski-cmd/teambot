@@ -95,6 +95,15 @@ describe("Geheugen v2", () => {
     expect(await screen.findByText("2 wijzigingen ongedaan gemaakt")).toBeInTheDocument();
   });
 
+  it("widens a private fact to everyone", async () => {
+    const { user, mock } = renderApp("/memory");
+    const card = await screen.findByRole("article", { name: /Zoekvolume 'warmtepomp kopen': 2\.400/ });
+    await user.click(within(card).getByRole("button", { name: "Bewerken" }));
+    await user.selectOptions(within(card).getByLabelText("Voor wie"), "global");
+    await user.click(within(card).getByRole("button", { name: "Opslaan" }));
+    await waitFor(async () => expect((await mock.api.call("memoryItem", { params: { id: "mem_vol" } })).scope).toEqual({ level: "global" }));
+  });
+
   it("remembers a fact the user adds", async () => {
     const { user, mock } = renderApp("/memory");
     await user.click(await screen.findByRole("button", { name: "Onthouden" }));
@@ -102,6 +111,19 @@ describe("Geheugen v2", () => {
     await user.type(within(dialog).getByLabelText("Inhoud"), "Offertes gaan altijd via Daan.");
     await user.click(within(dialog).getByRole("button", { name: "Opslaan" }));
     await waitFor(async () => expect((await mock.api.call("memorySearch", { body: { query: "via Daan" } }))[0]?.item).toMatchObject({ source: { kind: "user" }, confidence: 1 }));
+  });
+});
+
+describe("Chat v2", () => {
+  it("steers a reply while it is still streaming", async () => {
+    const { user, mock } = renderApp("/chat", { streamDelayMs: 40 });
+    const input = await screen.findByLabelText("Schrijf een bericht…");
+    await user.type(input, "Wat kostte het vandaag?{Enter}");
+    const steerInput = await screen.findByPlaceholderText("Bijsturen terwijl het antwoord loopt…");
+    await user.type(steerInput, "alleen Sven{Enter}");
+    expect(await screen.findByText("Doorgegeven; de agent neemt het mee in de volgende stap")).toBeInTheDocument();
+    await mock.idle();
+    expect(await within(screen.getByRole("log")).findByText(/Bijgestuurd: alleen Sven/)).toBeInTheDocument();
   });
 });
 
@@ -134,6 +156,19 @@ describe("Instellingen v2", () => {
 
   it("checks the audit log on the server", async () => {
     renderApp("/settings?tab=security");
+    expect(await screen.findByText("Logboek is aaneengesloten")).toBeInTheDocument();
+  });
+
+  it("shows the newest audit lines first and pages through older ones", async () => {
+    const { user, mock, dashboard } = renderApp("/settings?tab=security");
+    for (let i = 0; i < 120; i++) await mock.api.call("hostStop", {});
+    await dashboard.queryClient.invalidateQueries();
+    const more = await screen.findByRole("button", { name: /^Toon nog \d+ regels? \(\d+ ouder\)$/ });
+    const table = screen.getAllByRole("table")[0]!;
+    expect(within(table).getAllByRole("row")).toHaveLength(101);
+    await user.click(more);
+    await waitFor(() => expect(within(table).getAllByRole("row").length).toBeGreaterThan(121));
+    expect(screen.queryByRole("button", { name: /^Toon nog/ })).not.toBeInTheDocument();
     expect(await screen.findByText("Logboek is aaneengesloten")).toBeInTheDocument();
   });
 

@@ -10,6 +10,8 @@ import { groupJournal } from "../src/screens/memory.tsx";
 import { splitArgs } from "../src/screens/settings-integrations.tsx";
 import { secretFields } from "../src/screens/logins.tsx";
 import { resolveViewUrl } from "../src/components/live-view.tsx";
+import { dropTarget } from "../src/screens/team.tsx";
+import { newHookToken, triggerValid } from "../src/screens/routines.tsx";
 
 describe("cron", () => {
   it("rejects malformed expressions", () => {
@@ -224,5 +226,38 @@ describe("resolveViewUrl", () => {
     expect(resolveViewUrl("/logins/l1/station/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:8790/api/v1/logins/l1/station/live?access_token=t" });
     expect(resolveViewUrl("http://127.0.0.1:6080/vnc.html", live)).toEqual({ kind: "external", href: "http://127.0.0.1:6080/vnc.html" });
     expect(resolveViewUrl("/api/v1/computers/agt_a/live", () => undefined)).toBeNull();
+  });
+});
+
+describe("dropTarget", () => {
+  const at = (id: string, x: number, y: number) => ({ id, position: { x, y } });
+  it("picks the card the dragged card overlaps most, never itself", () => {
+    const others = [at("a", 0, 0), at("b", 150, 0), at("self", 100, 10)];
+    expect(dropTarget(at("self", 100, 10), others)).toBe("b");
+    expect(dropTarget(at("self", 20, 20), others)).toBe("a");
+  });
+  it("returns nothing when the card was dropped on empty canvas", () => {
+    expect(dropTarget(at("self", 900, 900), [at("a", 0, 0)])).toBeUndefined();
+  });
+});
+
+describe("triggerValid", () => {
+  it("accepts complete triggers and rejects incomplete ones", () => {
+    expect(triggerValid({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Amsterdam" })).toBe(true);
+    expect(triggerValid({ kind: "cron", expr: "every monday", tz: "Europe/Amsterdam" })).toBe(false);
+    expect(triggerValid({ kind: "interval", everyMinutes: 0 })).toBe(false);
+    expect(triggerValid({ kind: "once", at: "2026-12-24T09:00:00.000Z" })).toBe(true);
+    expect(triggerValid({ kind: "webhook", path: "../etc" })).toBe(false);
+    expect(triggerValid({ kind: "webhook", path: "crm/new-lead" })).toBe(true);
+    expect(triggerValid({ kind: "feed", url: "ftp://x" })).toBe(false);
+    expect(triggerValid({ kind: "page-change", url: "https://example.com/prijzen" })).toBe(true);
+  });
+});
+
+describe("newHookToken", () => {
+  it("makes unguessable URL-safe tokens long enough for the contract", () => {
+    const a = newHookToken();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(newHookToken()).not.toBe(a);
   });
 });

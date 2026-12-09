@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CheckCircle2, CircleSlash, Play, TriangleAlert } from "lucide-react";
 import type { EvalMetric } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
@@ -47,9 +48,14 @@ function ResumePanel() {
   );
 }
 
+const AUDIT_PAGE = 100;
+
 export function SecurityTab() {
   const { t, fmt } = useI18n();
   const audit = useApiQuery("audit");
+  const [shown, setShown] = useState(AUDIT_PAGE);
+  const rows = [...(audit.data ?? [])].reverse();
+  const rest = rows.length - shown;
   return (
     <div className="space-y-6">
       <ResumePanel />
@@ -69,7 +75,7 @@ export function SecurityTab() {
             </tr>
           </thead>
           <tbody>
-            {[...(audit.data ?? [])].reverse().map((e) => (
+            {rows.slice(0, shown).map((e) => (
               <tr key={e.seq} className="border-b border-line last:border-0">
                 <td className="tabular px-4 py-2 text-ink-3">{e.seq}</td>
                 <td className="px-4 py-2 text-ink-2">{fmt.dateTime(e.at)}</td>
@@ -84,6 +90,11 @@ export function SecurityTab() {
           </tbody>
         </table>
       </div>
+      {rest > 0 ? (
+        <Button size="sm" onClick={() => setShown((n) => n + AUDIT_PAGE)}>
+          {t("security.showMore", { count: Math.min(rest, AUDIT_PAGE), rest })}
+        </Button>
+      ) : null}
     </div>
   );
 }
