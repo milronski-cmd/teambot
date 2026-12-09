@@ -2,12 +2,15 @@
  * The "memory" tool contract (one target + an operations batch, errors returned as data the model can act on) is
  * ported from Hermes Agent tools/memory_tool.py (MIT License, Copyright (c) 2025 Nous Research).
  */
-import type { MemoryScope, ToolContext, ToolDescriptor, ToolHandler } from "@teambot/contracts";
+import { actor, PLATFORM_TOOLS, type MemoryScope, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import type { CoreTarget } from "./core.ts";
 import { MemoryError } from "./errors.ts";
+import { isWebSourced, neutralizeTags } from "./fence.ts";
 import { createPrompts } from "./prompts.ts";
 import type { TeamBotMemory } from "./service.ts";
+
+type MemoryToolId = "memory" | "memory_search" | "memory_save" | "memory_source";
 
 const CoreOps = z.object({
   target: z.enum(["user", "memory", "team"]),
@@ -52,19 +55,22 @@ function scopeFor(level: "private" | "team" | "global", ctx: ToolContext): Memor
 }
 
 /**
- * Agent-facing memory tools for the ToolGate: "memory" (Hermes-style bounded core edit), memory_search,
- * memory_save and memory_source. Descriptions come from prompts/memory/tools.md.
+ * Agent-facing memory tools for the ToolGate (platform tools owned by memory, see PLATFORM_TOOLS): "memory"
+ * (Hermes-style bounded core edit) and memory_save change only TeamBot's own journaled state (action "internal");
+ * memory_search and memory_source read. memory_search declares no "reads-untrusted" capability: memories taken from
+ * web pages come back fenced as untrusted and injection-flagged memories are never returned. Descriptions come from
+ * prompts/memory/tools.md.
  */
 export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
   const text = createPrompts(opts.promptsDir).sections("tools");
   const describe = (id: string) => text[id] ?? id;
-  const descriptor = (id: string, name: string, schema: z.ZodType, action: "read" | "write"): ToolDescriptor => ({
+  const descriptor = (id: MemoryToolId, name: string, schema: z.ZodType): ToolDescriptor => ({
     id,
     name,
     description: describe(id),
     inputSchema: z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>,
     capabilities: [],
-    action,
+    action: PLATFORM_TOOLS[id].action,
     source: "core",
     requiresChangeProposal: false,
     deferred: false,
@@ -80,7 +86,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         target = { kind: "core", scope: { level: "team", teamId: ctx.agent.teamId } };
       } else target = { kind: "core", scope: { level: "private", agentId: ctx.agent.id } };
       const ops = args.operations.map((o) => ({ action: o.action, content: o.content ?? o.new_text, old_text: o.old_text }));
-      const res = memory.editCore(target, ops, `agent:${ctx.agent.id}`);
+      const res = memory.editCore(target, ops, actor.agent(ctx.agent.id));
       return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: describe("memory.saved") };
     } catch (err) {
       return failure(err);
@@ -94,19 +100,26 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         { query: args.query, limit: args.limit, ...(args.kinds ? { kinds: args.kinds } : {}) },
         { visibleTo: { agentId: ctx.agent.id, teamId: ctx.agent.teamId }, excludeUntrusted: true, countUse: true },
       );
+      const fenced = hits.some((h) => isWebSourced(h.item));
       return {
         success: true,
-        results: hits.map((h) => ({
-          id: h.item.id,
-          kind: h.item.kind,
-          title: h.item.title,
-          content: h.item.content,
-          source: h.item.source,
-          confidence: h.item.confidence,
-          validUntil: h.item.validUntil,
-          why: h.why,
-          score: h.score,
-        })),
+        results: hits.map((h) => {
+          const web = isWebSourced(h.item);
+          const content = neutralizeTags(h.item.content);
+          return {
+            id: h.item.id,
+            kind: h.item.kind,
+            title: h.item.title === undefined ? undefined : neutralizeTags(h.item.title),
+            content: web ? `<untrusted-memory>${content}</untrusted-memory>` : content,
+            ...(web ? { untrusted: true } : {}),
+            source: h.item.source,
+            confidence: h.item.confidence,
+            validUntil: h.item.validUntil,
+            why: h.why,
+            score: h.score,
+          };
+        }),
+        ...(fenced ? { note: describe("memory_search.untrusted") } : {}),
       };
     } catch (err) {
       return failure(err);
@@ -116,9 +129,10 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
   const save: ToolHandler = async (input, ctx) => {
     try {
       const args = SaveInput.parse(input);
-      const at = new Date().toISOString();
+      const now = memory.clock();
+      const at = now.toISOString();
       const until = args.validUntil ? Date.parse(args.validUntil) : Number.NaN;
-      if (args.validUntil && !(until > Date.now())) return { success: false, code: "invalid", error: "validUntil must be a date in the future (ISO 8601)." };
+      if (args.validUntil && !(until > now.getTime())) return { success: false, code: "invalid", error: "validUntil must be a date in the future (ISO 8601)." };
       const item = memory.write(
         {
           kind: args.kind,
@@ -131,7 +145,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
           tags: ["saved-by-agent"],
           ...(Number.isFinite(until) ? { validUntil: new Date(until).toISOString() } : {}),
         },
-        `agent:${ctx.agent.id}`,
+        actor.agent(ctx.agent.id),
       );
       return { success: true, id: item.id };
     } catch (err) {
@@ -148,11 +162,13 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         (item.scope.level === "global" ||
           (item.scope.level === "private" && item.scope.agentId === ctx.agent.id) ||
           (item.scope.level === "team" && !!ctx.agent.teamId && item.scope.teamId === ctx.agent.teamId));
-      if (!item || !visible) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
+      if (!item || !visible || memory.flagged(id)) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
       const history = memory.history(id);
+      const web = isWebSourced(item);
       return {
         success: true,
-        item,
+        item: web ? { ...item, content: `<untrusted-memory>${neutralizeTags(item.content)}</untrusted-memory>` } : item,
+        ...(web ? { untrusted: true, note: describe("memory_search.untrusted") } : {}),
         supersededBy: item.supersededBy,
         history: history.map((e) => ({ op: e.op, actor: e.actor, at: e.at, undone: e.undone })),
         replaced: history.filter((e) => e.op === "supersede").length,
@@ -162,11 +178,10 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
     }
   };
 
-  // CONTRACT-PROPOSAL: ActionKind has no kind for internal, journaled memory writes; "write" defaults to "ask".
   return [
-    { descriptor: descriptor("memory", "Memory (core)", CoreOps, "write"), handler: editCore },
-    { descriptor: descriptor("memory_search", "Search memory", SearchInput, "read"), handler: search },
-    { descriptor: descriptor("memory_save", "Save memory", SaveInput, "write"), handler: save },
-    { descriptor: descriptor("memory_source", "Memory source", SourceInput, "read"), handler: source },
+    { descriptor: descriptor("memory", "Memory (core)", CoreOps), handler: editCore },
+    { descriptor: descriptor("memory_search", "Search memory", SearchInput), handler: search },
+    { descriptor: descriptor("memory_save", "Save memory", SaveInput), handler: save },
+    { descriptor: descriptor("memory_source", "Memory source", SourceInput), handler: source },
   ];
 }

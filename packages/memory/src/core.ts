@@ -4,18 +4,24 @@
  */
 import { existsSync, readdirSync } from "node:fs";
 import {
+  actor as actors,
   Entity,
+  isPersonActor,
   MemoryItem,
   newId,
+  systemClock,
   type AgentRegistry,
+  type Clock,
+  type EmbedKind,
+  type Embeddings,
   type EventBus,
+  type MemoryDraft,
   type MemoryJournalEntry,
   type MemoryKind,
   type MemoryScope,
   type ModelGateway,
 } from "@teambot/contracts";
 import { paths, type Db } from "@teambot/store";
-import type { z } from "zod";
 import { acceptCoreEntry } from "./acceptance.ts";
 import { MemoryError } from "./errors.ts";
 import {
@@ -31,7 +37,7 @@ import {
 } from "./markdown.ts";
 import { closestEntries, findUniqueMatch, spanOccurrences } from "./match.ts";
 import { createPrompts, type Prompts } from "./prompts.ts";
-import { Repo, type Placement, type StoredItem } from "./repo.ts";
+import { embedText, Repo, type Placement, type StoredItem } from "./repo.ts";
 import { canonical, contentHash, normalizeText, sha256, slug, words } from "./text.ts";
 import { scanThreats } from "./threats.ts";
 import { initVectorBackend, type VectorMode } from "./vectors.ts";
@@ -49,10 +55,19 @@ export interface MemoryLimits {
   relatedSimilarity: number;
   /** Default token budget of contextFor (snapshot + recall). */
   contextTokens: number;
-  /** The snapshot stays frozen while an agent keeps getting turns closer together than this (prompt cache). */
+  /**
+   * A session's snapshot stays frozen while its turns come closer together than this (prompt cache); after a longer
+   * pause the next turn gets a fresh one.
+   */
   snapshotIdleMs: number;
   /** Recall count before dream() promotes a fact into core memory. */
   promoteMinUses: number;
+  /** Distinct days with a recall before dream() promotes a fact (one busy conversation is not enough). */
+  promoteMinDays: number;
+  /** A bounded file at or above this share of its limit is consolidated by dream() (cheap model). */
+  consolidateAt: number;
+  /** Journal entries older than this are pruned by dream(), except the newest entry of each existing item. */
+  journalRetentionDays: number;
   /** Unused, unpinned facts/episodes/knowledge older than this fade (validUntil set) during dream(). */
   fadeAfterDays: number;
   /** Max model calls per dream() run. */
@@ -71,6 +86,9 @@ export const DEFAULT_LIMITS: MemoryLimits = {
   contextTokens: 2500,
   snapshotIdleMs: 5 * 60_000,
   promoteMinUses: 3,
+  promoteMinDays: 2,
+  consolidateAt: 0.9,
+  journalRetentionDays: 365,
   fadeAfterDays: 180,
   dreamModelCalls: 20,
   recencyHalfLifeDays: 60,
@@ -95,12 +113,9 @@ export interface MemoryDeps {
   /** "auto" loads sqlite-vec when installed, "js" forces brute-force cosine in JS. */
   vector?: VectorMode;
   limits?: Partial<MemoryLimits>;
-  now?: () => Date;
+  now?: Clock;
   log?: (level: "info" | "warn" | "error", message: string, data?: Record<string, unknown>) => void;
 }
-
-/** A memory item as callers hand it in: schema defaults (confidence, tags, ...) may be left out. */
-export type ItemDraft = Omit<z.input<typeof MemoryItem>, "id" | "createdAt" | "updatedAt"> & { id?: string };
 
 export type JournalOp = MemoryJournalEntry["op"];
 
@@ -129,16 +144,13 @@ export interface EntityInput {
 
 export const isCoreKind = (k: MemoryKind): k is "profile" | "core" => k === "profile" || k === "core";
 
-/** Writes by the user (dashboard, hand edits) may store text again that was forgotten; agents and capture may not. */
-const isUserActor = (actor: string): boolean => actor === "user" || actor.startsWith("user:");
+/** Provenance kind of an entry written by an actor (see the actor naming rule in contracts common.ts). */
+export const sourceKindOf = (by: string): "user" | "agent" | "system" => (isPersonActor(by) ? "user" : by.startsWith("system:") ? "system" : "agent");
 
-function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-  });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
-}
+/** Item state for "did it change since this journal entry?": entity links are derived from the text and backfilled. */
+export const sameState = (a: MemoryItem, b: MemoryItem | undefined): boolean => !!b && canonical({ ...a, entityIds: [] }) === canonical({ ...b, entityIds: [] });
+
+export const isActive = (item: MemoryItem): boolean => !item.validUntil && !item.supersededBy;
 
 interface CachedEntity {
   id: string;
@@ -158,7 +170,7 @@ export class MemoryCore {
   readonly prompts: Prompts;
   readonly limits: MemoryLimits;
   readonly vectorBackend: "sqlite-vec" | "js";
-  readonly clock: () => Date;
+  readonly clock: Clock;
   readonly log: NonNullable<MemoryDeps["log"]>;
 
   private stamps = new Map<string, string | undefined>();
@@ -167,8 +179,13 @@ export class MemoryCore {
   private embedRunning: Promise<void> | undefined;
   private embedFailedAt = 0;
   private embedDown = false;
+  /** Model of the stored vectors searches compare with: the gateway's latest answer, at start what most vectors use. */
   private embedModel: string | undefined;
-  private queryCache = new Map<string, number[]>();
+  private queryCache = new Map<string, { vec: number[]; model: string }>();
+  /** Files whose render failed after a commit, with their entries on disk at that moment (id -> content). */
+  private dirty = new Map<string, Map<string, string>>();
+  private retrying = false;
+  private lock: Promise<void> = Promise.resolve();
 
   constructor(deps: MemoryDeps) {
     this.db = deps.db;
@@ -180,8 +197,19 @@ export class MemoryCore {
     this.prompts = createPrompts(deps.promptsDir);
     this.limits = { ...DEFAULT_LIMITS, ...deps.limits };
     this.vectorBackend = initVectorBackend(deps.db, deps.vector ?? "auto");
-    this.clock = deps.now ?? (() => new Date());
+    this.clock = deps.now ?? systemClock;
     this.log = deps.log ?? ((level, message, data) => (level === "info" ? undefined : console.warn(`[memory] ${message}`, data ?? "")));
+    this.embedModel = this.repo.dominantVectorModel();
+  }
+
+  /** Runs fn after every earlier exclusive section has finished (check-then-write sections must not interleave). */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lock.then(fn);
+    this.lock = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   iso(): string {
@@ -190,16 +218,20 @@ export class MemoryCore {
 
   // ── journal + events ───────────────────────────────────────────────────────────────────
 
-  record(op: JournalOp, itemId: string, before: MemoryItem | undefined, after: MemoryItem | undefined, actor: string, batch?: string): MemoryJournalEntry {
-    const entry: MemoryJournalEntry = { id: newId("mjn"), op, itemId, actor, at: this.iso(), undone: false };
+  record(op: JournalOp, itemId: string, before: MemoryItem | undefined, after: MemoryItem | undefined, by: string, batch?: string): MemoryJournalEntry {
+    const entry: MemoryJournalEntry = { id: newId("mjn"), op, itemId, actor: by, at: this.iso(), undone: false };
     if (before) entry.before = before;
     if (after) entry.after = after;
-    this.repo.addJournal(entry, batch);
+    if (batch) entry.batchId = batch;
+    this.repo.addJournal(entry);
     this.pendingEvents.push({ itemId, op, kind: (after ?? before)?.kind ?? "unknown" });
     return entry;
   }
 
-  /** Runs fn in a transaction, then publishes the journal events and schedules embeddings. */
+  /**
+   * Runs fn in a transaction, then publishes the journal events, schedules embeddings and retries Markdown files
+   * whose earlier render failed.
+   */
   mutate<T>(fn: () => T): T {
     let out: T;
     try {
@@ -212,12 +244,13 @@ export class MemoryCore {
     this.pendingEvents = [];
     for (const data of events) this.events?.publish({ type: "memory.written", data });
     this.scheduleEmbeddings();
+    this.retryRenders();
     return out;
   }
 
   // ── writes ─────────────────────────────────────────────────────────────────────────────
 
-  build(draft: ItemDraft, existing: MemoryItem | undefined): MemoryItem {
+  build(draft: MemoryDraft, existing: MemoryItem | undefined): MemoryItem {
     const at = this.iso();
     let item: MemoryItem;
     try {
@@ -236,10 +269,10 @@ export class MemoryCore {
     return this.linkEntities(item);
   }
 
-  write(draft: ItemDraft, actor: string, opts: WriteOptions = {}): MemoryItem {
+  write(draft: MemoryDraft, actor: string, opts: WriteOptions = {}): MemoryItem {
     const existing = draft.id ? this.repo.byId(draft.id) : undefined;
     const content = (draft.content ?? "").trim();
-    if (!existing || existing.item.content !== content) this.rejectForgotten(content, draft.source?.kind, actor);
+    if (!existing || existing.item.content !== content) this.rejectForgotten(content, actor);
     const item = this.build(draft, existing?.item);
     if (isCoreKind(item.kind) || (existing && isCoreKind(existing.item.kind))) return this.writeCore(item, actor, opts);
     if (item.kind === "lesson" && !opts.bypassAcceptance) this.rejectThreats(item.content);
@@ -252,9 +285,9 @@ export class MemoryCore {
     });
   }
 
-  /** Forgotten content stays forgotten: only the user can store the same text again. */
-  rejectForgotten(content: string, sourceKind: string | undefined, actor: string): void {
-    if (sourceKind === "user" || isUserActor(actor)) return;
+  /** Forgotten content stays forgotten: only the person (isPersonActor) can store the same text again. */
+  rejectForgotten(content: string, by: string): void {
+    if (isPersonActor(by)) return;
     if (this.repo.isForgotten(contentHash(content))) throw new MemoryError("forgotten", "This content was forgotten on request and is not stored again.");
   }
 
@@ -320,11 +353,11 @@ export class MemoryCore {
       this.record(existing ? (opts.op ?? "update") : "create", item.id, existing?.item, s.item, actor, opts.batch);
       return s;
     });
-    for (const f of files) this.renderFile(f);
+    for (const f of files) this.render(f);
     return stored.item;
   }
 
-  supersede(oldId: string, next: ItemDraft, actor: string, opts: WriteOptions = {}): MemoryItem {
+  supersede(oldId: string, next: MemoryDraft, actor: string, opts: WriteOptions = {}): MemoryItem {
     const old = this.repo.byId(oldId);
     if (!old) throw new MemoryError("not-found", `Memory item ${oldId} not found.`);
     if (old.file) this.syncFile(old.file);
@@ -333,7 +366,7 @@ export class MemoryCore {
     if (cur.item.supersededBy) throw new MemoryError("conflict", `Memory item ${oldId} is already superseded by ${cur.item.supersededBy}.`);
     const at = this.iso();
     const { id: _ignored, ...rest } = next;
-    this.rejectForgotten((next.content ?? "").trim(), next.source?.kind, actor);
+    this.rejectForgotten((next.content ?? "").trim(), actor);
     const item = this.build({ ...rest, validFrom: next.validFrom ?? at }, undefined);
     const newFile = isCoreKind(item.kind) ? fileFor(item.kind, item.scope) : undefined;
     if (newFile) this.syncFile(newFile);
@@ -351,7 +384,7 @@ export class MemoryCore {
       this.record("create", item.id, undefined, s.item, actor, opts.batch);
       return s.item;
     });
-    for (const f of new Set([cur.file, newFile])) if (f) this.renderFile(f);
+    for (const f of new Set([cur.file, newFile])) if (f) this.render(f);
     return created;
   }
 
@@ -378,6 +411,7 @@ export class MemoryCore {
           this.record("forget", t.id, undefined, undefined, actor);
           this.pendingEvents[this.pendingEvents.length - 1] = { itemId: t.id, op: "forget", kind: t.kind };
         }
+        this.pruneEntities();
       });
       this.db.exec("INSERT INTO memory_fts(memory_fts) VALUES('optimize')");
     } finally {
@@ -388,7 +422,7 @@ export class MemoryCore {
     } catch {
       // A busy checkpoint only delays removal from the WAL file; the rows are already gone.
     }
-    if (cur?.file) this.renderFile(cur.file);
+    if (cur?.file) this.render(cur.file);
   }
 
   // ── undo ───────────────────────────────────────────────────────────────────────────────
@@ -398,6 +432,7 @@ export class MemoryCore {
     if (!e) throw new MemoryError("not-found", `Journal entry ${journalId} not found.`);
     if (e.undone) throw new MemoryError("conflict", "This change was already undone.");
     if (e.op === "forget") throw new MemoryError("cannot-undo", "Forgotten memory is deleted for real and cannot be restored.");
+    const changedSince = () => new MemoryError("conflict", "The memory item changed after this journal entry; undo the later change first.");
     if (e.op === "create") {
       // Undoing the creation of a superseding item undoes the supersede, so the old item comes back too.
       const prior = this.repo.precedingEntry(e.id);
@@ -405,9 +440,7 @@ export class MemoryCore {
         const succ = this.repo.byId(e.itemId);
         if (succ?.file) this.syncFile(succ.file);
         const now = this.repo.byId(e.itemId);
-        if (now && (!e.after || canonical(now.item) !== canonical(e.after))) {
-          throw new MemoryError("conflict", "The memory item changed after this journal entry; undo the later change first.");
-        }
+        if (now && !sameState(now.item, e.after)) throw changedSince();
         this.undo(prior.id, actor);
         this.repo.markUndone(e.id);
         return;
@@ -421,15 +454,13 @@ export class MemoryCore {
     touch(this.repo.byId(e.itemId), e.before);
     touch(undefined, e.after);
     for (const f of files) this.syncFile(f);
-    const same = (a: MemoryItem, b: MemoryItem | undefined) => !!b && canonical(a) === canonical(b);
-    const changedSince = () => new MemoryError("conflict", "The memory item changed after this journal entry; undo the later change first.");
     const at = this.iso();
     this.mutate(() => {
       const cur = this.repo.byId(e.itemId);
       switch (e.op) {
         case "create": {
           if (cur) {
-            if (!same(cur.item, e.after)) throw changedSince();
+            if (!sameState(cur.item, e.after)) throw changedSince();
             touch(cur);
             this.repo.remove(cur.item.id);
             this.record("delete", cur.item.id, cur.item, undefined, actor);
@@ -441,14 +472,19 @@ export class MemoryCore {
         case "merge":
         case "supersede": {
           if (!cur || !e.before) throw changedSince();
-          if (!same(cur.item, e.after)) throw changedSince();
+          if (!sameState(cur.item, e.after)) throw changedSince();
           const restored: MemoryItem = { ...e.before, updatedAt: at };
-          const s = this.repo.replace(restored, this.placeFor(restored, cur), this.entityNames(restored.entityIds));
+          const successorId = e.op === "supersede" ? e.after?.supersededBy : undefined;
+          const created = successorId ? this.repo.followingEntry(e.id, successorId) : undefined;
+          const succ = successorId && created?.op === "create" && !created.undone ? this.repo.byId(successorId) : undefined;
+          if (succ && !sameState(succ.item, created?.after)) {
+            throw new MemoryError("conflict", "The newer version changed after it replaced this item; undo that change first.");
+          }
+          const place = this.placeFor(restored, cur);
+          if (place.file && isActive(restored)) this.assertFits(restored, place.file, [restored.id, ...(succ ? [succ.item.id] : [])]);
+          const s = this.repo.replace(restored, place, this.entityNames(restored.entityIds));
           touch(cur, restored);
           this.record("update", restored.id, cur.item, s.item, actor);
-          const successor = e.op === "supersede" ? e.after?.supersededBy : undefined;
-          const created = successor ? this.repo.followingEntry(e.id, successor) : undefined;
-          const succ = successor && created?.op === "create" ? this.repo.byId(successor) : undefined;
           if (succ) {
             touch(succ);
             this.repo.remove(succ.item.id);
@@ -460,7 +496,9 @@ export class MemoryCore {
           if (!e.before) throw new MemoryError("cannot-undo", "Nothing to restore.");
           if (cur) throw changedSince();
           const restored: MemoryItem = { ...e.before, updatedAt: at };
-          const s = this.repo.insert(restored, this.placeFor(restored), this.entityNames(restored.entityIds));
+          const place = this.placeFor(restored);
+          if (place.file) this.assertFits(restored, place.file, [restored.id]);
+          const s = this.repo.insert(restored, place, this.entityNames(restored.entityIds));
           touch(s, restored);
           this.record("create", restored.id, undefined, s.item, actor);
           break;
@@ -468,7 +506,26 @@ export class MemoryCore {
       }
       this.repo.markUndone(journalId);
     });
-    for (const f of files) this.renderFile(f);
+    for (const f of files) this.render(f);
+  }
+
+  /** Undo puts an entry back into a bounded file: refused when the file would go over its limit or hold it twice. */
+  private assertFits(item: MemoryItem, file: string, excludeIds: string[]): void {
+    const current = this.repo.listFile(file);
+    const others = current.filter((s) => !excludeIds.includes(s.item.id));
+    const duplicate = others.find((s) => normalizeText(s.item.content) === normalizeText(item.content));
+    if (duplicate) throw new MemoryError("conflict", "Core memory already holds this entry again; there is nothing to restore.", { duplicateId: duplicate.item.id });
+    const limit = this.limitFor(item.kind);
+    const before = charCount(current.map((s) => s.item.content));
+    const after = charCount([...others.map((s) => s.item.content), item.content]);
+    if (after > limit && after > before) {
+      throw new MemoryError("over-budget", `Undo would put ${file} at ${after}/${limit} chars; remove or shorten entries first (${after - limit} chars over).`, {
+        usage: `${before}/${limit}`,
+        limit,
+        needed: after - limit,
+        currentEntries: others.map((s) => s.item.content),
+      });
+    }
   }
 
   undoBatch(batch: string, actor: string): { undone: number; failed: { id: string; error: string }[] } {
@@ -488,11 +545,16 @@ export class MemoryCore {
 
   // ── Markdown mirror ────────────────────────────────────────────────────────────────────
 
-  /** Pulls hand edits of one Markdown file into SQLite (the file wins). Returns the number of changes. */
+  /**
+   * Pulls hand edits of one Markdown file into SQLite (the file wins). Returns the number of changes. For a file whose
+   * last render failed, only what the person changed on disk since then wins; the writes still waiting to be
+   * rendered are kept.
+   */
   syncFile(rel: string): number {
     const abs = absPath(this.memoryDir, rel);
     const stamp = fileStamp(abs);
-    if (stamp !== undefined && this.stamps.get(rel) === stamp) return 0;
+    const base = this.dirty.get(rel);
+    if (stamp !== undefined && this.stamps.get(rel) === stamp && !base) return 0;
     const read = readFileChecked(abs);
     if (!read.ok) {
       this.log("warn", `cannot read ${rel}; keeping the SQLite mirror unchanged`);
@@ -501,11 +563,12 @@ export class MemoryCore {
     const known = this.repo.fileHash(rel);
     const hash = sha256(read.raw);
     if (!read.exists && known === undefined) {
-      if (this.repo.listFile(rel).length > 0) this.renderFile(rel);
+      if (this.repo.listFile(rel).length > 0) this.render(rel);
       return 0;
     }
     if (known === hash) {
       this.stamps.set(rel, stamp);
+      if (base || sha256(this.renderedText(rel)) !== hash) this.render(rel);
       return 0;
     }
     const { kind, scope } = scopeForFile(rel);
@@ -513,39 +576,58 @@ export class MemoryCore {
     const active = this.repo.listFile(rel);
     const at = this.iso();
     let changes = 0;
-    let needsRender = false;
-    this.mutate(() => {
-      const seen = new Set<string>();
-      entries.forEach((entry, idx) => {
-        const position = idx + 1;
-        const cur = entry.id && !seen.has(entry.id) ? this.repo.byId(entry.id) : undefined;
-        if (cur) {
-          seen.add(cur.item.id);
-          const sameScope = canonical(cur.item.scope) === canonical(scope);
-          if (cur.item.content !== entry.content || cur.item.validUntil || cur.item.supersededBy || cur.item.kind !== kind || !sameScope || cur.file !== rel) {
-            const { validUntil: _v, supersededBy: _s, ...base } = cur.item;
-            const next = this.linkEntities({ ...base, kind, scope, content: entry.content, updatedAt: at });
-            const s = this.repo.replace(next, { file: rel, position }, this.entityNames(next.entityIds));
-            this.record("update", next.id, cur.item, s.item, "user:file");
-            changes++;
-          } else if (cur.position !== position) this.repo.setPosition(cur.item.id, position);
-          return;
+    let needsRender = base !== undefined;
+    const fileIds = new Set(entries.flatMap((e) => (e.id ? [e.id] : [])));
+    const wasRetrying = this.retrying;
+    this.retrying = true;
+    try {
+      this.mutate(() => {
+        const seen = new Set<string>();
+        entries.forEach((entry, idx) => {
+          const position = idx + 1;
+          if (!entry.id || !this.repo.byId(entry.id)) {
+            if (entry.id && base?.has(entry.id)) return;
+            const same = active.find((s) => !seen.has(s.item.id) && !fileIds.has(s.item.id) && normalizeText(s.item.content) === normalizeText(entry.content));
+            if (same) {
+              seen.add(same.item.id);
+              needsRender = true;
+              if (same.position !== position) this.repo.setPosition(same.item.id, position);
+              return;
+            }
+          }
+          const cur = entry.id && !seen.has(entry.id) ? this.repo.byId(entry.id) : undefined;
+          if (cur) {
+            seen.add(cur.item.id);
+            if (base?.get(cur.item.id) === entry.content) return;
+            const sameScope = canonical(cur.item.scope) === canonical(scope);
+            if (cur.item.content !== entry.content || cur.item.validUntil || cur.item.supersededBy || cur.item.kind !== kind || !sameScope || cur.file !== rel) {
+              const { validUntil: _v, supersededBy: _s, ...rest } = cur.item;
+              const next = this.linkEntities({ ...rest, kind, scope, content: entry.content, updatedAt: at });
+              const s = this.repo.replace(next, { file: rel, position }, this.entityNames(next.entityIds));
+              this.record("update", next.id, cur.item, s.item, actors.user);
+              changes++;
+            } else if (cur.position !== position) this.repo.setPosition(cur.item.id, position);
+            return;
+          }
+          const item = this.build({ kind, scope, content: entry.content, source: { kind: "user", ref: `file:${rel}`, at }, confidence: 0.95 }, undefined);
+          const s = this.repo.insert(item, { file: rel, position }, this.entityNames(item.entityIds));
+          seen.add(item.id);
+          this.record("create", item.id, undefined, s.item, actors.user);
+          changes++;
+          needsRender = true;
+        });
+        for (const s of active) {
+          if (seen.has(s.item.id) || (base && !base.has(s.item.id))) continue;
+          this.repo.remove(s.item.id);
+          this.record("delete", s.item.id, s.item, undefined, actors.user);
+          changes++;
         }
-        const item = this.build({ kind, scope, content: entry.content, source: { kind: "user", ref: `file:${rel}`, at }, confidence: 0.95 }, undefined);
-        const s = this.repo.insert(item, { file: rel, position }, this.entityNames(item.entityIds));
-        seen.add(item.id);
-        this.record("create", item.id, undefined, s.item, "user:file");
-        changes++;
-        needsRender = true;
       });
-      for (const s of active) {
-        if (seen.has(s.item.id)) continue;
-        this.repo.remove(s.item.id);
-        this.record("delete", s.item.id, s.item, undefined, "user:file");
-        changes++;
-      }
-    });
-    if (needsRender) this.renderFile(rel);
+    } finally {
+      this.retrying = wasRetrying;
+    }
+    this.dirty.delete(rel);
+    if (needsRender) this.render(rel);
     else {
       this.repo.setFileHash(rel, hash, at);
       this.stamps.set(rel, stamp);
@@ -554,12 +636,15 @@ export class MemoryCore {
     return changes;
   }
 
-  /** Writes the active entries of a file from SQLite to Markdown (atomic). */
+  private renderedText(rel: string): string {
+    return renderEntries(this.repo.listFile(rel).map((s) => ({ id: s.item.id, content: s.item.content })));
+  }
+
+  /** Writes the active entries of a file from SQLite to Markdown (atomic). Throws when the file cannot be written. */
   renderFile(rel: string): void {
     const abs = absPath(this.memoryDir, rel);
-    const entries = this.repo.listFile(rel).map((s) => ({ id: s.item.id, content: s.item.content }));
-    const text = renderEntries(entries);
-    if (entries.length === 0 && !existsSync(abs)) {
+    const text = this.renderedText(rel);
+    if (!text && !existsSync(abs)) {
       this.repo.setFileHash(rel, sha256(""), this.iso());
       this.stamps.set(rel, undefined);
       return;
@@ -567,6 +652,38 @@ export class MemoryCore {
     writeFileAtomic(abs, text);
     this.repo.setFileHash(rel, sha256(text), this.iso());
     this.stamps.set(rel, fileStamp(abs));
+  }
+
+  /**
+   * Render after a commit. The change is already stored, so a file that cannot be written (locked by an editor,
+   * indexer or virus scanner) does not fail the call: it is logged once and retried after the next memory write.
+   */
+  render(rel: string): void {
+    try {
+      this.renderFile(rel);
+      this.dirty.delete(rel);
+    } catch (err) {
+      if (!this.dirty.has(rel)) {
+        const read = readFileChecked(absPath(this.memoryDir, rel));
+        this.dirty.set(rel, new Map(read.ok ? parseEntries(read.raw).flatMap((e) => (e.id ? [[e.id, e.content] as const] : [])) : []));
+        this.log("warn", `cannot write ${rel}; the change is stored and the file is written again after the next memory write`, { error: String(err) });
+      }
+    }
+  }
+
+  /** Files whose render failed and are still waiting. */
+  pendingFiles(): string[] {
+    return [...this.dirty.keys()];
+  }
+
+  private retryRenders(): void {
+    if (this.retrying || this.dirty.size === 0) return;
+    this.retrying = true;
+    try {
+      for (const rel of [...this.dirty.keys()]) this.syncFile(rel);
+    } finally {
+      this.retrying = false;
+    }
   }
 
   knownFiles(): string[] {
@@ -601,7 +718,7 @@ export class MemoryCore {
       const accept = (text: string) => {
         const acc = acceptCoreEntry(text);
         if (!acc.ok) throw new MemoryError(acc.code, `${pos}: ${acc.reason}`, acc.match ? { match: acc.match } : {});
-        if (!isUserActor(actor) && this.repo.isForgotten(contentHash(text))) {
+        if (!isPersonActor(actor) && this.repo.isForgotten(contentHash(text))) {
           throw new MemoryError("forgotten", `${pos}: this content was forgotten on request and is not stored again.`);
         }
       };
@@ -668,14 +785,56 @@ export class MemoryCore {
           } else if (w.orig.position !== position) this.repo.setPosition(w.orig.item.id, position);
           return;
         }
-        const item = this.build({ kind, scope, content: w.content, source: { kind: "agent", ref: actor, at }, confidence: 0.8 }, undefined);
+        const person = isPersonActor(actor);
+        const item = this.build({ kind, scope, content: w.content, source: { kind: sourceKindOf(actor), ref: actor, at }, confidence: person ? 0.95 : 0.8 }, undefined);
         const s = this.repo.insert(item, { file, position }, this.entityNames(item.entityIds));
         this.record("create", item.id, undefined, s.item, actor);
         changed++;
       });
     });
-    this.renderFile(file);
+    this.render(file);
     return { usage: `${total}/${limit}`, entryCount: working.length, changed };
+  }
+
+  /**
+   * Applies a consolidation of one bounded file (dream) in one batch: the first entry of each group takes the new
+   * text, the other entries of the group are superseded by it (tag "merged"). Nothing happens when the file changed
+   * since the plan was made. Returns the number of entries rewritten or merged away.
+   */
+  consolidate(file: string, planned: StoredItem[], groups: { content: string; from: number[] }[], by: string, batch: string): number {
+    this.syncFile(file);
+    const current = this.repo.listFile(file);
+    const unchanged = current.length === planned.length && current.every((s, i) => s.item.id === planned[i]!.item.id && s.item.content === planned[i]!.item.content);
+    if (!unchanged) {
+      this.log("info", `skipped consolidating ${file}: it changed meanwhile`);
+      return 0;
+    }
+    const at = this.iso();
+    let changed = 0;
+    this.mutate(() => {
+      const rewrites: [StoredItem, string][] = [];
+      for (const g of groups) {
+        const [first, ...rest] = [...g.from].sort((a, b) => a - b);
+        const keep = current[first!]!;
+        for (const i of rest) {
+          const drop = current[i]!;
+          const after: MemoryItem = { ...drop.item, validUntil: at, supersededBy: keep.item.id, tags: [...new Set([...drop.item.tags, "merged"])], updatedAt: at };
+          const s = this.repo.replace(after, {}, this.entityNames(after.entityIds));
+          this.record("supersede", after.id, drop.item, s.item, by, batch);
+          changed++;
+        }
+        if (keep.item.content !== g.content) rewrites.push([keep, g.content]);
+      }
+      // Recorded after the supersedes, so undoBatch (newest first) shortens nothing back before the merged entries return.
+      for (const [keep, content] of rewrites) {
+        const next = this.linkEntities({ ...keep.item, content, updatedAt: at });
+        const s = this.repo.replace(next, {}, this.entityNames(next.entityIds));
+        this.record("merge", next.id, keep.item, s.item, by, batch);
+        changed++;
+      }
+    });
+    this.render(file);
+    return changed;
   }
 
   // ── entities ───────────────────────────────────────────────────────────────────────────
@@ -689,7 +848,12 @@ export class MemoryCore {
     return this.repo.entities();
   }
 
-  upsertEntity(input: EntityInput): Entity {
+  /**
+   * Creates or updates an entity and links the items whose text names it (their entityIds and search tags include it
+   * from then on). auto: created implicitly (capture, a name in entityIds); such entities are pruned once no item
+   * links to them. An explicit upsert keeps the entity for good.
+   */
+  upsertEntity(input: EntityInput, opts: { auto?: boolean } = {}): Entity {
     const id = input.id ?? `ent_${slug(input.name)}`;
     const cur = this.repo.entity(id);
     const relations = [...(cur?.relations ?? []), ...(input.relations ?? [])].filter(
@@ -697,18 +861,34 @@ export class MemoryCore {
     );
     const e = Entity.parse({
       id,
-      type: input.type ?? cur?.type ?? "other",
+      type: input.type && (input.type !== "other" || !cur) ? input.type : (cur?.type ?? "other"),
       name: input.name || cur?.name || id,
       attributes: { ...(cur?.attributes ?? {}), ...(input.attributes ?? {}) },
       relations,
     });
     const norm = words(e.name).join(" ");
     this.db.tx(() => {
-      this.repo.putEntity(e, norm, this.iso());
-      if (norm.length >= 3) for (const rid of this.repo.ridsMatching(`"${norm}"`)) this.repo.linkEntity(rid, id);
+      this.repo.putEntity(e, norm, this.iso(), opts.auto === true);
+      this.entityCache = undefined;
+      if (norm.length < 3) return;
+      for (const rid of this.repo.ridsMatching(`"${norm}"`)) {
+        const s = this.repo.byRid(rid);
+        if (!s || s.item.entityIds.includes(id)) continue;
+        const item: MemoryItem = { ...s.item, entityIds: [...s.item.entityIds, id] };
+        this.repo.replace(item, {}, this.entityNames(item.entityIds));
+      }
     });
-    this.entityCache = undefined;
     return e;
+  }
+
+  /** Removes implicitly created entities that no item links to and no other entity relates to. */
+  pruneEntities(): number {
+    const targets = new Set(this.repo.entities().flatMap((e) => e.relations.map((r) => r.targetId)));
+    const orphans = this.repo.orphanAutoEntities().filter((id) => !targets.has(id));
+    if (orphans.length === 0) return 0;
+    this.repo.removeEntities(orphans);
+    this.entityCache = undefined;
+    return orphans.length;
   }
 
   /** Resolves entity ids (or names) to existing entities, auto-links entities named in the text. */
@@ -716,11 +896,11 @@ export class MemoryCore {
     const ids = new Set<string>();
     for (const ref of item.entityIds) {
       if (this.repo.entity(ref)) ids.add(ref);
-      else ids.add(this.upsertEntity(ref.startsWith("ent_") ? { id: ref, name: ref.slice(4).replace(/-/g, " ") } : { name: ref }).id);
+      else ids.add(this.upsertEntity(ref.startsWith("ent_") ? { id: ref, name: ref.slice(4).replace(/-/g, " ") } : { name: ref }, { auto: true }).id);
     }
     if (item.kind === "entity") {
       const name = (item.title ?? item.content.split("\n")[0] ?? "").slice(0, 80).trim();
-      if (name) ids.add(this.upsertEntity({ name }).id);
+      if (name) ids.add(this.upsertEntity({ name }, { auto: true }).id);
     }
     const text = ` ${words(`${item.title ?? ""} ${item.content}`).join(" ")} `;
     for (const e of this.cachedEntities()) if (e.norm.length >= 3 && text.includes(` ${e.norm} `)) ids.add(e.id);
@@ -744,14 +924,46 @@ export class MemoryCore {
 
   // ── embeddings ─────────────────────────────────────────────────────────────────────────
 
-  async embeddingModel(): Promise<string> {
-    if (this.embedModel) return this.embedModel;
-    try {
-      this.embedModel = this.models ? await this.models.resolve("embedding") : "none";
-    } catch {
-      this.embedModel = "default";
-    }
+  /** Model of the stored vectors that search, capture and dream compare with (vectors of other models are ignored). */
+  vectorModel(): string | undefined {
     return this.embedModel;
+  }
+
+  /** One embed() call with a deadline; on timeout the request is aborted. */
+  private async embed(texts: string[], kind: EmbedKind, what: string): Promise<Embeddings> {
+    const models = this.models;
+    if (!models) throw new Error("no model gateway");
+    const ms = this.limits.embedTimeoutMs;
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort();
+        reject(new Error(`${what} timed out after ${ms} ms`));
+      }, ms);
+    });
+    try {
+      const res = await Promise.race([models.embed(texts, { kind, signal: ctl.signal }), late]);
+      const ok =
+        typeof res?.model === "string" &&
+        res.model.length > 0 &&
+        Array.isArray(res.vectors) &&
+        res.vectors.length === texts.length &&
+        res.vectors.every((v) => Array.isArray(v) && v.length > 0);
+      if (!ok) throw new Error(`${what} returned no usable vectors`);
+      return res;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Records which model embed() used. A new model means every stored vector is re-embedded lazily. */
+  private noteModel(model: string): boolean {
+    if (model === this.embedModel) return false;
+    if (this.embedModel !== undefined) this.log("info", `embedding model changed from ${this.embedModel} to ${model}; stored memories are re-embedded in the background`);
+    this.embedModel = model;
+    this.queryCache.clear();
+    return true;
   }
 
   private embedBackoff(): boolean {
@@ -781,27 +993,29 @@ export class MemoryCore {
   }
 
   private async runEmbeddings(): Promise<void> {
-    const models = this.models;
-    if (!models) return;
-    const model = await this.embeddingModel();
     const attempted = new Set<number>();
+    let restarted = false;
     for (;;) {
-      const rows = this.repo.missingVectors(model, attempted, 32);
+      const rows = this.repo.missingVectors(this.embedModel, attempted, 32);
       if (rows.length === 0) return;
       for (const r of rows) attempted.add(r.rid);
-      let vecs: number[][];
+      let res: Embeddings;
       try {
-        vecs = await withDeadline(models.embed(rows.map((r) => r.text)), this.limits.embedTimeoutMs, "embedding");
+        res = await this.embed(
+          rows.map((r) => r.text),
+          "passage",
+          "embedding",
+        );
       } catch (err) {
         this.embedFailed("embedding failed", err);
         return;
       }
-      if (vecs.length !== rows.length) {
-        this.embedFailed("embedding returned the wrong number of vectors");
-        return;
-      }
       this.embedWorks();
-      this.db.tx(() => rows.forEach((r, i) => this.repo.putVector(r.rid, model, r.textHash, vecs[i]!)));
+      if (this.noteModel(res.model) && !restarted) {
+        restarted = true;
+        attempted.clear();
+      }
+      this.db.tx(() => rows.forEach((r, i) => this.repo.putVector(r.rid, res.model, r.textHash, res.vectors[i]!)));
     }
   }
 
@@ -812,22 +1026,42 @@ export class MemoryCore {
     while (this.embedRunning) await this.embedRunning;
   }
 
-  async embedQuery(text: string): Promise<number[] | undefined> {
+  /**
+   * Embeds one text (cached). kind "query" for searches; "passage" to compare a text with stored memories
+   * (duplicate checks), which are embedded as passages. A different model than before starts lazy re-embedding.
+   */
+  async embedQuery(text: string, kind: EmbedKind = "query"): Promise<{ vec: number[]; model: string } | undefined> {
     if (!this.models) return undefined;
-    const key = normalizeText(text);
+    const key = `${kind}:${normalizeText(text)}`;
     const hit = this.queryCache.get(key);
     if (hit) return hit;
     if (this.embedBackoff()) return undefined;
     try {
-      const [vec] = await withDeadline(this.models.embed([text]), this.limits.embedTimeoutMs, "query embedding");
-      if (!vec || vec.length === 0) return undefined;
+      const res = await this.embed([text], kind, "query embedding");
       this.embedWorks();
+      if (this.noteModel(res.model)) this.scheduleEmbeddings();
+      const out = { vec: res.vectors[0]!, model: res.model };
       if (this.queryCache.size >= 256) this.queryCache.delete(this.queryCache.keys().next().value!);
-      this.queryCache.set(key, vec);
-      return vec;
+      this.queryCache.set(key, out);
+      return out;
     } catch (err) {
       this.embedFailed("query embedding failed", err);
       return undefined;
     }
+  }
+
+  /** Embeds one stored item right away, so the next duplicate check of the same capture already sees it. */
+  async embedNow(id: string): Promise<void> {
+    const s = this.repo.byId(id);
+    if (!s || !this.models) return;
+    const text = embedText(s.item);
+    const e = await this.embedQuery(text, "passage");
+    if (e) this.repo.putVector(s.rid, e.model, sha256(text), e.vec);
+  }
+
+  /** Journal housekeeping for dream(): entries older than the retention, except each existing item's newest. */
+  pruneJournal(): number {
+    const cutoff = new Date(this.clock().getTime() - this.limits.journalRetentionDays * 86_400_000).toISOString();
+    return this.repo.pruneJournal(cutoff);
   }
 }

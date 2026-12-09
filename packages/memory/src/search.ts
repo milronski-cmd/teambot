@@ -6,8 +6,9 @@ import { estimateTokens, ftsQuery, ftsTerm, jaccard, keywords, normalizeText, we
 import { cosine, fromBlob } from "./vectors.ts";
 
 export interface SearchOptions {
-  /** Agent visibility (global + own private + own team). Derived from q.agentId when absent. */
+  /** Agent visibility (global + own private + own team). Derived from q.agentId (team from the registry) when absent. */
   visibleTo?: { agentId: string; teamId?: string | undefined } | undefined;
+  /** Leave out items flagged as injection. Default: true when searching as an agent, false for the person. */
   excludeUntrusted?: boolean;
   excludeIds?: Set<string>;
   /** Text a hit takes in the prompt; used to count tokens against q.maxTokens. */
@@ -18,6 +19,8 @@ export interface SearchOptions {
 
 const KIND_WEIGHT: Partial<Record<MemoryKind, number>> = { lesson: 1.15, profile: 1.05, core: 1.05, episode: 0.95, knowledge: 0.9 };
 const DAY_MS = 86_400_000;
+/** Longest a search waits for memories written moments ago to get their vectors (they are found by keywords anyway). */
+const PENDING_EMBED_WAIT_MS = 3_000;
 
 export const defaultHitText = (h: MemoryHit): string => (h.item.title ? `${h.item.title}: ${h.item.content}` : h.item.content);
 
@@ -40,15 +43,15 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
   const now = core.iso();
   const nowMs = core.clock().getTime();
   let visibleTo = opts.visibleTo;
-  if (!visibleTo && q.agentId) visibleTo = { agentId: q.agentId, teamId: q.scope?.teamId ?? core.agents?.get(q.agentId)?.teamId };
-  const scope = visibleTo ? { level: q.scope?.level, projectId: q.scope?.projectId } : q.scope;
-  const filter: Filter = { now, kinds: q.kinds, includeExpired: q.includeExpired, visibleTo, scope, excludeUntrusted: opts.excludeUntrusted };
+  if (!visibleTo && q.agentId) visibleTo = { agentId: q.agentId, teamId: core.agents?.get(q.agentId)?.teamId };
+  const excludeUntrusted = opts.excludeUntrusted ?? visibleTo !== undefined;
+  const filter: Filter = { now, kinds: q.kinds, includeExpired: q.includeExpired, visibleTo, scope: q.scope, excludeUntrusted };
   if (!q.kinds || q.kinds.some((k) => k === "core" || k === "profile")) core.syncAll();
-  await withTimeout(core.flush(), 10_000);
 
   const query = q.query.trim();
   const format = opts.format ?? defaultHitText;
   if (!query) return finish(core, browse(core, filter, q.limit), q, format, opts);
+  const [vec] = await Promise.all([core.embedQuery(query, "query"), withTimeout(core.flush(), Math.min(core.limits.embedTimeoutMs, PENDING_EMBED_WAIT_MS))]);
 
   const pool = Math.max(q.limit * 4, 40);
   const cands = new Map<number, { kw: number; sem: number }>();
@@ -63,9 +66,8 @@ export async function hybridSearch(core: MemoryCore, input: z.input<typeof Memor
       cands.set(r.rid, { kw: 0, sem: 0 });
     }
   }
-  const vec = await core.embedQuery(query);
   if (vec) {
-    for (const r of await nearest(core, vec, filter, pool)) {
+    for (const r of nearest(core, vec, filter, pool)) {
       if (r.sim < core.limits.semanticMinScore) continue;
       const c = cands.get(r.rid) ?? { kw: 0, sem: 0 };
       c.sem = r.sim;
@@ -122,13 +124,15 @@ function factors(core: MemoryCore, s: StoredItem, nowMs: number): number {
   return f;
 }
 
-/** Nearest stored vectors for the current embedding model: sqlite-vec in SQL when loaded, else cosine in JS. */
-export async function nearest(core: MemoryCore, vec: number[], filter: Filter, limit: number): Promise<{ rid: number; sim: number }[]> {
-  const model = await core.embeddingModel();
-  if (core.vectorBackend === "sqlite-vec") return core.repo.vectorNearestSql(filter, model, vec, limit);
+/**
+ * Nearest stored vectors made by the same model as the query vector (vectors of another model are never compared):
+ * sqlite-vec in SQL when loaded, else cosine in JS.
+ */
+export function nearest(core: MemoryCore, q: { vec: number[]; model: string }, filter: Filter, limit: number): { rid: number; sim: number }[] {
+  if (core.vectorBackend === "sqlite-vec") return core.repo.vectorNearestSql(filter, q.model, q.vec, limit);
   return core.repo
-    .vectorRows(filter, model, vec.length)
-    .map((r) => ({ rid: r.rid, sim: cosine(vec, fromBlob(r.vec)) }))
+    .vectorRows(filter, q.model, q.vec.length)
+    .map((r) => ({ rid: r.rid, sim: cosine(q.vec, fromBlob(r.vec)) }))
     .sort((a, b) => b.sim - a.sim)
     .slice(0, limit);
 }
@@ -171,8 +175,9 @@ function dedupe(cands: Candidate[]): Candidate[] {
   return kept;
 }
 
+/** Empty query: the most recent items first. */
 function browse(core: MemoryCore, filter: Filter, limit: number): Candidate[] {
-  return core.repo.list(filter, "i.pinned DESC, i.updated_at DESC", limit).map((stored) => ({
+  return core.repo.list(filter, "i.updated_at DESC, i.rid DESC", limit).map((stored) => ({
     stored,
     kw: 0,
     sem: 0,

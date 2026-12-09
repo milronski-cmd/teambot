@@ -1,69 +1,53 @@
-import { Entity, type AgentDefinition, type ChatMessage, type MemoryItem, type MemoryKind, type MemoryScope } from "@teambot/contracts";
+import {
+  actor,
+  CapturedFact,
+  CapturedFacts,
+  CaptureVerdicts,
+  type AgentDefinition,
+  type ChatMessage,
+  type MemoryDraft,
+  type MemoryItem,
+  type MemoryKind,
+  type MemoryScope,
+} from "@teambot/contracts";
 import { z } from "zod";
-import { isCoreKind, type ItemDraft, type MemoryCore } from "./core.ts";
+import { isCoreKind, type MemoryCore } from "./core.ts";
 import { MemoryError } from "./errors.ts";
 import type { Filter, StoredItem } from "./repo.ts";
 import { nearest } from "./search.ts";
 import { contentHash, ftsQuery, jaccard, keywords, numberSignature } from "./text.ts";
 import { scanThreats } from "./threats.ts";
 
-const Candidate = z.object({
-  kind: z.enum(["fact", "profile", "lesson", "episode", "entity"]).catch("fact"),
-  content: z.string().trim().min(3).max(1000),
-  title: z.string().max(120).optional().catch(undefined),
-  confidence: z.number().min(0).max(1).catch(0.6),
-  scope: z.enum(["private", "team", "global"]).catch("private"),
-  fromUser: z.boolean().catch(false),
-  correction: z.boolean().catch(false),
-  entities: z.array(z.object({ name: z.string().trim().min(1).max(120), type: Entity.shape.type.catch("other") })).max(8).catch([]),
-  validUntil: z.string().optional().catch(undefined),
-});
-type Candidate = z.infer<typeof Candidate>;
+/** JSON Schema for a model's structured output, without the meta-schema key some providers refuse. */
+export function responseSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _meta, ...rest } = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
+  return rest;
+}
 
-const CAPTURE_SCHEMA = {
-  type: "object",
-  properties: {
-    items: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          kind: { type: "string", enum: ["fact", "profile", "lesson", "episode", "entity"] },
-          content: { type: "string" },
-          title: { type: "string" },
-          confidence: { type: "number" },
-          scope: { type: "string", enum: ["private", "team", "global"] },
-          fromUser: { type: "boolean" },
-          correction: { type: "boolean" },
-          entities: { type: "array", items: { type: "object", properties: { name: { type: "string" }, type: { type: "string" } }, required: ["name"] } },
-          validUntil: { type: "string" },
-        },
-        required: ["kind", "content"],
-      },
-    },
-  },
-  required: ["items"],
-} as const;
+const CAPTURE_SCHEMA = responseSchema(CapturedFacts);
+const VERDICT_SCHEMA = responseSchema(CaptureVerdicts);
+const Verdict = CaptureVerdicts.shape.verdicts.element;
+export type Relation = z.infer<typeof Verdict>["relation"];
 
-const VERDICT_SCHEMA = {
-  type: "object",
-  properties: {
-    verdicts: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: { index: { type: "integer" }, relation: { type: "string", enum: ["duplicate", "updates", "contradicts", "unrelated"] } },
-        required: ["index", "relation"],
-      },
-    },
-  },
-  required: ["verdicts"],
-} as const;
+const MAX_CANDIDATES = 8;
+const MAX_CONTENT = 1000;
+const MAX_TITLE = 120;
+const MAX_ENTITIES = 8;
 
-const Verdicts = z.object({
-  verdicts: z.array(z.object({ index: z.number().int(), relation: z.enum(["duplicate", "updates", "contradicts", "unrelated"]).catch("unrelated") })).catch([]),
-});
-export type Relation = z.infer<typeof Verdicts>["verdicts"][number]["relation"];
+/** A candidate as the model returned it (contract CapturedFact), cut to the sizes memory stores. */
+function bounded(c: CapturedFact): CapturedFact | undefined {
+  const content = c.content.trim();
+  if (content.length < 3 || content.length > MAX_CONTENT) return undefined;
+  const entities = c.entities
+    .map((e) => ({ ...e, name: e.name.trim().slice(0, MAX_TITLE) }))
+    .filter((e) => e.name)
+    .slice(0, MAX_ENTITIES);
+  const title = c.title?.trim().slice(0, MAX_TITLE);
+  const out: CapturedFact = { ...c, content, entities };
+  if (title) out.title = title;
+  else delete out.title;
+  return out;
+}
 
 /** Start of a user message that corrects the agent (Dutch and English). Used only when no model is available. */
 const CORRECTION =
@@ -107,25 +91,26 @@ export function parseJson(res: { text: string; json?: unknown }): unknown {
 }
 
 /**
- * After a turn: the cheap/local model proposes candidate memories (it may propose nothing), each is checked
- * against what is already known (forgotten, duplicate by hash/embedding/keywords, contradiction by model) and
- * stored with source and confidence. User corrections become lessons. Facts about the user are stored as
- * facts tagged "about-user"; dream() promotes stable ones into USER.md so the bounded profile is never
- * written directly from a single turn.
+ * After a turn: the cheap/local model proposes candidate memories (CapturedFacts; it may propose nothing), each is
+ * checked against what is already known (forgotten, duplicate by hash/embedding/keywords, contradiction by model,
+ * CaptureVerdicts) and stored with source and confidence. User corrections become lessons. Facts about the user are
+ * stored as facts tagged "about-user"; dream() promotes stable ones into USER.md so the bounded profile is never
+ * written directly from a single turn. The checks and writes of all captures run one at a time, and every stored
+ * candidate gets its vector before the next one is checked, so two paraphrases are not both stored.
  */
 export async function captureFromTurn(core: MemoryCore, agent: AgentDefinition, transcript: ChatMessage[], runId: string): Promise<MemoryItem[]> {
   const userTexts = transcript.filter((m) => m.role === "user").map(messageText).map((t) => t.trim()).filter(Boolean);
   if (userTexts.join(" ").length < 8) return [];
   const lastUser = userTexts[userTexts.length - 1] ?? "";
 
-  let candidates: Candidate[] | undefined;
+  let candidates: CapturedFact[] | undefined;
   if (core.models) {
     try {
       const res = await core.models.generate({
         role: "cheap",
         system: core.prompts.render("capture", { agent_name: agent.name, agent_role: agent.role, today: core.iso().slice(0, 10) }),
         messages: [{ role: "user", parts: [{ type: "text", text: renderTranscript(transcript, 12_000) }] }],
-        responseSchema: CAPTURE_SCHEMA as unknown as Record<string, unknown>,
+        responseSchema: CAPTURE_SCHEMA,
         temperature: 0,
         maxOutputTokens: 1500,
         agentId: agent.id,
@@ -134,33 +119,42 @@ export async function captureFromTurn(core: MemoryCore, agent: AgentDefinition, 
       const raw = parseJson(res) as { items?: unknown } | undefined;
       const list = Array.isArray(raw?.items) ? raw.items : [];
       candidates = list.flatMap((c) => {
-        const r = Candidate.safeParse(c);
-        return r.success ? [r.data] : [];
+        const r = CapturedFact.safeParse(c);
+        const b = r.success ? bounded(r.data) : undefined;
+        return b ? [b] : [];
       });
+      if (candidates.length < list.length) core.log("info", "capture: dropped candidates that do not match the CapturedFact schema", { dropped: list.length - candidates.length });
     } catch (err) {
       core.log("warn", "capture model call failed; only direct user corrections are kept", { error: String(err) });
     }
   }
   if (candidates === undefined) {
     candidates = isCorrection(lastUser)
-      ? [Candidate.parse({ kind: "lesson", content: lastUser.slice(0, 1000), confidence: 0.8, fromUser: true, correction: true })]
+      ? [CapturedFact.parse({ kind: "lesson", content: lastUser.slice(0, MAX_CONTENT), confidence: 0.8, fromUser: true, correction: true })]
       : [];
   }
+  if (candidates.length === 0) return [];
 
-  const stored: MemoryItem[] = [];
-  for (const c of candidates.slice(0, 8)) {
-    try {
-      const item = await storeCandidate(core, agent, c, runId);
-      if (item) stored.push(item);
-    } catch (err) {
-      if (!(err instanceof MemoryError)) throw err;
-      core.log("info", "captured candidate rejected", { code: err.code, content: c.content.slice(0, 80) });
+  const list = candidates.slice(0, MAX_CANDIDATES);
+  return core.exclusive(async () => {
+    const stored: MemoryItem[] = [];
+    for (const c of list) {
+      try {
+        const item = await storeCandidate(core, agent, c, runId);
+        if (!item) continue;
+        stored.push(item);
+        await core.embedNow(item.id);
+      } catch (err) {
+        if (!(err instanceof MemoryError)) throw err;
+        core.log("info", "captured candidate rejected", { code: err.code, content: c.content.slice(0, 80) });
+      }
     }
-  }
-  return stored;
+    return stored;
+  });
 }
 
-function draftFor(core: MemoryCore, agent: AgentDefinition, c: Candidate, runId: string): ItemDraft {
+/** Draft without entities: those are created only when the candidate is actually stored. */
+function draftFor(core: MemoryCore, agent: AgentDefinition, c: CapturedFact, runId: string): MemoryDraft {
   const at = core.iso();
   let kind: MemoryKind = c.correction ? "lesson" : c.kind;
   const tags = ["captured"];
@@ -172,15 +166,13 @@ function draftFor(core: MemoryCore, agent: AgentDefinition, c: Candidate, runId:
   } else if (c.scope === "team" && agent.teamId) scope = { level: "team", teamId: agent.teamId };
   else if (c.scope === "global") scope = { level: "global" };
   if (c.correction) tags.push("correction");
-  const entityIds = c.entities.map((e) => core.upsertEntity({ name: e.name, type: e.type }).id);
   const until = c.validUntil ? Date.parse(c.validUntil) : Number.NaN;
-  const draft: ItemDraft = {
+  const draft: MemoryDraft = {
     kind,
     scope,
     content: c.content,
     source: { kind: c.fromUser || c.correction ? "user" : "agent", ref: `run:${runId}`, title: agent.name, at },
     confidence: c.correction ? Math.max(c.confidence, 0.85) : c.confidence,
-    entityIds,
     tags,
     validFrom: at,
   };
@@ -190,20 +182,28 @@ function draftFor(core: MemoryCore, agent: AgentDefinition, c: Candidate, runId:
   return draft;
 }
 
+/** Entities the candidate names, created (implicitly) right before it is written. */
+function withEntities(core: MemoryCore, draft: MemoryDraft, c: CapturedFact): MemoryDraft {
+  const entityIds = c.entities.map((e) => core.upsertEntity({ name: e.name, type: e.type }, { auto: true }).id);
+  return entityIds.length > 0 ? { ...draft, entityIds } : draft;
+}
+
 export interface Neighbour {
   stored: StoredItem;
   sim: number;
+  /** sim is an embedding cosine (else keyword overlap, which needs other thresholds). */
+  semantic: boolean;
 }
 
 /** Existing items most similar to text: by embedding when available, else by keyword overlap. */
 export async function neighbours(core: MemoryCore, text: string, filter: Filter, k: number): Promise<Neighbour[]> {
-  const vec = await core.embedQuery(text);
+  const vec = await core.embedQuery(text, "passage");
   if (vec) {
-    const rows = await nearest(core, vec, filter, k);
+    const rows = nearest(core, vec, filter, k);
     const items = core.repo.byRids(rows.map((r) => r.rid));
     return rows.flatMap((r) => {
       const stored = items.get(r.rid);
-      return stored ? [{ stored, sim: r.sim }] : [];
+      return stored ? [{ stored, sim: r.sim, semantic: true }] : [];
     });
   }
   const match = ftsQuery(text);
@@ -214,7 +214,7 @@ export async function neighbours(core: MemoryCore, text: string, filter: Filter,
   return rows
     .flatMap((r) => {
       const stored = items.get(r.rid);
-      return stored ? [{ stored, sim: jaccard(words, keywords(stored.item.content)) }] : [];
+      return stored ? [{ stored, sim: jaccard(words, keywords(stored.item.content)), semantic: false }] : [];
     })
     .sort((a, b) => b.sim - a.sim)
     .slice(0, k);
@@ -228,15 +228,18 @@ export async function relations(core: MemoryCore, content: string, existing: Mem
       role: "cheap",
       system: core.prompts.render("contradiction"),
       messages: [{ role: "user", parts: [{ type: "text", text: `NEW: ${content}\n\nEXISTING:\n${list}` }] }],
-      responseSchema: VERDICT_SCHEMA as unknown as Record<string, unknown>,
+      responseSchema: VERDICT_SCHEMA,
       temperature: 0,
       maxOutputTokens: 400,
       ...(agentId ? { agentId } : {}),
       ...(runId ? { runId } : {}),
     });
-    const parsed = Verdicts.safeParse(parseJson(res));
+    const raw = parseJson(res) as { verdicts?: unknown } | undefined;
     const out: Relation[] = existing.map(() => "unrelated");
-    if (parsed.success) for (const v of parsed.data.verdicts) if (v.index >= 1 && v.index <= out.length) out[v.index - 1] = v.relation;
+    for (const v of Array.isArray(raw?.verdicts) ? raw.verdicts : []) {
+      const r = Verdict.safeParse(v);
+      if (r.success && r.data.index >= 1 && r.data.index <= out.length) out[r.data.index - 1] = r.data.relation;
+    }
     return out;
   } catch (err) {
     core.log("warn", "contradiction check failed; storing without it", { error: String(err) });
@@ -251,16 +254,16 @@ export function mayOverride(next: { confidence: number; fromUser: boolean }, old
   return next.confidence >= old.confidence - 0.15;
 }
 
-async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: Candidate, runId: string): Promise<MemoryItem | undefined> {
+async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: CapturedFact, runId: string): Promise<MemoryItem | undefined> {
   if (core.repo.isForgotten(contentHash(c.content))) return undefined;
   if (scanThreats(c.content, "strict").length > 0) return undefined;
   const draft = draftFor(core, agent, c, runId);
-  const actor = `capture:${agent.id}`;
+  const by = actor.system("memory");
   const filter: Filter = { now: core.iso(), visibleTo: { agentId: agent.id, teamId: agent.teamId } };
   if (core.repo.findByHash(contentHash(c.content), filter).length > 0) return undefined;
 
   const near = await neighbours(core, c.content, filter, 5);
-  const vectors = core.models !== undefined && near.length > 0;
+  const vectors = near[0]?.semantic === true;
   const dupAt = vectors ? core.limits.duplicateSimilarity : 0.8;
   const relAt = vectors ? core.limits.relatedSimilarity : 0.3;
   const sig = numberSignature(c.content);
@@ -275,14 +278,14 @@ async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: Candi
     if (target) {
       if (!mayOverride({ confidence: draft.confidence ?? 0.7, fromUser: c.fromUser || c.correction }, target)) return undefined;
       // The new version takes the old one's place: a shared fact corrected in one agent's chat stays shared.
-      const next: ItemDraft = isCoreKind(target.kind) ? { ...draft, kind: target.kind, scope: target.scope } : { ...draft, scope: target.scope };
+      const next: MemoryDraft = isCoreKind(target.kind) ? { ...draft, kind: target.kind, scope: target.scope } : { ...draft, scope: target.scope };
       try {
-        return core.supersede(target.id, next, actor);
+        return core.supersede(target.id, withEntities(core, next, c), by);
       } catch (err) {
         if (!(err instanceof MemoryError)) throw err;
-        return core.write({ ...draft, tags: [...(draft.tags ?? []), `contradicts:${target.id}`] }, actor);
+        return core.write(withEntities(core, { ...draft, tags: [...(draft.tags ?? []), `contradicts:${target.id}`] }, c), by);
       }
     }
   }
-  return core.write(draft, actor);
+  return core.write(withEntities(core, draft, c), by);
 }

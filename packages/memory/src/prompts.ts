@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 export const DEFAULT_PROMPTS_DIR = fileURLToPath(new URL("../../../prompts/memory/", import.meta.url));
 
-export type PromptName = "capture" | "contradiction" | "lessons" | "snapshot" | "recall" | "tools";
+export type PromptName = "capture" | "contradiction" | "lessons" | "consolidate" | "snapshot" | "recall" | "untrusted" | "tools";
 
 export interface Prompts {
   /** The prompt file with {{name}} placeholders filled in. */
