@@ -122,7 +122,8 @@
     "approve": "Approve",
     "deny": "Deny",
     "scope": "Applies to",
-    "decidedVia": "via {via}, {when}"
+    "decidedVia": "via {via}, {when}",
+    "input": "What exactly happens"
   },
   "approvalKind": {
     "tool-call": "Action",

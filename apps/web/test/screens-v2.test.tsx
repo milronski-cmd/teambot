@@ -254,3 +254,32 @@ describe("Chat cards from the engine", () => {
     expect((await mock.api.call("getTask", { params: { id: "tsk_compet" } })).task.status).toBe("running");
   });
 });
+
+describe("Approval details", () => {
+  it("shows the exact input of a gated tool call next to the gate's explanation", async () => {
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const { ServicesContext } = await import("../src/api/hooks.ts");
+    const { I18nProvider } = await import("../src/i18n/i18n.tsx");
+    const { LiveReplies } = await import("../src/live/live-replies.ts");
+    const { ApprovalItem } = await import("../src/components/approval.tsx");
+    const { createMockBackend } = await import("../src/mock/backend.ts");
+    const mock = createMockBackend();
+    const approval = {
+      id: "apr_gate", agentId: "agt_mila", kind: "tool-call" as const, title: "Mila wil site_publish gebruiken",
+      explanation: "Volgens het beleid moet je dit eerst goedkeuren.", status: "pending" as const, createdAt: new Date().toISOString(),
+      payload: { source: "tool-gate", toolId: "site_publish", input: { page: "/", title: "Zonnepanelen vergelijken | example.nl" } },
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ServicesContext.Provider value={{ api: mock.api, events: mock.events, replies: new LiveReplies(), demo: true, liveUrl: () => undefined }}>
+          <I18nProvider locale="nl">
+            <ApprovalItem approval={approval} />
+          </I18nProvider>
+        </ServicesContext.Provider>
+      </QueryClientProvider>,
+    );
+    const details = screen.getByLabelText("Wat er precies gebeurt");
+    expect(within(details).getByText("title")).toBeInTheDocument();
+    expect(within(details).getByText("Zonnepanelen vergelijken | example.nl")).toBeInTheDocument();
+  });
+});

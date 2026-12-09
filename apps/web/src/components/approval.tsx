@@ -12,6 +12,13 @@ import { toast } from "./toaster.tsx";
 
 type Scope = NonNullable<Approval["scope"]>;
 
+/** The exact input of a gated tool call (the gate puts it in payload.input), so the person sees what they approve. */
+function toolInput(a: Approval): [string, string][] {
+  const input = a.kind === "tool-call" ? a.payload.input : undefined;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return [];
+  return Object.entries(input as Record<string, unknown>).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]);
+}
+
 /** One approval request with its plain-language reason; approve once / for this task / always for this agent, or deny. */
 export function ApprovalItem({ approval, compact = false, className }: { approval: Approval; compact?: boolean; className?: string }) {
   const { t, fmt } = useI18n();
@@ -24,6 +31,7 @@ export function ApprovalItem({ approval, compact = false, className }: { approva
     onError: (err) => toast({ title: t("approval.failed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
   const pending = approval.status === "pending";
+  const input = pending ? toolInput(approval) : [];
   const send = (approve: boolean) => decide.mutate({ params: { id: approval.id }, body: { approve, scope } });
 
   return (
@@ -40,6 +48,16 @@ export function ApprovalItem({ approval, compact = false, className }: { approva
             {agent?.name ?? approval.agentId} · <time dateTime={approval.createdAt}>{fmt.relative(approval.createdAt)}</time>
           </p>
           <p className={cn("mt-2 text-[13px] leading-relaxed text-ink-2", compact && "line-clamp-2")}>{approval.explanation}</p>
+          {input.length ? (
+            <dl aria-label={t("approval.input")} className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-lg bg-sunken px-3 py-2 text-xs">
+              {(compact ? input.slice(0, 3) : input).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-ink-3">{k}</dt>
+                  <dd className={cn("break-words font-mono text-ink-2", compact ? "truncate" : "line-clamp-6")}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
           {pending ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" onClick={() => send(true)} disabled={decide.isPending}>
