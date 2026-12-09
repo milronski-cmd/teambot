@@ -121,13 +121,29 @@ workspace-pakketten in `app.asar`. `scripts/bundle.ts` maakt daarom `dist/main.m
   bronbestand onder `resources/` (`relocateImportMeta`); een ander gebruik van `import.meta` laat de build falen.
 - Wat die pakketten naast hun bron lezen (i18n-JSON, `packages/mcp/bin`, …) komt op dezelfde paden in `resources/`.
 - Wat niet te bundelen is (`ENGINE_EXTERNALS`: `playwright-core`, `sqlite-vec` met `vec0.dll`,
-  `@huggingface/transformers` met `onnxruntime-node` en `sharp`) gaat met zijn hele afhankelijkheidsboom naar
+  `@huggingface/transformers` met `onnxruntime-node`) gaat met zijn hele afhankelijkheidsboom naar
   `resources/node_modules`, in de structuur die Node's opzoekregels verwachten (een tweede versie genest onder wie
   hem nodig heeft); het staging-script controleert dat elke `require` iets vindt. Het zijn N-API-modules of laadbare
   extensies: geen rebuild voor Electron nodig. `onnxruntime-web` (al in de node-build van transformers ingebakken)
-  en de binaries voor andere platforms gaan niet mee.
+  en de binaries voor andere platforms gaan niet mee. `sharp` gaat ook niet mee (`ENGINE_STUBS`): transformers.js laadt
+  het alleen voor afbeeldingen, TeamBot geeft lokale modellen alleen tekst, en sharp's kant-en-klare libvips (20 MB)
+  bevat LGPL-3.0-bibliotheken waarvan het npm-pakket de licentieteksten en bronnen niet meelevert. Een stub van een
+  paar regels neemt zijn plaats in; wie hem aanroept krijgt een duidelijke fout.
 - electron-builder laat een map `node_modules` bovenaan een `from` stilletjes vallen; daarom staat
   `dist/engine/node_modules` apart in `extraResources`.
+- **Licenties** (`src/licenses.ts`): de bundelstap schrijft `dist/licenses/THIRD_PARTY_LICENSES.txt` (in de app
+  `resources/licenses/THIRD_PARTY_LICENSES.txt`) met elk npm-pakket waarvan de app code meedraagt: de drie bundels
+  (uit de esbuild-metafile, alleen invoer met bytes in de uitvoer), `resources/node_modules` en het dashboard
+  (`apps/web/dist/bundled-packages.json`, geschreven door een Vite-plugin; daarom eerst het dashboard bouwen). Per
+  pakket: naam, versie, de licentie waaronder we het gebruiken, repository, auteur en de volledige LICENSE-, NOTICE-
+  en third-party-notice-bestanden; ontbreekt een bestand, dan volgt de standaardtekst (MIT, Apache-2.0) één keer
+  achteraan. Ook de `THIRD_PARTY_NOTICES.md` van elk eigen pakket (overgenomen code) staat erin. Toegestaan:
+  `0BSD`, `Apache-2.0`, `BlueOak-1.0.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC-BY-4.0`, `CC0-1.0`, `ISC`, `MIT`, `MIT-0`, `MPL-2.0`
+  (bestandsniveau, ongewijzigd, bron via de repository), `Python-2.0`, `Unlicense`, `Zlib`; bij "A OR B" telt de eerste
+  toegestane. GPL, LGPL, AGPL, EUPL, SSPL, niet-commercieel en source-available, "SEE LICENSE IN", een onbekende of
+  ontbrekende licentie, of een pakket zonder licentiebestand waarvoor we geen standaardtekst hebben: de pack stopt en
+  noemt elk pakket. Electron en Chromium leveren `LICENSE.electron.txt` en `LICENSES.chromium.html` naast
+  `TeamBot.exe`. Het dashboard toont alles onder Instellingen › Algemeen › Licenties (`GET /api/v1/licenses`).
 
 ## Factories en deps (`src/index.ts`)
 

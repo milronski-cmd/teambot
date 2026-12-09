@@ -19,6 +19,7 @@ files:
   - dist/**
   - "!dist/**/*.map"
   - "!dist/engine/**"
+  - "!dist/licenses/**"
   - i18n/**
   - package.json
   - "!**/node_modules/**"
@@ -41,6 +42,10 @@ extraResources:
     to: win-hotkey.ps1
   - from: ../web/dist
     to: web
+    # The dashboard build's package list feeds THIRD_PARTY_LICENSES.txt; the app does not need it.
+    filter:
+      - "**/*"
+      - "!bundled-packages.json"
   - from: ../../prompts
     to: prompts
   - from: ../../templates
@@ -53,6 +58,11 @@ extraResources:
     to: licenses/TeamBot-NOTICE.txt
   - from: THIRD_PARTY_NOTICES.md
     to: licenses/desktop-THIRD_PARTY_NOTICES.md
+  # scripts/bundle.ts: every npm package the app carries with its licence text (src/licenses.ts); the engine serves it
+  # to the dashboard (GET /api/v1/licenses). Electron's own LICENSE.electron.txt and LICENSES.chromium.html sit next
+  # to TeamBot.exe.
+  - from: dist/licenses/THIRD_PARTY_LICENSES.txt
+    to: licenses/THIRD_PARTY_LICENSES.txt
 
 # No auto-update yet: OpenMausBot's Windows updater broke repeatedly (#4353, #6532). Updates come as a new
 # installer until builds are signed; see README "Ondertekenen en updates".

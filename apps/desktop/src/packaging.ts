@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 /**
@@ -44,6 +44,38 @@ export const ENGINE_EXTERNALS = [
 
 /** Dependencies never shipped: transformers.js' Node build already contains onnxruntime-web (140 MB as a package). */
 export const ENGINE_OMIT: readonly string[] = ["onnxruntime-web"];
+
+export interface EngineStub {
+  name: string;
+  /** Thrown when anything calls the stub. */
+  message: string;
+  /** Why it is not shipped (README, THIRD_PARTY_LICENSES.txt). */
+  reason: string;
+}
+
+/**
+ * Dependencies an external imports but TeamBot never calls: a stub module takes their place in resources/node_modules.
+ * transformers.js imports sharp at load for image inputs; TeamBot only embeds text. sharp's prebuilt libvips for
+ * Windows (20 MB) links LGPL-3.0 libraries whose licence texts and sources its npm package does not carry, so the
+ * licence check (src/licenses.ts) refuses it.
+ */
+export const ENGINE_STUBS: readonly EngineStub[] = [
+  {
+    name: "sharp",
+    message: "sharp is not part of TeamBot: local models take text, not images",
+    reason: "transformers.js loads it for image inputs only; TeamBot embeds text, and sharp's prebuilt libvips carries LGPL-3.0 libraries",
+  },
+];
+
+/** The stub package: a CommonJS function (truthy for `import x from`) that throws when called. */
+export function writeStub(dir: string, stub: EngineStub): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name: stub.name, version: "0.0.0-teambot-stub", private: true, main: "index.cjs", description: `Stands in for ${stub.name} in the packed TeamBot: ${stub.reason}` }, null, 2)}\n`);
+  writeFileSync(
+    join(dir, "index.cjs"),
+    `"use strict";\nfunction stub() {\n  throw new Error(${JSON.stringify(stub.message)});\n}\nmodule.exports = stub;\nmodule.exports.default = stub;\n`,
+  );
+}
 
 /** Engine sources whose import.meta is rewritten: apps/server and the workspace packages (repo-relative, "/"). */
 export const isEngineSource = (repoRelPath: string): boolean => /^(apps\/server|packages\/[^/]+)\/src\/.+\.ts$/.test(repoRelPath);
@@ -135,6 +167,8 @@ export interface StageEngineInput {
   outDir: string;
   externals?: readonly { name: string; requiredBy: string }[];
   omit?: readonly string[];
+  /** Written as a stub module instead of copied (with nothing they depend on). */
+  stubs?: readonly EngineStub[];
   /** Platform of the packed app: native binaries for other platforms are left out. */
   target?: { platform: string; arch: string };
 }
@@ -176,9 +210,11 @@ const PRUNE: Record<string, (dir: string, target: { platform: string; arch: stri
  * every packages/* (i18n, bin, package.json) at their repo paths, and the external packages with their dependencies
  * as one node_modules tree (hoisted where versions agree, nested where they differ), checked by Node's lookup rules.
  */
-export function stageEngineFiles(input: StageEngineInput): { files: number; packages: StagedPackage[] } {
+export function stageEngineFiles(input: StageEngineInput): { files: number; packages: StagedPackage[]; stubs: string[] } {
   const target = input.target ?? { platform: process.platform, arch: process.arch };
   const omit = new Set(input.omit ?? []);
+  const stubs = new Map((input.stubs ?? []).map((s) => [s.name, s]));
+  const stubbed = new Set<string>();
   rmSync(input.outDir, { recursive: true, force: true });
   mkdirSync(input.outDir, { recursive: true });
 
@@ -207,6 +243,12 @@ export function stageEngineFiles(input: StageEngineInput): { files: number; pack
   while (queue.length > 0) {
     const next = queue.shift()!;
     if (omit.has(next.name)) continue;
+    const stub = stubs.get(next.name);
+    if (stub) {
+      if (!stubbed.has(next.name)) writeStub(join(input.outDir, "node_modules", ...next.name.split("/")), stub);
+      stubbed.add(next.name);
+      continue;
+    }
     const src = findInstalled(next.name, next.fromSrc);
     if (!src) {
       if (next.optional) continue;
@@ -228,7 +270,7 @@ export function stageEngineFiles(input: StageEngineInput): { files: number; pack
   for (const [dest, pkg] of staged) {
     const manifest = readManifest(pkg.src);
     for (const dep of [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.optionalDependencies ?? {})]) {
-      if (omit.has(dep)) continue;
+      if (omit.has(dep) || stubbed.has(dep)) continue;
       const want = findInstalled(dep, pkg.src);
       if (!want) continue;
       const got = lookup(dep, dest);
@@ -237,5 +279,5 @@ export function stageEngineFiles(input: StageEngineInput): { files: number; pack
   }
 
   const packages = [...staged].map(([dest, p]) => ({ name: p.name, version: p.version, path: relative(input.outDir, dest).split(sep).join("/") }));
-  return { files, packages };
+  return { files, packages, stubs: [...stubbed].sort() };
 }

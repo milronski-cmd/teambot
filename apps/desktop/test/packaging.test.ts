@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { build } from "esbuild";
-import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+import { createRequire } from "node:module";
+import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_STUBS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
 import { tempDirs } from "./temp-dirs.ts";
 
 const resourcesDir = tempDirs("tb-desktop-banner-");
@@ -108,6 +109,29 @@ describe("engine bundle: staged files", () => {
     expect(existsSync(join(bin, "win32", "x64", "binding.node"))).toBe(true);
     expect(existsSync(join(bin, "win32", "arm64"))).toBe(false);
     expect(existsSync(join(bin, "linux"))).toBe(false);
+  });
+
+  it("writes a stub for a dependency the app never calls, and ships nothing it depends on", () => {
+    const repo = repoDir();
+    const store = join(repo, "node_modules", ".pnpm");
+    const real = (id: string, name: string) => join(store, id, "node_modules", ...name.split("/"));
+    mkdirSync(join(repo, "apps", "server"), { recursive: true });
+    pkg(join(repo, "packages", "providers"), "@teambot/providers", "5.0.0");
+    pkg(real("tf@1.0.0", "tf"), "tf", "1.0.0", { dependencies: { sharp: "^1" } });
+    pkg(real("sharp@1.0.0", "sharp"), "sharp", "1.0.0", { dependencies: { "native-lgpl": "^1" } });
+    pkg(real("native-lgpl@1.0.0", "native-lgpl"), "native-lgpl", "1.0.0");
+    link(real("sharp@1.0.0", "sharp"), join(store, "tf@1.0.0", "node_modules", "sharp"));
+    link(real("native-lgpl@1.0.0", "native-lgpl"), join(store, "sharp@1.0.0", "node_modules", "native-lgpl"));
+    link(real("tf@1.0.0", "tf"), join(repo, "packages", "providers", "node_modules", "tf"));
+
+    const out = join(repo, "out");
+    const staged = stageEngineFiles({ repoRoot: repo, outDir: out, externals: [{ name: "tf", requiredBy: "packages/providers" }], stubs: ENGINE_STUBS });
+    expect(staged.packages.map((p) => p.path)).toEqual(["node_modules/tf"]);
+    expect(staged.stubs).toEqual(["sharp"]);
+    expect(existsSync(join(out, "node_modules", "native-lgpl"))).toBe(false);
+    const sharp = createRequire(join(out, "node_modules", "tf", "package.json"))("sharp") as () => unknown;
+    expect(typeof sharp).toBe("function");
+    expect(() => sharp()).toThrow(/sharp is not part of TeamBot/);
   });
 
   it("stops when an external package is not installed", () => {

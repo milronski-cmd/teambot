@@ -1,9 +1,10 @@
 import { build, type Plugin } from "esbuild";
 import { readFile } from "node:fs/promises";
-import { rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_OMIT, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+import { bundledRoots, thirdPartyLicenses, webBundledRoots } from "../src/licenses.ts";
+import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_OMIT, ENGINE_STUBS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
 
 /**
  * Packaging step only (dev runs the .ts sources directly): Node does not strip types in files under node_modules,
@@ -11,6 +12,9 @@ import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGIN
  * dist/main.mjs (Electron main), dist/engine-host.mjs (utilityProcess) and dist/server.mjs (the engine with its
  * platform packages). dist/engine/ becomes resources/ next to app.asar: the files the engine reads relative to its
  * sources, and the packages it keeps external (native code) as node_modules.
+ * dist/licenses/THIRD_PARTY_LICENSES.txt lists every npm package the app carries (the three bundles,
+ * resources/node_modules and the dashboard in resources/web, so the dashboard must be built first) with its licence;
+ * the step stops when a package's licence is unknown or one we cannot ship (src/licenses.ts).
  * TEAMBOT_SERVER_ENTRY overrides the server entry (default: scripts/engine-entry.ts).
  */
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -52,5 +56,21 @@ const result = await build({
 const deprecated = deprecatedBuiltinImports(result.metafile);
 if (deprecated.length > 0) throw new Error(`bundled code loads a deprecated Node builtin (a warning at every start):\n${deprecated.join("\n")}`);
 
-const staged = stageEngineFiles({ repoRoot, outDir: join(root, "dist", "engine"), externals: ENGINE_EXTERNALS, omit: ENGINE_OMIT });
-console.log(`engine files: ${staged.files} workspace files, ${staged.packages.length} packages in node_modules`);
+const engineDir = join(root, "dist", "engine");
+const staged = stageEngineFiles({ repoRoot, outDir: engineDir, externals: ENGINE_EXTERNALS, omit: ENGINE_OMIT, stubs: ENGINE_STUBS });
+console.log(`engine files: ${staged.files} workspace files, ${staged.packages.length} packages in node_modules, stubs for ${staged.stubs.join(", ") || "none"}`);
+
+const licenses = thirdPartyLicenses({
+  repoRoot,
+  product: "TeamBot",
+  version: (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version,
+  stubs: ENGINE_STUBS.filter((s) => staged.stubs.includes(s.name)),
+  roots: [
+    ...bundledRoots(result.metafile, root).map((dir) => ({ dir, shippedIn: "app" as const })),
+    ...staged.packages.map((p) => ({ dir: join(engineDir, ...p.path.split("/")), shippedIn: "engine-modules" as const })),
+    ...webBundledRoots(join(repoRoot, "apps", "web")).map((dir) => ({ dir, shippedIn: "dashboard" as const })),
+  ],
+});
+mkdirSync(join(root, "dist", "licenses"), { recursive: true });
+writeFileSync(join(root, "dist", "licenses", "THIRD_PARTY_LICENSES.txt"), licenses.text);
+console.log(`third-party licences: ${licenses.packages.length} packages in dist/licenses/THIRD_PARTY_LICENSES.txt`);
