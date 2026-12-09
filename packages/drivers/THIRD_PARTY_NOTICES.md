@@ -9,7 +9,8 @@ reduced for TeamBot's contracts); each carries a header naming its sources.
 | TeamBot file | Adapted from (OpenMausBot) |
 |---|---|
 | `src/claude.ts` | `server/drivers/claude.ts`, `server/drivers/claude-limits.ts`, `server/drivers/claude-turn-result.ts`, `server/drivers/claude-auth-status.ts` |
-| `src/codex.ts` | `server/drivers/codex.ts`, `server/drivers/codex-mcp-mount.ts`, `server/drivers/codex-approval-config.ts` |
+| `src/claude-cost.ts` | `server/drivers/claude-cost-history.ts` |
+| `src/codex.ts` | `server/drivers/codex.ts`, `server/drivers/codex-mcp-mount.ts`, `server/drivers/codex-mcp-startup.ts`, `server/drivers/codex-approval-config.ts` |
 | `src/acp.ts` | `server/drivers/acp/core.ts`, `server/drivers/acp/steer.ts`, `server/drivers/acp/prompt-usage.ts`, `server/drivers/acp/hermes.ts`, `server/drivers/turn-mcp.ts` |
 | `src/proc.ts` | `server/env-path.ts` (npm/pnpm cmd-shim parsing, fallback install folders) |
 

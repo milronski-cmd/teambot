@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
 import { acpMcpServers, acpPromptUsage, acpToolId, createAcpDriver } from "../src/acp.ts";
-import type { AcpAgentConfig, ManagedDriver } from "../src/types.ts";
-import { nodeLaunch, readLog, request, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
+import type { AcpAgentConfig, ExternalAgentDriver } from "../src/types.ts";
+import { teamBotMount } from "../src/shared.ts";
+import { nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
-const drivers: ManagedDriver[] = [];
+const drivers: ExternalAgentDriver[] = [];
 afterEach(async () => {
   await Promise.all(drivers.splice(0).map((d) => d.close()));
 });
@@ -57,6 +58,53 @@ describe("acp driver", () => {
       { outcome: "selected", optionId: "no" },
       { outcome: "cancelled" },
     ]);
+  });
+
+  it("pre-approves TeamBot's MCP tools, but asks for a native edit of a file named like the server", async () => {
+    const { driver, log } = make();
+    const mcp = request({ input: "[mcpperm]" });
+    await driver.run(mcp.req);
+    expect(mcp.permissions).toHaveLength(0);
+    const native = request({ input: "[native-teambot]", onPermission: async () => false });
+    await driver.run(native.req);
+    expect(native.events).toContainEqual({ type: "tool-call", callId: "p1", toolId: "edit", input: { path: "teambot.md" } });
+    expect(readLog(log).filter((e) => e.kind === "permission").map((e) => e.answer.outcome)).toEqual([
+      { outcome: "selected", optionId: "once" },
+      { outcome: "selected", optionId: "no" },
+    ]);
+  });
+
+  it("uses TeamBot's stdio entry for an agent without HTTP MCP, the HTTP one for an agent with it, and warns about neither", async () => {
+    const bus = new EventLog(Db.memory());
+    const plain = make({}, {}, { bus });
+    await plain.driver.run(request({ mcpServers: [teambotHttp, teambotMcp] }).req);
+    expect(inbound(plain.log, "session/new")[0].mcpServers).toEqual([expect.objectContaining({ name: "teambot", command: "node" })]);
+    const http = make({ FAKE_HTTP: "1" }, {}, { bus });
+    await http.driver.run(request({ mcpServers: [teambotHttp, teambotMcp] }).req);
+    expect(inbound(http.log, "session/new")[0].mcpServers).toEqual([expect.objectContaining({ type: "http", name: "teambot", url: "http://127.0.0.1:4849/mcp" })]);
+    expect(bus.since(0).filter((e) => e.type === "system")).toEqual([]);
+  });
+
+  it("warns once when TeamBot's server is only reachable over HTTP and the agent has no HTTP MCP", async () => {
+    const bus = new EventLog(Db.memory());
+    const { driver, log } = make({}, {}, { bus });
+    await driver.run(request({ mcpServers: [teambotHttp] }).req);
+    await driver.run(request({ mcpServers: [teambotHttp] }).req);
+    expect(inbound(log, "session/new")[0].mcpServers).toEqual([]);
+    expect(bus.since(0).filter((e) => e.type === "system" && e.data.message.includes("HTTP"))).toHaveLength(1);
+  });
+
+  it("delivers changed instructions again when the agent refused the prompt", async () => {
+    const { driver, log } = make();
+    const first = await driver.run(request().req);
+    const changed = { resumeSessionId: first.sessionId!, system: "Changed instructions" };
+    expect((await driver.run(request({ ...changed, input: "[reject]" }).req)).finish).toBe("error");
+    await driver.run(request(changed).req);
+    const texts = inbound(log, "session/prompt").map((p) => p.prompt[0].text as string);
+    expect(texts[1]).toContain("<updated-instructions>");
+    expect(texts[2]).toContain("<updated-instructions>");
+    await driver.run(request(changed).req);
+    expect(inbound(log, "session/prompt")[3].prompt[0].text).toBe("hello");
   });
 
   it("maps MCP calls back to TeamBot ids and plans", async () => {
@@ -187,12 +235,22 @@ describe("acp driver", () => {
     expect((await missing.available()).ok).toBe(false);
   });
 
-  it("helpers: http MCP only when advertised, tool ids, prompt usage", () => {
-    const http = { id: "remote", label: "r", enabled: true, transport: { kind: "http" as const, url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer x" } } };
-    expect(acpMcpServers([teambotMcp, http], false).skipped).toEqual(["remote"]);
-    expect(acpMcpServers([http], true).list).toEqual([{ type: "http", name: "remote", url: "http://127.0.0.1:1/mcp", headers: [{ name: "Authorization", value: "Bearer x" }] }]);
-    expect(acpToolId({ kind: "edit", title: "Write a.txt" }, new Map())).toBe("edit");
-    expect(acpToolId({ kind: "other", title: "teambot/ask_user" }, new Map([["teambot", "teambot"]]))).toBe("mcp:teambot:ask_user");
+  it("helpers: TeamBot's server in ACP's shape, strict tool ids, prompt usage", () => {
+    expect(acpMcpServers(teamBotMount([teambotMcp, teambotHttp], { http: true }))).toEqual([
+      { type: "http", name: "teambot", url: "http://127.0.0.1:4849/mcp", headers: [{ name: "authorization", value: "Bearer tok-123" }] },
+    ]);
+    expect(acpMcpServers(teamBotMount([teambotHttp], { http: false }))).toEqual([]);
+    const servers = new Set(["teambot"]);
+    expect(acpToolId({ kind: "edit", title: "Write a.txt" }, servers)).toBe("edit");
+    expect(acpToolId({ kind: "other", title: "teambot/ask_user" }, servers)).toBe("mcp:teambot:ask_user");
+    expect(acpToolId({ kind: "other", title: "mcp__teambot__mcp__github__create" }, servers)).toBe("mcp:teambot:mcp__github__create");
+    expect(acpToolId({ title: "teambot_memory_search" }, servers)).toBe("mcp:teambot:memory_search");
+    expect(acpToolId({ kind: "edit", title: "teambot.md" }, servers)).toBe("edit");
+    expect(acpToolId({ kind: "other", title: "teambot_notes.txt" }, servers)).toBe("acp:teambot_notes.txt");
+    expect(acpToolId({ kind: "other", title: "teambot.md" }, servers)).toBe("acp:teambot.md");
+    expect(acpToolId({ kind: "execute", title: "mcp__teambot__x" }, servers)).toBe("shell");
+    expect(acpToolId({ kind: "other", title: "mcp__teambot__x; rm -rf ." }, servers)).toBe("acp:mcp__teambot__x; rm -rf .");
+    expect(acpToolId({ kind: "other", title: "mcp__github__x" }, servers)).toBe("acp:mcp__github__x");
     expect(acpPromptUsage({ _meta: { inputTokens: 10, outputTokens: 2 } })).toEqual({ inputTokens: 10, outputTokens: 2, cachedInputTokens: 0 });
     expect(acpPromptUsage({ stopReason: "end_turn" })).toBeUndefined();
   });

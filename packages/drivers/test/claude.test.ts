@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
 import { claudeToolId, claudeWindow, createClaudeCodeDriver } from "../src/claude.ts";
-import type { ManagedDriver } from "../src/types.ts";
-import { nodeLaunch, readLog, request, tempDir } from "./helpers.ts";
+import type { ExternalAgentDriver } from "../src/types.ts";
+import { nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir } from "./helpers.ts";
 
-const drivers: ManagedDriver[] = [];
+const drivers: ExternalAgentDriver[] = [];
 afterEach(async () => {
   await Promise.all(drivers.splice(0).map((d) => d.close()));
 });
@@ -71,6 +71,35 @@ describe("claude code driver", () => {
     expect(readLog(log).find((e) => e.kind === "permission")!.answer.behavior).toBe("deny");
   });
 
+  it("pre-approves TeamBot's own tools when the CLI asks about them anyway", async () => {
+    const { driver, log } = make({ FAKE_ASK_MCP: "1" });
+    const r = request({ input: "[mcp]" });
+    await driver.run(r.req);
+    expect(r.permissions).toHaveLength(0);
+    expect(readLog(log).find((e) => e.kind === "permission")!.answer.behavior).toBe("allow");
+  });
+
+  it("mounts the HTTP entry of TeamBot's server, or the stdio one with mcpHttp false", async () => {
+    const http = make();
+    await http.driver.run(request({ mcpServers: [teambotMcp, teambotHttp] }).req);
+    expect(readLog(http.log).find((e) => e.kind === "spawn")!.mcp.teambot.type).toBe("http");
+    const stdio = make({}, { claude: { mcpHttp: false } });
+    await stdio.driver.run(request({ mcpServers: [teambotHttp, teambotMcp] }).req);
+    expect(readLog(stdio.log).find((e) => e.kind === "spawn")!.mcp.teambot.type).toBe("stdio");
+  });
+
+  it("forwards a subagent's tool calls and usage, not its text", async () => {
+    const { driver } = make();
+    const r = request({ input: "[subagent]" });
+    const res = await driver.run(r.req);
+    expect(r.events).toContainEqual({ type: "tool-call", callId: expect.any(String), toolId: "subagent", input: { description: "look around", prompt: "list files" } });
+    expect(r.events).toContainEqual({ type: "tool-call", callId: "toolu_sub1", toolId: "shell", input: { command: "ls" } });
+    expect(r.events).toContainEqual({ type: "tool-result", callId: "toolu_sub1", output: "a.txt" });
+    expect(r.text()).toBe("done");
+    expect(res.usage.outputTokens).toBe(13);
+    expect(r.usageSum()).toEqual(res.usage);
+  });
+
   it("maps MCP tool names back to TeamBot ids and TodoWrite to a plan", async () => {
     const { driver } = make();
     const mcp = request({ input: "[mcp]" });
@@ -126,7 +155,7 @@ describe("claude code driver", () => {
   });
 
   it("steers a running turn through stdin", async () => {
-    const { driver } = make();
+    const { driver } = make({}, { claude: { steerSettleMs: 200 } });
     let sessionId = "";
     const r = request({
       input: "[steer]",
@@ -160,7 +189,7 @@ describe("claude code driver", () => {
   });
 
   it("tells the caller the session id as soon as the CLI confirms it, so a new session can be steered", async () => {
-    const { driver } = make();
+    const { driver } = make({}, { claude: { steerSettleMs: 200 } });
     let sessionId = "";
     const r = request({
       input: "[steer]",
@@ -172,6 +201,40 @@ describe("claude code driver", () => {
     const res = await driver.run(r.req);
     expect(res.sessionId).toBe(sessionId);
     expect(r.text()).toContain("steered: new session steer");
+  });
+
+  it("steers when the CLI echoes the steer on receipt and runs it as its next turn", async () => {
+    const { driver } = make({ FAKE_STEER_MODE: "echo-first" }, { claude: { steerSettleMs: 1_000 } });
+    let sessionId = "";
+    const r = request({
+      input: "[steer]",
+      onSession: (id) => { sessionId = id; },
+      onEvent: (e) => {
+        if (e.type === "text" && e.delta === "first ") void driver.steer!(sessionId, "and docs");
+      },
+    });
+    const res = await driver.run(r.req);
+    expect(res.finish).toBe("stop");
+    expect(r.text()).toContain("after steer: and docs");
+    expect(r.usageSum()).toEqual(res.usage);
+  });
+
+  it("does not mix a steer turn the CLI starts after the run ended into the next run", async () => {
+    const { driver, log } = make({ FAKE_STEER_MODE: "echo-first" }, { claude: { steerSettleMs: 1 } });
+    let sessionId = "";
+    const r = request({
+      input: "[steer]",
+      onSession: (id) => { sessionId = id; },
+      onEvent: (e) => {
+        if (e.type === "text" && e.delta === "first ") void driver.steer!(sessionId, "late");
+      },
+    });
+    expect((await driver.run(r.req)).finish).toBe("stop");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const next = request({ resumeSessionId: sessionId });
+    expect((await driver.run(next.req)).finish).toBe("stop");
+    expect(next.text()).toBe("Hello world");
+    expect(readLog(log).filter((e) => e.kind === "spawn")).toHaveLength(2);
   });
 
   it("refuses to steer when no turn runs", async () => {
@@ -197,6 +260,38 @@ describe("claude code driver", () => {
     expect(third.finish).toBe("stop");
     const texts = readLog(log).filter((e) => e.kind === "stdin" && e.msg.type === "user").map((e) => e.msg.message.content[0].text as string);
     expect(texts[2]).toBe("hello");
+  });
+
+  it("delivers changed instructions again when the CLI did not take the message", async () => {
+    const { driver, log } = make();
+    const first = await driver.run(request().req);
+    const changed = { resumeSessionId: first.sessionId!, system: "Changed instructions" };
+    const refused = await driver.run(request({ ...changed, input: "[reject]" }).req);
+    expect(refused.finish).toBe("error");
+    await driver.run(request(changed).req);
+    const texts = readLog(log).filter((e) => e.kind === "stdin" && e.msg.type === "user").map((e) => e.msg.message.content[0].text as string);
+    expect(texts[1]).toContain("<updated-instructions>");
+    expect(texts[2]).toContain("<updated-instructions>");
+    await driver.run(request(changed).req);
+    const after = readLog(log).filter((e) => e.kind === "stdin" && e.msg.type === "user").map((e) => e.msg.message.content[0].text as string);
+    expect(after[3]).toBe("hello");
+  });
+
+  it("counts only this turn's cost on an API key, also when a resumed process restores the running total", async () => {
+    const db = Db.memory();
+    const keyed = { ANTHROPIC_API_KEY: "sk-ant-secret", FAKE_API_KEY_SOURCE: "ANTHROPIC_API_KEY" };
+    const cold = make(keyed, { db, claude: { useApiKey: true, keepAliveMs: 0 } });
+    const first = await cold.driver.run(request().req);
+    expect(first.usage.costUsd).toBeCloseTo(0.01);
+    const resumed = await cold.driver.run(request({ resumeSessionId: first.sessionId! }).req);
+    expect(resumed.usage.costUsd).toBeCloseTo(0.01);
+    expect(readLog(cold.log).filter((e) => e.kind === "spawn")).toHaveLength(2);
+
+    const warm = make(keyed, { claude: { useApiKey: true } });
+    const a = await warm.driver.run(request().req);
+    const b = await warm.driver.run(request({ resumeSessionId: a.sessionId! }).req);
+    expect(b.usage.costUsd).toBeCloseTo(0.01);
+    expect(readLog(warm.log).filter((e) => e.kind === "spawn")).toHaveLength(1);
   });
 
   it("keeps at most maxWarmProcesses idle CLI processes", async () => {

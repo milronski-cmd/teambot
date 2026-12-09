@@ -1,7 +1,7 @@
-import type { DriverEvent, EventBus, McpServerConfig, Usage } from "@teambot/contracts";
+import { ServiceError, systemClock, TEAMBOT_MCP, type Clock, type DriverEvent, type EventBus, type McpServerConfig, type Usage } from "@teambot/contracts";
 import { Prompts } from "./prompts.ts";
 import { DriverState, sha256 } from "./state.ts";
-import type { CommonDeps, DriverRunRequestWithContext, DriverRunResult } from "./types.ts";
+import type { CommonDeps, DriverRunRequest, DriverRunResult } from "./types.ts";
 import type { Env } from "./proc.ts";
 
 /** What every driver of one createDrivers call shares. */
@@ -10,19 +10,64 @@ export interface Shared {
   prompts: Prompts;
   env: Env;
   bus: EventBus | undefined;
+  now: Clock;
+  warned: Set<string>;
 }
 
 export function makeShared(deps: CommonDeps): Shared {
+  const now = deps.now ?? systemClock;
   return {
-    state: new DriverState(deps.db),
+    state: new DriverState(deps.db, now),
     prompts: new Prompts(deps.promptsDir),
     env: deps.env ?? process.env,
     bus: deps.bus,
+    now,
+    warned: new Set(),
   };
 }
 
 export function warn(shared: Shared, message: string): void {
   shared.bus?.publish({ type: "system", data: { level: "warn", message } });
+}
+
+/** Quiet unless useful: a warning about configuration is given once per driver, not on every turn. */
+export function warnOnce(shared: Shared, key: string, message: string): void {
+  if (shared.warned.has(key)) return;
+  shared.warned.add(key);
+  warn(shared, message);
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────────────────────
+export interface SessionLock {
+  /** Also holds a session id the CLI reported during the run (a new session, or one it started instead). */
+  add(sessionId: string): void;
+  release(): void;
+}
+
+/** One run per CLI session at a time: a second run on a session that is still running is ServiceError 409. */
+export function sessionLocks(driverLabel: string): { take(sessionId: string | undefined): SessionLock } {
+  const held = new Set<string>();
+  return {
+    take(sessionId) {
+      if (sessionId && held.has(sessionId)) {
+        throw new ServiceError("session-busy", 409, `${driverLabel} session ${sessionId} is already running a turn`);
+      }
+      const mine = new Set<string>();
+      const add = (id: string) => {
+        if (mine.has(id) || held.has(id)) return;
+        held.add(id);
+        mine.add(id);
+      };
+      if (sessionId) add(sessionId);
+      return {
+        add,
+        release() {
+          for (const id of mine) held.delete(id);
+          mine.clear();
+        },
+      };
+    },
+  };
 }
 
 // ── Stable prefix ─────────────────────────────────────────────────────────────────────────
@@ -31,7 +76,7 @@ export interface ComposedTurn {
   system: string;
   /** The user message: optional instructions (ACP), an update note, per-turn context, then the input. */
   text: string;
-  /** Call once the CLI reported its session id and accepted the prompt. */
+  /** Call only once the CLI accepted the message (and with it any update note), with the session id it reported. */
   commit(sessionId: string | undefined): void;
 }
 
@@ -41,7 +86,7 @@ export interface ComposedTurn {
  * first message (#7540). A resumed session keeps the system prompt it started with; changed instructions are delivered
  * once as a note in the user message, and per-turn context always rides in the user message.
  */
-export function composeTurn(shared: Shared, driver: string, req: DriverRunRequestWithContext, opts: { systemChannel: boolean }): ComposedTurn {
+export function composeTurn(shared: Shared, driver: string, req: DriverRunRequest, opts: { systemChannel: boolean }): ComposedTurn {
   const known = req.resumeSessionId ? shared.state.session(driver, req.resumeSessionId) : undefined;
   const wantHash = sha256(req.system);
   const parts: string[] = [];
@@ -112,22 +157,41 @@ export class UsageMeter {
   }
 }
 
-// ── Tools ─────────────────────────────────────────────────────────────────────────────────
-/** MCP server names CLIs accept (they become part of tool names such as mcp__<name>__<tool>). */
-export function mcpNames(servers: McpServerConfig[]): { name: string; server: McpServerConfig }[] {
-  const used = new Set<string>();
-  return servers
-    .filter((s) => s.enabled)
-    .slice()
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((server) => {
-      const base = server.id.replace(/^mcp:/, "").replace(/[^A-Za-z0-9_-]/g, "_").replace(/_{2,}/g, "_") || "server";
-      let name = base;
-      for (let i = 2; used.has(name); i++) name = `${base}_${i}`;
-      used.add(name);
-      return { name, server };
-    });
+// ── TeamBot's MCP server ──────────────────────────────────────────────────────────────────
+export interface McpMount {
+  /** The one entry to mount: TeamBot's own server over HTTP when the CLI can, else over stdio. */
+  server: McpServerConfig | undefined;
+  /** Other server ids in the request: never mounted, since only TeamBot's server is pre-approved. */
+  dropped: string[];
+  /** TeamBot's server is in the request, but only over HTTP, which this CLI cannot use. */
+  httpOnly: boolean;
 }
+
+/**
+ * The request holds TeamBot's own server (TEAMBOT_MCP.serverId), possibly twice (http and stdio). Exactly one entry
+ * is mounted; anything else is dropped, so no third-party server is ever pre-approved in a CLI.
+ */
+export function teamBotMount(servers: McpServerConfig[], opts: { http: boolean }): McpMount {
+  const own = servers.filter((s) => s.enabled && s.id === TEAMBOT_MCP.serverId);
+  const http = own.find((s) => s.transport.kind === "http");
+  const stdio = own.find((s) => s.transport.kind === "stdio");
+  const server = opts.http ? (http ?? stdio) : stdio;
+  const dropped = [...new Set(servers.filter((s) => s.id !== TEAMBOT_MCP.serverId).map((s) => s.id))].sort();
+  return { server, dropped, httpOnly: !server && !!http };
+}
+
+/** Warns (once per driver) about servers left out and about TeamBot's server being unreachable. */
+export function mountWarnings(shared: Shared, driverId: string, label: string, mount: McpMount): void {
+  for (const id of mount.dropped) {
+    warnOnce(shared, `${driverId}:dropped:${id}`, `${label} mounts only TeamBot's own MCP server; "${id}" was left out (its tools reach agents through TeamBot)`);
+  }
+  if (mount.httpOnly) {
+    warnOnce(shared, `${driverId}:http-only`, `${label} cannot use TeamBot's MCP server over HTTP and the run has no stdio entry for it`);
+  }
+}
+
+/** Tool ids of TeamBot's own server: those calls already go through the ToolGate, so the CLI never asks for them. */
+export const isTeamBotTool = (toolId: string): boolean => toolId.startsWith(TEAMBOT_MCP.toolIdPrefix);
 
 export const mcpToolId = (serverId: string, tool: string): string => `mcp:${serverId.replace(/^mcp:/, "")}:${tool}`;
 
@@ -143,7 +207,7 @@ export function describeCall(toolId: string, input: Record<string, unknown>, tit
   return out.length > 600 ? `${out.slice(0, 597)}...` : out;
 }
 
-export function notifySession(req: DriverRunRequestWithContext, sessionId: string): void {
+export function notifySession(req: DriverRunRequest, sessionId: string): void {
   try {
     req.onSession?.(sessionId);
   } catch {
@@ -151,13 +215,17 @@ export function notifySession(req: DriverRunRequestWithContext, sessionId: strin
   }
 }
 
-/** Asks onPermission; anything but an explicit true (a throw, a stop) is a denial. */
+/**
+ * Asks onPermission; anything but an explicit true (a throw, a stop) is a denial. TeamBot's own tools are
+ * pre-approved: their calls are checked by the ToolGate inside TeamBot's MCP server.
+ */
 export async function askPermission(
-  onPermission: DriverRunRequestWithContext["onPermission"],
+  onPermission: DriverRunRequest["onPermission"],
   req: { toolId: string; input: Record<string, unknown>; description: string },
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (signal?.aborted) return false;
+  if (isTeamBotTool(req.toolId)) return true;
   let onAbort = () => {};
   const aborted = new Promise<false>((resolve) => {
     onAbort = () => resolve(false);

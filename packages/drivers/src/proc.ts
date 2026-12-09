@@ -122,8 +122,15 @@ export const PROVIDER_CREDENTIAL_ENV = [
   "DEEPSEEK_API_KEY",
 ] as const;
 
-/** The child env: base env minus provider credentials (except those kept on purpose) and minus TeamBot's own secrets. */
-export function childEnv(base: Env, opts: { keep?: readonly string[]; set?: Record<string, string> } = {}): Record<string, string> {
+/**
+ * The child env: base env minus provider credentials (except those kept on purpose) and minus TeamBot's own secrets.
+ * With a proxy configured, loopback is added to NO_PROXY: TeamBot's MCP server listens on 127.0.0.1.
+ */
+export function childEnv(
+  base: Env,
+  opts: { keep?: readonly string[]; set?: Record<string, string> } = {},
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
   const keep = new Set((opts.keep ?? []).map((k) => k.toUpperCase()));
   const drop = new Set<string>(PROVIDER_CREDENTIAL_ENV.filter((k) => !keep.has(k)));
   const out: Record<string, string> = {};
@@ -134,7 +141,22 @@ export function childEnv(base: Env, opts: { keep?: readonly string[]; set?: Reco
     if (/^TEAMBOT_.*(SECRET|TOKEN|KEY|PASSWORD)/.test(upper) && !keep.has(upper)) continue;
     out[k] = v;
   }
-  return { ...out, ...(opts.set ?? {}) };
+  const env = { ...out, ...(opts.set ?? {}) };
+  withLoopbackNoProxy(env, platform);
+  return env;
+}
+
+const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
+
+function withLoopbackNoProxy(env: Record<string, string>, platform: NodeJS.Platform): void {
+  if (!Object.entries(env).some(([k, v]) => /^(https?|all)_proxy$/i.test(k) && v.trim())) return;
+  const names = Object.keys(env).filter((k) => k.toUpperCase() === "NO_PROXY");
+  const hosts = new Set(names.flatMap((k) => (env[k] ?? "").split(",")).map((h) => h.trim()).filter(Boolean));
+  for (const h of LOOPBACK_HOSTS) hosts.add(h);
+  const value = [...hosts].join(",");
+  for (const k of names) delete env[k];
+  env.NO_PROXY = value;
+  if (platform !== "win32") env.no_proxy = value;
 }
 
 /** Throws when the working folder is missing: running the agent somewhere else instead (its home folder) is never safe. */
