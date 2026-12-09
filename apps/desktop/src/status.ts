@@ -1,7 +1,7 @@
 import { AgentStatus, Approval } from "@teambot/contracts";
 import type { WireEvent } from "./engine/events.ts";
 import type { EngineState } from "./engine/supervisor.ts";
-import type { PcControlState } from "./pc-control.ts";
+import { PC_FREE, type PcControlState } from "./pc-control.ts";
 import type { Translate } from "./i18n.ts";
 
 export type TrayLevel = "off" | "idle" | "working" | "needs-you" | "pc-control" | "error";
@@ -19,7 +19,7 @@ export interface StatusView {
   ownEngine: boolean;
 }
 
-export const STATUS_EVENT_TYPES = ["agent.status", "agent.updated", "approval.requested", "approval.resolved"] as const;
+export const STATUS_EVENT_TYPES = ["agent.status", "agent.updated", "agent.removed", "approval.requested", "approval.resolved"] as const;
 
 const WORKING_STATES: ReadonlySet<string> = new Set(["working"]);
 const WAITING_STATES: ReadonlySet<string> = new Set(["waiting-user"]);
@@ -36,13 +36,25 @@ export interface StatusModel {
   setEngine(s: EngineState): void;
   setConnected(c: boolean): void;
   setPc(s: PcControlState): void;
-  seed(input: { agents?: { agent: { id: string; name: string }; status: AgentStatus }[]; approvals?: Approval[] }): void;
+  /**
+   * Snapshot (GET /agents, /approvals) requested when the stream's last seq was `asOfSeq`. Agents and approvals an
+   * event touched after that keep the event's state: the stream delivers anything newer, a stale snapshot never.
+   */
+  seed(input: { agents?: { agent: { id: string; name: string }; status: AgentStatus }[]; approvals?: Approval[] }, asOfSeq?: number): void;
   apply(e: WireEvent): void;
   agentName(id: string | undefined): string;
   view(): StatusView;
   onChange(listener: (v: StatusView) => void): () => void;
   /** Emits the pending view now (tests, shutdown). */
   flush(): void;
+  /** Emits the view even when nothing but the language changed. */
+  refresh(): void;
+}
+
+/** Why the engine is not running, in the user's language where the reason is known; `sentence` capitalises it. */
+export function engineFailureText(t: Translate, s: Extract<EngineState, { kind: "failed" }>, opts: { sentence?: boolean } = {}): string {
+  const text = s.reason === "port-in-use" ? t("status.engine.portInUse", { port: s.port ?? "?" }) : s.reason === "already-running" ? t("status.engine.alreadyRunning") : s.detail;
+  return opts.sentence && s.reason ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
 export function engineLine(t: Translate, s: EngineState): string | undefined {
@@ -53,7 +65,7 @@ export function engineLine(t: Translate, s: EngineState): string | undefined {
     case "restarting":
       return t("status.engine.restarting");
     case "failed":
-      return t("status.engine.failed", { detail: s.detail });
+      return t("status.engine.failed", { detail: engineFailureText(t, s) });
     case "stopped":
       return t("status.engine.stopped");
     case "running":
@@ -69,10 +81,12 @@ export function createStatusModel(deps: StatusModelDeps): StatusModel {
   const names = new Map<string, string>();
   const agents = new Map<string, string>();
   const pending = new Map<string, Approval>();
+  /** Seq of the last event per entity ("agent:<id>", "approval:<id>"), for seed(). */
+  const touched = new Map<string, number>();
   const listeners = new Set<(v: StatusView) => void>();
   let engine: EngineState = { kind: "idle" };
   let connected = false;
-  let pc: PcControlState = { active: false };
+  let pc: PcControlState = PC_FREE;
   let timer: unknown;
   let lastKey = "";
 
@@ -91,7 +105,7 @@ export function createStatusModel(deps: StatusModelDeps): StatusModel {
     if (!connected) return { ...base, level: "off", line: t("status.disconnected") };
     if (pc.active) {
       const name = agentName(pc.agentId);
-      return { ...base, level: "pc-control", line: t(pc.mode === "view" ? "status.pcView" : "status.pcControl", { agent: name }), pcAgentName: name };
+      return { ...base, level: "pc-control", line: t(pc.state === "waiting-for-idle" ? "status.pcWaiting" : "status.pcControl", { agent: name }), pcAgentName: name };
     }
     const parts: string[] = [];
     if (waiting > 0) parts.push(t("status.waiting", { count: waiting }));
@@ -131,25 +145,37 @@ export function createStatusModel(deps: StatusModelDeps): StatusModel {
       pc = s;
       changed(true);
     },
-    seed(input) {
+    seed(input, asOfSeq = Number.POSITIVE_INFINITY) {
+      const newer = (key: string) => (touched.get(key) ?? -1) > asOfSeq;
       if (input.agents) {
-        agents.clear();
+        const inSnapshot = new Set<string>();
         for (const { agent, status } of input.agents) {
+          inSnapshot.add(agent.id);
           names.set(agent.id, agent.name);
-          agents.set(agent.id, status.state);
+          if (!newer(`agent:${agent.id}`)) agents.set(agent.id, status.state);
         }
+        for (const id of [...agents.keys()]) if (!inSnapshot.has(id) && !newer(`agent:${id}`)) agents.delete(id);
       }
       if (input.approvals) {
-        pending.clear();
-        for (const a of input.approvals) if (a.status === "pending") pending.set(a.id, a);
+        const inSnapshot = new Set<string>();
+        for (const a of input.approvals) {
+          if (a.status !== "pending") continue;
+          inSnapshot.add(a.id);
+          if (!newer(`approval:${a.id}`)) pending.set(a.id, a);
+        }
+        for (const id of [...pending.keys()]) if (!inSnapshot.has(id) && !newer(`approval:${id}`)) pending.delete(id);
       }
+      for (const [key, seq] of touched) if (seq <= asOfSeq) touched.delete(key);
       changed();
     },
     apply(e) {
+      const touch = (key: string) => touched.set(key, Math.max(e.seq, touched.get(key) ?? -1));
       switch (e.type) {
         case "agent.status": {
           const s = AgentStatus.safeParse(e.data);
-          if (s.success) agents.set(s.data.agentId, s.data.state);
+          if (!s.success) return;
+          agents.set(s.data.agentId, s.data.state);
+          touch(`agent:${s.data.agentId}`);
           break;
         }
         case "agent.updated": {
@@ -157,14 +183,25 @@ export function createStatusModel(deps: StatusModelDeps): StatusModel {
           if (typeof a?.id === "string" && typeof a.name === "string") names.set(a.id, a.name);
           break;
         }
+        case "agent.removed": {
+          const id = (e.data as { agentId?: unknown } | undefined)?.agentId;
+          if (typeof id !== "string") return;
+          agents.delete(id);
+          touch(`agent:${id}`);
+          break;
+        }
         case "approval.requested": {
           const a = Approval.safeParse(e.data);
-          if (a.success && a.data.status === "pending") pending.set(a.data.id, a.data);
+          if (!a.success) return;
+          if (a.data.status === "pending") pending.set(a.data.id, a.data);
+          touch(`approval:${a.data.id}`);
           break;
         }
         case "approval.resolved": {
           const id = (e.data as { id?: unknown } | undefined)?.id;
-          if (typeof id === "string") pending.delete(id);
+          if (typeof id !== "string") return;
+          pending.delete(id);
+          touch(`approval:${id}`);
           break;
         }
         default:
@@ -181,6 +218,10 @@ export function createStatusModel(deps: StatusModelDeps): StatusModel {
     flush() {
       if (timer !== undefined) clearTimer(timer);
       emit();
+    },
+    refresh() {
+      lastKey = "";
+      changed(true);
     },
   };
 }

@@ -24,6 +24,8 @@ asar: true
 npmRebuild: false
 nodeGypRebuild: false
 
+# resources/ is the engine's TEAMBOT_RESOURCES_DIR (prompts/, templates/, skills/) and resources/web its
+# TEAMBOT_WEB_DIST; keep in step with src/packaging.ts EXTRA_RESOURCES (scripts/check-resources.ts runs first).
 extraResources:
   # PowerShell must read the hotkey helper from disk, so it lives outside the asar.
   - from: resources/win-hotkey.ps1
@@ -34,6 +36,8 @@ extraResources:
     to: prompts
   - from: ../../templates
     to: templates
+  - from: ../../skills
+    to: skills
   - from: ../../LICENSE
     to: licenses/TeamBot-LICENSE.txt
   - from: ../../NOTICE

@@ -1,4 +1,4 @@
-import { API_PREFIX } from "@teambot/contracts";
+import { API_PREFIX, LiveRoutes } from "@teambot/contracts";
 import { errorText, silentLog, type Log } from "../log.ts";
 
 type Fetch = typeof globalThis.fetch;
@@ -10,17 +10,44 @@ export interface SseMessage {
   retry?: number;
 }
 
-/** Incremental text/event-stream parser (WHATWG rules: CR/LF/CRLF lines, comments, multi-line data). */
-export function createSseParser(onMessage: (m: SseMessage) => void): { push(chunk: string): void; end(): void } {
+/** Default cap on one event (pending line plus data lines). Engine events are far smaller; Run.output is capped at 20k. */
+export const SSE_MAX_EVENT_CHARS = 1_048_576;
+
+/**
+ * Incremental text/event-stream parser (WHATWG rules: CR/LF/CRLF lines, comments, multi-line data). An event that
+ * grows past `maxEventChars` is dropped whole (reported through onOverflow) instead of growing memory without bound.
+ */
+export function createSseParser(
+  onMessage: (m: SseMessage) => void,
+  opts: { maxEventChars?: number; onOverflow?: (chars: number) => void } = {},
+): { push(chunk: string): void; end(): void } {
+  const max = opts.maxEventChars ?? SSE_MAX_EVENT_CHARS;
   let buffer = "";
   let data: string[] = [];
+  let size = 0;
   let id: string | undefined;
   let event: string | undefined;
   let retry: number | undefined;
   let sawCr = false;
+  /** Inside an oversized event: everything up to the next blank line is ignored. */
+  let skipping = false;
+  let skipped = 0;
+  /** The pending line was dropped: the next line break ends that line, it is not a blank line. */
+  let tailOfDropped = false;
+
+  const overflow = (chars: number) => {
+    skipping = true;
+    skipped += chars;
+    data = [];
+    size = 0;
+  };
 
   const dispatch = () => {
-    if (data.length > 0) {
+    if (skipping) {
+      opts.onOverflow?.(skipped);
+      skipping = false;
+      skipped = 0;
+    } else if (data.length > 0) {
       const m: SseMessage = { data: data.join("\n") };
       if (id !== undefined) m.id = id;
       if (event !== undefined) m.event = event;
@@ -28,19 +55,27 @@ export function createSseParser(onMessage: (m: SseMessage) => void): { push(chun
       onMessage(m);
     }
     data = [];
+    size = 0;
     event = undefined;
     retry = undefined;
   };
 
   const line = (l: string) => {
     if (l === "") return dispatch();
+    if (skipping) {
+      skipped += l.length;
+      return;
+    }
     if (l.startsWith(":")) return;
     const colon = l.indexOf(":");
     const field = colon < 0 ? l : l.slice(0, colon);
     let value = colon < 0 ? "" : l.slice(colon + 1);
     if (value.startsWith(" ")) value = value.slice(1);
-    if (field === "data") data.push(value);
-    else if (field === "id" && !value.includes("\0")) id = value;
+    if (field === "data") {
+      size += value.length + 1;
+      if (size > max) return overflow(size);
+      data.push(value);
+    } else if (field === "id" && !value.includes("\0")) id = value;
     else if (field === "event") event = value;
     else if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
   };
@@ -53,7 +88,17 @@ export function createSseParser(onMessage: (m: SseMessage) => void): { push(chun
       buffer += text;
       const parts = buffer.split(/\r\n|\r|\n/);
       buffer = parts.pop() ?? "";
+      if (tailOfDropped && parts.length > 0) {
+        skipped += parts.shift()!.length;
+        tailOfDropped = false;
+      }
       for (const p of parts) line(p);
+      if (buffer.length + size > max) {
+        if (!skipping) overflow(size);
+        skipped += buffer.length;
+        buffer = "";
+        tailOfDropped = true;
+      }
     },
     end() {
       if (buffer !== "") line(buffer);
@@ -94,10 +139,11 @@ export interface EventStreamDeps {
   onConnected?: (info: { resumed: boolean }) => void;
   onDisconnected?: (reason: string) => void;
   /**
-   * Event types the shell wants. Others (run.text, run.reasoning: one event per token) are dropped right after
-   * parsing so a streaming reply never turns into work on the main process.
+   * Event types the shell wants, sent as ?types= so the engine filters server-side (LiveRoutes.events). Others are
+   * also dropped right after parsing, so token deltas (run.text, run.reasoning) never become work on the main process.
    */
   types?: ReadonlySet<string>;
+  maxEventChars?: number;
   fetch?: Fetch;
   log?: Log;
   backoffMs?: readonly number[];
@@ -137,9 +183,8 @@ export function createEventStream(deps: EventStreamDeps): EventStream {
 
   const once = async (): Promise<string> => {
     const token = await deps.token();
-    const url = new URL(`${deps.baseUrl}${API_PREFIX}/events`);
+    const url = new URL(`${deps.baseUrl}${API_PREFIX}${LiveRoutes.events.path}`);
     if (last !== undefined) url.searchParams.set("since", String(last));
-    // CONTRACT-PROPOSAL: GET /events?types=a,b lets the server skip events a client does not want.
     if (deps.types) url.searchParams.set("types", [...deps.types].join(","));
     const headers: Record<string, string> = { accept: "text/event-stream" };
     if (token) headers["authorization"] = `Bearer ${token}`;
@@ -156,18 +201,21 @@ export function createEventStream(deps: EventStreamDeps): EventStream {
     const resumed = last !== undefined;
     isConnected = true;
     deps.onConnected?.({ resumed });
-    const parser = createSseParser((m) => {
-      if (m.retry !== undefined) serverRetry = m.retry;
-      const e = parseWireEvent(m.data);
-      if (!e) return;
-      if (last === undefined || e.seq > last) last = e.seq;
-      if (deps.types && !deps.types.has(e.type)) return;
-      try {
-        deps.onEvent(e);
-      } catch (err) {
-        log.error(`event handler failed for ${e.type}`, err);
-      }
-    });
+    const parser = createSseParser(
+      (m) => {
+        if (m.retry !== undefined) serverRetry = m.retry;
+        const e = parseWireEvent(m.data);
+        if (!e) return;
+        if (last === undefined || e.seq > last) last = e.seq;
+        if (deps.types && !deps.types.has(e.type)) return;
+        try {
+          deps.onEvent(e);
+        } catch (err) {
+          log.error(`event handler failed for ${e.type}`, err);
+        }
+      },
+      { ...(deps.maxEventChars !== undefined ? { maxEventChars: deps.maxEventChars } : {}), onOverflow: (chars) => log.warn(`dropped an oversized event (${chars} chars)`) },
+    );
     const decoder = new TextDecoder();
     const reader = res.body.getReader();
     try {

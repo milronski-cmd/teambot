@@ -20,7 +20,7 @@ class FakeChild extends EventEmitter implements EngineChild {
 
 const HEALTH: EngineHealth = { ok: true, version: "5.0.0", uptimeSec: 1 };
 
-function setup(opts: { up?: () => boolean; onFork?: (c: FakeChild, n: number) => void; externalWaitMs?: number } = {}) {
+function setup(opts: { up?: () => boolean; onFork?: (c: FakeChild, n: number) => void; externalWaitMs?: number; requestShutdown?: () => Promise<boolean> } = {}) {
   const children: FakeChild[] = [];
   const states: EngineState[] = [];
   let listening = false;
@@ -45,6 +45,8 @@ function setup(opts: { up?: () => boolean; onFork?: (c: FakeChild, n: number) =>
     stopTimeoutMs: 50,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     externalWaitMs: () => opts.externalWaitMs ?? 0,
+    probeGapMs: 1,
+    ...(opts.requestShutdown ? { requestShutdown: opts.requestShutdown } : {}),
   });
   sup.onState((s) => states.push(s));
   return { sup, children, states, client, listen: (v: boolean) => (listening = v) };
@@ -87,10 +89,20 @@ describe("createEngineSupervisor", () => {
     expect(env.states.filter((x) => x.kind === "restarting")).toHaveLength(2);
   });
 
-  it("explains a server module without a start export", async () => {
-    const env = setup({ onFork: (c) => setImmediate(() => c.emit("message", { type: "engine.loaded", module: "@teambot/server", start: null, exports: ["createApp"] })) });
+  it("keeps the reason of a refused start (port in use) for the tray and the window", async () => {
+    const env = setup({
+      onFork: (c) => setImmediate(() => {
+        c.emit("message", { type: "engine.failed", error: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+        c.emit("exit", 1);
+      }),
+    });
+    await expect(env.sup.start()).resolves.toEqual({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+  });
+
+  it("gives up on a host that never answers within the boot timeout and kills it", async () => {
+    const env = setup();
     const s = await env.sup.start();
-    expect(s).toEqual({ kind: "failed", detail: "@teambot/server exports no startEngine/start/main (exports: createApp)" });
+    expect(s).toEqual({ kind: "failed", detail: "no answer from http://127.0.0.1:8790 within 0s" });
     expect(env.children.every((c) => c.killed)).toBe(true);
   });
 
@@ -111,6 +123,59 @@ describe("createEngineSupervisor", () => {
     expect(env.children[0]!.killed).toBe(true);
     expect(env.sup.state()).toEqual({ kind: "stopped" });
     await new Promise((r) => setTimeout(r, 30));
+    expect(env.children).toHaveLength(1);
+  });
+
+  it("quit: POST /system/shutdown first, then engine.stop to the host, then wait for the exit", async () => {
+    const order: string[] = [];
+    const env = setup({
+      onFork: (c) => {
+        setTimeout(() => env.listen(true), 2);
+        const post = c.postMessage.bind(c);
+        c.postMessage = (m: unknown) => (order.push((m as { type: string }).type), post(m));
+        c.on("exit", () => order.push("exit"));
+      },
+      requestShutdown: async () => (order.push("shutdown"), true),
+    });
+    await env.sup.start();
+    await env.sup.stop();
+    expect(order).toEqual(["shutdown", "engine.stop", "exit"]);
+    expect(env.children[0]!.killed).toBe(false);
+    expect(env.sup.state()).toEqual({ kind: "stopped" });
+  });
+
+  it("a refused or unreachable shutdown route still stops the engine through its host", async () => {
+    const env = setup({ onFork: () => setTimeout(() => env.listen(true), 2), requestShutdown: async () => Promise.reject(new Error("ECONNREFUSED")) });
+    await env.sup.start();
+    await env.sup.stop();
+    expect(env.children[0]!.messages).toContainEqual({ type: "engine.stop" });
+    expect(env.sup.state()).toEqual({ kind: "stopped" });
+  });
+
+  it("an external engine is left alone on stop (no shutdown request)", async () => {
+    const requestShutdown = vi.fn(async () => true);
+    const env = setup({ up: () => true, requestShutdown });
+    await env.sup.start();
+    await env.sup.stop();
+    expect(requestShutdown).not.toHaveBeenCalled();
+  });
+
+  it("recheck(): an own engine that stopped answering has its process ended and is restarted", async () => {
+    const env = setup({ onFork: () => setTimeout(() => env.listen(true), 2) });
+    await env.sup.start();
+    expect(env.sup.state()).toMatchObject({ kind: "running", mode: "own" });
+    env.listen(false);
+    await env.sup.recheck();
+    expect(env.children[0]!.messages).toContainEqual({ type: "engine.stop" });
+    await vi.waitFor(() => expect(env.children).toHaveLength(2));
+    await vi.waitFor(() => expect(env.sup.state()).toMatchObject({ kind: "running", mode: "own" }));
+  });
+
+  it("recheck(): an own engine that still answers is left running (a dropped stream alone is no reason)", async () => {
+    const env = setup({ onFork: () => setTimeout(() => env.listen(true), 2) });
+    await env.sup.start();
+    await env.sup.recheck();
+    expect(env.children[0]!.messages).toEqual([]);
     expect(env.children).toHaveLength(1);
   });
 

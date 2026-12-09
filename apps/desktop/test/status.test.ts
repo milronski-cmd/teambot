@@ -35,9 +35,53 @@ describe("createStatusModel", () => {
     expect(model.view()).toMatchObject({ level: "needs-you", waiting: 1, line: "1 wacht(en) op jou · 1 agent(s) aan het werk" });
     model.apply(ev("approval.resolved", approval("apr_1", "approved")));
     expect(model.view().waiting).toBe(0);
-    model.setPc({ active: true, agentId: "agt_a", mode: "operate" });
+    model.setPc({ active: true, state: "in-use", agentId: "agt_a", queue: [] });
     expect(model.view()).toMatchObject({ level: "pc-control", line: "Sanne bedient je pc", pcAgentName: "Sanne" });
+    model.setPc({ active: true, state: "waiting-for-idle", agentId: "agt_a", queue: [] });
+    expect(model.view()).toMatchObject({ level: "pc-control", line: "Sanne wacht om je pc te bedienen" });
     clock.advance(1_000);
+  });
+
+  it("explains a refused start in the user's language", () => {
+    const { model } = make();
+    model.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+    expect(model.view().line).toBe("Engine gestopt: poort 8790 is al in gebruik door een ander programma");
+  });
+
+  it("a snapshot never overwrites what newer events said; untouched entities take the snapshot", () => {
+    const { model } = make();
+    model.setEngine({ kind: "running", mode: "external" });
+    model.setConnected(true);
+    const agent = (id: string, state: string) => ({ agent: { id, name: id }, status: { agentId: id, state, spentTodayUsd: 0 } as never });
+    model.seed({ agents: [agent("agt_a", "idle"), agent("agt_b", "idle")], approvals: [approval("apr_old") as never] }, 10);
+    expect(model.view()).toMatchObject({ working: 0, waiting: 1 });
+
+    model.apply(ev("agent.status", { agentId: "agt_a", state: "working", spentTodayUsd: 0 }, { seq: 21 }));
+    model.apply(ev("approval.resolved", approval("apr_old", "approved"), { seq: 22 }));
+    model.apply(ev("approval.requested", approval("apr_new"), { seq: 23 }));
+    model.seed({ agents: [agent("agt_a", "idle"), agent("agt_b", "working")], approvals: [approval("apr_old") as never] }, 20);
+    expect(model.view()).toMatchObject({ working: 2, waiting: 1 });
+
+    model.seed({ agents: [agent("agt_a", "idle")], approvals: [] }, 30);
+    expect(model.view()).toMatchObject({ working: 0, waiting: 0 });
+  });
+
+  it("forgets removed agents", () => {
+    const { model } = make();
+    model.setEngine({ kind: "running", mode: "external" });
+    model.setConnected(true);
+    model.apply(ev("agent.status", { agentId: "agt_x", state: "working", spentTodayUsd: 0 }));
+    expect(model.view().working).toBe(1);
+    model.apply(ev("agent.removed", { agentId: "agt_x" }));
+    expect(model.view().working).toBe(0);
+  });
+
+  it("refresh() re-emits an unchanged view (language switch)", () => {
+    const { model, views } = make();
+    model.setEngine({ kind: "running", mode: "own" });
+    const before = views.length;
+    model.refresh();
+    expect(views.length).toBe(before + 1);
   });
 
   it("coalesces bursts of events into one update and skips unchanged views", () => {

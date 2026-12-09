@@ -1,11 +1,16 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import type { WindowBounds } from "./ui/window.ts";
 
 export interface DesktopPrefsData {
   /** The user's own choice for "start at sign-in"; absent = default (on). */
   openAtLogin?: boolean;
   /** The "TeamBot keeps running in the tray" toast was shown once. */
   trayHintShown?: boolean;
+  /** Keep the PC from sleeping while agents work; absent = default (on). */
+  keepAwake?: boolean;
+  /** Last position and size of the dashboard window. */
+  window?: WindowBounds;
 }
 
 export interface DesktopPrefs {

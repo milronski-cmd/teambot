@@ -1,12 +1,14 @@
-import { app, BrowserWindow, Menu, Notification, Tray, globalShortcut, nativeImage, screen, session, shell, utilityProcess } from "electron";
+import { app, BrowserWindow, Menu, Notification, Tray, globalShortcut, nativeImage, powerMonitor, powerSaveBlocker, screen, session, shell, utilityProcess } from "electron";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { SESSION_COOKIE } from "@teambot/contracts";
 import { createAutostart, scheduledTaskInstalled } from "./autostart.ts";
-import { HIDDEN_ARG, resolveDesktopConfig } from "./config.ts";
+import { DESKTOP_ENV, HIDDEN_ARG, resolveDesktopConfig } from "./config.ts";
 import { createDesktopApp, type DesktopApp } from "./desktop-app.ts";
 import { createEngineClient } from "./engine/client.ts";
+import { engineEnv, resourceRoots } from "./engine/env.ts";
 import { createEngineSupervisor } from "./engine/supervisor.ts";
 import { createStopHotkey } from "./hotkey/index.ts";
 import { createWin32HotkeyHelper } from "./hotkey/win32-helper.ts";
@@ -17,17 +19,19 @@ import { createDesktopPrefs } from "./prefs.ts";
 import { claimSingleInstance } from "./single-instance.ts";
 import { createPcControlIndicator, type IndicatorWindowLike } from "./ui/indicator.ts";
 import { encodePng, drawBadge, LEVEL_COLORS } from "./ui/icons.ts";
+import { createPermissionPolicy } from "./ui/permissions.ts";
 import { createTrayController } from "./ui/tray.ts";
 import { createMainWindowController, type MainWindowLike } from "./ui/window.ts";
 
 /** Must equal appId in electron-builder.yml: Windows ties toasts and the taskbar to it. */
 const APP_ID = "app.teambot.v5";
-const SESSION_COOKIE = "tb_session";
-const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write", "fullscreen"]);
+/** getSystemIdleState needs a threshold; only its "locked" answer is used. */
+const LOCK_PROBE_THRESHOLD_S = 60;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bundled = import.meta.url.endsWith(".mjs");
-const resourcesDir = app.isPackaged ? process.resourcesPath : join(here, "..", "resources");
+/** The shell's own resources (the hotkey helper): resources/ in the installed app, apps/desktop/resources in dev. */
+const shellResources = app.isPackaged ? process.resourcesPath : join(here, "..", "resources");
 
 const config = resolveDesktopConfig({ env: process.env, argv: process.argv });
 const log = createFileLog({ file: join(config.logsDir, "desktop.log"), echo: !app.isPackaged });
@@ -35,22 +39,19 @@ const engineLog = createFileLog({ file: join(config.logsDir, "engine.log"), echo
 
 process.on("uncaughtException", (err) => log.error("uncaught exception in shell", err));
 process.on("unhandledRejection", (err) => log.error("unhandled rejection in shell", err));
+process.on("exit", () => {
+  log.flushSync();
+  engineLog.flushSync();
+});
 
-function engineEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-  env["TEAMBOT_HOME"] = config.home;
-  env["TEAMBOT_PORT"] = String(config.port);
-  env["TEAMBOT_HOST"] = config.host;
-  env["TEAMBOT_VERSION"] = app.getVersion();
-  env["TEAMBOT_LAUNCHED_BY"] = "desktop";
-  env["TEAMBOT_ENGINE_MODULE"] = bundled && !process.env["TEAMBOT_ENGINE_MODULE"] ? pathToFileURL(join(here, "server.mjs")).href : config.engineModule;
-  if (app.isPackaged) {
-    env["TEAMBOT_WEB_DIST"] = join(process.resourcesPath, "web");
-    env["TEAMBOT_RESOURCES_DIR"] = process.resourcesPath;
-  }
-  return env;
-}
+const childEnv = () =>
+  engineEnv({
+    base: process.env,
+    config,
+    roots: resourceRoots({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: join(here, "..") }),
+    version: app.getVersion(),
+    engineModule: bundled && !process.env[DESKTOP_ENV.engineModule] ? pathToFileURL(join(here, "server.mjs")).href : config.engineModule,
+  });
 
 const notifications = new Set<Notification>();
 function showNotice(n: DesktopNotice, onClick?: () => void): void {
@@ -87,13 +88,15 @@ async function main(): Promise<void> {
 
   await app.whenReady();
   if (app.isPackaged) Menu.setApplicationMenu(null);
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+  const permissions = createPermissionPolicy({ baseUrl: config.baseUrl });
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => callback(permissions.request(permission, details.requestingUrl || wc.getURL())));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => permissions.check(permission, requestingOrigin));
   app.on("web-contents-created", (_e, wc) => {
     wc.on("will-attach-webview", (ev) => ev.preventDefault());
   });
 
-  let translate: Translate = createTranslator({ locale: pickLocale(app.getLocale()) });
   let locale: DesktopLocale = pickLocale(app.getLocale());
+  let translate: Translate = createTranslator({ locale });
   const t: Translate = (key, vars) => translate(key, vars);
 
   const prefs = createDesktopPrefs({ file: join(config.home, "desktop.json") });
@@ -101,10 +104,11 @@ async function main(): Promise<void> {
   const supervisor = createEngineSupervisor({
     client,
     log,
+    requestShutdown: () => client.shutdown(),
     externalWaitMs: () => desktop?.externalWaitMs() ?? 0,
     fork: () => {
       const entry = join(here, bundled ? "engine-host.mjs" : "engine-host.ts");
-      const child = utilityProcess.fork(entry, [], { env: engineEnv(), stdio: "pipe", serviceName: "TeamBot Engine" });
+      const child = utilityProcess.fork(entry, [], { env: childEnv(), stdio: "pipe", serviceName: "TeamBot Engine" });
       // Without a listener an "error" event would throw in the shell's main process; "exit" follows it anyway.
       child.on("error", (type, location) => engineLog.raw(`engine utility process ${type} at ${location}\n`));
       child.stdout?.on("data", (d: Buffer) => engineLog.raw(String(d)));
@@ -113,7 +117,7 @@ async function main(): Promise<void> {
     },
   });
 
-  const hotkeyScript = join(resourcesDir, "win-hotkey.ps1");
+  const hotkeyScript = join(shellResources, "win-hotkey.ps1");
   const autostart = createAutostart({
     app,
     prefs,
@@ -131,13 +135,24 @@ async function main(): Promise<void> {
     autostart,
     notify: showNotice,
     setLocale: (l) => {
-      if (l === locale) return;
+      if (l === locale) return false;
       locale = l;
       translate = createTranslator({ locale: l });
+      return true;
+    },
+    presence: {
+      idleSeconds: () => powerMonitor.getSystemIdleTime(),
+      isLocked: () => powerMonitor.getSystemIdleState(LOCK_PROBE_THRESHOLD_S) === "locked",
+    },
+    powerSave: {
+      start: () => powerSaveBlocker.start("prevent-app-suspension"),
+      stop: (id) => powerSaveBlocker.stop(id),
     },
     openLogs: () => void shell.openPath(config.logsDir),
-    exit: () => app.exit(0),
-    createTray: (actions) =>
+    exit: () => {
+      void Promise.all([log.flush(), engineLog.flush()]).finally(() => app.exit(0));
+    },
+    createTray: (actions, extras) =>
       createTrayController({
         createTray: (image) => new Tray(image),
         buildMenu: (template) => Menu.buildFromTemplate(template),
@@ -145,7 +160,7 @@ async function main(): Promise<void> {
         addRepresentation: (image, png, scaleFactor) => image.addRepresentation({ scaleFactor, buffer: png }),
         t,
         actions,
-        openAtLogin: () => autostart.enabled(),
+        extras,
       }),
     createWindow: (hooks) =>
       createMainWindowController({
@@ -154,6 +169,11 @@ async function main(): Promise<void> {
         prepareSession: async () => {
           const token = await client.token();
           if (token) await session.defaultSession.cookies.set({ url: config.baseUrl, name: SESSION_COOKIE, value: token, httpOnly: true, sameSite: "strict" });
+        },
+        bounds: {
+          load: () => prefs.get().window,
+          save: (b) => void prefs.update({ window: b }),
+          workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
         },
         baseUrl: config.baseUrl,
         t,
@@ -181,6 +201,9 @@ async function main(): Promise<void> {
           : {}),
       }),
   });
+  powerMonitor.on("lock-screen", () => desktop?.setScreenLocked(true));
+  powerMonitor.on("unlock-screen", () => desktop?.setScreenLocked(false));
+  powerMonitor.on("resume", () => desktop?.systemResumed());
   app.on("window-all-closed", () => {
     // the shell lives in the tray; only the tray's Quit ends it
   });

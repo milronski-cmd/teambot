@@ -1,10 +1,14 @@
-import type { BrowserWindowConstructorOptions } from "electron";
+import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
 import type { EngineState } from "../engine/supervisor.ts";
 import type { Translate } from "../i18n.ts";
+import { engineFailureText } from "../status.ts";
 import { dataUrl, placeholderPage, SHELL_ACTION } from "./html.ts";
 
 export interface MainWindowLike {
   loadURL(url: string): Promise<void>;
+  getNormalBounds(): Rectangle;
+  isMaximized(): boolean;
+  maximize(): void;
   show(): void;
   hide(): void;
   focus(): void;
@@ -16,6 +20,7 @@ export interface MainWindowLike {
   destroy(): void;
   setSkipTaskbar(skip: boolean): void;
   on(event: "close", listener: (e: { preventDefault(): void }) => void): unknown;
+  on(event: "resized" | "moved" | "maximize" | "unmaximize", listener: () => void): unknown;
   once(event: "ready-to-show", listener: () => void): unknown;
   webContents: {
     on(event: "will-navigate", listener: (e: { preventDefault(): void }, url: string) => void): unknown;
@@ -26,8 +31,19 @@ export interface MainWindowLike {
   };
 }
 
+/** Remembered position and size of the dashboard window (desktop prefs). */
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
 export interface MainWindowDeps {
   createWindow: (options: BrowserWindowConstructorOptions) => MainWindowLike;
+  /** Restored at the next start when the title bar is still on a screen (screen.getAllDisplays work areas). */
+  bounds?: { load(): WindowBounds | undefined; save(b: WindowBounds): void; workAreas(): Rectangle[] };
   openExternal: (url: string) => void;
   /** Puts the local session cookie into the window's session before the dashboard loads. */
   prepareSession?: () => Promise<void>;
@@ -49,6 +65,8 @@ export interface MainWindowController {
   hide(): void;
   isFocused(): boolean;
   setEngine(state: EngineState): void;
+  /** Language switch: shell pages (starting, failed) re-render with the new texts and lang attribute. */
+  setLang(lang: string): void;
   destroy(): void;
 }
 
@@ -70,11 +88,38 @@ export function isExternalWebUrl(url: string): boolean {
   }
 }
 
-export const mainWindowOptions = (icon?: BrowserWindowConstructorOptions["icon"]): BrowserWindowConstructorOptions => ({
-  width: 1280,
-  height: 840,
-  minWidth: 720,
-  minHeight: 520,
+export const WINDOW_DEFAULT = { width: 1280, height: 840, minWidth: 720, minHeight: 520 } as const;
+
+const intersection = (a: Rectangle, b: Rectangle): Rectangle => {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  return { x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y) };
+};
+
+/**
+ * Saved bounds to reopen with, or undefined for the default (centred) size: the title bar must still be reachable
+ * on one of the screens (a monitor may have been unplugged), and the size is kept within that screen.
+ */
+export function restoreBounds(saved: WindowBounds | undefined, workAreas: readonly Rectangle[]): WindowBounds | undefined {
+  if (!saved) return undefined;
+  const nums = [saved.x, saved.y, saved.width, saved.height];
+  if (!nums.every((n) => typeof n === "number" && Number.isFinite(n))) return undefined;
+  const titleBar = { x: saved.x, y: saved.y, width: saved.width, height: 32 };
+  const area = workAreas.find((a) => {
+    const i = intersection(titleBar, a);
+    return i.width >= 120 && i.height >= 16;
+  });
+  if (!area) return undefined;
+  const width = Math.round(Math.min(Math.max(saved.width, WINDOW_DEFAULT.minWidth), area.width));
+  const height = Math.round(Math.min(Math.max(saved.height, WINDOW_DEFAULT.minHeight), area.height));
+  const x = Math.round(Math.min(Math.max(saved.x, area.x - width + 120), area.x + area.width - 120));
+  const y = Math.round(Math.min(Math.max(saved.y, area.y), area.y + area.height - 32));
+  return { x, y, width, height, ...(saved.maximized ? { maximized: true } : {}) };
+}
+
+export const mainWindowOptions = (icon?: BrowserWindowConstructorOptions["icon"], bounds?: WindowBounds): BrowserWindowConstructorOptions => ({
+  ...WINDOW_DEFAULT,
+  ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : {}),
   show: false,
   title: "TeamBot",
   autoHideMenuBar: true,
@@ -94,13 +139,23 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
   /** renderSeq of a dashboard load that waits for prepareSession; open() hands its link to it. */
   let preparing: number | undefined;
   let pendingLink: string | undefined;
+  let lang = deps.lang;
 
   const pageFor = (s: EngineState): string => {
     if (s.kind === "failed" || s.kind === "stopped") {
-      const detail = s.kind === "failed" ? s.detail : (s.detail ?? deps.t("status.engine.stopped"));
-      return placeholderPage({ title: deps.t("page.failed.title"), body: detail, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang: deps.lang });
+      const detail = s.kind === "failed" ? engineFailureText(deps.t, s, { sentence: true }) : (s.detail ?? deps.t("status.engine.stopped"));
+      return placeholderPage({ title: deps.t("page.failed.title"), body: detail, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang });
     }
-    return placeholderPage({ title: deps.t("page.starting.title"), body: deps.t("page.starting.body"), lang: deps.lang });
+    return placeholderPage({ title: deps.t("page.starting.title"), body: deps.t("page.starting.body"), lang });
+  };
+
+  const saveBounds = (w: MainWindowLike) => {
+    if (!deps.bounds || w.isDestroyed()) return;
+    try {
+      deps.bounds.save({ ...w.getNormalBounds(), maximized: w.isMaximized() });
+    } catch {
+      // bounds are a convenience
+    }
   };
 
   const render = async () => {
@@ -133,9 +188,13 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
   };
 
   const create = (): MainWindowLike => {
-    const w = deps.createWindow(mainWindowOptions(deps.icon));
+    const saved = deps.bounds ? restoreBounds(deps.bounds.load(), deps.bounds.workAreas()) : undefined;
+    const w = deps.createWindow(mainWindowOptions(deps.icon, saved));
+    if (saved?.maximized) w.maximize();
     w.once("ready-to-show", () => w.show());
+    if (deps.bounds) for (const ev of ["resized", "moved", "maximize", "unmaximize"] as const) w.on(ev, () => saveBounds(w));
     w.on("close", (e) => {
+      saveBounds(w);
       if (deps.isQuitting()) return;
       e.preventDefault();
       w.hide();
@@ -163,14 +222,14 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
     w.webContents.on("did-navigate", (_e, url, code) => {
       if (code === 404 && isSameOrigin(url, deps.baseUrl) && new URL(url).pathname === "/") {
         loaded = "placeholder";
-        placeholder = placeholderPage({ title: deps.t("page.noDashboard.title"), body: deps.t("page.noDashboard.body"), lang: deps.lang });
+        placeholder = placeholderPage({ title: deps.t("page.noDashboard.title"), body: deps.t("page.noDashboard.body"), lang });
         void w.loadURL(dataUrl(placeholder)).catch(() => {});
       }
     });
     w.webContents.on("did-fail-load", (_e, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3 || !isSameOrigin(url, deps.baseUrl)) return;
       loaded = "placeholder";
-      placeholder = placeholderPage({ title: deps.t("page.failed.title"), body: `${description} (${url})`, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang: deps.lang });
+      placeholder = placeholderPage({ title: deps.t("page.failed.title"), body: `${description} (${url})`, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang });
       void w.loadURL(dataUrl(placeholder)).catch(() => {});
     });
     win = w;
@@ -213,8 +272,19 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
       if (wasRunning && state.kind !== "running") loaded = undefined;
       void render();
     },
+    setLang(next) {
+      if (next === lang) return;
+      lang = next;
+      if (loaded !== "placeholder") return;
+      loaded = undefined;
+      placeholder = "";
+      void render();
+    },
     destroy() {
-      if (win && !win.isDestroyed()) win.destroy();
+      if (win && !win.isDestroyed()) {
+        saveBounds(win);
+        win.destroy();
+      }
       win = undefined;
     },
   };

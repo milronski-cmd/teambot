@@ -40,11 +40,34 @@ describe("createEngineClient", () => {
     const client = createEngineClient({ baseUrl: engine.url });
     await expect(client.token()).resolves.toBe(engine.token);
     const res = await client.stopAll();
-    expect(res).toMatchObject({ ok: true, stoppedRuns: ["run_1"] });
+    expect(res).toMatchObject({ ok: true, gateHalted: true, hostStopped: true, stoppedRuns: ["run_1"] });
     expect(engine.stopAllCalls).toBe(1);
     await expect(client.settings()).resolves.toMatchObject({ pcAccessHotkey: "Ctrl+Alt+Pause", locale: "nl" });
     await expect(client.agents()).resolves.toHaveLength(1);
     await expect(client.approvals()).resolves.toEqual([]);
+  });
+
+  it("speaks the v2 routes: resume-all, host, host/stop, presence and system/shutdown", async () => {
+    engine = await startEngine();
+    const client = createEngineClient({ baseUrl: engine.url });
+    await expect(client.host()).resolves.toEqual({ state: "free", queue: [] });
+    const stopped = await client.hostStop();
+    expect(stopped).toMatchObject({ state: "free" });
+    expect(stopped.stoppedUntil).toBeDefined();
+    expect(engine.hostStopCalls).toBe(1);
+    await client.resumeAll();
+    expect(engine.resumeAllCalls).toBe(1);
+    await expect(client.presence({ idleSeconds: 12, locked: false, shell: "desktop" })).resolves.toBe("pc");
+    await expect(client.presence({ idleSeconds: 600, locked: true, shell: "desktop" })).resolves.toBe("away");
+    expect(engine.presence).toEqual([{ idleSeconds: 12, locked: false, shell: "desktop" }, { idleSeconds: 600, locked: true, shell: "desktop" }]);
+    await expect(client.shutdown()).resolves.toBe(true);
+    expect(engine.shutdownCalls).toBe(1);
+  });
+
+  it("an engine without the shutdown route answers false, not an exception", async () => {
+    const client = createEngineClient({ baseUrl: "http://127.0.0.1:9", fetch: async () => new Response("{}", { status: 404 }) });
+    await expect(client.shutdown()).resolves.toBe(false);
+    await expect(client.hostStop()).rejects.toBeInstanceOf(EngineHttpError);
   });
 
   it("refreshes a stale token once after 401 (the engine makes a new token at every start)", async () => {

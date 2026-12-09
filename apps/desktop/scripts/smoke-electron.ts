@@ -7,8 +7,9 @@ import { pathToFileURL } from "node:url";
 
 /**
  * Manual end-to-end check of the shell in real Electron with the fake engine (no network, temp TEAMBOT_HOME):
- * pnpm --filter @teambot/desktop smoke. Exits 0 when the indicator appeared on a computer_* tool call and its
- * Stop button reached POST /api/v1/stop-all and hid the indicator again.
+ * pnpm --filter @teambot/desktop smoke. Exits 0 when the engine started through the host's startEngine, the
+ * indicator appeared on host.control "in-use", its Stop button reached POST /api/v1/host/stop and hid it again,
+ * presence was reported, and Quit sent POST /api/v1/system/shutdown and let the engine process exit.
  */
 const home = mkdtempSync(join(tmpdir(), "teambot-desktop-smoke-"));
 process.env["TEAMBOT_HOME"] = home;
@@ -30,7 +31,7 @@ await app.whenReady();
 let ok = true;
 await wait(4_500);
 const w = indicator();
-ok = check("indicator window exists after computer_click", !!w) && ok;
+ok = check("indicator window exists after host.control in-use", !!w) && ok;
 ok = check("indicator visible", !!w?.isVisible()) && ok;
 ok = check("indicator always on top", !!w?.isAlwaysOnTop()) && ok;
 ok = check("indicator not focusable", w ? !w.isFocusable() : false) && ok;
@@ -42,8 +43,10 @@ if (w) {
 await wait(2_000);
 ok = check("indicator hidden after Stop", !indicator()?.isVisible()) && ok;
 const log = readFileSync(join(home, "logs", "desktop.log"), "utf8");
-ok = check("stop-all requested from the indicator", log.includes("stop-all requested")) && ok;
+ok = check("host stop requested from the indicator", log.includes("host stop requested")) && ok;
+ok = check("no stop-all for a PC-control stop", !log.includes("stop-all requested")) && ok;
 ok = check("stop hotkey active", /stop hotkey .* active/.test(log)) && ok;
+ok = check("presence reported", log.includes("presence: pc")) && ok;
 if (process.env["TEAMBOT_SMOKE_KEYS"] === "1" && process.platform === "win32") {
   // Opt-in: types a synthetic Ctrl+Alt+Pause into the real session to prove the global hotkey end to end.
   const keys = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }';
@@ -51,11 +54,21 @@ foreach ($v in 0x11,0x12,0x13) { [K]::keybd_event($v,0,0,[UIntPtr]::Zero) }; for
   spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", keys], { shell: false, windowsHide: true });
   await wait(1_500);
   const after = readFileSync(join(home, "logs", "desktop.log"), "utf8");
-  ok = check("Ctrl+Alt+Pause reached stop-all", (after.match(/stop-all requested/g) ?? []).length >= 2) && ok;
+  ok = check("Ctrl+Alt+Pause reached host stop", (after.match(/host stop requested/g) ?? []).length >= 2) && ok;
 }
-console.log(results.join("\n"));
-console.log(ok ? "SMOKE OK" : "SMOKE FAILED");
-app.exit(ok ? 0 : 1);
+const started = Date.now();
+const realExit = app.exit.bind(app);
+// The shell ends with app.exit(0) after its logs are flushed; the smoke reports and sets the exit code there.
+app.exit = () => {
+  const final = readFileSync(join(home, "logs", "desktop.log"), "utf8");
+  ok = check("POST /system/shutdown accepted", !final.includes("did not accept POST /system/shutdown")) && ok;
+  ok = check("engine process exited on its own (no kill)", !final.includes("engine did not stop in time")) && ok;
+  ok = check(`quit took ${Date.now() - started} ms`, Date.now() - started < 10_000) && ok;
+  console.log(results.join("\n"));
+  console.log(ok ? "SMOKE OK" : "SMOKE FAILED");
+  realExit(ok ? 0 : 1);
+};
+app.quit();
 }
 
 // Electron emits "ready" only after the entry module finished evaluating: no top-level await on it here.

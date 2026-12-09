@@ -2,41 +2,56 @@ import { inflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import {
-  createMainWindowController, createPcControlIndicator, createTrayController, drawBadge, encodePng, escapeHtml, indicatorBounds,
-  indicatorPage, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, SHELL_ACTION, trayMenuTemplate, trayTooltip,
-  type HotkeyStatus, type StatusView, type TrayActions,
+  createMainWindowController, createPcControlIndicator, createPermissionPolicy, createTrayController, drawBadge, encodePng, escapeHtml, indicatorBounds,
+  indicatorPage, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, PC_FREE, restoreBounds, SHELL_ACTION, trayMenuTemplate, trayTooltip,
+  type HotkeyStatus, type StatusView, type TrayActions, type TrayExtras, type WindowBounds,
 } from "../src/index.ts";
-import { nl } from "./helpers.ts";
+import { en, nl } from "./helpers.ts";
 
 const view = (over: Partial<StatusView> = {}): StatusView => ({
   level: "idle", line: "Geen agent aan het werk", working: 0, waiting: 0, engine: { kind: "running", mode: "own" }, connected: true,
-  pc: { active: false }, ownEngine: true, ...over,
+  pc: PC_FREE, ownEngine: true, ...over,
 });
+const extras = (over: Partial<TrayExtras> = {}): TrayExtras => ({ halted: false, openAtLogin: true, keepAwake: true, ...over });
 const hotkeyOn: HotkeyStatus = { hotkey: "Ctrl+Alt+Pause", active: true, backend: "win32" };
 const actions = (): TrayActions & Record<string, ReturnType<typeof vi.fn>> => ({
-  open: vi.fn(), stopAll: vi.fn(), restartEngine: vi.fn(), openLogs: vi.fn(), quit: vi.fn(), setOpenAtLogin: vi.fn(),
+  open: vi.fn(), stopAll: vi.fn(), resumeAll: vi.fn(), stopPc: vi.fn(), restartEngine: vi.fn(), openLogs: vi.fn(), quit: vi.fn(), setOpenAtLogin: vi.fn(), setKeepAwake: vi.fn(),
 });
+const click = (items: MenuItemConstructorOptions[], label: string) => items.find((i) => i.label === label)!.click!({} as never, undefined, {} as never);
 
 describe("tray", () => {
-  it("menu shows the status, stop with hotkey, and quit that says it stops agents when the engine is ours", () => {
+  it("menu shows the status, the kill switch, options, and quit that says it stops agents when the engine is ours", () => {
     const a = actions();
-    const items = trayMenuTemplate({ t: nl, view: view(), hotkey: hotkeyOn, actions: a, openAtLogin: true });
+    const items = trayMenuTemplate({ t: nl, view: view(), hotkey: hotkeyOn, actions: a, extras: extras() });
     const labels = items.map((i) => i.label ?? i.type);
     expect(labels).toEqual([
-      "Geen agent aan het werk", "separator", "Dashboard openen", "Alle agents stoppen (Ctrl+Alt+Pause)", "separator",
-      "Engine opnieuw starten", "Starten bij aanmelden", "Logboekmap openen", "separator", "TeamBot afsluiten (agents stoppen)",
+      "Geen agent aan het werk", "separator", "Dashboard openen", "Alle agents stoppen", "separator",
+      "Engine opnieuw starten", "Starten bij aanmelden", "Pc wakker houden als agents werken", "Logboekmap openen", "separator", "TeamBot afsluiten (agents stoppen)",
     ]);
-    items.find((i) => i.label?.startsWith("Alle agents"))!.click!({} as never, undefined, {} as never);
+    click(items, "Alle agents stoppen");
     expect(a.stopAll).toHaveBeenCalled();
-    items.find((i) => i.label === "Starten bij aanmelden")!.click!({} as never, undefined, {} as never);
+    click(items, "Starten bij aanmelden");
     expect(a.setOpenAtLogin).toHaveBeenCalledWith(false);
+    click(items, "Pc wakker houden als agents werken");
+    expect(a.setKeepAwake).toHaveBeenCalledWith(false);
+  });
+
+  it("offers stopping PC control (with the hotkey) while an agent has the PC, and resume after a stop-all", () => {
+    const a = actions();
+    const pcView = view({ level: "pc-control", pc: { active: true, state: "in-use", agentId: "agt_a", queue: [] } });
+    const items = trayMenuTemplate({ t: nl, view: pcView, hotkey: hotkeyOn, actions: a, extras: extras({ halted: true }) });
+    expect(items.map((i) => i.label).slice(2, 6)).toEqual(["Dashboard openen", "Pc-bediening stoppen (Ctrl+Alt+Pause)", "Alle agents stoppen", "Agents weer laten werken"]);
+    click(items, "Pc-bediening stoppen (Ctrl+Alt+Pause)");
+    expect(a.stopPc).toHaveBeenCalledOnce();
+    click(items, "Agents weer laten werken");
+    expect(a.resumeAll).toHaveBeenCalledOnce();
   });
 
   it("says when the hotkey is not working and disables stop while the engine is down", () => {
     const items = trayMenuTemplate({
       t: nl, view: view({ engine: { kind: "failed", detail: "x" }, ownEngine: false }),
       hotkey: { hotkey: "Ctrl+Alt+Pause", active: false, backend: "win32", problem: "taken", reason: "already in use by another program" },
-      actions: actions(), openAtLogin: undefined,
+      actions: actions(), extras: extras({ openAtLogin: undefined }),
     });
     expect(items.find((i) => i.label === "Alle agents stoppen")?.enabled).toBe(false);
     expect(items.some((i) => i.label === "Stopsneltoets Ctrl+Alt+Pause werkt niet: een ander programma gebruikt deze toets al")).toBe(true);
@@ -48,15 +63,18 @@ describe("tray", () => {
     expect(trayTooltip(nl, view({ line: "x".repeat(300) })).length).toBe(127);
   });
 
-  it("redraws only on visible changes and swaps the icon per level", () => {
+  it("redraws only on visible changes, swaps the icon per level, and rebuilds on refresh (language switch)", () => {
     const tray = { setImage: vi.fn(), setToolTip: vi.fn(), setContextMenu: vi.fn(), on: vi.fn(), destroy: vi.fn(), isDestroyed: () => false };
     const menus: MenuItemConstructorOptions[][] = [];
+    let lang: "nl" | "en" = "nl";
+    let halted = false;
     const ctl = createTrayController({
       createTray: () => tray,
       buildMenu: (t) => menus.push(t),
       imageFromPng: (png) => ({ png }) as unknown as NativeImage,
-      t: nl,
+      t: (k, v) => (lang === "nl" ? nl(k, v) : en(k, v)),
       actions: actions(),
+      extras: () => extras({ halted }),
     });
     ctl.update(view(), hotkeyOn);
     ctl.update(view(), hotkeyOn);
@@ -64,6 +82,14 @@ describe("tray", () => {
     ctl.update(view({ level: "working", line: "1 agent(s) aan het werk", working: 1 }), hotkeyOn);
     expect(tray.setImage).toHaveBeenCalledOnce();
     expect(menus).toHaveLength(2);
+    lang = "en";
+    ctl.refresh();
+    expect(menus).toHaveLength(3);
+    expect(menus[2]!.map((i) => i.label)).toContain("Open dashboard");
+    halted = true;
+    ctl.update(view({ level: "working", line: "1 agent(s) aan het werk", working: 1 }), hotkeyOn);
+    expect(menus).toHaveLength(4);
+    expect(menus[3]!.map((i) => i.label)).toContain("Let agents work again");
   });
 });
 
@@ -97,6 +123,29 @@ describe("indicator", () => {
     expect(o.webPreferences).toMatchObject({ javascript: false, sandbox: true, nodeIntegration: false });
   });
 
+  it("waiting for the user to be idle is shown in amber with the queue; the language can switch", () => {
+    let visible = false;
+    const win = {
+      loadURL: vi.fn(async (_url: string) => {}), showInactive: vi.fn(() => void (visible = true)), hide: vi.fn(), isVisible: () => visible, isDestroyed: () => false,
+      destroy: vi.fn(), setAlwaysOnTop: vi.fn(), setBounds: vi.fn(), webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn() },
+    };
+    let lang: "nl" | "en" = "nl";
+    const ind = createPcControlIndicator({
+      createWindow: () => win, workArea: () => ({ x: 0, y: 0, width: 1000, height: 800 }), t: (k, v) => (lang === "nl" ? nl(k, v) : en(k, v)), lang: "nl",
+      onStop: vi.fn(), hotkeyLabel: () => undefined, agentName: () => "Sanne",
+    });
+    ind.update({ active: true, state: "waiting-for-idle", agentId: "agt_a", queue: ["agt_a", "agt_b", "agt_c"] });
+    const page = decodeURIComponent(win.loadURL.mock.calls[0]![0] as string);
+    expect(page).toContain("Sanne neemt je pc over zodra je even niets doet (+2 wachten)");
+    expect(page).toContain("background:#b45309");
+    expect(page).not.toContain("stopt dit");
+    lang = "en";
+    ind.setLang("en");
+    const again = decodeURIComponent(win.loadURL.mock.calls[1]![0] as string);
+    expect(again).toContain(`lang="en"`);
+    expect(again).toContain("Sanne takes over your PC as soon as you are idle (+2 waiting)");
+  });
+
   it("shows without taking focus, hides when control ends, and Stop calls onStop", async () => {
     let navigate: ((e: { preventDefault(): void }, url: string) => void) | undefined;
     let visible = false;
@@ -116,10 +165,11 @@ describe("indicator", () => {
       createWindow: () => win, workArea: () => ({ x: 0, y: 0, width: 1000, height: 800 }), t: nl, lang: "nl", onStop,
       hotkeyLabel: () => "Ctrl+Alt+Pause", agentName: () => "Sanne",
     });
-    ind.update({ active: true, agentId: "agt_a", mode: "operate" });
+    ind.update({ active: true, state: "in-use", agentId: "agt_a", queue: [] });
     expect(win.showInactive).toHaveBeenCalledOnce();
     expect(decodeURIComponent(win.loadURL.mock.calls[0]![0] as string)).toContain("Sanne bedient je pc");
-    ind.update({ active: true, agentId: "agt_a", mode: "operate" });
+    expect(decodeURIComponent(win.loadURL.mock.calls[0]![0] as string)).toContain("Ctrl+Alt+Pause stopt dit");
+    ind.update({ active: true, state: "in-use", agentId: "agt_a", queue: [] });
     expect(win.loadURL).toHaveBeenCalledOnce();
     const e = { preventDefault: vi.fn() };
     navigate!(e, "https://example.com/");
@@ -127,7 +177,7 @@ describe("indicator", () => {
     expect(onStop).not.toHaveBeenCalled();
     navigate!(e, SHELL_ACTION.stop);
     expect(onStop).toHaveBeenCalledOnce();
-    ind.update({ active: false });
+    ind.update(PC_FREE);
     expect(win.hide).toHaveBeenCalled();
   });
 });
@@ -145,6 +195,15 @@ describe("main window", () => {
     const handlers: Record<string, (...a: never[]) => void> = {};
     const w = {
       handlers,
+      bounds: { x: 10, y: 20, width: 1000, height: 700 },
+      maximized: false,
+      getNormalBounds() {
+        return this.bounds;
+      },
+      isMaximized() {
+        return this.maximized;
+      },
+      maximize: vi.fn(),
       loadURL: vi.fn(async (_url: string) => {}),
       show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(),
       isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false,
@@ -215,5 +274,78 @@ describe("main window", () => {
     expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:8790/approvals/apr_1");
     ctl.open("https://evil.example/");
     expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:8790/approvals/apr_1");
+  });
+});
+
+describe("main window memory and language", () => {
+  const displays = [{ x: 0, y: 0, width: 1920, height: 1040 }, { x: 1920, y: 0, width: 1280, height: 1000 }];
+
+  it("restores bounds that are still on a screen; an unplugged monitor gives the default", () => {
+    expect(restoreBounds({ x: 2000, y: 50, width: 900, height: 700 }, displays)).toEqual({ x: 2000, y: 50, width: 900, height: 700 });
+    expect(restoreBounds({ x: 3400, y: 50, width: 900, height: 700 }, displays)).toBeUndefined();
+    expect(restoreBounds({ x: 100, y: 100, width: 300, height: 200, maximized: true }, displays)).toEqual({ x: 100, y: 100, width: 720, height: 520, maximized: true });
+    expect(restoreBounds({ x: 0, y: 0, width: 5000, height: 3000 }, displays)).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
+    expect(restoreBounds({ x: Number.NaN, y: 0, width: 1, height: 1 }, displays)).toBeUndefined();
+    expect(restoreBounds(undefined, displays)).toBeUndefined();
+  });
+
+  it("opens where it was left, saves after moves and on hide, and re-renders shell pages in the new language", async () => {
+    const handlers: Record<string, (...a: never[]) => void> = {};
+    let options: Record<string, unknown> | undefined;
+    const saved: WindowBounds[] = [];
+    const w = {
+      loadURL: vi.fn(async (_url: string) => {}),
+      getNormalBounds: () => ({ x: 300, y: 200, width: 1100, height: 760 }), isMaximized: () => true, maximize: vi.fn(),
+      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(),
+      isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false,
+      on: (ev: string, l: (...a: never[]) => void) => void (handlers[ev] = l),
+      once: vi.fn(),
+      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn(), getURL: () => "" },
+    };
+    let lang: "nl" | "en" = "nl";
+    const ctl = createMainWindowController({
+      createWindow: (o) => ((options = o as Record<string, unknown>), w as never), openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790",
+      t: (k, v) => (lang === "nl" ? nl(k, v) : en(k, v)), lang: "nl", isQuitting: () => false, onRetry: vi.fn(),
+      bounds: { load: () => ({ x: 2000, y: 40, width: 1000, height: 800, maximized: true }), save: (b) => void saved.push(b), workAreas: () => displays },
+    });
+    ctl.show();
+    expect(options).toMatchObject({ x: 2000, y: 40, width: 1000, height: 800 });
+    expect(w.maximize).toHaveBeenCalledOnce();
+    (handlers["moved"] as unknown as () => void)();
+    expect(saved.at(-1)).toEqual({ x: 300, y: 200, width: 1100, height: 760, maximized: true });
+    (handlers["close"] as unknown as (e: { preventDefault(): void }) => void)({ preventDefault: vi.fn() });
+    expect(saved).toHaveLength(2);
+
+    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("TeamBot start…"));
+    lang = "en";
+    ctl.setLang("en");
+    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain(`lang="en"`));
+    expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("TeamBot is starting…");
+  });
+
+  it("a refused start reads as a sentence in the window", async () => {
+    const w = {
+      loadURL: vi.fn(async (_url: string) => {}), getNormalBounds: () => ({ x: 0, y: 0, width: 1, height: 1 }), isMaximized: () => false, maximize: vi.fn(),
+      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(),
+      isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false, on: vi.fn(), once: vi.fn(),
+      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn(), getURL: () => "" },
+    };
+    const ctl = createMainWindowController({ createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790", t: nl, lang: "nl", isQuitting: () => false, onRetry: vi.fn() });
+    ctl.show();
+    ctl.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("Poort 8790 is al in gebruik door een ander programma"));
+  });
+});
+
+describe("permissions", () => {
+  it("grants only clipboard writing and fullscreen, only to the engine's origin, for requests and checks alike", () => {
+    const policy = createPermissionPolicy({ baseUrl: "http://127.0.0.1:8790" });
+    expect(policy.request("clipboard-sanitized-write", "http://127.0.0.1:8790/agents")).toBe(true);
+    expect(policy.check("fullscreen", "http://127.0.0.1:8790")).toBe(true);
+    expect(policy.request("media", "http://127.0.0.1:8790/")).toBe(false);
+    expect(policy.check("geolocation", "http://127.0.0.1:8790")).toBe(false);
+    expect(policy.check("clipboard-sanitized-write", "https://evil.example")).toBe(false);
+    expect(policy.check("fullscreen", "null")).toBe(false);
+    expect(policy.request("fullscreen", undefined)).toBe(false);
   });
 });

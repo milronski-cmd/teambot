@@ -21,16 +21,20 @@ main{max-width:34rem;padding:2rem}h1{font-size:1.35rem;margin:0 0 .5rem}p{margin
 </style></head><body><main><h1>${escapeHtml(input.title)}</h1><p>${escapeHtml(input.body)}</p>${action}</main></body></html>`;
 }
 
-export function indicatorPage(input: { text: string; stop: string; hint?: string; lang: string }): string {
+/** Red while an agent has mouse and keyboard, amber while it waits for the user to be idle. */
+export const INDICATOR_COLORS = { operate: "#b91c1c", waiting: "#b45309" } as const;
+
+export function indicatorPage(input: { text: string; stop: string; hint?: string; lang: string; tone?: keyof typeof INDICATOR_COLORS }): string {
   const hint = input.hint ? `<span class="hint">${escapeHtml(input.hint)}</span>` : "";
+  const bg = INDICATOR_COLORS[input.tone ?? "operate"];
   return `<!doctype html><html lang="${escapeHtml(input.lang)}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#b91c1c;color:#fff;font:600 13px/1 "Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:${bg};color:#fff;font:600 13px/1 "Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
 body{display:flex;align-items:center;gap:10px;padding:0 6px 0 12px;box-sizing:border-box;-webkit-app-region:drag}
 .dot{width:10px;height:10px;border-radius:50%;background:#fff;flex:none}
 .text{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hint{font-weight:400;opacity:.85;white-space:nowrap}
-a{-webkit-app-region:no-drag;color:#b91c1c;background:#fff;text-decoration:none;padding:6px 14px;border-radius:5px;font-weight:700;flex:none}
+a{-webkit-app-region:no-drag;color:${bg};background:#fff;text-decoration:none;padding:6px 14px;border-radius:5px;font-weight:700;flex:none}
 </style></head><body><span class="dot"></span><span class="text">${escapeHtml(input.text)}</span>${hint}<a href="${SHELL_ACTION.stop}">${escapeHtml(input.stop)}</a></body></html>`;
 }

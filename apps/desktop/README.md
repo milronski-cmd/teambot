@@ -2,70 +2,96 @@
 
 Het scherm op de Engine (plan 2.1, 2.2 en 8.6). De schil start de Engine in een Electron `utilityProcess`, laadt het
 dashboard dat de Engine serveert, en blijft in het systeemvak draaien als je het venster sluit: agents werken door.
+Contracts v2: poort, taaknamen, omgevingsvariabelen, sessiecookie, `StartEngine` en alle routes komen uit
+`@teambot/contracts` (`system.ts`, `api.ts`); er staan geen eigen kopieën of `CONTRACT-PROPOSAL`-markeringen meer in.
 
 Wat werkt (en getest is):
 
-- **Engine in een utilityProcess** (`src/engine-host.ts` + `src/engine/host.ts`): een kleine adapter importeert
-  `@teambot/server` (of `TEAMBOT_ENGINE_MODULE`) en roept `startEngine` / `start` / `main` / `default` aan met
-  `{ home, host, port, webDistDir?, resourcesDir?, version?, signal, launchedBy: "desktop" }`. Stoppen gaat via een
-  bericht `{ type: "engine.stop" }` → `handle.close()`; daarna een harde kill na een time-out.
+- **Engine in een utilityProcess** (`src/engine-host.ts` + `src/engine/host.ts`): de host importeert
+  `@teambot/server` (of `TEAMBOT_ENGINE_MODULE`) en roept alleen `startEngine` aan (contract `StartEngine`) met
+  `EngineStartOptions` uit `ENV` (`home`, `port`, `resourcesDir`, `webDistDir`, plus `host`, `version`,
+  `signal`, `launchedBy: "desktop"`). Het antwoord wordt gecontroleerd als `EngineStartResult`; een weigering
+  (`already-running`, `port-in-use`) of een module zonder `startEngine` eindigt eerlijk in `failed`, met een
+  vertaalde reden in systeemvak en venster ("poort 8790 is al in gebruik door een ander programma").
+- **Afsluiten** (`supervisor.stop`): eerst `POST /api/v1/system/shutdown` (de Engine stopt in zijn eigen volgorde),
+  dan `engine.stop` naar de host, die `signal` afbreekt en wacht tot `EngineHandle.stop()` klaar is (database dicht)
+  en dan pas stopt; de schil wacht op het einde van het proces en doodt het pas na 8 s. Een Engine van de Geplande
+  taak laat de schil met rust.
 - **Supervisor** (`src/engine/supervisor.ts`): wacht op `GET /api/v1/health`, herstart met oplopende pauzes, en
-  eindigt in `failed` met de echte reden in plaats van te crashen (OMB #8592: de app mag nooit sterven bij het
-  starten). Draait er al een Engine (de Geplande taak van apps/server), dan koppelt de schil daaraan en forkt niets.
-- **Live events** (`src/engine/events.ts`): SSE over `fetch` met `Authorization: Bearer`, hervatten met `?since=`,
-  token opnieuw ophalen na 401 (elke Engine-start maakt een nieuw token). De schil abonneert zich alleen op wat zij
-  nodig heeft; `run.text`/`run.reasoning` (één event per token) worden direct weggegooid.
-- **Systeemvak** (`src/ui/tray.ts`): kleur per toestand (uit, rustig, aan het werk, wacht op jou, bedient je pc,
-  fout), één statusregel, menu met dashboard, alle agents stoppen, Engine herstarten, starten bij aanmelden,
-  logboekmap en afsluiten. Hertekent alleen bij zichtbare verandering (max. 2× per seconde).
-- **Stopsneltoets** (`src/hotkey/*`), standaard `Ctrl+Alt+Pause` (`Settings.pcAccessHotkey`, wordt bij verbinden
-  uit de instellingen gelezen). Electrons `globalShortcut` kent de Pause-toets niet ("conversion failure"), daarom
-  registreert een klein PowerShell-hulpje (`resources/win-hotkey.ps1`) de toets met `RegisterHotKey`, voor zowel
-  `VK_PAUSE` als `VK_CANCEL` (Ctrl+Pause komt als Ctrl+Break binnen). Het hulpje stopt vanzelf als de schil stopt.
-  Andere toetsen lopen via `globalShortcut`. Lukt registreren niet, dan zegt de schil dat (melding + menuregel, in
-  het Nederlands of Engels). Stopt het hulpje later vanzelf, dan registreert de schil de toets één keer stil opnieuw;
-  gaat het binnen 5 minuten weer mis, dan krijg je een melding.
-- **Alles stoppen** (`src/stop-all.ts`): `POST /api/v1/stop-all`; antwoordt een eigen Engine niet binnen 4 s, dan
-  wordt dat proces hard gestopt en **niet** automatisch herstart (anders zouden duurzame jobs weer doorlopen).
-- **Lampje "agent bedient je pc"** (`src/pc-control.ts`, `src/ui/indicator.ts`): een smalle rode balk bovenaan het
-  scherm met Stop-knop, zolang een agent je eigen scherm gebruikt. Gestuurd door events: `computer_*`-toolcalls
-  (lezen = "kijkt mee", de rest = "bedient"), eindigt met de run, bij een niet-werkende agentstatus of na 20 s zonder
-  calls; het voorgestelde event `host.control` gaat voor. De balk is ondoorzichtig, kan geen focus krijgen
-  (`showInactive`, `focusable: false`), heeft geen JavaScript, en de Stop-knop is een link die de schil onderschept.
-- **Meldingen** (`src/notifications.ts`): Windows-meldingen alleen voor `notification`-events met reden
-  `needs-you` (en `important-change` met prioriteit high/urgent). Niet als het dashboard vooraan staat (behalve
-  urgent), dubbele events één keer, en een golf wordt na 3 meldingen één samenvatting per minuut.
+  eindigt in `failed` met de echte reden in plaats van te crashen (OMB #8592). Draait er al een Engine (Geplande taak
+  `ENGINE_TASK_NAME`), dan koppelt de schil daaraan. Valt de eventstroom weg, dan controleert `recheck()`: een
+  externe Engine die weg is → zelf starten; een eigen Engine die drie keer niet antwoordt (vastgelopen, of elders
+  afgesloten terwijl het proces bleef hangen) → proces beëindigen en de gewone herstart doet de rest.
+- **Live events** (`src/engine/events.ts`): SSE (`LiveRoutes.events`) met `?types=` zodat de Engine zelf filtert,
+  hervatten met `?since=`, token opnieuw ophalen na 401. De schil vraagt alleen status-, goedkeurings-,
+  `host.control`- en `notification`-events; tokens (`run.text`/`run.reasoning`) komen niet binnen en worden voor de
+  zekerheid ook lokaal weggegooid. Eén event boven 1 MiB wordt in zijn geheel overgeslagen (geen onbegrensde buffer).
+- **Momentopname zonder terugval** (`src/status.ts`, `src/pc-control.ts`): bij (her)verbinden haalt de schil agents,
+  goedkeuringen en `GET /host` op. Wat na het begin van die aanvraag via SSE binnenkwam (hogere `seq`) wint; de
+  stroom levert alles wat nog nieuwer is, een verouderde momentopname nooit.
+- **Systeemvak** (`src/ui/tray.ts`): kleur per toestand, één statusregel, menu met dashboard, *Pc-bediening stoppen*
+  (alleen als een agent je pc heeft), *Alle agents stoppen*, *Agents weer laten werken* (na een stop vanuit de schil),
+  Engine herstarten, starten bij aanmelden, pc wakker houden, logboekmap en afsluiten. Hertekent alleen bij zichtbare
+  verandering (max. 2× per seconde), en volledig bij een taalwissel.
+- **Stopsneltoets** (`src/hotkey/*`), standaard `Settings.pcAccessHotkey` (`Ctrl+Alt+Pause`): stuurt
+  `POST /api/v1/host/stop` (noodstop van de pc-bediening). Lukt dat niet, dan valt hij terug op de noodrem
+  (stop-all, en bij een eigen Engine die niet antwoordt: proces beëindigen); een mislukte stop eindigt nooit in
+  stilte. Electrons `globalShortcut` kent de Pause-toets niet, daarom registreert een klein PowerShell-hulpje
+  (`resources/win-hotkey.ps1`) de toets met `RegisterHotKey` (`VK_PAUSE` én `VK_CANCEL`). Stopt het hulpje vanzelf,
+  dan registreert de schil de toets één keer stil opnieuw; gaat het binnen 5 minuten weer mis, dan krijg je een melding.
+- **Noodrem en hervatten** (`src/stop-all.ts`): menu-item → `POST /api/v1/stop-all` (`StopAllResult`); antwoordt een
+  eigen Engine niet binnen 4 s, dan wordt dat proces hard gestopt en **niet** herstart. *Agents weer laten werken* →
+  `POST /api/v1/resume-all`; gepauzeerde taken hervat je één voor één in het dashboard.
+- **Lampje "agent bedient je pc"** (`src/pc-control.ts`, `src/ui/indicator.ts`): alleen gestuurd door
+  `host.control` (en `GET /host` bij verbinden). Rood "Sanne bedient je pc" bij `in-use`, oranje "Sanne neemt je pc
+  over zodra je even niets doet" bij `waiting-for-idle`, met "(+2 wachten)" voor de rij. Geen gokken meer op
+  `computer_*`-toolcalls. De balk is ondoorzichtig, kan geen focus krijgen, heeft geen JavaScript, en de Stop-knop is
+  een link die de schil onderschept (→ `POST /host/stop`).
+- **Aanwezigheid** (`src/presence.ts`): `POST /api/v1/presence` met `{ idleSeconds, locked, shell: "desktop" }`
+  bij start van de Engine en daarna elke 30 s (de Engine eist een melding van < 90 s voordat agents muis en
+  toetsenbord mogen pakken), direct bij vergrendelen/ontgrendelen en na slaapstand (`powerMonitor`). Dit is het
+  vangnet: zonder draaiende schil (lampje + sneltoets) geen pc-bediening.
+- **Pc wakker houden** (`src/keep-awake.ts`): `powerSaveBlocker("prevent-app-suspension")` zolang een agent werkt
+  of je pc heeft, plus 60 s marge tussen taken; daarna mag de pc weer slapen. Uit te zetten in het menu.
+- **Meldingen** (`src/notifications.ts`): Windows-meldingen alleen voor `needs-you` (en `important-change` met
+  prioriteit high/urgent). Niet als het dashboard vooraan staat (behalve urgent), dubbele events één keer, en een golf
+  wordt na 3 meldingen één samenvatting per minuut.
+- **Venster** (`src/ui/window.ts`): onthoudt positie, grootte en gemaximaliseerd (`desktop.json`), maar alleen als de
+  titelbalk nog op een scherm valt (losgekoppelde monitor → standaard). Taalwissel in Instellingen: systeemvak, lampje
+  en de eigen pagina's van de schil (starten, fout) volgen meteen, inclusief `lang`-attribuut.
+- **Rechten** (`src/ui/permissions.ts`): één regel voor `setPermissionRequestHandler` én
+  `setPermissionCheckHandler`: alleen de origin van de Engine, alleen klembord-schrijven en volledig scherm.
+- **Logboek** (`src/log.ts`): regels worden in het geheugen verzameld en elke 250 ms in één asynchrone append
+  weggeschreven, met de bestandsgrootte in het geheugen (geen `stat` per stukje engine-uitvoer op de hoofdthread).
+  Een vloed boven 4 MiB laat de oudste uitvoer vallen met een regel "… bytes dropped". Tokens worden gemaskeerd;
+  bij afsluiten wordt alles nog weggeschreven.
 - **Eén instantie**, venster sluiten = verbergen, tweede start toont het venster.
 - **Starten bij aanmelden** (`src/autostart.ts`): de geïnstalleerde app zet zichzelf (verborgen, `--hidden`) bij
-  aanmelden, ook als de Engine een eigen Geplande taak heeft: sneltoets en lampje zitten in de schil. Met die taak
-  wacht de schil tot 60 s op die Engine voordat hij er zelf een start. Uit te zetten in het menu.
+  aanmelden, ook als de Engine een eigen Geplande taak heeft: sneltoets, lampje en aanwezigheid zitten in de schil.
 - **Installer** (`electron-builder.yml`): per gebruiker, one-click NSIS, geen admin, naast een bestaande TeamBot 4
   (eigen appId `app.teambot.v5`, map `%LOCALAPPDATA%\Programs\teambot-5`, snelkoppeling "TeamBot 5").
-  `pnpm --filter @teambot/desktop pack` (map) en `dist` (setup.exe) werken; de setup is 122 MB en niet ondertekend.
+  `extraResources`: `apps/web/dist` → `resources/web`, `prompts/`, `templates/`, `skills/`. De Engine krijgt
+  `resources/` als `TEAMBOT_RESOURCES_DIR` en `resources/web` als `TEAMBOT_WEB_DIST` (in ontwikkeling: de repo-root
+  en `apps/web/dist`). `pack`/`dist` bouwen eerst het dashboard en stoppen als er iets ontbreekt
+  (`scripts/check-resources.ts`), in plaats van een installer zonder dashboard te maken.
 
-Venster: `sandbox`, `contextIsolation`, geen preload, geen `webview`; alleen de Engine-origin blijft in het venster,
-http(s)-links gaan naar de browser, andere schema's nergens heen. Rechten (camera, microfoon, …) worden geweigerd
-behalve klembord-schrijven en volledig scherm. Logboek: `<TEAMBOT_HOME>/logs/desktop.log` en `engine.log`, tokens
-worden gemaskeerd. Chromium-profiel: `<TEAMBOT_HOME>/desktop`. Voorkeuren: `<TEAMBOT_HOME>/desktop.json`.
-
-Muisgehapper (OMB #7359): de schil doet geen werk per token (deltas worden genegeerd), werkt het systeemvak hooguit
-2× per seconde bij, gebruikt geen transparante of "acrylic" vensters en geen taakbalk-voortgang. Het dashboard zelf
-(apps/web) moet streamende tekst ook gebundeld tekenen (bijv. per animatieframe).
+Muisgehapper (OMB #7359): de schil doet geen werk per token, schrijft logboeken gebundeld, werkt het systeemvak hooguit
+2× per seconde bij, en gebruikt geen transparante vensters of taakbalk-voortgang. Het dashboard zelf (apps/web) moet
+streamende tekst ook gebundeld tekenen.
 
 ## Starten
 
 ```
-pnpm --filter @teambot/desktop start            # Electron op de .ts-bronnen (Node 24 in Electron 45 stript types)
-pnpm --filter @teambot/desktop smoke            # echte Electron + nep-Engine: lampje, Stop-knop, sneltoets
+pnpm --filter @teambot/desktop start            # Electron op de .ts-bronnen
+pnpm --filter @teambot/desktop smoke            # echte Electron + nep-Engine: lampje, Stop → host/stop, aanwezigheid, afsluiten
 TEAMBOT_SMOKE_KEYS=1 pnpm --filter @teambot/desktop smoke   # ook een echte Ctrl+Alt+Pause (synthetisch) sturen
-pnpm --filter @teambot/desktop pack             # bundel (esbuild) + electron-builder --dir
-pnpm --filter @teambot/desktop dist             # bundel + NSIS-setup in apps/desktop/release
+pnpm --filter @teambot/desktop pack             # dashboard bouwen + controle + bundel (esbuild) + electron-builder --dir
+pnpm --filter @teambot/desktop dist             # idem + NSIS-setup in apps/desktop/release
 ```
 
-Omgevingsvariabelen: `TEAMBOT_HOME`, `TEAMBOT_PORT` (standaard 8790), `TEAMBOT_ENGINE_MODULE`,
-`TEAMBOT_ENGINE_TASK` (standaard `\TeamBot\Engine`), `TEAMBOT_DESKTOP_AUTOSTART=0` (aanmeld-item niet aanraken;
-voor tests en draagbaar gebruik). De Engine krijgt `TEAMBOT_HOME`, `TEAMBOT_PORT`, `TEAMBOT_HOST`,
-`TEAMBOT_VERSION`, `TEAMBOT_LAUNCHED_BY=desktop` en, geïnstalleerd, `TEAMBOT_WEB_DIST` en `TEAMBOT_RESOURCES_DIR`.
+Omgevingsvariabelen: de contract-`ENV` (`TEAMBOT_HOME`, `TEAMBOT_PORT` standaard `DEFAULT_ENGINE_PORT` = 8790,
+`TEAMBOT_RESOURCES_DIR`, `TEAMBOT_WEB_DIST`), en alleen voor de schil `TEAMBOT_ENGINE_MODULE`,
+`TEAMBOT_ENGINE_TASK` (standaard `ENGINE_TASK_NAME`) en `TEAMBOT_DESKTOP_AUTOSTART=0` (aanmeld-item niet aanraken).
 
 Waarom een bundel bij inpakken: Node stript geen types in bestanden onder `node_modules`, en daar staan de
 workspace-pakketten in `app.asar`. `scripts/bundle.ts` maakt daarom `dist/main.mjs`, `dist/engine-host.mjs` en
@@ -73,66 +99,75 @@ workspace-pakketten in `app.asar`. `scripts/bundle.ts` maakt daarom `dist/main.m
 
 ## Factories en deps (`src/index.ts`)
 
-Elke factory krijgt één deps-object. De schil praat met de Engine alleen over HTTP/SSE (de contract-API), dus geen
-`EventBus`/`Db` in-process.
+Elke factory krijgt één deps-object. De schil praat met de Engine alleen over HTTP/SSE (de contract-API).
 
 | Factory | Deps (verplicht · optioneel) |
 |---|---|
-| `createDesktopApp` | `config, t, log, client: EngineClient, supervisor: EngineSupervisor, prefs, autostart, notify, createTray, createWindow, createIndicator, createHotkey, openLogs, exit` · `setLocale, createEventStream, pcTracker, statusModel, serviceWaitMs` |
-| `createEngineSupervisor` | `client` (health), `fork` (geeft een `EngineChild`, in main.ts `utilityProcess.fork`) · `log, attachExisting, externalWaitMs, bootTimeoutMs, healthPollMs, retryDelaysMs, stableUptimeMs, stopTimeoutMs, now, sleep` |
-| `createEngineClient` | `baseUrl` · `home` (terugval `<home>/session-token`), `fetch, timeoutMs, readTokenFile` |
-| `createEventStream` | `baseUrl, token, invalidateToken, onEvent` · `onConnected, onDisconnected, types, fetch, log, backoffMs, sleep` |
+| `createDesktopApp` | `config, t, log, client, supervisor, prefs, autostart, notify, createTray, createWindow, createIndicator, createHotkey, openLogs, exit, presence, powerSave` · `setLocale, createEventStream, pcTracker, statusModel, serviceWaitMs, presenceIntervalMs, keepAwakeGraceMs` |
+| `createEngineSupervisor` | `client` (health), `fork` · `requestShutdown, log, attachExisting, externalWaitMs, bootTimeoutMs, healthPollMs, retryDelaysMs, stableUptimeMs, stopTimeoutMs, probeCount, probeGapMs, now, sleep` |
+| `createEngineClient` | `baseUrl` · `home` (terugval `<home>/SESSION_TOKEN_FILE`), `fetch, timeoutMs, readTokenFile` |
+| `createEventStream` | `baseUrl, token, invalidateToken, onEvent` · `onConnected, onDisconnected, types, maxEventChars, fetch, log, backoffMs, sleep` |
 | `runEngineHost` | `port` (parentPort), `env, importModule, exit` · `stopTimeoutMs` |
 | `createStatusModel` | `t` · `debounceMs, setTimer, clearTimer` |
-| `createPcControlTracker` | · `holdMs, now, setTimer, clearTimer` |
+| `createPcControlTracker` | — |
+| `createPresenceReporter` | `idleSeconds, isLocked, report` · `intervalMs, log, setTimer, clearTimer` |
+| `createKeepAwake` | `blocker, enabled` · `graceMs, setTimer, clearTimer` |
 | `createNeedsYouNotifier` | `show, t` · `isDashboardFocused, maxPerWindow, windowMs, now, setTimer` |
-| `createStopAll` | `client` (stopAll), `supervisor` (kill, owns), `notify, t` · `onStopped, log, timeoutMs` |
+| `createStopAll` / `createResumeAll` / `createHostStop` | `client, notify, t` (+ `supervisor` resp. `escalate`) · `onStopped`/`onResumed, log, timeoutMs, formatTime` |
 | `createStopHotkey` | `globalShortcut, onPress` · `win32, onChange, log, debounceMs, now` |
 | `createWin32HotkeyHelper` | `spawn, scriptPath, parentPid, bindings, onHotkey` · `onExit, log, readyTimeoutMs, powershell` |
-| `createTrayController` | `createTray, buildMenu, imageFromPng, t, actions` · `addRepresentation, openAtLogin` |
+| `createTrayController` | `createTray, buildMenu, imageFromPng, t, actions, extras` · `addRepresentation` |
 | `createPcControlIndicator` | `createWindow, workArea, t, lang, onStop, hotkeyLabel, agentName` |
-| `createMainWindowController` | `createWindow, openExternal, baseUrl, t, lang, isQuitting, onRetry` · `prepareSession, onHiddenToTray, onHide, icon` |
+| `createMainWindowController` | `createWindow, openExternal, baseUrl, t, lang, isQuitting, onRetry` · `bounds, prepareSession, onHiddenToTray, onHide, icon` |
+| `createPermissionPolicy` | `baseUrl` · `allowed` |
+| `createFileLog` | `file` · `maxBytes, now, echo, flushMs, maxPendingBytes, setTimer` |
 | `createAutostart` | `app, prefs, platform, taskInstalled` · `manage` |
 | `claimSingleInstance` | `app, onSecondInstance` |
 
-`src/main.ts` is de enige plek die `electron` echt importeert en alles aan elkaar knoopt.
+`src/main.ts` is de enige plek die `electron` echt importeert (`powerMonitor`, `powerSaveBlocker`, `screen`,
+`session`, `utilityProcess`, …) en alles aan elkaar knoopt.
+
+## Wat de andere kant moet doen (andere pakketten)
+
+De schil volgt het contract; deze punten liggen buiten dit pakket:
+
+- **apps/server**: `startEngine` volgens `StartEngine` exporteren (anders blijft de schil eerlijk in `failed`:
+  "exports no startEngine"). `EngineHandle.stop()` moet aansluiten op een afsluiting die `POST /system/shutdown` al
+  begon (zelfde belofte, niet twee keer stoppen): de schil stuurt direct na die POST `engine.stop` naar de host, die
+  `stop()` aanroept en pas daarna het proces beëindigt. Verder: `?types=` op `/events`, `/presence`, `/host`,
+  `/host/stop`, `/resume-all`, en prompts/templates/skills uit `resourcesDir` en het dashboard uit `webDistDir`.
+- **packages/computer**: `host.control` publiceren bij elke wijziging (ook `waiting-for-idle`, `queue`,
+  `stoppedUntil`) en host-invoertools weigeren zonder aanwezigheid van < 90 s. Zonder dat event toont het lampje niets.
 
 ## Hergebruikt
 
 Uit OpenMausBot (Apache-2.0, zie `THIRD_PARTY_NOTICES.md`): supervisor-logica, aanmeld-item met verborgen-start-
 argument, single-instance, opzet van `electron-builder.yml`. Niet overgenomen: hun auto-updater (OMB #4353/#6532),
-de GUID-identiteit van het tray-icoon (faalt als het exe-pad tussen dev en installatie verschilt), cloud/Composio/
-telemetrie. Geen code uit Bloks of OpenBot. De schil heeft geen prompts (geen modelaanroepen), dus geen
-`prompts/desktop/`.
+de GUID-identiteit van het tray-icoon, cloud/Composio/telemetrie. Geen code uit Bloks of OpenBot. De schil heeft geen
+prompts (geen modelaanroepen), dus geen `prompts/desktop/`.
 
 ## Tests
 
-`pnpm vitest run apps/desktop`: 86 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
+`pnpm vitest run apps/desktop`: 125 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
 tijdelijke `TEAMBOT_HOME`. Op Windows registreert één test echt een obscure sneltoets (Ctrl+Alt+Shift+F23) via
-`RegisterHotKey` en geeft hem meteen weer vrij. "Niets doen is goed"-gevallen: agents die alleen browser-/shell-/
-MCP-tools gebruiken geven geen lampje; samenvattingen, info en gewone wijzigingen geven geen melding.
+`RegisterHotKey` en geeft hem meteen weer vrij. "Niets doen is goed"-gevallen: zonder `host.control` geen lampje (ook
+niet bij `computer_*`-calls); samenvattingen, info en gewone wijzigingen geven geen melding; een stilstaande TeamBot
+houdt de pc nooit wakker. `pnpm --filter @teambot/desktop smoke` (echte Electron, nep-Engine via `startEngine`) gaf
+na deze wijzigingen SMOKE OK, inclusief afsluiten via `/system/shutdown` zonder kill.
 
 ## Ondertekenen en updates
 
-De setup is **niet ondertekend**: SmartScreen toont "onbekende uitgever" (zoals bij OMB). Volgende stap: een
-code-signing-certificaat (bij voorkeur Azure Trusted Signing) in `win.azureSignOptions`. Zet nooit `publisherName`
-zonder echte ondertekening, en houd daarna het certificaat-onderwerp stabiel. Er is bewust **geen auto-updater**:
-een nieuwe versie is een nieuwe setup (de per-gebruiker-NSIS sluit de draaiende app en vervangt hem; gegevens in
+De setup is **niet ondertekend**: SmartScreen toont "onbekende uitgever". Volgende stap: een code-signing-certificaat
+(bij voorkeur Azure Trusted Signing) in `win.azureSignOptions`; dat vraagt een certificaat van de eigenaar en kan
+niet vanuit dit pakket. Zet nooit `publisherName` zonder echte ondertekening. Er is bewust **geen auto-updater**: een
+nieuwe versie is een nieuwe setup (de per-gebruiker-NSIS sluit de draaiende app en vervangt hem; gegevens in
 `~/.teambot` blijven staan).
 
 ## Nog niet gedaan
 
-- De echte `startEngine` van apps/server bestaat nog niet (komt bij de integratie). Met de huidige `@teambot/server`
-  (alleen `createApp`) meldt de schil eerlijk "exports no startEngine/start/main" en blijft in `failed`.
-- `host.control`-event bestaat nog niet in het contract; tot dan leidt de schil het lampje af uit `computer_*`-calls
-  (een agent die wacht tot je de muis loslaat ziet de schil pas bij de eerste call).
-- Ondertekende installer, auto-update, eigen logo (nu een gegenereerd rondje), meerdere talen in de installer.
-- Vensterpositie/-grootte onthouden; "pc wakker houden terwijl agents werken" (powerSaveBlocker); aanwezigheid
-  (achter de pc / weg) doorgeven aan de gateway-Notifier.
-- macOS/Linux: code is platformneutraal waar het kan, maar alleen Windows is gebouwd en getest; de Pause-sneltoets
-  werkt alleen op Windows.
-- Integratie moet in `pnpm-workspace.yaml` de build-scripts van `electron-winstaller` en `esbuild` toestaan of
-  negeren (`allowBuilds`), anders eindigt `pnpm install` met `ERR_PNPM_IGNORED_BUILDS` (beide scripts zijn niet nodig;
-  Electron 45 downloadt zijn binary zelf bij de eerste start).
-- `extraResources` verwacht bij inpakken `apps/web/dist`, `prompts/` en `templates/`; ontbreken ze, dan slaat
-  electron-builder ze over met een waarschuwing.
+- Ondertekende installer (certificaat nodig, zie hierboven), eigen logo (nu een gegenereerd rondje), meerdere talen
+  in de installer.
+- macOS/Linux: de code is platformneutraal waar het kan, maar alleen Windows is gebouwd en getest; de Pause-sneltoets
+  werkt alleen op Windows (andere toetsen via `globalShortcut` overal).
+- TeamBot 4 vervangen (zelfde appId/map) is een beslissing voor fase 3; tot dan installeert v5 ernaast.
+- `electron-builder --dir` / NSIS is na deze wijzigingen niet opnieuw gedraaid (wel de esbuild-bundel en de smoke).
