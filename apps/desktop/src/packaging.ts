@@ -78,6 +78,29 @@ export function relocateImportMeta(source: string, repoRelPath: string): string 
   return out;
 }
 
+/** The part of an esbuild metafile the packaging checks read. */
+export interface BundleMeta {
+  inputs: Record<string, { imports: readonly { path: string; external?: boolean }[] }>;
+}
+
+/**
+ * Builtins that print a deprecation warning at every start when code outside node_modules loads them, which is what
+ * a bundled dependency is. Inside node_modules Node stays silent, so only the bundle shows them.
+ */
+export const DEPRECATED_BUILTINS: readonly string[] = ["punycode"];
+
+/** Bundle inputs that load a deprecated builtin, as "<input> -> <builtin>". */
+export function deprecatedBuiltinImports(meta: BundleMeta): string[] {
+  const out: string[] = [];
+  for (const [input, { imports }] of Object.entries(meta.inputs)) {
+    for (const imp of imports) {
+      const name = imp.path.replace(/^node:/, "");
+      if (imp.external && DEPRECATED_BUILTINS.includes(name)) out.push(`${input} -> ${name}`);
+    }
+  }
+  return out;
+}
+
 interface PackageManifest {
   name: string;
   version: string;

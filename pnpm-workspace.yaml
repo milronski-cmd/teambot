@@ -15,3 +15,7 @@ minimumReleaseAgeExclude:
   - "@tanstack/react-query@5.108.7"
   - lucide-react@1.89.0
   - vite@8.4.2
+overrides:
+  # node-fetch@2 (grammy's Node fetch) only falls back to whatwg-url's URL, and whatwg-url@5 with tr46@0.0.3 require
+  # Node's deprecated punycode module (DEP0040 at every start of the bundled engine). whatwg-url@17 uses userland punycode.
+  "node-fetch@2>whatwg-url": "^17.3.0"

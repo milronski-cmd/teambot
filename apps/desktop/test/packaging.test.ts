@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+import { build } from "esbuild";
+import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
 import { tempDirs } from "./temp-dirs.ts";
 
 const resourcesDir = tempDirs("tb-desktop-banner-");
@@ -122,5 +123,33 @@ describe("engine bundle: staged files", () => {
       const deps = (JSON.parse(readFileSync(join(repo, e.requiredBy, "package.json"), "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {};
       expect(Object.keys(deps)).toContain(e.name);
     }
+  });
+});
+
+describe("engine bundle: deprecated builtins", () => {
+  it("names each bundled input that loads one", () => {
+    const meta = {
+      inputs: {
+        "node_modules/tr46/index.js": { imports: [{ path: "punycode", external: true }] },
+        "node_modules/tr46-new/index.js": { imports: [{ path: "node_modules/punycode/punycode.js" }] },
+        "node_modules/x/index.js": { imports: [{ path: "node:punycode", external: true }, { path: "node:url", external: true }] },
+      },
+    };
+    expect(deprecatedBuiltinImports(meta)).toEqual(["node_modules/tr46/index.js -> punycode", "node_modules/x/index.js -> punycode"]);
+  });
+
+  it("the Telegram channel's grammY bundles without Node's punycode (DEP0040)", async () => {
+    const gateway = join(import.meta.dirname, "..", "..", "..", "packages", "gateway");
+    const result = await build({
+      stdin: { contents: 'export { Api } from "grammy";', resolveDir: gateway, loader: "js" },
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      write: false,
+      metafile: true,
+      logLevel: "silent",
+    });
+    expect(Object.keys(result.metafile.inputs).some((p) => p.includes("node-fetch"))).toBe(true);
+    expect(deprecatedBuiltinImports(result.metafile)).toEqual([]);
   });
 });

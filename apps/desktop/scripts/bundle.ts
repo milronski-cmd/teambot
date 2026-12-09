@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_OMIT, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+import { deprecatedBuiltinImports, ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_OMIT, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
 
 /**
  * Packaging step only (dev runs the .ts sources directly): Node does not strip types in files under node_modules,
@@ -31,7 +31,7 @@ const relocate: Plugin = {
 };
 
 rmSync(new URL("../dist/", import.meta.url), { recursive: true, force: true });
-await build({
+const result = await build({
   absWorkingDir: root,
   entryPoints: { main: "src/main.ts", "engine-host": "src/engine-host.ts", server: serverEntry },
   outdir: "dist",
@@ -46,7 +46,11 @@ await build({
   sourcemap: "linked",
   legalComments: "linked",
   logLevel: "info",
+  metafile: true,
 });
+
+const deprecated = deprecatedBuiltinImports(result.metafile);
+if (deprecated.length > 0) throw new Error(`bundled code loads a deprecated Node builtin (a warning at every start):\n${deprecated.join("\n")}`);
 
 const staged = stageEngineFiles({ repoRoot, outDir: join(root, "dist", "engine"), externals: ENGINE_EXTERNALS, omit: ENGINE_OMIT });
 console.log(`engine files: ${staged.files} workspace files, ${staged.packages.length} packages in node_modules`);
