@@ -1,12 +1,12 @@
 export { createOrchestrator, TASK_JOB, TASK_QUEUE } from "./orchestrator.ts";
 export type { ClaimResult, OrchestratorDeps, OrchestratorImpl, OrchestratorLimits, SubmitOptions } from "./orchestrator.ts";
 export { createAgentRegistry, DEFAULT_MODEL } from "./registry.ts";
-export type { AgentRegistryDeps, AgentRegistryImpl, SyncReport, TemplateInfo } from "./registry.ts";
+export type { AgentRegistryDeps, AgentRegistryImpl, AgentStatusSources, AgentVersion, AgentVersionReason, SyncReport, TemplateInfo } from "./registry.ts";
 export { createThreadStore } from "./threads.ts";
 export type { ThreadStoreDeps, ThreadStoreImpl } from "./threads.ts";
-export { createGoalService, goalMarker, goalRoutineId } from "./goals.ts";
+export { createGoalService, goalRoutineId, NO_DATA_NOTICE_AFTER } from "./goals.ts";
 export type { GoalReview, GoalServiceDeps, GoalServiceImpl, KpiReview, KpiStatus } from "./goals.ts";
 export { parseAgentFile, serializeAgentFile, AGENT_FILE_SUFFIX } from "./agent-file.ts";
 export { LADDER } from "./task-store.ts";
-export type { StepRecord, TaskState } from "./task-store.ts";
-export { WorkOutput, Understanding, Verification, SubtaskSpec, AgentDraftOutput } from "./schemas.ts";
+export type { PendingDelegation, TaskState, TurnOutput } from "./task-store.ts";
+export { Understanding, Verification, AgentDraftOutput } from "./schemas.ts";

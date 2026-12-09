@@ -1,6 +1,6 @@
-import { nowIso, Task, type Run, type TaskStep } from "@teambot/contracts";
+import { nowIso, systemClock, Task, type Clock, type Evidence, type SubtaskSpec, type TaskOutcome, type TaskStepRecord } from "@teambot/contracts";
 import { fromJson, toJson, type Db } from "@teambot/store";
-import type { Understanding, WorkOutput } from "./schemas.ts";
+import type { Understanding } from "./schemas.ts";
 
 export const TERMINAL: ReadonlySet<Task["status"]> = new Set(["done", "failed", "cancelled"]);
 export const isTerminal = (t: Task): boolean => TERMINAL.has(t.status);
@@ -9,11 +9,31 @@ export const isTerminal = (t: Task): boolean => TERMINAL.has(t.status);
 export const LADDER = ["retry", "other-approach", "ask-colleague", "ask-user"] as const;
 export type LadderRung = (typeof LADDER)[number];
 
+/** The final result of a turn, kept between the verify and report steps. */
+export interface TurnOutput {
+  outcome: TaskOutcome;
+  summary: string;
+  evidence: Evidence[];
+  followUps: { title: string; at?: string }[];
+  runId?: string;
+}
+
+/** A delegation the owner asked for; children are created from it one slot at a time, so a crash never doubles one. */
+export interface PendingDelegation {
+  round: number;
+  runId?: string;
+  specs: (SubtaskSpec & { agentId: string })[];
+  /** Budget ceiling per child (share of the parent's remaining usdPerTask). */
+  budgetEach?: number;
+}
+
 /** Orchestrator-private progress of a task; the job handler re-reads it on every (re)start. */
 export interface TaskState {
   taskId: string;
-  /** Bumped on every enqueue; a job whose payload carries an older gen exits at once. */
+  /** Bumped on every enqueue, pause and cancel; a job whose payload carries an older gen exits at once. */
   gen: number;
+  /** Scheduler job of the current gen. */
+  jobId?: string;
   understanding?: Understanding;
   /** Turns run so far (all kinds). */
   attempts: number;
@@ -24,35 +44,54 @@ export interface TaskState {
   delegationRounds: number;
   /** Lines for the next turn: verification gaps, subtask results, advice, the user's answer. */
   feedback: string[];
-  output?: WorkOutput;
-  /** Hashes of earlier outputs, for loop detection. */
+  output?: TurnOutput;
+  /** Hashes of earlier reports, for loop detection. */
   seen: string[];
   subtaskIds: string[];
+  delegation?: PendingDelegation;
   consultTaskId?: string;
-  question?: string;
+  question?: { text: string; options: string[] };
+  /** Bumped per question, so every wait for an answer has its own key. */
+  questionSeq: number;
   answer?: string;
   waitingOn?: string;
   currentRunId?: string;
-  /** Final run of a turn that returned early (waiting for approval), stored when run.finished arrives. */
-  awaitedRun?: Run & { output?: string };
-  /** The last output had no JSON block and no model could extract one. */
+  /** Approvals requested for this task and not resolved yet (from approval.* events). */
+  pendingApprovals: string[];
+  /** The last turn ended without a report from the agent. */
   unstructured?: boolean;
   /** Set when a job starts and during a turn; a job that never started has heartbeatAt < queuedAt. */
   heartbeatAt?: string;
   queuedAt?: string;
-  threadId?: string;
+  /** Earliest start of the first job (scheduled follow-ups). */
+  startAt?: string;
+  /** The system paused the task until this time (model or usage limit); the job wakes on its timer. */
+  resumeAt?: string;
+  /** Parent and delegation slot that created this task. */
+  origin?: { parentTaskId: string; round: number; index: number };
+  /** Follow-up generation: a follow-up of a follow-up is 2. */
+  followUpDepth: number;
+  /** Lost jobs the watchdog replaced; capped so a job that keeps dying fails the task instead of looping. */
+  restarts: number;
 }
 
 export const newState = (taskId: string): TaskState => ({
-  taskId, gen: 0, attempts: 0, ladder: 0, reworkDone: false, delegationRounds: 0, feedback: [], seen: [], subtaskIds: [],
+  taskId,
+  gen: 0,
+  attempts: 0,
+  ladder: 0,
+  reworkDone: false,
+  delegationRounds: 0,
+  feedback: [],
+  seen: [],
+  subtaskIds: [],
+  questionSeq: 0,
+  pendingApprovals: [],
+  followUpDepth: 0,
+  restarts: 0,
 });
 
-export interface StepRecord {
-  taskId: string;
-  step: TaskStep | `ladder:${LadderRung}` | "rework";
-  output: unknown;
-  at: string;
-}
+export type StepName = TaskStepRecord["step"];
 
 export interface ClaimRow {
   resource: string;
@@ -63,7 +102,7 @@ export interface ClaimRow {
 
 type TaskRow = { json: string };
 
-export function createTaskStore(db: Db) {
+export function createTaskStore(db: Db, now: Clock = systemClock) {
   db.migrate("orchestrator.tasks", [
     `CREATE TABLE orch_tasks (id TEXT PRIMARY KEY, owner_agent_id TEXT NOT NULL, status TEXT NOT NULL, goal_id TEXT,
        parent_task_id TEXT, json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -77,6 +116,10 @@ export function createTaskStore(db: Db) {
      CREATE INDEX orch_task_steps_task ON orch_task_steps(task_id, seq);
      CREATE TABLE orch_claims (resource TEXT PRIMARY KEY, task_id TEXT NOT NULL, agent_id TEXT NOT NULL, at TEXT NOT NULL);
      CREATE INDEX orch_claims_task ON orch_claims(task_id);`,
+    `ALTER TABLE orch_tasks ADD COLUMN thread_id TEXT;
+     UPDATE orch_tasks SET thread_id = json_extract(json, '$.threadId');
+     CREATE INDEX orch_tasks_thread ON orch_tasks(thread_id, status);
+     ALTER TABLE orch_task_steps ADD COLUMN run_id TEXT;`,
   ]);
 
   const parse = (r: TaskRow) => Task.parse(JSON.parse(r.json));
@@ -85,11 +128,11 @@ export function createTaskStore(db: Db) {
     put(task: Task): Task {
       const t = Task.parse(task);
       db.run(
-        `INSERT INTO orch_tasks (id, owner_agent_id, status, goal_id, parent_task_id, json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO orch_tasks (id, owner_agent_id, status, goal_id, parent_task_id, thread_id, json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET owner_agent_id = excluded.owner_agent_id, status = excluded.status, goal_id = excluded.goal_id,
-           parent_task_id = excluded.parent_task_id, json = excluded.json, updated_at = excluded.updated_at`,
-        [t.id, t.ownerAgentId, t.status, t.goalId ?? null, t.parentTaskId ?? null, toJson(t), t.createdAt, t.updatedAt],
+           parent_task_id = excluded.parent_task_id, thread_id = excluded.thread_id, json = excluded.json, updated_at = excluded.updated_at`,
+        [t.id, t.ownerAgentId, t.status, t.goalId ?? null, t.parentTaskId ?? null, t.threadId ?? null, toJson(t), t.createdAt, t.updatedAt],
       );
       return t;
     },
@@ -104,14 +147,28 @@ export function createTaskStore(db: Db) {
       if (filter.goalId) (where.push("goal_id = ?"), params.push(filter.goalId));
       if (filter.parentTaskId) (where.push("parent_task_id = ?"), params.push(filter.parentTaskId));
       if (filter.status?.length) (where.push(`status IN (${filter.status.map(() => "?").join(",")})`), params.push(...filter.status));
-      const sql = `SELECT json FROM orch_tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ${Math.max(1, Math.floor(limit))}`;
+      const sql = `SELECT json FROM orch_tasks ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, rowid DESC LIMIT ${Math.max(1, Math.floor(limit))}`;
       return db.all<TaskRow>(sql, params).map(parse);
     },
     children(parentId: string): Task[] {
-      return db.all<TaskRow>("SELECT json FROM orch_tasks WHERE parent_task_id = ? ORDER BY created_at ASC", [parentId]).map(parse);
+      return db.all<TaskRow>("SELECT json FROM orch_tasks WHERE parent_task_id = ? ORDER BY created_at ASC, rowid ASC", [parentId]).map(parse);
     },
     unfinished(): Task[] {
-      return db.all<TaskRow>("SELECT json FROM orch_tasks WHERE status NOT IN ('done', 'failed', 'cancelled') ORDER BY created_at ASC").map(parse);
+      return db.all<TaskRow>("SELECT json FROM orch_tasks WHERE status NOT IN ('done', 'failed', 'cancelled') ORDER BY created_at ASC, rowid ASC").map(parse);
+    },
+    /** The newest task of a thread that waits for the person's answer. */
+    waitingInThread(threadId: string): Task | undefined {
+      const r = db.get<TaskRow>("SELECT json FROM orch_tasks WHERE thread_id = ? AND status = 'waiting-user' ORDER BY updated_at DESC, rowid DESC LIMIT 1", [threadId]);
+      return r ? parse(r) : undefined;
+    },
+    /** Spend of a task and every task below it, in USD. */
+    treeCost(taskId: string): number {
+      const r = db.get<{ cost: number | null }>(
+        `WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL SELECT t.id FROM orch_tasks t JOIN sub ON t.parent_task_id = sub.id)
+         SELECT SUM(json_extract(t.json, '$.usage.costUsd')) AS cost FROM orch_tasks t JOIN sub ON t.id = sub.id`,
+        [taskId],
+      );
+      return r?.cost ?? 0;
     },
 
     state(taskId: string): TaskState {
@@ -121,18 +178,28 @@ export function createTaskStore(db: Db) {
     saveState(s: TaskState): TaskState {
       db.run(
         "INSERT INTO orch_task_state (task_id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(task_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at",
-        [s.taskId, toJson(s), nowIso()],
+        [s.taskId, toJson(s), nowIso(now)],
       );
       return s;
     },
-
-    recordStep(taskId: string, step: StepRecord["step"], output: unknown): void {
-      db.run("INSERT INTO orch_task_steps (task_id, step, output, at) VALUES (?, ?, ?, ?)", [taskId, step, toJson(output), nowIso()]);
-    },
-    steps(taskId: string): StepRecord[] {
+    /** Unfinished tasks whose job waits on `key`. */
+    waitingOn(key: string): string[] {
       return db
-        .all<{ task_id: string; step: string; output: string; at: string }>("SELECT * FROM orch_task_steps WHERE task_id = ? ORDER BY seq", [taskId])
-        .map((r) => ({ taskId: r.task_id, step: r.step as StepRecord["step"], output: fromJson(r.output, null), at: r.at }));
+        .all<{ task_id: string }>(
+          `SELECT s.task_id FROM orch_task_state s JOIN orch_tasks t ON t.id = s.task_id
+           WHERE json_extract(s.json, '$.waitingOn') = ? AND t.status NOT IN ('done', 'failed', 'cancelled')`,
+          [key],
+        )
+        .map((r) => r.task_id);
+    },
+
+    recordStep(taskId: string, step: StepName, output: unknown, runId?: string): void {
+      db.run("INSERT INTO orch_task_steps (task_id, step, output, at, run_id) VALUES (?, ?, ?, ?, ?)", [taskId, step, toJson(output), nowIso(now), runId ?? null]);
+    },
+    steps(taskId: string): TaskStepRecord[] {
+      return db
+        .all<{ task_id: string; step: string; output: string; at: string; run_id: string | null }>("SELECT * FROM orch_task_steps WHERE task_id = ? ORDER BY seq", [taskId])
+        .map((r) => ({ taskId: r.task_id, step: r.step, ...(r.run_id ? { runId: r.run_id } : {}), output: fromJson(r.output, null), at: r.at }));
     },
 
     claimsOf(taskId: string): ClaimRow[] {

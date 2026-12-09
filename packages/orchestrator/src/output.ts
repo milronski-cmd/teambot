@@ -40,11 +40,6 @@ export function parseStructured<S extends z.ZodType>(text: string, schema: S): z
   return undefined;
 }
 
-/** The answer without its trailing JSON block, for showing to people. */
-export function proseOf(text: string): string {
-  return text.replace(/```(?:json)?\s*\n[\s\S]*?```\s*$/g, "").trim();
-}
-
 export function hashOf(text: string): string {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);

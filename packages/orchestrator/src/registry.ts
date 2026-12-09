@@ -1,13 +1,44 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentDefinition, AgentStatus, newId, nowIso, Team, type AgentRegistry, type EventBus, type ModelGateway } from "@teambot/contracts";
-import { DocTable, paths, type Db } from "@teambot/store";
-import { AGENT_FILE_SUFFIX, parseAgentFile, readAgentFields, serializeAgentFile } from "./agent-file.ts";
+import {
+  AgentDefinition,
+  AgentStatus,
+  newId,
+  nowIso,
+  ServiceError,
+  systemClock,
+  Team,
+  type ActionKind,
+  type AgentRegistry,
+  type AgentRuntime,
+  type BudgetService,
+  type Clock,
+  type EventBus,
+  type ModelGateway,
+  type PolicyDecision,
+  type Task,
+} from "@teambot/contracts";
+import { DocTable, fromJson, paths, toJson, type Db } from "@teambot/store";
+import { z } from "zod";
+import { AGENT_FILE_SUFFIX, readAgentFields, serializeAgentFile } from "./agent-file.ts";
+import { parseStructured } from "./output.ts";
 import { createPrompts, defaultTemplatesDir, type Prompts } from "./prompts.ts";
 import { AgentDraftOutput, jsonSchemaOf } from "./schemas.ts";
 
-export interface AgentRegistryDeps {
+/**
+ * Durable state AgentStatus is computed from. Read at call time, so the composition root may pass forwarding objects
+ * (the runtime and the orchestrator are created after the registry); createOrchestrator binds itself and its runtime
+ * and budget through useStatusSources() when they are missing.
+ */
+export interface AgentStatusSources {
+  runtime?: Pick<AgentRuntime, "list">;
+  tasks?: { listTasks(filter?: { agentId?: string; status?: Task["status"][] }): Task[] };
+  budget?: Pick<BudgetService, "spent" | "allow">;
+}
+
+export interface AgentRegistryDeps extends AgentStatusSources {
   db: Db;
+  /** agent.updated / agent.removed. */
   events?: EventBus;
   /** Needed only for draftAgent. */
   models?: ModelGateway;
@@ -16,11 +47,9 @@ export interface AgentRegistryDeps {
   /** Folder with template *.agent.md files. Default: templates/agents at the repo root. */
   templatesDir?: string;
   promptsDir?: string;
-  /**
-   * Model for agents created from templates or drafts that do not name one.
-   * CONTRACT-PROPOSAL: "role:<ModelRole>" means "let routing pick the model for this role".
-   */
+  /** Model for agents created from templates or drafts that do not name one ("role:<ModelRole>" lets routing pick). */
   defaultModel?: string;
+  now?: Clock;
 }
 
 export interface TemplateInfo {
@@ -35,36 +64,82 @@ export interface SyncReport {
   errors: { file: string; error: string }[];
 }
 
-/** CONTRACT-PROPOSAL: templates(), installTemplate() and draftAgent() on AgentRegistry (the API has /templates and /agents/draft). */
+export type AgentVersionReason = "created" | "updated" | "file" | "removed" | "restored";
+
+/** One saved state of an agent definition (newest first in history()). */
+export interface AgentVersion {
+  version: number;
+  agentId: string;
+  slug: string;
+  reason: AgentVersionReason;
+  at: string;
+  agent: AgentDefinition;
+}
+
 export interface AgentRegistryImpl extends AgentRegistry {
   /** Re-reads the agents folder; files are the source of truth. */
   sync(): SyncReport;
   /** Watches the agents folder and syncs on change. Returns a stop function. */
   watch(): () => void;
   templates(): TemplateInfo[];
-  /** Creates an agent from a template (not saved twice: a slug that exists is returned as is). */
-  installTemplate(slug: string, overrides?: Partial<AgentDefinition>): AgentDefinition;
   /** Installs the chief-of-staff template when no chief of staff exists yet. */
   ensureChiefOfStaff(): AgentDefinition;
-  /** Turns a plain description into an agent definition to review; nothing is saved. */
-  draftAgent(description: string): Promise<AgentDefinition>;
   removeTeam(id: string): void;
+  /** Saved definitions of an agent (also of a removed one), newest first. */
+  history(idOrSlug: string): AgentVersion[];
+  /** Writes an earlier version back as the current definition (a new version with reason "restored"). */
+  restore(idOrSlug: string, version: number): AgentDefinition;
+  /** Fills status sources that were not passed in the deps (see AgentStatusSources). */
+  useStatusSources(sources: AgentStatusSources): void;
 }
 
 export const DEFAULT_MODEL = "role:act";
 const CHIEF_TEMPLATE = "chief-of-staff";
 /** Template slugs come from the API; they must stay inside the templates folder. */
 const SLUG = /^[a-z0-9-]+$/;
+/** Versions kept per agent. */
+const MAX_VERSIONS = 50;
+
+/** A draft may act only after the person approves: every kind that reaches the outside world is on "ask". */
+const DRAFT_POLICY: Record<ActionKind, PolicyDecision> = {
+  read: "always",
+  internal: "always",
+  write: "ask",
+  publish: "ask",
+  "spend-money": "ask",
+  "message-people": "ask",
+  "system-change": "ask",
+};
+
+const DraftJson = z.record(z.string(), z.unknown());
+/** A draft never starts above autonomy 2, also when the model proposes 3. */
+const capAutonomy = (raw: unknown): unknown => {
+  const autonomy = raw && typeof raw === "object" ? (raw as { autonomy?: unknown }).autonomy : undefined;
+  return typeof autonomy === "number" && autonomy > 2 ? { ...(raw as object), autonomy: 2 } : raw;
+};
+
+const OPEN_TASK: Task["status"][] = ["queued", "running", "waiting-approval", "waiting-user", "blocked", "paused"];
 
 export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl {
   const dir = deps.agentsDir ?? paths.agents();
   const templatesDir = deps.templatesDir ?? defaultTemplatesDir();
   const defaultModel = deps.defaultModel ?? DEFAULT_MODEL;
+  const now = deps.now ?? systemClock;
+  const sources: AgentStatusSources = {
+    ...(deps.runtime ? { runtime: deps.runtime } : {}),
+    ...(deps.tasks ? { tasks: deps.tasks } : {}),
+    ...(deps.budget ? { budget: deps.budget } : {}),
+  };
   let prompts: Prompts | undefined;
   const getPrompts = () => (prompts ??= createPrompts(deps.promptsDir));
   const agents = new DocTable<AgentDefinition>(deps.db, "orch_agents", (v) => AgentDefinition.parse(v));
   const teamsTable = new DocTable<Team>(deps.db, "orch_teams", (v) => Team.parse(v));
-  const statuses = new Map<string, AgentStatus>();
+  deps.db.migrate("orchestrator.registry", [
+    `CREATE TABLE orch_agent_versions (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, slug TEXT NOT NULL,
+       reason TEXT NOT NULL, json TEXT NOT NULL, at TEXT NOT NULL);
+     CREATE INDEX orch_agent_versions_agent ON orch_agent_versions(agent_id, seq);
+     CREATE INDEX orch_agent_versions_slug ON orch_agent_versions(slug, seq);`,
+  ]);
 
   const fileOf = (slug: string) => join(dir, `${slug}${AGENT_FILE_SUFFIX}`);
 
@@ -76,17 +151,26 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   };
 
   const publish = (a: AgentDefinition) => deps.events?.publish({ type: "agent.updated", agentId: a.id, data: a });
+  const publishRemoved = (agentId: string) => deps.events?.publish({ type: "agent.removed", agentId, data: { agentId } });
+
+  function recordVersion(a: AgentDefinition, reason: AgentVersionReason): void {
+    deps.db.run("INSERT INTO orch_agent_versions (agent_id, slug, reason, json, at) VALUES (?, ?, ?, ?, ?)", [a.id, a.slug, reason, toJson(a), nowIso(now)]);
+    deps.db.run(
+      "DELETE FROM orch_agent_versions WHERE agent_id = ? AND seq NOT IN (SELECT seq FROM orch_agent_versions WHERE agent_id = ? ORDER BY seq DESC LIMIT ?)",
+      [a.id, a.id, MAX_VERSIONS],
+    );
+  }
 
   /** Fills what a hand-written file or template may leave out. */
   const complete = (fields: Record<string, unknown>, fallbackSlug?: string): AgentDefinition => {
-    const now = nowIso();
+    const at = nowIso(now);
     return AgentDefinition.parse({
       ...fields,
       id: typeof fields.id === "string" && fields.id.length >= 3 ? fields.id : newId("agt"),
       slug: typeof fields.slug === "string" ? fields.slug : fallbackSlug,
       model: fields.model ?? { primary: defaultModel },
-      createdAt: typeof fields.createdAt === "string" ? fields.createdAt : now,
-      updatedAt: typeof fields.updatedAt === "string" ? fields.updatedAt : now,
+      createdAt: typeof fields.createdAt === "string" ? fields.createdAt : at,
+      updatedAt: typeof fields.updatedAt === "string" ? fields.updatedAt : at,
     });
   };
 
@@ -103,32 +187,37 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   function demoteOtherChiefs(keepId: string) {
     for (const other of agents.all()) {
       if (other.id === keepId || !other.isChiefOfStaff) continue;
-      const demoted = AgentDefinition.parse({ ...other, isChiefOfStaff: false, updatedAt: nowIso() });
+      const demoted = AgentDefinition.parse({ ...other, isChiefOfStaff: false, updatedAt: nowIso(now) });
       writeAtomic(fileOf(demoted.slug), serializeAgentFile(demoted));
       agents.put(demoted);
+      recordVersion(demoted, "updated");
       publish(demoted);
     }
   }
 
-  function upsert(input: AgentDefinition): AgentDefinition {
+  function save(input: AgentDefinition, reason: AgentVersionReason): AgentDefinition {
     const prev = agents.get(input.id);
     const clash = list().find((a) => a.slug === input.slug && a.id !== input.id);
-    if (clash) throw new Error(`agent slug "${input.slug}" is already used by ${clash.id}`);
-    const next = AgentDefinition.parse({ ...input, createdAt: prev?.createdAt ?? input.createdAt ?? nowIso(), updatedAt: nowIso() });
+    if (clash) throw new ServiceError("agent-slug-taken", 409, `agent slug "${input.slug}" is already used by ${clash.id}`);
+    const next = AgentDefinition.parse({ ...input, createdAt: prev?.createdAt ?? input.createdAt ?? nowIso(now), updatedAt: nowIso(now) });
     writeAtomic(fileOf(next.slug), serializeAgentFile(next));
     if (prev && prev.slug !== next.slug) rmSync(fileOf(prev.slug), { force: true });
     agents.put(next);
+    recordVersion(next, reason === "updated" && !prev ? "created" : reason);
     if (next.isChiefOfStaff) demoteOtherChiefs(next.id);
     publish(next);
     return next;
   }
+
+  const upsert = (input: AgentDefinition): AgentDefinition => save(input, "updated");
 
   function remove(id: string): void {
     const a = get(id);
     if (!a) return;
     rmSync(fileOf(a.slug), { force: true });
     agents.delete(a.id);
-    statuses.delete(a.id);
+    recordVersion(a, "removed");
+    publishRemoved(a.id);
   }
 
   function sync(): SyncReport {
@@ -154,6 +243,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
             throw new Error(`agent id ${agent.id} is also defined in ${prev.slug}${AGENT_FILE_SUFFIX}`);
           }
           agents.put(agent);
+          recordVersion(agent, prev ? "file" : "created");
           publish(agent);
         }
         report.loaded++;
@@ -166,6 +256,8 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
       // A file with a syntax error keeps its last good definition instead of deleting the agent.
       if (seen.has(a.id) || failedSlugs.has(a.slug)) continue;
       agents.delete(a.id);
+      recordVersion(a, "removed");
+      publishRemoved(a.id);
       report.removed++;
     }
     for (const e of report.errors) {
@@ -192,12 +284,12 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   }
 
   function installTemplate(slug: string, overrides: Partial<AgentDefinition> = {}): AgentDefinition {
-    if (!SLUG.test(slug)) throw new Error(`unknown agent template "${slug}"`);
+    if (!SLUG.test(slug)) throw new ServiceError("invalid-template", 400, `invalid agent template "${slug}"`);
     const targetSlug = overrides.slug ?? slug;
     const existing = get(targetSlug);
     if (existing) return existing;
     const file = join(templatesDir, `${slug}${AGENT_FILE_SUFFIX}`);
-    if (!existsSync(file)) throw new Error(`unknown agent template "${slug}"`);
+    if (!existsSync(file)) throw new ServiceError("template-not-found", 404, `unknown agent template "${slug}"`);
     const fields = readAgentFields(readFileSync(file, "utf8"));
     const chief = chiefOfStaff();
     const agent = complete({
@@ -206,12 +298,11 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
       ...overrides,
       slug: targetSlug,
     });
-    return upsert(agent);
+    return save(agent, "created");
   }
 
   function chiefOfStaff(): AgentDefinition | undefined {
-    const all = list().filter((a) => a.enabled);
-    return all.find((a) => a.isChiefOfStaff);
+    return list().find((a) => a.enabled && a.isChiefOfStaff);
   }
 
   function ensureChiefOfStaff(): AgentDefinition {
@@ -219,7 +310,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   }
 
   async function draftAgent(description: string): Promise<AgentDefinition> {
-    if (!deps.models) throw new Error("draftAgent needs a model gateway");
+    if (!deps.models) throw new ServiceError("no-model-gateway", 503, "drafting an agent needs a model gateway");
     const p = getPrompts();
     const res = await deps.models.generate({
       role: "plan",
@@ -228,7 +319,9 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
       responseSchema: jsonSchemaOf(AgentDraftOutput),
       temperature: 0.2,
     });
-    const draft = AgentDraftOutput.parse(res.json ?? JSON.parse(res.text));
+    const parsed = AgentDraftOutput.safeParse(capAutonomy(res.json ?? parseStructured(res.text, DraftJson)));
+    if (!parsed.success) throw new ServiceError("draft-invalid", 422, `the model returned no usable agent draft: ${parsed.error.message}`);
+    const draft = parsed.data;
     let slug = draft.slug;
     for (let i = 2; get(slug); i++) slug = `${draft.slug}-${i}`;
     const chief = chiefOfStaff();
@@ -246,6 +339,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
         tools: draft.access.tools,
         sitesAllowed: draft.access.sitesAllowed,
         mayContact: { agents: draft.access.mayContactAgents, user: true, external: false },
+        policy: { ...DRAFT_POLICY },
       },
     });
   }
@@ -277,29 +371,67 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
 
   function upsertTeam(t: Team): Team {
     const prev = teamsTable.get(t.id);
-    return teamsTable.put(Team.parse({ ...t, createdAt: prev?.createdAt ?? t.createdAt ?? nowIso() }));
+    return teamsTable.put(Team.parse({ ...t, createdAt: prev?.createdAt ?? t.createdAt ?? nowIso(now) }));
   }
 
-  function status(id: string): AgentStatus {
-    const a = get(id);
-    const agentId = a?.id ?? id;
-    return statuses.get(agentId) ?? AgentStatus.parse({ agentId, state: a && !a.enabled ? "paused" : "idle" });
+  type VersionRow = { seq: number; agent_id: string; slug: string; reason: string; json: string; at: string };
+  const toVersion = (r: VersionRow): AgentVersion => ({
+    version: r.seq,
+    agentId: r.agent_id,
+    slug: r.slug,
+    reason: r.reason as AgentVersionReason,
+    at: r.at,
+    agent: AgentDefinition.parse(fromJson(r.json, {})),
+  });
+
+  function history(idOrSlug: string): AgentVersion[] {
+    const id = get(idOrSlug)?.id ?? deps.db.get<{ agent_id: string }>("SELECT agent_id FROM orch_agent_versions WHERE agent_id = ? OR slug = ? ORDER BY seq DESC LIMIT 1", [idOrSlug, idOrSlug])?.agent_id;
+    if (!id) return [];
+    return deps.db.all<VersionRow>("SELECT * FROM orch_agent_versions WHERE agent_id = ? ORDER BY seq DESC", [id]).map(toVersion);
   }
 
-  deps.events?.subscribe(
-    (e) => {
-      if (e.type === "agent.status") statuses.set(e.data.agentId, e.data);
-      else if (e.type === "run.started") {
-        statuses.set(e.data.agentId, AgentStatus.parse({ ...status(e.data.agentId), state: "working", currentRunId: e.data.id, currentTaskId: e.data.taskId }));
-      } else if (e.type === "run.finished") {
-        const cur = status(e.data.agentId);
-        if (cur.currentRunId === e.data.id || cur.state === "working") {
-          statuses.set(e.data.agentId, AgentStatus.parse({ agentId: e.data.agentId, state: e.data.status === "failed" ? "error" : "idle", spentTodayUsd: cur.spentTodayUsd, ...(e.data.error ? { detail: e.data.error } : {}) }));
-        }
-      }
-    },
-    (e) => e.type === "agent.status" || e.type === "run.started" || e.type === "run.finished",
-  );
+  function restore(idOrSlug: string, version: number): AgentDefinition {
+    const v = history(idOrSlug).find((x) => x.version === version);
+    if (!v) throw new ServiceError("agent-version-not-found", 404, `no version ${version} of agent ${idOrSlug}`);
+    const current = agents.get(v.agentId);
+    return save({ ...v.agent, createdAt: current?.createdAt ?? v.agent.createdAt }, "restored");
+  }
+
+  /** Computed on every read from persisted runs, tasks and spend (see AgentStatus). */
+  function status(idOrSlug: string): AgentStatus {
+    const a = get(idOrSlug);
+    const agentId = a?.id ?? idOrSlug;
+    const spentTodayUsd = sources.budget?.spent({ agentId, period: "day" }) ?? 0;
+    const make = (state: AgentStatus["state"], extra: { taskId?: string | undefined; runId?: string | undefined; detail?: string | undefined } = {}) =>
+      AgentStatus.parse({
+        agentId,
+        state,
+        spentTodayUsd,
+        ...(extra.taskId ? { currentTaskId: extra.taskId } : {}),
+        ...(extra.runId ? { currentRunId: extra.runId } : {}),
+        ...(extra.detail ? { detail: extra.detail } : {}),
+      });
+    if (!a) return make("idle");
+    if (!a.enabled) return make("paused", { detail: "disabled" });
+    const runs = sources.runtime?.list({ agentId, status: ["waiting-approval", "running"], limit: 20 }) ?? [];
+    const tasks = sources.tasks?.listTasks({ agentId, status: OPEN_TASK }) ?? [];
+    const runWaiting = runs.find((r) => r.status === "waiting-approval");
+    if (runWaiting) return make("waiting-approval", { runId: runWaiting.id, taskId: runWaiting.taskId });
+    const taskWaiting = tasks.find((t) => t.status === "waiting-approval");
+    if (taskWaiting) return make("waiting-approval", { taskId: taskWaiting.id });
+    const running = runs.find((r) => r.status === "running");
+    if (running) return make("working", { runId: running.id, taskId: running.taskId });
+    const busy = tasks.find((t) => t.status === "running");
+    if (busy) return make("working", { taskId: busy.id });
+    if (sources.budget && !sources.budget.allow(agentId)) return make("over-budget");
+    const asking = tasks.find((t) => t.status === "waiting-user");
+    if (asking) return make("waiting-user", { taskId: asking.id, detail: asking.title });
+    const paused = tasks.find((t) => t.status === "paused");
+    if (paused) return make("paused", { taskId: paused.id, detail: paused.title });
+    const last = (sources.runtime?.list({ agentId, limit: 3 }) ?? []).sort((x, y) => y.startedAt.localeCompare(x.startedAt))[0];
+    if (last?.status === "failed" && last.report?.reason !== "interrupted") return make("error", { runId: last.id, taskId: last.taskId, detail: last.error });
+    return make("idle");
+  }
 
   sync();
 
@@ -319,5 +451,12 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
     installTemplate,
     ensureChiefOfStaff,
     draftAgent,
+    history,
+    restore,
+    useStatusSources(s) {
+      if (s.runtime && !sources.runtime) sources.runtime = s.runtime;
+      if (s.tasks && !sources.tasks) sources.tasks = s.tasks;
+      if (s.budget && !sources.budget) sources.budget = s.budget;
+    },
   };
 }

@@ -1,43 +1,54 @@
 import {
   Assignment,
-  AgentStatus,
+  JOB_KIND,
   newId,
   nowIso,
+  ServiceError,
+  systemClock,
   Task,
+  TaskOutcome,
+  waitKey,
   type AgentDefinition,
   type AgentRegistry,
   type AgentRuntime,
+  type AgentStatus,
   type BudgetService,
   type ChannelKind,
+  type Clock,
   type EventBus,
   type Evidence,
   type Job,
+  type JobControl,
   type JobHandler,
   type MemoryService,
   type ModelGateway,
   type ModelRole,
   type Notifier,
+  type NotificationInput,
   type Orchestrator,
   type Run,
+  type RunReport,
   type Scheduler,
-  type TaskOutcome,
+  type SubtaskSpec,
+  type TaskStepRecord,
   type ThreadStore,
   type ToolDescriptor,
   type ToolHandler,
   type Usage,
 } from "@teambot/contracts";
-import { z } from "zod";
 import type { Db } from "@teambot/store";
-import { createGoalService, GOAL_MARKER, type GoalReview, type GoalServiceImpl } from "./goals.ts";
+import { createGoalService, type GoalReview, type GoalServiceImpl } from "./goals.ts";
 import { t, type Locale } from "./i18n.ts";
-import { hashOf, parseStructured, proseOf } from "./output.ts";
+import { hashOf, parseStructured } from "./output.ts";
 import { createPrompts, type Prompts } from "./prompts.ts";
-import { jsonSchemaOf, Understanding, Verification, WorkOutput, type EvidenceDraft, type SubtaskSpec } from "./schemas.ts";
-import { createTaskStore, isTerminal, LADDER, type StepRecord, type TaskState } from "./task-store.ts";
+import type { AgentStatusSources } from "./registry.ts";
+import { jsonSchemaOf, Understanding, Verification } from "./schemas.ts";
+import { createTaskStore, isTerminal, LADDER, newState, type PendingDelegation, type StepName, type TaskState, type TurnOutput } from "./task-store.ts";
 import { createThreadStore } from "./threads.ts";
+import { createAgentTools, type ClaimResult } from "./tools.ts";
 
 export const TASK_QUEUE = "tasks";
-export const TASK_JOB = "task.run";
+export const TASK_JOB = JOB_KIND.taskRun;
 
 export interface OrchestratorLimits {
   /** Agent turns per task before it fails, whatever the ladder says. */
@@ -47,11 +58,19 @@ export interface OrchestratorLimits {
   maxDepth: number;
   /** Delegation rounds per task (the second one is for work that came back). */
   maxDelegationRounds: number;
-  /** Thread messages passed as context to a chat turn (0 when the runtime keeps history itself). */
+  /** Thread messages passed as context to a chat turn. 0 when the runtime loads thread history itself (the engine does). */
   chatHistory: number;
   /** A running task without a heartbeat for this long is re-enqueued by sweep(). */
   staleMs: number;
   heartbeatMs: number;
+  /** How long chat() waits for the turn that a chat answer to a waiting task starts. */
+  answerTurnWaitMs: number;
+  /** Generations of scheduled follow-ups (a follow-up of a follow-up is 2). */
+  maxFollowUpDepth: number;
+  /** Scheduled follow-ups per finished task. */
+  maxFollowUps: number;
+  /** Lost jobs the watchdog replaces per task before the task fails. */
+  maxRestarts: number;
   verifyRole: ModelRole;
   classifyRole: ModelRole;
 }
@@ -61,9 +80,13 @@ const DEFAULT_LIMITS: OrchestratorLimits = {
   maxSubtasks: 8,
   maxDepth: 3,
   maxDelegationRounds: 2,
-  chatHistory: 20,
+  chatHistory: 0,
   staleMs: 30 * 60_000,
   heartbeatMs: 20_000,
+  answerTurnWaitMs: 30_000,
+  maxFollowUpDepth: 3,
+  maxFollowUps: 3,
+  maxRestarts: 5,
   verifyRole: "cheap",
   classifyRole: "cheap",
 };
@@ -74,32 +97,26 @@ export interface OrchestratorDeps {
   registry: AgentRegistry;
   runtime: AgentRuntime;
   scheduler: Scheduler;
-  /** Cheap classification, output extraction and verification. Without it, code-only fallbacks are used. */
+  /** Cheap classification and verification. Without it, code-only fallbacks are used. */
   models?: ModelGateway;
   threads?: ThreadStore;
   goals?: GoalServiceImpl;
+  /** Recall for classifying new assignments (resource keys need to know the user's sites). Turn recall is the engine's. */
   memory?: Pick<MemoryService, "contextFor">;
-  notifier?: Notifier;
-  budget?: Pick<BudgetService, "allow">;
+  notifier?: Pick<Notifier, "notify">;
+  /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
+  budget?: Pick<BudgetService, "allow" | "spent">;
   promptsDir?: string;
   locale?: Locale;
   limits?: Partial<OrchestratorLimits>;
+  now?: Clock;
 }
 
-/** CONTRACT-PROPOSAL: Run.output (final assistant text) so callers need not rebuild it from run.text events. */
-type RunWithOutput = Run & { output?: string };
-
-/** CONTRACT-PROPOSAL: Orchestrator.submit(assignment, from, opts?) with Assignment.threadId for results that report back in a chat. */
 export interface SubmitOptions {
-  threadId?: string;
-  parentTaskId?: string;
-  /** Skip the cheap classification (used for subtasks the chief already specified). */
+  /** Skip the cheap classification (subtasks the chief already specified). */
   understanding?: Understanding;
 }
 
-export type ClaimResult = { ok: true } | { ok: false; resource: string; heldByTaskId: string; heldByAgentId: string };
-
-/** CONTRACT-PROPOSAL: start/recover, answer, claim, steps and tools() on the Orchestrator interface (the API needs answer and steps). */
 export interface OrchestratorImpl extends Orchestrator {
   goals: GoalServiceImpl;
   submit(assignment: Assignment, from: "user" | string, opts?: SubmitOptions): Promise<Task>;
@@ -110,17 +127,16 @@ export interface OrchestratorImpl extends Orchestrator {
   start(opts?: { watchdogMs?: number }): { recovered: number };
   stop(): void;
   recover(): number;
-  /** Watchdog: wakes tasks whose wait is already satisfied and re-enqueues stalled ones. */
+  /** Watchdog: wakes tasks whose wait is already satisfied, replaces lost jobs and re-enqueues stalled turns. */
   sweep(): number;
-  /** The user's answer to a task in "waiting-user"; throws for any other status so an answer is never dropped silently. */
-  answer(taskId: string, text: string): Promise<Task>;
   claim(taskId: string, resources: string[]): ClaimResult;
   subtasks(taskId: string): Task[];
-  steps(taskId: string): StepRecord[];
   state(taskId: string): TaskState;
-  /** Tools for agents (register them in the ToolGate): task_create, task_status, resource_claim. */
+  /** Platform tools this package owns (register them in the ToolGate): task_create, task_status, resource_claim, kpi_record. */
   tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[];
 }
+
+export type { ClaimResult };
 
 class StaleJob extends Error {}
 
@@ -129,14 +145,14 @@ const CONTINUE: Step = { kind: "continue" };
 const EXIT: Step = { kind: "exit" };
 const wait = (key: string): Step => ({ kind: "wait", key });
 
-const childrenKey = (taskId: string) => `task:${taskId}:children`;
-const userKey = (taskId: string) => `task:${taskId}:user`;
-const claimKey = (resource: string) => `claim:${resource}`;
-const runKey = (runId: string) => `run:${runId}`;
+/** Private wait keys; "task:" is reserved for waitKey.task(id) (the scheduler resolves it to a task). */
+const answerKey = (taskId: string, seq: number) => `orch:answer:${taskId}:${seq}`;
+const claimKey = (resource: string) => `orch:claim:${resource}`;
 
-const MAX_RUN_TEXTS = 500;
-
-const TASK_OUTCOMES: ReadonlySet<string> = new Set(["succeeded", "nothing-needed", "partially", "failed", "needs-decision"]);
+const FEEDBACK_LINES = 12;
+const ALIVE: ReadonlySet<Job["status"]> = new Set(["queued", "running", "waiting"]);
+const ANSWER_STOPS: ReadonlySet<Task["status"]> = new Set(["paused", "blocked", "done", "failed", "cancelled"]);
+const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
 
 const addUsage = (a: Usage, b: Partial<Usage> | undefined): Usage => ({
   inputTokens: a.inputTokens + (b?.inputTokens ?? 0),
@@ -145,116 +161,149 @@ const addUsage = (a: Usage, b: Partial<Usage> | undefined): Usage => ({
   costUsd: a.costUsd + (b?.costUsd ?? 0),
 });
 
-const toEvidence = (e: EvidenceDraft, agentId: string): Evidence => ({
-  claim: e.claim,
-  ...(e.value !== undefined ? { value: e.value } : {}),
-  source: { kind: e.sourceKind, ref: e.ref ?? agentId, ...(e.url ? { url: e.url } : {}), at: nowIso() },
-  trust: e.trust,
-});
-
 const firstLine = (text: string, max = 80) => {
   const line = text.trim().split(/\r?\n/)[0] ?? "";
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
 
-const significantWords = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4);
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Word stems of 4+ letters (first 5 characters), so "screenshots" and "screenshot" match. */
+const stems = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 4)
+    .map((w) => w.slice(0, 5));
+
+const isTaskOutcome = (o: string): o is TaskOutcome => (TaskOutcome.options as readonly string[]).includes(o);
+
+/** What the end of a run means for the task. */
+type TurnEnd =
+  | { kind: "report"; report: RunReport }
+  | { kind: "unstructured"; summary: string }
+  | { kind: "error"; reason: string }
+  | { kind: "interrupted" }
+  | { kind: "stopped" };
+
+function turnEnd(run: Run): TurnEnd {
+  const report = run.report;
+  switch (run.status) {
+    case "failed":
+      return report?.reason === "interrupted" ? { kind: "interrupted" } : { kind: "error", reason: run.error ?? report?.summary ?? "run failed" };
+    case "stopped":
+      return report?.outcome === "stuck" ? { kind: "report", report } : { kind: "stopped" };
+    case "paused":
+      return { kind: "report", report: report ?? { outcome: "paused", summary: run.error ?? "", evidence: [], findings: [], plan: [], subtasks: [], followUps: [], by: "engine" } };
+    case "succeeded":
+      if (!report || (report.by === "engine" && report.reason === "no-report")) return { kind: "unstructured", summary: report?.summary || run.output || "" };
+      return { kind: "report", report };
+    default:
+      return { kind: "error", reason: `run ${run.id} returned while still ${run.status}` };
+  }
+}
 
 export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   const limits: OrchestratorLimits = { ...DEFAULT_LIMITS, ...deps.limits };
   const locale: Locale = deps.locale ?? "nl";
-  const store = createTaskStore(deps.db);
-  const threads = deps.threads ?? createThreadStore({ db: deps.db, events: deps.events });
-  const goals = deps.goals ?? createGoalService({ db: deps.db, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale });
+  const now = deps.now ?? systemClock;
+  const iso = () => nowIso(now);
+  const store = createTaskStore(deps.db, now);
+  const threads = deps.threads ?? createThreadStore({ db: deps.db, events: deps.events, now });
+  const goals =
+    deps.goals ??
+    createGoalService({ db: deps.db, events: deps.events, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale, now });
   let prompts: Prompts | undefined;
   const p = () => (prompts ??= createPrompts(deps.promptsDir));
-  const { registry, events, scheduler } = deps;
+  const { registry, events, scheduler, runtime } = deps;
 
-  // ── run output collection ────────────────────────────────────────────────────────────
-  const runText = new Map<string, { chunks: string[]; at: number }>();
+  const listTasks = (filter?: { agentId?: string; status?: Task["status"][]; goalId?: string }) => store.list(filter ?? {});
+  const bindable = registry as AgentRegistry & { useStatusSources?: (s: AgentStatusSources) => void };
+  bindable.useStatusSources?.({ runtime, tasks: { listTasks }, ...(deps.budget ? { budget: deps.budget } : {}) });
+
+  // ── agent status (computed by the registry from durable state; published here on change) ──
+  const lastStatus = new Map<string, string>();
+  function publishStatus(agentId: string | undefined): void {
+    if (!agentId) return;
+    let s: AgentStatus;
+    try {
+      s = registry.status(agentId);
+    } catch {
+      return;
+    }
+    const key = JSON.stringify(s);
+    if (lastStatus.get(agentId) === key) return;
+    lastStatus.set(agentId, key);
+    events.publish({ type: "agent.status", agentId, data: s });
+  }
+  const STATUS_TRIGGERS = new Set(["run.started", "run.updated", "run.finished", "approval.requested", "approval.resolved", "agent.updated", "agent.removed"]);
   events.subscribe(
     (e) => {
-      if (e.type !== "run.text" || !e.runId) return;
-      let entry = runText.get(e.runId);
-      if (!entry) {
-        entry = { chunks: [], at: Date.now() };
-        runText.set(e.runId, entry);
-        if (runText.size > MAX_RUN_TEXTS) {
-          const cutoff = Date.now() - 3_600_000;
-          for (const [id, v] of runText) if (v.at < cutoff || runText.size > MAX_RUN_TEXTS) runText.delete(id);
-        }
-      }
-      entry.chunks.push(e.data.delta);
+      if (e.type === "agent.removed") return void lastStatus.delete(e.data.agentId);
+      publishStatus(e.type === "agent.updated" ? e.data.id : (e.agentId ?? (e.type === "approval.requested" || e.type === "approval.resolved" ? e.data.agentId : undefined)));
     },
-    (e) => e.type === "run.text",
+    (e) => STATUS_TRIGGERS.has(e.type),
   );
-  const takeOutput = (run: RunWithOutput): string => {
-    const collected = runText.get(run.id)?.chunks.join("") ?? "";
-    runText.delete(run.id);
-    return typeof run.output === "string" && run.output.length > 0 ? run.output : collected;
-  };
 
-  /** Thread of each chat turn in progress, so tasks it creates report back in that thread. */
-  const runThread = new Map<string, string>();
-  // The current run id lets cancel/pause stop a turn that is still going.
+  // ── waiting-approval, derived from approval events that carry the taskId ─────────────
   events.subscribe(
     (e) => {
-      if (e.type === "run.finished") {
-        runThread.delete(e.data.id);
-        return;
-      }
-      if (e.type !== "run.started") return;
-      if (!e.data.taskId) {
-        if (e.data.threadId) runThread.set(e.data.id, e.data.threadId);
-        return;
-      }
-      const task = store.get(e.data.taskId);
+      if (e.type !== "approval.requested" && e.type !== "approval.resolved") return;
+      const taskId = e.data.taskId ?? e.taskId;
+      const task = taskId ? store.get(taskId) : undefined;
       if (!task || isTerminal(task)) return;
-      store.saveState({ ...store.state(e.data.taskId), currentRunId: e.data.id });
+      const st = store.state(task.id);
+      if (e.type === "approval.requested") {
+        if (e.data.status !== "pending" || st.pendingApprovals.includes(e.data.id)) return;
+        store.saveState({ ...st, pendingApprovals: [...st.pendingApprovals, e.data.id] });
+        if (task.status === "running" || task.status === "queued") updateTask(task, { status: "waiting-approval" });
+        return;
+      }
+      const pendingApprovals = st.pendingApprovals.filter((id) => id !== e.data.id);
+      if (pendingApprovals.length !== st.pendingApprovals.length) store.saveState({ ...st, pendingApprovals });
+      if (pendingApprovals.length === 0 && task.status === "waiting-approval") updateTask(task, { status: "running" });
     },
-    (e) => e.type === "run.started" || e.type === "run.finished",
-  );
-
-  // Runs that returned before finishing (waiting for approval) resume the task when they end.
-  events.subscribe(
-    (e) => {
-      if (e.type !== "run.finished" || !e.data.taskId) return;
-      const st = store.state(e.data.taskId);
-      if (st.currentRunId !== e.data.id || st.waitingOn !== runKey(e.data.id)) return;
-      store.saveState({ ...st, awaitedRun: { ...e.data, output: takeOutput(e.data) } });
-      wake(e.data.taskId, runKey(e.data.id));
-    },
-    (e) => e.type === "run.finished",
+    (e) => e.type === "approval.requested" || e.type === "approval.resolved",
   );
 
   // ── helpers ──────────────────────────────────────────────────────────────────────────
-  const publishTask = (task: Task, type: "task.created" | "task.updated" = "task.updated") =>
+  const publishTask = (task: Task, type: "task.created" | "task.updated" = "task.updated") => {
     events.publish({ type, taskId: task.id, agentId: task.ownerAgentId, data: task });
+    publishStatus(task.ownerAgentId);
+  };
 
-  const setAgentStatus = (agentId: string, state: AgentStatus["state"], extra: { taskId?: string; runId?: string; detail?: string } = {}) =>
-    events.publish({
-      type: "agent.status",
-      agentId,
-      data: AgentStatus.parse({
-        agentId,
-        state,
-        ...(extra.taskId ? { currentTaskId: extra.taskId } : {}),
-        ...(extra.runId ? { currentRunId: extra.runId } : {}),
-        ...(extra.detail ? { detail: extra.detail } : {}),
-        spentTodayUsd: registry.status(agentId).spentTodayUsd,
-      }),
-    });
-
-  const notify = (n: { title: string; body: string; priority: "low" | "normal" | "high" | "urgent"; reason: "needs-you" | "important-change" | "summary" | "info"; link?: string }) => {
-    if (deps.notifier) deps.notifier.notify(n);
-    else events.publish({ type: "notification", data: n });
+  /** Without a Notifier nobody is told; the Notifier is the only publisher of "notification" events. */
+  const notify = (n: NotificationInput) => {
+    try {
+      deps.notifier?.notify(n);
+    } catch (err) {
+      events.publish({ type: "system", data: { level: "warn", message: `notification failed: ${errorText(err)}` } });
+    }
   };
 
   const localeOf = (agentId: string): Locale => (registry.get(agentId)?.language as Locale | undefined) ?? locale;
 
   const updateTask = (task: Task, patch: Partial<Task>): Task => {
-    const next = store.put(Task.parse({ ...task, ...patch, updatedAt: nowIso() }));
+    const cur = store.get(task.id) ?? task;
+    const next = store.put(Task.parse({ ...cur, ...patch, updatedAt: iso() }));
     publishTask(next);
     return next;
+  };
+
+  /** Adds spend to a task even when its job became stale: Budget.usdPerTask is enforced from Task.usage. */
+  const addTaskUsage = (taskId: string, usage: Partial<Usage> | undefined) => {
+    const cur = store.get(taskId);
+    if (!cur || !usage) return;
+    updateTask(cur, { usage: addUsage(cur.usage, usage) });
+  };
+
+  const appendToThread = (threadId: string | undefined, m: Omit<Parameters<ThreadStore["append"]>[0], "threadId">) => {
+    if (!threadId) return;
+    try {
+      threads.append({ threadId, ...m });
+    } catch (err) {
+      events.publish({ type: "system", data: { level: "warn", message: `could not post in thread ${threadId}: ${errorText(err)}` } });
+    }
   };
 
   /** Writes from inside a job only while the job is still the task's current one. */
@@ -262,21 +311,46 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (store.state(taskId).gen !== gen) throw new StaleJob();
   };
 
-  function enqueue(taskId: string): void {
-    const st = store.state(taskId);
-    const next: TaskState = { ...st, gen: st.gen + 1, queuedAt: nowIso() };
-    delete next.waitingOn;
-    store.saveState(next);
-    scheduler.enqueue(TASK_QUEUE, TASK_JOB, { taskId, gen: next.gen });
-  }
+  const jobAlive = (st: TaskState): boolean => {
+    const job = st.jobId ? scheduler.getJob(st.jobId) : undefined;
+    return job !== undefined && ALIVE.has(job.status);
+  };
 
-  /** Signals a waiting task; when no job was parked on the key (lost or not parked yet), enqueues a fresh one. */
-  function wake(taskId: string, key: string): void {
-    const n = scheduler.signal(key);
-    if (n > 0) return;
+  const cancelJob = (jobId: string | undefined) => {
+    if (!jobId) return;
+    const job = scheduler.getJob(jobId);
+    if (job && ALIVE.has(job.status)) scheduler.cancel(jobId);
+  };
+
+  function enqueue(taskId: string): void {
     const task = store.get(taskId);
     const st = store.state(taskId);
-    if (task && !isTerminal(task) && task.status !== "paused" && st.waitingOn === key) enqueue(taskId);
+    cancelJob(st.jobId);
+    const next: TaskState = { ...st, gen: st.gen + 1, queuedAt: iso() };
+    delete next.waitingOn;
+    delete next.jobId;
+    store.saveState(next);
+    const runAt = st.startAt && Date.parse(st.startAt) > now().getTime() ? st.startAt : undefined;
+    const job = scheduler.enqueue(TASK_QUEUE, TASK_JOB, { taskId, gen: next.gen }, { ...(runAt ? { runAt } : {}), ...(task ? { agentId: task.ownerAgentId } : {}) });
+    const cur = store.state(taskId);
+    if (cur.gen === next.gen) store.saveState({ ...cur, jobId: job.id });
+  }
+
+  /** Signals a waiting task; when its job is gone (not merely about to park), enqueues a fresh one. */
+  function wake(taskId: string, key: string): void {
+    if (scheduler.signal(key) > 0) return;
+    const task = store.get(taskId);
+    const st = store.state(taskId);
+    if (!task || isTerminal(task) || (task.status === "paused" && !st.resumeAt) || jobAlive(st)) return;
+    enqueue(taskId);
+  }
+
+  /** waitKey.task(id) when a task reaches done, failed or cancelled; the parent is re-enqueued if its job is gone. */
+  function signalEnded(task: Task): void {
+    if (scheduler.signal(waitKey.task(task.id)) > 0 || !task.parentTaskId) return;
+    const parent = store.get(task.parentTaskId);
+    const pst = store.state(task.parentTaskId);
+    if (parent && !isTerminal(parent) && (parent.status !== "paused" || pst.resumeAt) && !jobAlive(pst)) enqueue(parent.id);
   }
 
   function depthOf(task: Task): number {
@@ -311,19 +385,42 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return registry.teams().find((tm) => tm.id === to.teamId)?.otherTeams[from.teamId] === "direct";
   };
 
-  const contactable = (from: AgentDefinition) =>
-    registry.list().filter((a) => a.enabled && a.id !== from.id && mayContact(from, a) && teamAllows(from, a));
+  const mayHandWork = (from: AgentDefinition, to: AgentDefinition) => mayContact(from, to) && teamAllows(from, to);
+
+  const contactable = (from: AgentDefinition) => registry.list().filter((a) => a.enabled && a.id !== from.id && mayHandWork(from, a));
+
+  /** AgentAccess.tools semantics: "*", exact id, "prefix*", "!" excludes. */
+  const hasTool = (a: AgentDefinition, toolId: string) => {
+    const match = (pat: string) => pat === "*" || pat === toolId || (pat.length > 1 && pat.endsWith("*") && toolId.startsWith(pat.slice(0, -1)));
+    return !a.access.tools.some((x) => x.startsWith("!") && match(x.slice(1))) && a.access.tools.some((x) => !x.startsWith("!") && match(x));
+  };
+
+  function asksToWorkAlone(text: string): boolean {
+    return (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.workAlonePattern"), "iu").test(text));
+  }
 
   // ── understand ───────────────────────────────────────────────────────────────────────
   async function understand(a: Assignment, owner: AgentDefinition): Promise<{ u: Understanding; usage?: Usage }> {
-    const fallback = Understanding.parse({ title: firstLine(a.text) || t(owner.language as Locale, "task.untitled"), type: a.type ?? "general", doneWhen: a.doneWhen ?? [] });
-    let u = fallback;
+    let u = Understanding.parse({
+      title: firstLine(a.text) || t(owner.language as Locale, "task.untitled"),
+      type: a.type ?? "general",
+      doneWhen: a.doneWhen ?? [],
+      workAlone: asksToWorkAlone(a.text),
+    });
     let usage: Usage | undefined;
     if (deps.models) {
+      let memory: string[] = [];
+      if (deps.memory) {
+        try {
+          memory = await deps.memory.contextFor(owner, a.text, { maxTokens: 600 });
+        } catch (err) {
+          events.publish({ type: "system", data: { level: "warn", message: `memory recall for classification failed: ${errorText(err)}` } });
+        }
+      }
       try {
         const res = await deps.models.generate({
           role: limits.classifyRole,
-          system: p().render("understand", { language: owner.language }),
+          system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-" }),
           messages: [{ role: "user", parts: [{ type: "text", text: a.text }] }],
           responseSchema: jsonSchemaOf(Understanding),
           temperature: 0,
@@ -333,60 +430,86 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
         if (parsed.success) u = parsed.data;
       } catch (err) {
-        events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${String(err)}` } });
+        events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
       }
     }
     return {
-      u: {
-        ...u,
-        ...(a.type ? { type: a.type } : {}),
-        ...(a.doneWhen?.length ? { doneWhen: a.doneWhen } : {}),
-      },
+      u: { ...u, ...(a.type ? { type: a.type } : {}), ...(a.doneWhen?.length ? { doneWhen: a.doneWhen } : {}) },
       ...(usage ? { usage } : {}),
     };
   }
 
-  // ── submit ───────────────────────────────────────────────────────────────────────────
-  async function submit(input: Assignment, from: "user" | string, opts: SubmitOptions = {}): Promise<Task> {
-    const a = Assignment.parse(input);
-    if (opts.parentTaskId) {
-      const parent = store.get(opts.parentTaskId);
-      if (!parent || isTerminal(parent)) throw new Error(`parent task ${opts.parentTaskId} is not active`);
-    }
-    const owner = a.toAgentId ? registry.get(a.toAgentId) : registry.chiefOfStaff();
-    if (!owner || !owner.enabled) throw new Error(t(locale, "task.noAgent"));
-    const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : await understand(a, owner);
-    const goalId = a.goalId ?? (a.type === "goal-review" || u.type === "goal-review" ? GOAL_MARKER.exec(a.text)?.[1] : undefined);
-    const attachments = a.attachments.map((f) => `- ${f.name}: ${f.path}`).join("\n");
-    const now = nowIso();
+  /** Goal reviews are understood in code: the goal says what to check. */
+  function goalReviewUnderstanding(goalId: string, owner: AgentDefinition): Understanding | undefined {
+    const goal = goals.get(goalId);
+    if (!goal) return undefined;
+    return Understanding.parse({ title: t(owner.language as Locale, "goalReview.title", { title: goal.title }).slice(0, 120), type: "goal-review" });
+  }
+
+  // ── creating tasks ───────────────────────────────────────────────────────────────────
+  interface NewTask {
+    a: Assignment;
+    owner: AgentDefinition;
+    from: string;
+    u: Understanding;
+    usage?: Usage | undefined;
+    state?: Partial<TaskState>;
+  }
+
+  /** Inserts the task, its state and its "understand" step; the caller publishes and enqueues after its transaction. */
+  function insertTask(n: NewTask): Task {
+    const at = iso();
     const task = store.put(
       Task.parse({
         id: newId("tsk"),
-        title: u.title,
-        goal: a.text,
-        context: attachments,
-        type: u.type,
-        doneWhen: u.doneWhen,
-        requiredEvidence: u.requiredEvidence,
-        ownerAgentId: owner.id,
-        createdBy: from,
-        ...(opts.parentTaskId ? { parentTaskId: opts.parentTaskId } : {}),
-        ...(goalId ? { goalId } : {}),
-        priority: a.priority ?? "normal",
-        budget: a.budget ?? {},
-        ...(a.deadline ? { deadline: a.deadline } : {}),
+        title: n.u.title,
+        goal: n.a.text,
+        context: n.a.attachments.map((f) => `- ${f.name}: ${f.path}`).join("\n"),
+        type: n.u.type,
+        doneWhen: n.u.doneWhen,
+        requiredEvidence: n.u.requiredEvidence,
+        ownerAgentId: n.owner.id,
+        createdBy: n.from,
+        ...(n.a.parentTaskId ? { parentTaskId: n.a.parentTaskId } : {}),
+        ...(n.a.goalId ? { goalId: n.a.goalId } : {}),
+        ...(n.a.threadId ? { threadId: n.a.threadId } : {}),
+        ...(n.a.routineId ? { routineId: n.a.routineId } : {}),
+        priority: n.a.priority ?? "normal",
+        budget: n.a.budget ?? {},
+        ...(n.a.deadline ? { deadline: n.a.deadline } : {}),
         status: "queued",
         step: "research",
-        claims: [...new Set(u.resources)],
-        usage: addUsage({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, usage),
-        createdAt: now,
-        updatedAt: now,
+        claims: [...new Set(n.u.resources)],
+        usage: addUsage(ZERO_USAGE, n.usage),
+        createdAt: at,
+        updatedAt: at,
       }),
     );
-    store.saveState({ ...store.state(task.id), understanding: u, ...(opts.threadId ? { threadId: opts.threadId } : {}) });
-    store.recordStep(task.id, "understand", u);
+    store.saveState({ ...newState(task.id), ...n.state, understanding: n.u });
+    store.recordStep(task.id, "understand", n.u);
+    return task;
+  }
+
+  const announce = (task: Task) => {
     publishTask(task, "task.created");
     enqueue(task.id);
+  };
+
+  async function submit(input: Assignment, from: "user" | string, opts: SubmitOptions = {}): Promise<Task> {
+    const a = Assignment.parse(input);
+    if (a.parentTaskId) {
+      const parent = store.get(a.parentTaskId);
+      if (!parent) throw new ServiceError("task-not-found", 404, `unknown parent task ${a.parentTaskId}`);
+      if (isTerminal(parent)) throw new ServiceError("task-not-active", 409, `parent task ${a.parentTaskId} is not active`);
+    }
+    if (a.threadId && !threads.get(a.threadId)) throw new ServiceError("thread-not-found", 404, `unknown thread ${a.threadId}`);
+    const owner = a.toAgentId ? registry.get(a.toAgentId) : registry.chiefOfStaff();
+    if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
+    if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    const review = a.type === "goal-review" && a.goalId ? goalReviewUnderstanding(a.goalId, owner) : undefined;
+    const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner);
+    const task = store.tx(() => insertTask({ a, owner, from, u, usage }));
+    announce(task);
     return task;
   }
 
@@ -404,13 +527,17 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         if (!holder || isTerminal(holder)) take.push(r);
         else if (!isAncestor(h.taskId, task)) return { ok: false as const, resource: r, heldByTaskId: h.taskId, heldByAgentId: h.agentId };
       }
-      for (const r of take) store.insertClaim({ resource: r, taskId: task.id, agentId: task.ownerAgentId, at: nowIso() });
+      for (const r of take) store.insertClaim({ resource: r, taskId: task.id, agentId: task.ownerAgentId, at: iso() });
       return { ok: true as const };
     });
   }
 
+  /** Frees a task's claims (it ended, was paused or waits for the person); tasks blocked on them continue. */
   function releaseClaims(taskId: string): void {
-    for (const r of store.releaseClaims(taskId)) scheduler.signal(claimKey(r));
+    for (const r of store.releaseClaims(taskId)) {
+      const key = claimKey(r);
+      if (store.waitingOn(key).length > 0) scheduler.signal(key);
+    }
   }
 
   // ── context for a turn ───────────────────────────────────────────────────────────────
@@ -425,7 +552,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   const delegateTargets = (owner: AgentDefinition) =>
     contactable(owner).filter((a) => owner.isChiefOfStaff || owner.autonomy === 3 || a.reportsTo === owner.id || (owner.teamId !== undefined && a.teamId === owner.teamId));
 
-  async function buildContext(task: Task, owner: AgentDefinition, st: TaskState, goalReview?: GoalReview): Promise<string[]> {
+  function buildContext(task: Task, owner: AgentDefinition, st: TaskState, goalReview?: GoalReview): string[] {
     const delegate = canDelegate(owner, task, st);
     const roster = (delegate ? delegateTargets(owner) : contactable(owner)).map((a) => `- ${a.slug} (${a.name}): ${a.role}${a.description ? ` — ${a.description}` : ""}`).join("\n") || "-";
     const parent = task.parentTaskId ? store.get(task.parentTaskId) : undefined;
@@ -439,7 +566,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         doneWhen: task.doneWhen.map((d) => `- ${d}`).join("\n") || "-",
         requiredEvidence: task.requiredEvidence.map((d) => `- ${d}`).join("\n") || "-",
         deadline: task.deadline ?? "-",
-        budget: task.budget.usdPerTask !== undefined ? `${task.budget.usdPerTask} USD` : "-",
+        budget: task.budget.usdPerTask !== undefined ? `${task.budget.usdPerTask} USD (${store.treeCost(task.id).toFixed(4)} USD spent)` : "-",
         claims: task.claims.join(", ") || "-",
         parent: parent ? `${parent.title} (${parent.id})` : "-",
         priority: task.priority,
@@ -450,48 +577,17 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         workAlone: st.understanding?.workAlone ? "yes" : "no",
         language: owner.language,
       }),
-      p().render("work-output", { schema: JSON.stringify(jsonSchemaOf(WorkOutput)), delegation: delegate ? "yes" : "no" }),
+      p().render("turn-report", { delegation: delegate ? "yes" : "no" }),
     ];
     if (goalReview) ctx.push(p().render("goal-review-context", { review: JSON.stringify(goalReview, null, 2) }));
-    if (deps.memory) {
-      try {
-        ctx.push(...(await deps.memory.contextFor(owner, task.goal)));
-      } catch (err) {
-        events.publish({ type: "system", data: { level: "warn", message: `memory recall failed: ${String(err)}` } });
-      }
-    }
     ctx.push(...st.feedback);
     return ctx;
   }
 
-  // ── structured output ────────────────────────────────────────────────────────────────
-  async function structure(text: string, task: Task): Promise<{ out?: WorkOutput; unstructured: boolean; usage?: Usage }> {
-    const direct = parseStructured(text, WorkOutput);
-    if (direct) return { out: direct, unstructured: false };
-    if (!text.trim()) return { unstructured: true };
-    if (deps.models) {
-      try {
-        const res = await deps.models.generate({
-          role: limits.classifyRole,
-          system: p().render("extract-output", {}),
-          messages: [{ role: "user", parts: [{ type: "text", text }] }],
-          responseSchema: jsonSchemaOf(WorkOutput),
-          temperature: 0,
-          agentId: task.ownerAgentId,
-        });
-        const parsed = WorkOutput.safeParse(res.json ?? parseStructured(res.text, WorkOutput));
-        if (parsed.success) return { out: parsed.data, unstructured: false, usage: res.usage };
-      } catch (err) {
-        events.publish({ type: "system", data: { level: "warn", message: `output extraction failed: ${String(err)}` } });
-      }
-    }
-    return { out: WorkOutput.parse({ outcome: "succeeded", summary: proseOf(text) }), unstructured: true };
-  }
-
   // ── delegation ───────────────────────────────────────────────────────────────────────
-  function checkDelegation(owner: AgentDefinition, task: Task, st: TaskState, specs: SubtaskSpec[]): { errors: string[]; resolved: { spec: SubtaskSpec; agent: AgentDefinition }[] } {
+  function checkDelegation(owner: AgentDefinition, task: Task, st: TaskState, specs: SubtaskSpec[]): { errors: string[]; resolved: (SubtaskSpec & { agentId: string })[] } {
     const errors: string[] = [];
-    const resolved: { spec: SubtaskSpec; agent: AgentDefinition }[] = [];
+    const resolved: (SubtaskSpec & { agentId: string })[] = [];
     if (!canDelegate(owner, task, st)) {
       errors.push(st.understanding?.workAlone ? "This task must be done without colleagues (work alone)." : "You may not delegate this task; do it yourself or report that you are stuck.");
       return { errors, resolved };
@@ -506,7 +602,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       else if (!agent.enabled) errors.push(`agent "${agent.slug}" is disabled`);
       else if (agent.id === owner.id) errors.push(`do not delegate "${spec.title}" to yourself; do it in this task`);
       else if (!allowed.has(agent.id)) errors.push(`you may not hand work to "${agent.slug}"`);
-      else resolved.push({ spec, agent });
+      else resolved.push({ ...spec, agentId: agent.id });
       for (const c of spec.claims) {
         const other = claimed.get(c);
         if (other !== undefined && other !== spec.title) errors.push(`"${spec.title}" and "${other}" both change ${c}; give it to one of them`);
@@ -516,24 +612,37 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return { errors, resolved };
   }
 
-  async function createSubtasks(task: Task, gen: number, owner: AgentDefinition, resolved: { spec: SubtaskSpec; agent: AgentDefinition }[]): Promise<string[]> {
-    const ids: string[] = [];
-    for (const { spec, agent } of resolved) {
-      // cancel/pause can run between two awaits; no new child for a parent that was stopped meanwhile.
-      guard(task.id, gen);
-      const child = await submit(
-        {
-          text: spec.context ? `${spec.goal}\n\n${spec.context}` : spec.goal,
-          toAgentId: agent.id,
-          ...(task.goalId ? { goalId: task.goalId } : {}),
-          priority: task.priority,
-          ...(task.deadline ? { deadline: task.deadline } : {}),
-          attachments: [],
-        },
-        owner.id,
-        {
-          parentTaskId: task.id,
-          understanding: Understanding.parse({
+  /**
+   * Creates the children of a pending delegation. Each child is inserted in one transaction with the parent's record
+   * of it, so a crash between two children neither loses nor doubles one; the next run continues at the next slot.
+   */
+  function createChildren(task: Task, gen: number, d: PendingDelegation): TaskState {
+    const created: Task[] = [];
+    const slots = store
+      .state(task.id)
+      .subtaskIds.map((id) => store.state(id).origin)
+      .filter((o) => o?.round === d.round)
+      .map((o) => o?.index ?? -1);
+    for (let index = Math.max(-1, ...slots) + 1; index < d.specs.length; index++) {
+      const spec = d.specs[index];
+      const agent = spec ? registry.get(spec.agentId) : undefined;
+      if (!spec || !agent) continue;
+      const child = store.tx(() => {
+        guard(task.id, gen);
+        const c = insertTask({
+          a: Assignment.parse({
+            text: spec.context ? `${spec.goal}\n\n${spec.context}` : spec.goal,
+            toAgentId: agent.id,
+            ...(task.goalId ? { goalId: task.goalId } : {}),
+            ...(task.threadId ? { threadId: task.threadId } : {}),
+            parentTaskId: task.id,
+            priority: task.priority,
+            ...(d.budgetEach !== undefined ? { budget: { usdPerTask: d.budgetEach } } : {}),
+            ...(task.deadline ? { deadline: task.deadline } : {}),
+          }),
+          owner: agent,
+          from: task.ownerAgentId,
+          u: Understanding.parse({
             title: spec.title.slice(0, 120),
             type: spec.type ?? "general",
             doneWhen: spec.doneWhen.slice(0, 8),
@@ -541,11 +650,19 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
             workAlone: !isLead(agent),
             resources: spec.claims.slice(0, 10),
           }),
-        },
-      );
-      ids.push(child.id);
+          state: { origin: { parentTaskId: task.id, round: d.round, index } },
+        });
+        const pst = store.state(task.id);
+        store.saveState({ ...pst, subtaskIds: [...pst.subtaskIds, c.id] });
+        return c;
+      });
+      created.push(child);
     }
-    return ids;
+    const next: TaskState = { ...store.state(task.id) };
+    delete next.delegation;
+    store.saveState(next);
+    for (const c of created) announce(c);
+    return next;
   }
 
   function pickColleague(owner: AgentDefinition): AgentDefinition | undefined {
@@ -562,13 +679,13 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       step: "report",
       result: { outcome, summary, evidence, followUps },
     });
-    store.recordStep(task.id, "report", done.result);
-    store.saveState({ ...st, feedback: [] });
+    store.recordStep(task.id, "report", done.result, st.output?.runId);
+    store.saveState({ ...store.state(task.id), feedback: [], pendingApprovals: [] });
     releaseClaims(task.id);
-    setAgentStatus(task.ownerAgentId, "idle");
-    const loc = localeOf(task.ownerAgentId);
-    if (st.threadId) threads.append({ threadId: st.threadId, role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
-    if (!task.parentTaskId) {
+    signalEnded(done);
+    // Subtasks report to their parent, not to the person; routines report their own results (quiet when nothing).
+    if (!task.parentTaskId) appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
+    if (!task.parentTaskId && !task.routineId) {
       const map = {
         "needs-decision": { key: "notify.needsDecision", reason: "needs-you", priority: "high" },
         failed: { key: "notify.taskFailed", reason: "needs-you", priority: "normal" },
@@ -577,31 +694,61 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         "nothing-needed": { key: "notify.taskNothingNeeded", reason: "summary", priority: "low" },
       } as const;
       const n = map[outcome];
-      notify({ title: t(loc, n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
-    } else {
-      wake(task.parentTaskId, childrenKey(task.parentTaskId));
+      notify({ title: t(localeOf(task.ownerAgentId), n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
     }
+    scheduleFollowUps(done, st);
     return EXIT;
   }
 
-  function askUser(task: Task, st: TaskState, question: string): Step {
+  /** Follow-ups with a time become check tasks for the same agent, enqueued to start at that time. */
+  function scheduleFollowUps(task: Task, st: TaskState): void {
+    if (task.status !== "done" || task.routineId || st.followUpDepth >= limits.maxFollowUpDepth) return;
+    const owner = registry.get(task.ownerAgentId);
+    if (!owner?.enabled || !task.result) return;
+    const due = task.result.followUps
+      .filter((f) => f.at !== undefined && Date.parse(f.at) > now().getTime())
+      .slice(0, limits.maxFollowUps);
+    for (const f of due) {
+      const startAt = new Date(Date.parse(f.at as string)).toISOString();
+      const child = store.tx(() =>
+        insertTask({
+          a: Assignment.parse({
+            text: p().render("follow-up", { title: f.title, previousTitle: task.title, previousId: task.id, summary: task.result?.summary ?? "" }),
+            toAgentId: owner.id,
+            ...(task.goalId ? { goalId: task.goalId } : {}),
+            ...(task.threadId ? { threadId: task.threadId } : {}),
+            priority: task.priority,
+          }),
+          owner,
+          from: owner.id,
+          u: Understanding.parse({ title: f.title.slice(0, 120) || t(owner.language as Locale, "task.untitled"), type: task.type, workAlone: st.understanding?.workAlone ?? false, resources: task.claims }),
+          state: { startAt, followUpDepth: st.followUpDepth + 1 },
+        }),
+      );
+      store.recordStep(task.id, "follow-up", { taskId: child.id, at: startAt });
+      announce(child);
+    }
+  }
+
+  function askUser(task: Task, st: TaskState, question: { text: string; options: string[] }): Step {
     guard(task.id, st.gen);
     const owner = registry.get(task.ownerAgentId);
-    if (owner && !owner.access.mayContact.user) {
-      return finish(task, st, "failed", t(localeOf(task.ownerAgentId), "task.noUserContact", { reason: st.lastFailure ?? question }));
-    }
-    updateTask(task, { status: "waiting-user" });
-    const next: TaskState = { ...st, question };
+    const loc = localeOf(task.ownerAgentId);
+    if (owner && !owner.access.mayContact.user) return finish(task, st, "failed", t(loc, "task.noUserContact", { reason: st.lastFailure ?? question.text }));
+    const seq = st.questionSeq + 1;
+    const next: TaskState = { ...st, question, questionSeq: seq };
     delete next.answer;
     store.saveState(next);
-    setAgentStatus(task.ownerAgentId, "waiting-user", { taskId: task.id, detail: question });
-    if (st.threadId) threads.append({ threadId: st.threadId, role: "agent", agentId: task.ownerAgentId, text: question, cards: [{ type: "task-question", data: { taskId: task.id } }] });
-    notify({ title: t(localeOf(task.ownerAgentId), "notify.question", { title: task.title }), body: question, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
-    return wait(userKey(task.id));
+    updateTask(task, { status: "waiting-user" });
+    releaseClaims(task.id);
+    const options = question.options.length ? `\n${question.options.map((o) => `- ${o}`).join("\n")}` : "";
+    appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: `${question.text}${options}`, cards: [{ type: "task-question", data: { taskId: task.id, options: question.options } }] });
+    notify({ title: t(loc, "notify.question", { title: task.title }), body: question.text, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
+    return wait(answerKey(task.id, seq));
   }
 
   /** Stuck ladder: retry -> other approach -> ask a colleague -> ask the user -> fail. */
-  async function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string): Promise<Step> {
+  function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string): Step {
     guard(task.id, st.gen);
     const loc = localeOf(owner.id);
     let rung = LADDER[st.ladder];
@@ -611,13 +758,22 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       const colleague = lightweight || st.attempts >= limits.maxTurns ? undefined : pickColleague(owner);
       if (colleague) {
         store.recordStep(task.id, "ladder:ask-colleague", { reason, colleague: colleague.slug });
-        const consult = await submit(
-          { text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }), toAgentId: colleague.id, attachments: [] },
-          owner.id,
-          { parentTaskId: task.id, understanding: Understanding.parse({ title: t(loc, "consult.title", { title: task.title }).slice(0, 120), type: "consult", workAlone: true }) },
-        );
-        guard(task.id, st.gen);
-        store.saveState({ ...next, consultTaskId: consult.id });
+        const consult = store.tx(() => {
+          guard(task.id, st.gen);
+          const c = insertTask({
+            a: Assignment.parse({
+              text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }),
+              toAgentId: colleague.id,
+              parentTaskId: task.id,
+            }),
+            owner: colleague,
+            from: owner.id,
+            u: Understanding.parse({ title: t(loc, "consult.title", { title: task.title }).slice(0, 120), type: "consult", workAlone: true }),
+          });
+          store.saveState({ ...next, consultTaskId: c.id });
+          return c;
+        });
+        announce(consult);
         return CONTINUE;
       }
       rung = "ask-user";
@@ -626,27 +782,63 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (rung === "ask-user" && lightweight) rung = undefined;
     if (rung) store.recordStep(task.id, `ladder:${rung}`, { reason });
     if (rung === "retry" || rung === "other-approach") {
-      store.saveState({ ...next, feedback: [...next.feedback, p().render(rung === "retry" ? "ladder-retry" : "ladder-other-approach", { reason })].slice(-12) });
+      store.saveState({ ...next, feedback: [...next.feedback, p().render(rung === "retry" ? "ladder-retry" : "ladder-other-approach", { reason })].slice(-FEEDBACK_LINES) });
       return CONTINUE;
     }
     if (rung === "ask-user") {
       store.saveState(next);
-      return askUser(task, next, question ?? reason);
+      return askUser(task, next, { text: question ?? reason, options: [] });
     }
     return finish(task, next, "failed", t(loc, "task.ladderExhausted", { reason }));
   }
 
+  function pauseTask(task: Task, st: TaskState, n: NotificationInput | undefined, resumeAt?: string): Step {
+    guard(task.id, st.gen);
+    updateTask(task, { status: "paused" });
+    const next: TaskState = { ...store.state(task.id) };
+    if (resumeAt) next.resumeAt = resumeAt;
+    else delete next.resumeAt;
+    store.saveState(next);
+    releaseClaims(task.id);
+    if (n) notify(n);
+    return resumeAt ? wait(waitKey.timer(resumeAt)) : EXIT;
+  }
+
   // ── steps ────────────────────────────────────────────────────────────────────────────
-  async function workStep(task: Task, st: TaskState, ctl: Parameters<JobHandler>[1]): Promise<Step> {
+  function goalReviewStep(task: Task, st: TaskState): { step: Step } | { review: GoalReview } {
+    const loc = localeOf(task.ownerAgentId);
+    const goal = task.goalId ? goals.get(task.goalId) : undefined;
+    const review = goal ? goals.review(goal.id) : undefined;
+    if (!goal || !review || goal.status !== "active") return { step: finish(task, st, "nothing-needed", t(loc, "goalReview.inactive")) };
+    if (review.status === "off-track") {
+      goals.noteReview(goal.id, review.status);
+      return { review };
+    }
+    store.recordStep(task.id, "research", review);
+    const { noDataStreak, noticeDue } = goals.noteReview(goal.id, review.status);
+    if (noticeDue) {
+      notify({
+        title: t(loc, "notify.goalNoData", { title: goal.title }),
+        body: t(loc, "notify.goalNoDataBody", { count: noDataStreak }),
+        priority: "normal",
+        reason: "needs-you",
+        link: `/goals/${goal.id}`,
+      });
+    }
+    const kpis = review.kpis.map((k) => `${k.name} ${k.current ?? "?"}/${k.target}`).join(", ") || "-";
+    return { step: finish(task, st, "nothing-needed", t(loc, "goalReview.summary", { status: t(loc, `goalStatus.${review.status}`), kpis })) };
+  }
+
+  async function workStep(task: Task, st: TaskState, ctl: JobControl): Promise<Step> {
     const owner = registry.get(task.ownerAgentId);
     const loc = localeOf(task.ownerAgentId);
     if (!owner || !owner.enabled) return finish(task, st, "failed", t(loc, "task.noAgent"));
 
     if (task.status === "waiting-user") {
-      if (st.answer === undefined) return wait(userKey(task.id));
-      const fb = p().render("ladder-user-answer", { question: st.question ?? "", answer: st.answer || "-" });
-      // The user's answer always gets at least one more turn, even when the question came on the last one.
-      const next: TaskState = { ...st, ladder: 0, attempts: Math.min(st.attempts, limits.maxTurns - 1), feedback: [...st.feedback, fb].slice(-12) };
+      if (st.answer === undefined) return wait(answerKey(task.id, st.questionSeq));
+      const fb = p().render("ladder-user-answer", { question: st.question?.text ?? "", answer: st.answer || "-" });
+      // The person's answer always gets at least one more turn, even when the question came on the last one.
+      const next: TaskState = { ...st, ladder: 0, attempts: Math.min(st.attempts, limits.maxTurns - 1), feedback: [...st.feedback, fb].slice(-FEEDBACK_LINES) };
       delete next.answer;
       delete next.question;
       store.saveState(next);
@@ -654,14 +846,14 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return CONTINUE;
     }
 
-    // An approval-paused turn is finished by the engine (durably); a new turn would ask for the same approval again.
-    if (task.status === "waiting-approval" && st.currentRunId && !st.awaitedRun) return wait(runKey(st.currentRunId));
-
     if (st.consultTaskId) {
       const consult = store.get(st.consultTaskId);
-      if (consult && !isTerminal(consult)) return wait(childrenKey(task.id));
+      if (consult && !isTerminal(consult)) return wait(waitKey.task(consult.id));
       const advice = consult?.result?.summary ?? "";
-      const next: TaskState = { ...st, feedback: [...st.feedback, p().render("ladder-user-answer", { question: t(loc, "consult.title", { title: task.title }), answer: advice || "-" })].slice(-12) };
+      const next: TaskState = {
+        ...st,
+        feedback: [...st.feedback, p().render("ladder-user-answer", { question: t(loc, "consult.title", { title: task.title }), answer: advice || "-" })].slice(-FEEDBACK_LINES),
+      };
       delete next.consultTaskId;
       store.saveState(next);
       return CONTINUE;
@@ -674,127 +866,156 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return wait(claimKey(claim.resource));
     }
 
-    if ((deps.budget && !deps.budget.allow(owner.id)) || (task.budget.usdPerTask !== undefined && task.usage.costUsd >= task.budget.usdPerTask)) {
-      updateTask(task, { status: "paused" });
-      setAgentStatus(owner.id, "over-budget", { taskId: task.id });
-      notify({ title: t(loc, "notify.overBudget", { title: task.title }), body: task.goal, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
-      return EXIT;
+    if (deps.budget && !deps.budget.allow(owner.id)) {
+      return pauseTask(task, st, { title: t(loc, "notify.overBudget", { title: task.title }), body: t(loc, "notify.agentBudgetBody", { agent: owner.name }), priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
+    }
+    const limit = task.budget.usdPerTask;
+    if (limit !== undefined) {
+      const spent = store.treeCost(task.id);
+      if (spent >= limit) {
+        return pauseTask(task, st, {
+          title: t(loc, "notify.overBudget", { title: task.title }),
+          body: t(loc, "notify.taskBudgetBody", { spent: spent.toFixed(2), limit: limit.toFixed(2) }),
+          priority: "high",
+          reason: "needs-you",
+          link: `/tasks/${task.id}`,
+        });
+      }
     }
 
     let goalReview: GoalReview | undefined;
     if (task.type === "goal-review" && task.goalId) {
-      goalReview = goals.review(task.goalId);
-      if (goalReview && goalReview.status !== "off-track") {
-        store.recordStep(task.id, "research", goalReview);
-        return finish(task, st, "nothing-needed", `${goalReview.status}: ${goalReview.kpis.map((k) => `${k.name} ${k.current ?? "?"}/${k.target}`).join(", ") || "-"}`);
-      }
+      const r = goalReviewStep(task, st);
+      if ("step" in r) return r.step;
+      goalReview = r.review;
     }
 
     if (st.attempts >= limits.maxTurns) return finish(task, st, "failed", t(loc, "task.ladderExhausted", { reason: st.lastFailure ?? `${st.attempts} turns` }));
 
-    let run: RunWithOutput;
-    let text: string;
-    const awaited = st.awaitedRun;
-    if (awaited) {
-      run = awaited;
-      text = awaited.output ?? "";
-      const next: TaskState = { ...st };
-      delete next.awaitedRun;
-      st = store.saveState(next);
-    } else {
-      task = updateTask(task, { status: "running", step: task.step === "plan" ? "plan" : "research" });
-      const context = await buildContext(task, owner, st, goalReview);
-      guard(task.id, st.gen);
-      st = store.saveState({ ...st, attempts: st.attempts + 1, heartbeatAt: nowIso() });
-      setAgentStatus(owner.id, "working", { taskId: task.id });
-      const beat = setInterval(() => {
-        ctl.heartbeat();
-        const cur = store.state(task.id);
-        if (cur.gen === st.gen) store.saveState({ ...cur, heartbeatAt: nowIso() });
-      }, limits.heartbeatMs);
-      try {
-        run = (await deps.runtime.run({ agent: owner, input: task.goal, task, context, signal: ctl.signal })) as RunWithOutput;
-      } catch (err) {
-        clearInterval(beat);
-        if (ctl.signal.aborted) return EXIT;
-        guard(task.id, st.gen);
-        return climb(store.get(task.id) ?? task, owner, store.state(task.id), err instanceof Error ? err.message : String(err));
-      }
-      clearInterval(beat);
-      text = takeOutput(run);
-      guard(task.id, st.gen);
-      task = store.get(task.id) ?? task;
-      st = store.state(task.id);
-      task = updateTask(task, { usage: addUsage(task.usage, run.usage) });
-      // A run that has ended (endedAt) already emitted run.finished; waiting for it would park the task forever.
-      if (run.endedAt === undefined && (run.status === "waiting-approval" || run.status === "paused" || run.status === "running")) {
-        store.saveState({ ...st, currentRunId: run.id });
-        updateTask(task, { status: run.status === "waiting-approval" ? "waiting-approval" : "running" });
-        setAgentStatus(owner.id, run.status === "waiting-approval" ? "waiting-approval" : "working", { taskId: task.id, runId: run.id });
-        if (text) runText.set(run.id, { chunks: [text], at: Date.now() });
-        return wait(runKey(run.id));
-      }
-    }
-
-    if (run.status === "failed" || run.status === "stopped") {
-      if (ctl.signal.aborted) return EXIT;
-      return climb(task, owner, st, run.error ?? `run ${run.status}`);
-    }
-    if (run.status === "paused" || run.status === "running" || run.status === "waiting-approval") {
-      // The runtime ended the turn without finishing it (budget or usage limit, no model): the user decides.
-      updateTask(task, { status: "paused" });
-      setAgentStatus(owner.id, "paused", { taskId: task.id, ...(run.error ? { detail: run.error } : {}) });
-      notify({ title: t(loc, "notify.paused", { title: task.title }), body: run.error ?? task.goal, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
-      return EXIT;
-    }
-
-    const { out, unstructured, usage } = await structure(text, task);
+    task = updateTask(task, { status: "running", step: task.step === "plan" ? "plan" : "research" });
+    const context = buildContext(task, owner, st, goalReview);
     guard(task.id, st.gen);
-    if (usage) task = updateTask(task, { usage: addUsage(task.usage, usage) });
-    if (!out) return climb(task, owner, st, "empty answer");
-
-    const fingerprint = hashOf(JSON.stringify([out.outcome, out.summary, out.subtasks.map((s) => [s.agent, s.goal])]));
-    // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
-    if ((out.outcome === "delegate" || out.outcome === "ask-user") && st.seen.includes(fingerprint)) {
-      return climb(task, owner, st, "repeated the same answer");
+    // Approvals belong to a run: those of an earlier, interrupted run no longer hold this task.
+    st = store.saveState({ ...store.state(task.id), attempts: st.attempts + 1, heartbeatAt: iso(), pendingApprovals: [] });
+    let started: { run: Run; done: Promise<Run> };
+    try {
+      started = runtime.start({ agent: owner, input: task.goal, task, context, signal: ctl.signal });
+    } catch (err) {
+      return climb(task, owner, store.state(task.id), errorText(err));
     }
-    st = store.saveState({ ...st, seen: [...st.seen, fingerprint].slice(-10) });
-    store.recordStep(task.id, "research", { findings: out.findings, evidence: out.evidence, unstructured });
-    store.recordStep(task.id, "plan", { outcome: out.outcome, plan: out.plan, subtasks: out.subtasks, summary: out.summary });
+    st = store.saveState({ ...store.state(task.id), currentRunId: started.run.id });
+    const beat = setInterval(() => {
+      ctl.heartbeat();
+      const cur = store.state(task.id);
+      if (cur.gen === st.gen) store.saveState({ ...cur, heartbeatAt: iso() });
+    }, limits.heartbeatMs);
+    let run: Run | undefined;
+    let failure: string | undefined;
+    try {
+      run = await started.done;
+    } catch (err) {
+      failure = errorText(err);
+    } finally {
+      clearInterval(beat);
+    }
+    addTaskUsage(task.id, run?.usage);
+    if (ctl.signal.aborted) throw ctl.signal.reason ?? new Error("job aborted");
+    guard(task.id, st.gen);
+    task = store.get(task.id) ?? task;
+    st = store.state(task.id);
+    if (!run) return climb(task, owner, st, failure ?? "run failed");
+    return afterTurn(task, owner, st, run);
+  }
 
-    switch (out.outcome) {
+  function afterTurn(task: Task, owner: AgentDefinition, st: TaskState, run: Run): Step {
+    const end = turnEnd(run);
+    switch (end.kind) {
+      case "interrupted":
+        store.recordStep(task.id, "research", { interrupted: true }, run.id);
+        return CONTINUE;
+      case "error":
+        return climb(task, owner, st, end.reason);
+      case "stopped":
+        // Stopped by the person (not through pause or cancel): the task waits for them instead of re-planning.
+        store.recordStep(task.id, "research", { stopped: true }, run.id);
+        return pauseTask(task, st, undefined);
+      case "unstructured": {
+        const output: TurnOutput = { outcome: "partially", summary: end.summary, evidence: [], followUps: [], runId: run.id };
+        store.recordStep(task.id, "research", { unstructured: true, summary: end.summary }, run.id);
+        store.saveState({ ...st, output, unstructured: true, ladder: 0, feedback: [] });
+        updateTask(task, { step: "verify" });
+        return CONTINUE;
+      }
+      case "report":
+        return afterReport(task, owner, st, run, end.report);
+    }
+  }
+
+  function afterReport(task: Task, owner: AgentDefinition, st: TaskState, run: Run, report: RunReport): Step {
+    const loc = localeOf(owner.id);
+    const fingerprint = hashOf(JSON.stringify([report.outcome, report.summary, report.subtasks.map((s) => [s.agent, s.goal]), report.question?.text ?? ""]));
+    // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
+    if ((report.outcome === "delegate" || report.outcome === "ask-user") && st.seen.includes(fingerprint)) return climb(task, owner, st, "repeated the same answer");
+    st = store.saveState({ ...st, seen: [...st.seen, fingerprint].slice(-10) });
+    store.recordStep(task.id, "research", { findings: report.findings, evidence: report.evidence }, run.id);
+    store.recordStep(task.id, "plan", { outcome: report.outcome, plan: report.plan, subtasks: report.subtasks, summary: report.summary }, run.id);
+
+    switch (report.outcome) {
       case "stuck":
-      case "failed":
-        return climb(task, owner, st, out.summary || out.outcome, out.question);
+        return climb(task, owner, st, report.summary || "stuck", report.question?.text);
       case "ask-user":
-        return askUser(task, store.saveState({ ...st, feedback: [] }), out.question ?? out.summary);
+        return askUser(task, store.saveState({ ...st, feedback: [] }), report.question ?? { text: report.summary, options: [] });
+      case "paused": {
+        const retryAt = report.retryAt && Date.parse(report.retryAt) > now().getTime() ? new Date(Date.parse(report.retryAt)).toISOString() : undefined;
+        const body = report.summary || run.error || report.reason || task.goal;
+        return retryAt
+          ? pauseTask(task, st, { title: t(loc, "notify.pausedUntil", { title: task.title, at: retryAt }), body, priority: "low", reason: "summary", link: `/tasks/${task.id}` }, retryAt)
+          : pauseTask(task, st, { title: t(loc, "notify.paused", { title: task.title }), body, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
+      }
       case "delegate": {
-        const { errors, resolved } = checkDelegation(owner, task, st, out.subtasks);
+        const { errors, resolved } = checkDelegation(owner, task, st, report.subtasks);
         if (errors.length) {
-          store.recordStep(task.id, "delegate", { refused: errors });
-          store.saveState({ ...st, feedback: [...st.feedback, p().render("delegation-refused", { errors: errors.map((e) => `- ${e}`).join("\n") })].slice(-12) });
+          store.recordStep(task.id, "delegate", { refused: errors }, run.id);
+          store.saveState({ ...st, feedback: [...st.feedback, p().render("delegation-refused", { errors: errors.map((e) => `- ${e}`).join("\n") })].slice(-FEEDBACK_LINES) });
           return CONTINUE;
         }
+        const limit = task.budget.usdPerTask;
+        const budgetEach = limit !== undefined ? Math.max(0, limit - store.treeCost(task.id)) / (resolved.length + 1) : undefined;
+        const round = st.delegationRounds + 1;
+        store.saveState({
+          ...st,
+          delegationRounds: round,
+          feedback: [],
+          delegation: { round, runId: run.id, specs: resolved, ...(budgetEach !== undefined ? { budgetEach } : {}) },
+        });
         updateTask(task, { step: "delegate" });
-        const ids = await createSubtasks(task, st.gen, owner, resolved);
-        guard(task.id, st.gen);
-        store.recordStep(task.id, "delegate", { subtasks: ids });
-        store.saveState({ ...st, subtaskIds: ids, delegationRounds: st.delegationRounds + 1, feedback: [], output: out });
         return CONTINUE;
       }
       default: {
-        store.saveState({ ...st, output: out, ladder: 0, feedback: [], unstructured });
+        const outcome = isTaskOutcome(report.outcome) ? report.outcome : "partially";
+        const output: TurnOutput = { outcome, summary: report.summary, evidence: report.evidence, followUps: report.followUps, runId: run.id };
+        store.saveState({ ...st, output, ladder: 0, feedback: [], unstructured: false });
         updateTask(task, { step: "verify" });
         return CONTINUE;
       }
     }
   }
 
-  function delegateStep(task: Task, st: TaskState): Step {
+  function delegateStep(task: Task, st: TaskState, ctl: JobControl): Step {
+    if (st.delegation) {
+      st = createChildren(task, st.gen, st.delegation);
+      ctl.checkpoint({ subtaskIds: st.subtaskIds });
+      store.recordStep(task.id, "delegate", { subtasks: st.subtaskIds });
+    }
     const children = st.subtaskIds.map((id) => store.get(id)).filter((c): c is Task => c !== undefined);
-    if (children.some((c) => !isTerminal(c))) {
+    const pending = children.find((c) => !isTerminal(c));
+    if (pending) {
       if (task.status !== "running") updateTask(task, { status: "running" });
-      return wait(childrenKey(task.id));
+      return wait(waitKey.task(pending.id));
+    }
+    if (children.length === 0) {
+      updateTask(task, { step: "plan" });
+      return CONTINUE;
     }
     const loc = localeOf(task.ownerAgentId);
     const lines = children
@@ -807,9 +1028,37 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       })
       .join("\n");
     store.recordStep(task.id, "delegate", { finished: children.map((c) => ({ id: c.id, status: c.status, outcome: c.result?.outcome })) });
-    store.saveState({ ...st, subtaskIds: [], feedback: [...st.feedback, p().render("subtask-results", { results: lines })].slice(-12) });
+    store.saveState({ ...st, subtaskIds: [], feedback: [...st.feedback, p().render("subtask-results", { results: lines })].slice(-FEEDBACK_LINES) });
     updateTask(task, { step: "plan" });
     return CONTINUE;
+  }
+
+  /**
+   * Code check of the evidence. Each required item needs its own evidence entry that shares a word stem with it and
+   * comes from a checkable source (tool, web, api, document, user, import); the agent's own claims do not count.
+   * Meaning is judged only by the verify model when one is configured.
+   */
+  function evidenceIssues(loc: Locale, required: string[], evidence: Evidence[], semantic: boolean): string[] {
+    const issues: string[] = [];
+    if (evidence.length === 0) return required.map((item) => t(loc, "verify.missingEvidence", { item }));
+    const checkable = evidence.filter((e) => e.source.kind !== "agent");
+    if (semantic) {
+      if (checkable.length === 0) issues.push(...required.map((item) => t(loc, "verify.unverifiedEvidence", { item })));
+      return issues;
+    }
+    const used = new Set<number>();
+    const text = (e: Evidence) => stems(`${e.claim} ${e.value ?? ""} ${e.source.title ?? ""} ${e.source.url ?? ""} ${e.source.ref ?? ""}`);
+    for (const item of required) {
+      const words = stems(item);
+      const match = (e: Evidence, i: number) => !used.has(i) && (words.length === 0 || text(e).some((w) => words.includes(w)));
+      const idx = evidence.findIndex((e, i) => e.source.kind !== "agent" && match(e, i));
+      if (idx >= 0) {
+        used.add(idx);
+        continue;
+      }
+      issues.push(t(loc, evidence.some((e, i) => match(e, i)) ? "verify.unverifiedEvidence" : "verify.missingEvidence", { item }));
+    }
+    return issues;
   }
 
   async function verifyStep(task: Task, st: TaskState): Promise<Step> {
@@ -823,48 +1072,53 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (!out.summary.trim()) issues.push(t(loc, "verify.noReason"));
     if (st.unstructured) issues.push(t(loc, "verify.unstructured"));
     const needsEvidence = out.outcome === "succeeded" || out.outcome === "partially";
-    if (needsEvidence && task.requiredEvidence.length > 0) {
-      if (out.evidence.length === 0) for (const item of task.requiredEvidence) issues.push(t(loc, "verify.missingEvidence", { item }));
-      else if (!deps.models) {
-        const blob = out.evidence.map((e) => `${e.claim} ${e.value ?? ""} ${e.ref ?? ""} ${e.url ?? ""}`).join(" ").toLowerCase();
-        for (const item of task.requiredEvidence) {
-          const words = significantWords(item);
-          if (words.length && !words.some((w) => blob.includes(w))) issues.push(t(loc, "verify.missingEvidence", { item }));
-        }
-      }
-    }
-    if (deps.models && issues.length === 0 && (task.doneWhen.length > 0 || task.requiredEvidence.length > 0)) {
+    if (needsEvidence && task.requiredEvidence.length > 0) issues.push(...evidenceIssues(loc, task.requiredEvidence, out.evidence, deps.models !== undefined));
+    const judged = out.outcome === "succeeded" || out.outcome === "partially" || out.outcome === "nothing-needed";
+    if (deps.models && judged && issues.length === 0 && (task.doneWhen.length > 0 || task.requiredEvidence.length > 0)) {
       try {
         const res = await deps.models.generate({
           role: limits.verifyRole,
           system: p().render("verify", {}),
-          messages: [{ role: "user", parts: [{ type: "text", text: JSON.stringify({ title: task.title, goal: task.goal, doneWhen: task.doneWhen, requiredEvidence: task.requiredEvidence, result: { outcome: out.outcome, summary: out.summary, evidence: out.evidence } }, null, 2) }] }],
+          messages: [
+            {
+              role: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ title: task.title, goal: task.goal, doneWhen: task.doneWhen, requiredEvidence: task.requiredEvidence, result: { outcome: out.outcome, summary: out.summary, evidence: out.evidence } }, null, 2),
+                },
+              ],
+            },
+          ],
           responseSchema: jsonSchemaOf(Verification),
           temperature: 0,
           agentId: task.ownerAgentId,
+          taskId: task.id,
         });
+        addTaskUsage(task.id, res.usage);
         guard(task.id, st.gen);
-        task = updateTask(task, { usage: addUsage(task.usage, res.usage) });
+        task = store.get(task.id) ?? task;
         const v = Verification.safeParse(res.json ?? parseStructured(res.text, Verification));
         if (v.success && v.data.verdict === "fail") issues.push(...(v.data.missing.length ? v.data.missing : [v.data.reason || "not done"]));
       } catch (err) {
-        events.publish({ type: "system", data: { level: "warn", message: `verification model failed, code checks only: ${String(err)}` } });
+        if (err instanceof StaleJob) throw err;
+        events.publish({ type: "system", data: { level: "warn", message: `verification model failed, code checks only: ${errorText(err)}` } });
       }
     }
-    store.recordStep(task.id, "verify", { pass: issues.length === 0, issues });
+    store.recordStep(task.id, "verify", { pass: issues.length === 0, issues }, out.runId);
     if (issues.length === 0) {
       updateTask(task, { step: "report" });
       return CONTINUE;
     }
-    if (!st.reworkDone) {
-      store.recordStep(task.id, "rework", { issues });
+    if (!st.reworkDone && out.outcome !== "failed") {
+      store.recordStep(task.id, "rework", { issues }, out.runId);
       const next: TaskState = { ...st, reworkDone: true, feedback: [p().render("rework", { issues: issues.map((i) => `- ${i}`).join("\n"), previous: out.summary })] };
       delete next.output;
       store.saveState(next);
       updateTask(task, { step: "research" });
       return CONTINUE;
     }
-    const outcome: TaskOutcome = out.outcome === "needs-decision" ? "needs-decision" : "partially";
+    const outcome: TaskOutcome = out.outcome === "needs-decision" || out.outcome === "failed" ? out.outcome : "partially";
     store.saveState({ ...st, output: { ...out, outcome, summary: `${out.summary}\n\n${t(loc, "verify.notConfirmed", { missing: issues.join("; ") })}`.trim() } });
     updateTask(task, { step: "report" });
     return CONTINUE;
@@ -876,26 +1130,33 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       updateTask(task, { step: "research" });
       return CONTINUE;
     }
-    const outcome: TaskOutcome = TASK_OUTCOMES.has(out.outcome) ? (out.outcome as TaskOutcome) : "partially";
-    return finish(task, st, outcome, out.summary, out.evidence.map((e) => toEvidence(e, task.ownerAgentId)), out.followUps);
+    return finish(task, st, out.outcome, out.summary, out.evidence, out.followUps);
   }
 
-  async function advance(taskId: string, gen: number, ctl: Parameters<JobHandler>[1]): Promise<Step> {
+  async function advance(taskId: string, gen: number, ctl: JobControl): Promise<Step> {
     const maxSteps = limits.maxTurns * 8 + 20;
     for (let i = 0; i < maxSteps; i++) {
       guard(taskId, gen);
-      const task = store.get(taskId);
+      let task = store.get(taskId);
       const st = store.state(taskId);
-      if (!task || isTerminal(task) || task.status === "paused") return EXIT;
+      if (!task || isTerminal(task)) return EXIT;
+      if (task.status === "paused") {
+        if (!st.resumeAt) return EXIT;
+        if (Date.parse(st.resumeAt) > now().getTime()) return wait(waitKey.timer(st.resumeAt));
+        const next: TaskState = { ...st };
+        delete next.resumeAt;
+        store.saveState(next);
+        task = updateTask(task, { status: st.question !== undefined ? "waiting-user" : "running" });
+      }
       let step: Step;
       switch (task.step) {
         case "understand":
         case "research":
         case "plan":
-          step = await workStep(task, st, ctl);
+          step = await workStep(task, store.state(taskId), ctl);
           break;
         case "delegate":
-          step = st.subtaskIds.length ? delegateStep(task, st) : (updateTask(task, { step: "plan" }), CONTINUE);
+          step = delegateStep(task, st, ctl);
           break;
         case "verify":
           step = await verifyStep(task, st);
@@ -909,121 +1170,173 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     throw new Error(`task did not settle within ${maxSteps} steps`);
   }
 
+  function waitSatisfied(task: Task, st: TaskState, key: string): boolean {
+    if (key === answerKey(task.id, st.questionSeq)) return st.answer !== undefined;
+    if (key.startsWith("orch:claim:")) {
+      const h = store.claimHolder(key.slice("orch:claim:".length));
+      const holder = h ? store.get(h.taskId) : undefined;
+      return !holder || isTerminal(holder) || holder.id === task.id;
+    }
+    if (key.startsWith("task:")) {
+      const other = store.get(key.slice("task:".length));
+      return !other || isTerminal(other);
+    }
+    if (key.startsWith("timer:")) return Date.parse(key.slice("timer:".length)) <= now().getTime();
+    return false;
+  }
+
   const handle: JobHandler = async (job: Job, ctl) => {
     const taskId = String(job.payload.taskId ?? "");
     const gen = Number(job.payload.gen ?? 0);
     const st = store.state(taskId);
     if (st.gen !== gen) return { stale: true };
-    const started: TaskState = { ...st, heartbeatAt: nowIso() };
+    const started: TaskState = { ...st, heartbeatAt: iso(), jobId: job.id };
     delete started.waitingOn;
     store.saveState(started);
-    let step: Step;
+    let key: string | undefined;
     try {
-      step = await advance(taskId, gen, ctl);
+      for (let spins = 0; key === undefined; spins++) {
+        const step = await advance(taskId, gen, ctl);
+        if (step.kind !== "wait") return { ok: true, taskId };
+        const cur = store.state(taskId);
+        if (cur.gen !== gen) return { stale: true };
+        const task = store.get(taskId);
+        // A release or answer from before waitingOn is saved sent no signal; one after it is kept until the job parks.
+        if (task && spins < 3 && waitSatisfied(task, cur, step.key)) continue;
+        store.saveState({ ...cur, waitingOn: step.key });
+        key = step.key;
+      }
     } catch (err) {
       if (err instanceof StaleJob) return { stale: true };
+      if (ctl.signal.aborted) throw err;
       const task = store.get(taskId);
-      events.publish({ type: "system", data: { level: "error", message: `task ${taskId} crashed: ${err instanceof Error ? err.message : String(err)}` } });
-      if (task && !isTerminal(task) && store.state(taskId).gen === gen) finish(task, store.state(taskId), "failed", err instanceof Error ? err.message : String(err));
+      events.publish({ type: "system", data: { level: "error", message: `task ${taskId} crashed: ${errorText(err)}` } });
+      if (task && !isTerminal(task) && store.state(taskId).gen === gen) finish(task, store.state(taskId), "failed", errorText(err));
       return { error: true };
     }
-    if (step.kind === "wait") {
-      const cur = store.state(taskId);
-      if (cur.gen !== gen) return { stale: true };
-      store.saveState({ ...cur, waitingOn: step.key });
-      ctl.wait(step.key);
-    }
-    return { ok: true };
+    ctl.wait(key);
   };
   scheduler.registerHandler(TASK_JOB, handle);
 
   // ── public control ───────────────────────────────────────────────────────────────────
+  const mustGet = (taskId: string): Task => {
+    const task = store.get(taskId);
+    if (!task) throw new ServiceError("task-not-found", 404, `unknown task ${taskId}`);
+    return task;
+  };
+
+  /** Makes the task's current job stale; what it was waiting on no longer matters. */
   function bumpGen(taskId: string): TaskState {
-    const st = store.state(taskId);
-    return store.saveState({ ...st, gen: st.gen + 1 });
+    const next: TaskState = { ...store.state(taskId) };
+    next.gen++;
+    delete next.waitingOn;
+    return store.saveState(next);
   }
 
   async function stopCurrentRun(st: TaskState) {
     if (!st.currentRunId) return;
+    const run = runtime.get(st.currentRunId);
+    if (run && run.endedAt !== undefined) return;
     try {
-      await deps.runtime.stop(st.currentRunId);
-    } catch {
-      // the run may already have ended
+      await runtime.stop(st.currentRunId);
+    } catch (err) {
+      events.publish({ type: "system", data: { level: "warn", message: `could not stop run ${st.currentRunId}: ${errorText(err)}` } });
     }
   }
 
   async function cancel(taskId: string): Promise<void> {
-    const task = store.get(taskId);
-    if (!task || isTerminal(task)) return;
+    const task = mustGet(taskId);
+    if (isTerminal(task)) return;
     const prev = store.state(taskId);
     bumpGen(taskId);
-    updateTask(task, { status: "cancelled" });
+    const cancelled = updateTask(task, { status: "cancelled" });
     store.recordStep(taskId, "report", { cancelled: true });
+    cancelJob(prev.jobId);
     for (const child of store.children(taskId)) await cancel(child.id);
     await stopCurrentRun(prev);
     releaseClaims(taskId);
-    setAgentStatus(task.ownerAgentId, "idle");
-    if (prev.waitingOn) scheduler.signal(prev.waitingOn);
-    if (task.parentTaskId) wake(task.parentTaskId, childrenKey(task.parentTaskId));
+    signalEnded(cancelled);
   }
 
   async function pause(taskId: string): Promise<void> {
-    const task = store.get(taskId);
-    if (!task || isTerminal(task) || task.status === "paused") return;
+    const task = mustGet(taskId);
+    if (isTerminal(task)) return;
     const prev = store.state(taskId);
-    bumpGen(taskId);
+    if (task.status === "paused") {
+      // A system pause with a wake-up time becomes a pause only the person lifts.
+      if (prev.resumeAt) {
+        const next: TaskState = { ...bumpGen(taskId) };
+        delete next.resumeAt;
+        store.saveState(next);
+        cancelJob(prev.jobId);
+      }
+      return;
+    }
+    const next: TaskState = { ...bumpGen(taskId) };
+    delete next.resumeAt;
+    store.saveState(next);
     updateTask(task, { status: "paused" });
-    for (const child of store.children(taskId)) await pause(child.id);
+    cancelJob(prev.jobId);
+    for (const child of store.children(taskId)) if (!isTerminal(child)) await pause(child.id);
     await stopCurrentRun(prev);
-    setAgentStatus(task.ownerAgentId, "paused", { taskId });
-    if (prev.waitingOn) scheduler.signal(prev.waitingOn);
+    releaseClaims(taskId);
+  }
+
+  function deliverAnswer(task: Task, text: string): Task {
+    const st = store.state(task.id);
+    store.saveState({ ...st, answer: text });
+    wake(task.id, answerKey(task.id, st.questionSeq));
+    return store.get(task.id) ?? task;
   }
 
   async function resume(taskId: string): Promise<void> {
-    const task = store.get(taskId);
-    if (!task) return;
+    const task = mustGet(taskId);
     if (task.status === "cancelled" || task.status === "done") return;
+    const st = store.state(taskId);
     if (task.status === "failed") {
       if (task.parentTaskId) return;
-      const st = store.state(taskId);
-      const next: TaskState = { ...st, attempts: 0, ladder: 0, reworkDone: false, delegationRounds: 0, feedback: [], seen: [], subtaskIds: [] };
+      const next: TaskState = { ...st, attempts: 0, ladder: 0, reworkDone: false, delegationRounds: 0, feedback: [], seen: [], subtaskIds: [], restarts: 0 };
       delete next.output;
+      delete next.delegation;
+      delete next.question;
+      delete next.answer;
       store.saveState(next);
       const { result: _drop, ...rest } = task;
-      store.put(Task.parse({ ...rest, status: "queued", step: "research", updatedAt: nowIso() }));
+      store.put(Task.parse({ ...rest, status: "queued", step: "research", updatedAt: iso() }));
       publishTask(store.get(taskId) ?? task);
       enqueue(taskId);
       return;
     }
     if (task.status === "waiting-user") {
-      await answer(taskId, "");
+      deliverAnswer(task, "");
       return;
     }
     if (task.status === "paused") {
-      updateTask(task, { status: "queued" });
+      const next: TaskState = { ...st };
+      delete next.resumeAt;
+      store.saveState(next);
+      // A task that was waiting for the person keeps its question.
+      updateTask(task, { status: st.question !== undefined ? "waiting-user" : "queued" });
       for (const child of store.children(taskId)) if (child.status === "paused") await resume(child.id);
-    } else if (task.status === "running") {
-      // A turn in progress: a second job would run the same agent on the same task twice.
-      const st = store.state(taskId);
-      if (!st.waitingOn && Date.now() - Date.parse(st.heartbeatAt ?? task.updatedAt) <= limits.staleMs) return;
+      enqueue(taskId);
+      return;
     }
+    // A turn in progress: a second job would run the same agent on the same task twice.
+    const stale = now().getTime() - Date.parse(st.heartbeatAt ?? task.updatedAt) > limits.staleMs;
+    if (jobAlive(st) && !(stale && jobStarted(st) && !st.waitingOn)) return;
     enqueue(taskId);
   }
 
   async function answer(taskId: string, text: string): Promise<Task> {
-    const task = store.get(taskId);
-    if (!task) throw new Error(`unknown task ${taskId}`);
-    if (task.status !== "waiting-user") throw new Error(`task ${taskId} is not waiting for an answer (status ${task.status})`);
-    const st = store.state(taskId);
-    store.saveState({ ...st, answer: text });
-    if (st.threadId && text) threads.append({ threadId: st.threadId, role: "user", text, cards: [] });
-    wake(taskId, userKey(taskId));
-    return store.get(taskId) ?? task;
+    const task = mustGet(taskId);
+    if (task.status !== "waiting-user") throw new ServiceError("task-not-waiting", 409, `task ${taskId} is not waiting for an answer (status ${task.status})`);
+    if (text.trim()) appendToThread(task.threadId, { role: "user", text, cards: [] });
+    return deliverAnswer(task, text);
   }
 
   function claim(taskId: string, resources: string[]): ClaimResult {
     const task = store.get(taskId);
-    if (!task || isTerminal(task)) throw new Error(`no active task ${taskId}`);
+    if (!task || isTerminal(task)) throw new ServiceError("task-not-active", 409, `no active task ${taskId}`);
     const res = acquire(task, resources);
     if (res.ok) {
       const claims = [...new Set([...task.claims, ...resources])];
@@ -1032,41 +1345,31 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return res;
   }
 
-  function waitSatisfied(task: Task, st: TaskState): boolean {
-    const key = st.waitingOn;
-    if (!key) return false;
-    if (key === childrenKey(task.id)) {
-      const ids = st.consultTaskId ? [st.consultTaskId] : st.subtaskIds;
-      return ids.every((id) => {
-        const c = store.get(id);
-        return !c || isTerminal(c);
-      });
-    }
-    if (key === userKey(task.id)) return st.answer !== undefined;
-    if (key.startsWith("claim:")) {
-      const h = store.claimHolder(key.slice("claim:".length));
-      const holder = h ? store.get(h.taskId) : undefined;
-      return !holder || isTerminal(holder);
-    }
-    if (key.startsWith("run:")) return st.awaitedRun !== undefined;
-    return false;
-  }
-
   /** A job still in the scheduler's queue is not stale: re-enqueueing it would only push the task further back. */
   const jobStarted = (st: TaskState) => !st.queuedAt || (st.heartbeatAt !== undefined && st.heartbeatAt >= st.queuedAt);
 
   function sweep(): number {
     let woken = 0;
-    const now = Date.now();
+    const at = now().getTime();
     for (const task of store.unfinished()) {
-      if (task.status === "paused") continue;
       const st = store.state(task.id);
-      if (st.waitingOn) {
-        if (waitSatisfied(task, st)) {
-          wake(task.id, st.waitingOn);
-          woken++;
+      if (task.status === "paused" && !st.resumeAt) continue;
+      const job = st.jobId ? scheduler.getJob(st.jobId) : undefined;
+      if (!job || !ALIVE.has(job.status)) {
+        if (st.restarts >= limits.maxRestarts) {
+          try {
+            finish(task, st, "failed", t(localeOf(task.ownerAgentId), "task.jobLost", { count: st.restarts }));
+          } catch (err) {
+            if (!(err instanceof StaleJob)) throw err;
+          }
+          continue;
         }
-      } else if (jobStarted(st) && now - Date.parse(st.heartbeatAt ?? task.updatedAt) > limits.staleMs) {
+        store.saveState({ ...st, restarts: st.restarts + 1 });
+        enqueue(task.id);
+        woken++;
+      } else if (st.waitingOn && job.status === "waiting") {
+        if (waitSatisfied(task, st, st.waitingOn) && scheduler.signal(st.waitingOn) > 0) woken++;
+      } else if (job.status === "running" && jobStarted(st) && at - Date.parse(st.heartbeatAt ?? task.updatedAt) > limits.staleMs) {
         enqueue(task.id);
         woken++;
       }
@@ -1077,7 +1380,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   function recover(): number {
     let n = 0;
     for (const task of store.unfinished()) {
-      if (task.status === "paused") continue;
+      if (task.status === "paused" && !store.state(task.id).resumeAt) continue;
       enqueue(task.id);
       n++;
     }
@@ -1085,122 +1388,118 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   let watchdog: ReturnType<typeof setInterval> | undefined;
-  /** Thread of the chat turn an agent is in, so tasks it creates from the chat report back there. */
-  const chatThreadOf = new Map<string, string>();
 
   // ── chat ─────────────────────────────────────────────────────────────────────────────
-  async function chat(input: { text: string; agentId?: string; threadId?: string; channel?: ChannelKind }): Promise<{ run: Run; threadId: string }> {
-    const agent = input.agentId ? registry.get(input.agentId) : registry.chiefOfStaff();
-    if (!agent || !agent.enabled) throw new Error(t(locale, "task.noAgent"));
-    const threadId = input.threadId ?? threads.create(agent.id, firstLine(input.text, 60) || t(agent.language as Locale, "task.untitled"), input.channel ?? "app").id;
-    const history = limits.chatHistory > 0 ? threads.messages(threadId, limits.chatHistory) : [];
-    threads.append({ threadId, role: "user", text: input.text, cards: [] });
-    const roster = contactable(agent).map((a) => `- ${a.slug} (${a.name}): ${a.role}`).join("\n") || "-";
-    const context = [p().render("chat", { roster, language: agent.language, chief: agent.isChiefOfStaff ? "yes" : "no" })];
-    if (deps.memory) {
+  const latestRun = (taskId: string): Run | undefined => runtime.list({ taskId, limit: 5 }).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+
+  /** Delivers a chat message as the answer of a waiting task and returns the turn it starts. */
+  function answerTurn(task: Task, text: string): Promise<Run> {
+    return new Promise<Run>((resolve, reject) => {
+      let settled = false;
+      const settle = (run?: Run) => {
+        if (settled) return;
+        settled = true;
+        unsubscribe();
+        clearTimeout(timer);
+        const r = run ?? latestRun(task.id);
+        if (r) resolve(r);
+        else reject(new ServiceError("no-run", 409, `task ${task.id} took the answer but started no turn`));
+      };
+      const unsubscribe = events.subscribe(
+        (e) => {
+          if (e.type === "run.started") settle(e.data);
+          else if (e.type === "task.updated" && ANSWER_STOPS.has(e.data.status)) settle();
+        },
+        (e) => (e.type === "run.started" && e.data.taskId === task.id) || (e.type === "task.updated" && e.data.id === task.id),
+      );
+      const timer = setTimeout(() => settle(), limits.answerTurnWaitMs);
+      timer.unref?.();
       try {
-        context.push(...(await deps.memory.contextFor(agent, input.text)));
-      } catch {
-        // recall is best effort for chat
+        deliverAnswer(task, text);
+      } catch (err) {
+        settled = true;
+        unsubscribe();
+        clearTimeout(timer);
+        reject(err);
       }
+    });
+  }
+
+  function replyInThread(threadId: string, agent: AgentDefinition, run: Run): void {
+    const text = run.output?.trim() || run.report?.question?.text || "";
+    if (text) {
+      appendToThread(threadId, { role: "agent", agentId: agent.id, runId: run.id, text, cards: [] });
+      return;
     }
+    if (run.status === "failed" || run.status === "stopped" || run.status === "paused") {
+      const loc = (agent.language as Locale | undefined) ?? locale;
+      appendToThread(threadId, { role: "system", agentId: agent.id, runId: run.id, text: t(loc, `chat.${run.status}`, { error: run.error ?? run.report?.reason ?? "" }), cards: [] });
+    }
+  }
+
+  async function chat(input: { text: string; agentId?: string; threadId?: string; channel?: ChannelKind; attachments?: { name: string; mime?: string; path: string }[] }): Promise<{ run: Run; threadId: string }> {
+    const thread = input.threadId ? threads.get(input.threadId) : undefined;
+    if (input.threadId && !thread) throw new ServiceError("thread-not-found", 404, `unknown thread ${input.threadId}`);
+    const agent = input.agentId ? registry.get(input.agentId) : thread ? registry.get(thread.agentId) : registry.chiefOfStaff();
+    if (!agent) throw new ServiceError(input.agentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
+    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    const files = input.attachments ?? [];
+    const fileCards = files.length ? [{ type: "attachments", data: { files } }] : [];
+    const fileList = files.map((f) => `- ${f.name}${f.mime ? ` (${f.mime})` : ""}: ${f.path}`).join("\n");
+
+    const waiting = thread ? store.waitingInThread(thread.id) : undefined;
+    if (thread && waiting) {
+      threads.append({ threadId: thread.id, role: "user", text: input.text, cards: fileCards });
+      const run = await answerTurn(waiting, files.length ? `${input.text}\n\n${p().render("attachments", { files: fileList })}` : input.text);
+      return { run, threadId: thread.id };
+    }
+
+    const threadId = thread?.id ?? threads.create(agent.id, firstLine(input.text, 60) || t(agent.language as Locale, "task.untitled"), input.channel ?? "app").id;
+    const history = limits.chatHistory > 0 ? threads.messages(threadId, limits.chatHistory) : [];
+    threads.append({ threadId, role: "user", text: input.text, cards: fileCards });
+    const roster = contactable(agent).map((a) => `- ${a.slug} (${a.name}): ${a.role}`).join("\n") || "-";
+    const context = [p().render("chat", { roster, language: agent.language, chief: agent.isChiefOfStaff ? "yes" : "no", taskTools: hasTool(agent, "task_create") ? "yes" : "no" })];
+    if (files.length) context.push(p().render("attachments", { files: fileList }));
     if (history.length) context.push(p().render("chat-history", { history: history.map((m) => `${m.role}: ${m.text}`).join("\n") }));
-    setAgentStatus(agent.id, "working");
-    chatThreadOf.set(agent.id, threadId);
-    let run: RunWithOutput;
-    try {
-      run = (await deps.runtime.run({ agent, input: input.text, threadId, context })) as RunWithOutput;
-    } finally {
-      if (chatThreadOf.get(agent.id) === threadId) chatThreadOf.delete(agent.id);
-      setAgentStatus(agent.id, "idle");
-    }
-    const text = takeOutput(run);
-    if (text.trim()) threads.append({ threadId, role: "agent", agentId: agent.id, runId: run.id, text, cards: [] });
+    const { run, done } = runtime.start({ agent, input: input.text, threadId, context });
+    done.then(
+      (final) => replyInThread(threadId, agent, final),
+      (err) => {
+        events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
+        replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
+      },
+    );
     return { run, threadId };
   }
 
-
-  // ── tools for agents ─────────────────────────────────────────────────────────────────
-  const TaskCreateInput = z.object({
-    text: z.string().min(1),
-    toAgent: z.string().optional(),
-    doneWhen: z.array(z.string()).optional(),
-    priority: z.enum(["low", "normal", "high", "important"]).optional(),
-  });
-  const TaskStatusInput = z.object({ taskId: z.string().min(3) });
-  const ClaimInput = z.object({ resources: z.array(z.string().min(3)).min(1).max(10) });
-
-  function tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
-    const descriptor = (id: string, description: string, schema: z.ZodType, action: ToolDescriptor["action"]): ToolDescriptor => ({
-      id,
-      name: id,
-      description,
-      inputSchema: jsonSchemaOf(schema),
-      capabilities: [],
-      action,
-      source: "core",
-      requiresChangeProposal: false,
-      deferred: false,
-    });
-    return [
-      {
-        descriptor: descriptor("task_create", p().get("tool-task-create"), TaskCreateInput, "write"),
-        handler: async (input, ctx) => {
-          const a = TaskCreateInput.parse(input);
-          if (ctx.taskId) throw new Error("inside a task, hand work to colleagues with outcome \"delegate\" in your result");
-          const target = a.toAgent ? registry.get(a.toAgent) : ctx.agent;
-          if (!target || !target.enabled) throw new Error(`unknown or disabled agent "${a.toAgent ?? ""}"`);
-          if (target.id !== ctx.agent.id && !(mayContact(ctx.agent, target) && teamAllows(ctx.agent, target))) {
-            throw new Error(`you may not hand work to "${target.slug}"`);
-          }
-          const threadId = runThread.get(ctx.runId) ?? chatThreadOf.get(ctx.agent.id);
-          const task = await submit(
-            { text: a.text, toAgentId: target.id, ...(a.doneWhen ? { doneWhen: a.doneWhen } : {}), ...(a.priority ? { priority: a.priority } : {}), attachments: [] },
-            ctx.agent.id,
-            threadId ? { threadId } : {},
-          );
-          return { taskId: task.id, owner: target.slug, title: task.title, doneWhen: task.doneWhen };
-        },
-      },
-      {
-        descriptor: descriptor("task_status", p().get("tool-task-status"), TaskStatusInput, "read"),
-        handler: async (input, ctx) => {
-          const { taskId } = TaskStatusInput.parse(input);
-          const task = store.get(taskId);
-          const visible = task && (ctx.agent.isChiefOfStaff || task.ownerAgentId === ctx.agent.id || task.createdBy === ctx.agent.id || (ctx.taskId !== undefined && isAncestor(ctx.taskId, task)));
-          if (!task || !visible) throw new Error(`no visible task ${taskId}`);
-          const brief = (x: Task) => ({ id: x.id, title: x.title, owner: registry.get(x.ownerAgentId)?.slug ?? x.ownerAgentId, status: x.status, step: x.step, result: x.result });
-          return { ...brief(task), doneWhen: task.doneWhen, subtasks: store.children(taskId).map(brief) };
-        },
-      },
-      {
-        descriptor: descriptor("resource_claim", p().get("tool-resource-claim"), ClaimInput, "read"),
-        handler: async (input, ctx) => {
-          const { resources } = ClaimInput.parse(input);
-          if (!ctx.taskId) throw new Error("resources can only be claimed for a task");
-          const res = claim(ctx.taskId, resources);
-          if (res.ok) return { ok: true, claimed: resources };
-          const holder = store.get(res.heldByTaskId);
-          return { ok: false, resource: res.resource, heldBy: registry.get(res.heldByAgentId)?.slug ?? res.heldByAgentId, task: holder?.title, advice: "wait for that task or coordinate through the chief of staff; do not change this resource now" };
-        },
-      },
-    ];
-  }
+  const steps = (taskId: string): TaskStepRecord[] => store.steps(taskId);
 
   return {
     submit,
-    tools,
+    tools: () =>
+      createAgentTools({
+        registry,
+        runtime,
+        goals,
+        store,
+        prompts: p,
+        now,
+        submit: (a, from) => submit(a, from),
+        claim,
+        mayHandWork,
+        isAncestor,
+      }),
     getTask: (id) => store.get(id),
-    listTasks: (filter) => store.list(filter ?? {}),
+    listTasks,
     cancel,
     pause,
     resume,
+    answer,
     chat,
     goals,
-    answer,
     claim,
     subtasks: (id) => store.children(id),
-    steps: (id) => store.steps(id),
+    steps,
     state: (id) => store.state(id),
     recover,
     sweep,
@@ -1219,3 +1518,5 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     },
   };
 }
+
+export type { StepName };

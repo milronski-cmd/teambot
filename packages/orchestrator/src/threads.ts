@@ -1,17 +1,18 @@
-import { Message, newId, nowIso, Thread, type ChannelKind, type EventBus, type ThreadStore } from "@teambot/contracts";
+import { Message, newId, nowIso, ServiceError, systemClock, Thread, type ChannelKind, type Clock, type EventBus, type ThreadStore } from "@teambot/contracts";
 import { fromJson, toJson, type Db } from "@teambot/store";
 
 export interface ThreadStoreDeps {
   db: Db;
+  /** message.created for every appended message (the gateway forwards agent messages to the thread's channel). */
   events?: EventBus;
+  now?: Clock;
 }
 
-export interface ThreadStoreImpl extends ThreadStore {
-  get(threadId: string): Thread | undefined;
-}
+export type ThreadStoreImpl = ThreadStore;
 
 export function createThreadStore(deps: ThreadStoreDeps): ThreadStoreImpl {
   const { db } = deps;
+  const now = deps.now ?? systemClock;
   db.migrate("orchestrator.threads", [
     `CREATE TABLE orch_threads (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL, channel TEXT NOT NULL,
        created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -57,8 +58,8 @@ export function createThreadStore(deps: ThreadStoreDeps): ThreadStoreImpl {
         .map(toMessage);
     },
     append(m) {
-      if (!get(m.threadId)) throw new Error(`unknown thread ${m.threadId}`);
-      const msg = Message.parse({ ...m, id: newId("msg"), at: nowIso() });
+      if (!get(m.threadId)) throw new ServiceError("thread-not-found", 404, `unknown thread ${m.threadId}`);
+      const msg = Message.parse({ ...m, id: newId("msg"), at: nowIso(now) });
       db.tx(() => {
         db.run("INSERT INTO orch_messages (id, thread_id, role, agent_id, run_id, text, cards, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
           msg.id, msg.threadId, msg.role, msg.agentId ?? null, msg.runId ?? null, msg.text, toJson(msg.cards), msg.at,
@@ -69,8 +70,8 @@ export function createThreadStore(deps: ThreadStoreDeps): ThreadStoreImpl {
       return msg;
     },
     create(agentId, title, channel: ChannelKind = "app") {
-      const now = nowIso();
-      const thread = Thread.parse({ id: newId("thr"), agentId, title, channel, createdAt: now, updatedAt: now });
+      const at = nowIso(now);
+      const thread = Thread.parse({ id: newId("thr"), agentId, title, channel, createdAt: at, updatedAt: at });
       db.run("INSERT INTO orch_threads (id, agent_id, title, channel, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", [
         thread.id, thread.agentId, thread.title, thread.channel, thread.createdAt, thread.updatedAt,
       ]);

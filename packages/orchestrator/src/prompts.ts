@@ -9,11 +9,10 @@ export const defaultTemplatesDir = (): string => fileURLToPath(new URL("../../..
 export type PromptName =
   | "understand"
   | "task-contract"
-  | "work-output"
+  | "turn-report"
   | "chief-of-staff"
   | "specialist"
   | "verify"
-  | "extract-output"
   | "draft-agent"
   | "goal-review"
   | "ladder-retry"
@@ -23,12 +22,15 @@ export type PromptName =
   | "rework"
   | "subtask-results"
   | "delegation-refused"
+  | "follow-up"
+  | "attachments"
   | "chat"
   | "chat-history"
   | "goal-review-context"
   | "tool-task-create"
   | "tool-task-status"
-  | "tool-resource-claim";
+  | "tool-resource-claim"
+  | "tool-kpi-record";
 
 export interface Prompts {
   get(name: PromptName): string;
