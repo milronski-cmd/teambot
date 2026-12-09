@@ -48,7 +48,10 @@ export const Budget = z.object({
   usdPerMonth: z.number().nonnegative().optional(),
   /** Input + output tokens per local day (cache reads not counted); also limits agent CLIs on a subscription. */
   tokensPerDay: z.number().int().nonnegative().optional(),
-  /** Turns of an agent CLI (prompts sent to it) per local day: the limit for CLI agents on a subscription, where USD stays 0. */
+  /**
+   * Agent turns on an agent CLI per local day: the limit for CLI agents on a subscription, where USD stays 0. One-shot side
+   * calls through the CLI (classify, verify, memory, critic) are not turns; their tokens count in tokensPerDay.
+   */
   turnsPerDay: z.number().int().nonnegative().optional(),
   /** Per task: hard ceiling; the run pauses at the limit instead of silently continuing. */
   usdPerTask: z.number().nonnegative().optional(),

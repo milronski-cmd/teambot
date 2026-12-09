@@ -68,6 +68,17 @@ describe("budget service", () => {
     expect(budget.usage({ period: "day" })).toMatchObject({ tokens: 101_000, subscriptionTokens: 100_000, turns: 2 });
   });
 
+  it("does not count cache reads as tokens, so a tokens-per-day limit means new input and output (Budget contract)", () => {
+    const { db } = makeBus();
+    const cli = makeAgent({ id: "agt_cli", budget: { tokensPerDay: 50_000 } });
+    const budget = createBudgetService({ db, agents: registry([cli]) });
+    // A Claude Code turn as the driver reports it: inputTokens includes the 140k read back from the cache.
+    budget.record(cli.id, { inputTokens: 150_000, outputTokens: 2_000, cachedInputTokens: 140_000, costUsd: 0 }, "run_1", { billing: "subscription", turns: 1 });
+    budget.record(cli.id, { inputTokens: 1_000, outputTokens: 0, cachedInputTokens: 5_000, costUsd: 0 }, "run_2", { billing: "subscription" });
+    expect(budget.usage({ agentId: cli.id, period: "day" })).toEqual({ usd: 0, tokens: 12_000, subscriptionTokens: 12_000, turns: 1 });
+    expect(budget.allow(cli.id)).toBe(true);
+  });
+
   it("separates days and months on the local calendar", () => {
     const { db } = makeBus();
     let now = new Date(2026, 11, 8, 23, 30);

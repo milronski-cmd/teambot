@@ -507,11 +507,14 @@ export interface AuditLog {
 export interface UsageMeta {
   /** "subscription": an agent CLI on the user's own login (costUsd is 0, the tokens count); default "api". */
   billing?: "api" | "subscription";
-  /** Turns of an agent CLI this record closes (Budget.turnsPerDay). */
+  /** Agent turns of an agent CLI this record closes (Budget.turnsPerDay); 0 for a one-shot side call. */
   turns?: number;
 }
 
-/** Usage in a budget scope and period. tokens = input + output; subscriptionTokens is the part with billing "subscription". */
+/**
+ * Usage in a budget scope and period. tokens = input + output without cache reads (Budget.tokensPerDay); subscriptionTokens
+ * is the part with billing "subscription"; turns = agent turns on an agent CLI.
+ */
 export interface BudgetUsage {
   usd: number;
   tokens: number;

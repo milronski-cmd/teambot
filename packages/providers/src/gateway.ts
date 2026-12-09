@@ -469,7 +469,8 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
           ...(req.signal ? { signal: req.signal } : {}),
         });
         if (res.finish === "stopped") throw req.signal?.aborted ? req.signal.reason : new Error(`${ref} was stopped`);
-        const cli: UsageMeta = { billing: driver.billing ?? "subscription", turns: 1 };
+        // A one-shot side call is not an agent turn: Budget.turnsPerDay counts the turns the engine books.
+        const cli: UsageMeta = { billing: driver.billing ?? "subscription" };
         if (res.finish === "stop") {
           book(req, res.usage, cli);
           const text = res.json !== undefined ? JSON.stringify(res.json) : res.text;
