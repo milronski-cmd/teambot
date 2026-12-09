@@ -11,6 +11,14 @@ describe("Windows wake timer (never touches the real Task Scheduler in tests)", 
     expect(s).toContain("-Force");
   });
 
+  it("clears only a task that exists and treats nothing to clear as success", () => {
+    const s = clearTaskScript("TeamBot\\Wake");
+    expect(s).toContain("$task = Get-ScheduledTask -TaskPath '\\TeamBot\\' -TaskName 'Wake' -ErrorAction SilentlyContinue");
+    expect(s).toContain("if ($task) { Unregister-ScheduledTask -TaskPath '\\TeamBot\\' -TaskName 'Wake' -Confirm:$false }");
+    expect(s.indexOf("$ErrorActionPreference = 'Stop'")).toBe(0);
+    expect(s.endsWith("exit 0")).toBe(true);
+  });
+
   it("refuses task names that could inject PowerShell", () => {
     expect(() => wakeTaskScript("x'; Remove-Item C:\\ -Recurse; '", new Date())).toThrow();
     expect(() => clearTaskScript("a$b")).toThrow();

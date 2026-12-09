@@ -31,10 +31,20 @@ export function wakeTaskScript(taskName: string, at: Date): string {
   ].join("; ");
 }
 
+/**
+ * Removes the wake task if there is one. Nothing to remove is success: Unregister-ScheduledTask with
+ * -ErrorAction SilentlyContinue still makes powershell.exe exit 1 for a missing task, which failed every start.
+ */
 export function clearTaskScript(taskName: string): string {
   if (!TASK_NAME.test(taskName)) throw new Error(`invalid scheduled task name: ${taskName}`);
   const { path, name } = splitTaskName(taskName);
-  return `Unregister-ScheduledTask -TaskPath ${psQuote(path)} -TaskName ${psQuote(name)} -Confirm:$false -ErrorAction SilentlyContinue`;
+  const where = `-TaskPath ${psQuote(path)} -TaskName ${psQuote(name)}`;
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$task = Get-ScheduledTask ${where} -ErrorAction SilentlyContinue`,
+    `if ($task) { Unregister-ScheduledTask ${where} -Confirm:$false }`,
+    "exit 0",
+  ].join("; ");
 }
 
 function splitTaskName(taskName: string): { path: string; name: string } {
