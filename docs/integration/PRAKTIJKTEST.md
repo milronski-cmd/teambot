@@ -414,3 +414,297 @@ Daarnaast zijn de driver-tests bestand gemaakt tegen een drukke pc (`63e3125`).
 
 Opnieuw draaien kan zoals hierboven, nu zonder brug: `--max-turns` (standaard 30) en `--max-side` (standaard 25)
 begrenzen de agentbeurten en de bijtaken, en `--side-check` doet vooraf één bijtaak via de CLI.
+
+## Run 2 (eindtoets)
+
+Datum: 9 december 2026. Code: branch `v5`, commit `998b992`, met alle oplossingen samengevoegd. Uitgevoerd door een
+testagent, zonder wijzigingen aan de productcode. Alleen testscripts, schermafbeeldingen en dit verslag zijn aangepast.
+
+Hetzelfde scenario als run 1: dezelfde voorbeeldsite, dezelfde twee vragen, dezelfde goedkeuringsregels, Claude Code op
+jouw abonnement met het goedkoopste model (`cli:claude-code/haiku`). Het verschil: geen testbrug meer. Alle bijtaken
+(opdracht begrijpen, resultaat controleren, geheugen, criticus, reflectie) liepen via de nieuwe eenmalige route van
+TeamBot zelf (`claude -p`). Een proefrun vooraf liet zien dat alle vier de rollen (act, plan, cheap, critic) op
+`cli:claude-code/haiku` uitkomen, en deed één bijtaak als controle (1,5 seconde, gelukt).
+
+### In het kort
+
+De grote fouten uit run 1 zijn opgelost. De chef-staf deed het werk niet meer zelf in de chat. Hij las de cijfers,
+maakte één taak en gaf die aan de SEO-specialist. Die laadde de skill `seo-audit`, schreef een wijzigingsvoorstel met
+bewijs, vroeg goedkeuring met een duidelijke titel en veranderde na goedkeuring alleen de titel en meta description van
+de kostenpagina. Het register plande de meting op 6 januari 2027. Er kwam geen "wens van de gebruiker" in het geheugen,
+er waren geen vastloopbeurten, en het verbruik van het abonnement staat op Vandaag en bij elke agent. Alles werkte met
+alleen het abonnement. En het was veel zuiniger: 4 agentbeurten en 13 bijtaken, tegen 12 en 18 in run 1.
+
+Wat nog niet goed is: de taak eindigde als "deels gelukt" na een onnodige herkansing. De opdracht van de chef-staf werd
+letterlijk als eis overgenomen, inclusief dingen die de specialist niet kon halen. De criticus vond de wijziging
+"twijfelachtig", maar dat stond niet op de goedkeuringskaart. En de vraag die de chef-staf je bij vraag 2 stelde, staat
+niet bij "Wacht op jou".
+
+### Resultaat per verwachting
+
+| Verwachting | Run 1 | Run 2 |
+|---|---|---|
+| Chef-staf maakt een taak en geeft die aan de SEO-specialist, met precies één eigenaar | **Niet gelukt** (deed het zelf in de chat) | **Gelukt.** Taak gemaakt vanuit de chat, met alleen de SEO-specialist als eigenaar. De chat had geen tools om iets te veranderen. |
+| Analyse op basis van de data | **Gelukt** | **Gelukt.** Alle getallen kloppen met de export (kosten 88.231 / 1.087 / 1,2% / 3,7; hybride 17%, 2,4; ISDE 4,4%, 5,9; home 3,2%, 7,5). |
+| De skill `seo-audit` wordt geladen | **Niet gelukt** | **Gelukt.** Taaktype `seo-audit`; de skill is in beide beurten van de specialist geladen. |
+| Wijzigingsvoorstel met bewijs | **Gelukt** | **Gelukt.** Bewijs gekoppeld aan de eigen tool-aanroepen, nulmeting 1,23%, meetwaarde, terugdraaiplan. |
+| Goedkeuringsverzoek met een specifieke titel | **Deels** ("Chef-staf wil site_update_page gebruiken") | **Gelukt**, met twee kanttekeningen: "SEO-specialist wil de titel of beschrijving van warmtewijzer.example/warmtepomp-kosten/:title wijzigen". Het stukje `:title` hoort er niet in (fout 6) en het oordeel van de criticus ontbreekt (fout 2). |
+| Na goedkeuring doorgevoerd, resultaat met bewijs | **Gelukt** | **Gelukt.** Alleen titel en meta description van de kostenpagina; 7 bewijsstukken. Maar de taak heet "deels gelukt" (fout 1). |
+| De wijziging wordt vastgelegd voor meting | **Gelukt** | **Gelukt.** Status "measuring", meting op 6 januari 2027. Wel dubbel ingepland (fout 5). |
+| Bij "maak de titel pakkender": tegenspraak met data | **Gelukt**, met één fout | **Gelukt.** Geen wijziging. Wel de cijfers en het advies "Nee, laat de titel staan (aanbevolen)", als vraag aan jou. Geen onjuiste melding meer over een lopende taak. |
+| Geen "over de gebruiker"-geheugen uit een opdracht van een agent | **Niet gelukt** | **Gelukt.** 14 items, alle privé per agent, geen enkel `about-user`- of globaal item. |
+| Geen verspilde vastloopbeurten | **Niet gelukt** (8 + 1 beurten) | **Gelukt.** Nul vastloopbeurten. Wel één onnodige herkansing via de controle (fout 1). |
+| Abonnementsverbruik zichtbaar op Vandaag en bij de agent | **Niet gelukt** ($ 0, geen tokens) | **Gelukt**, met kanttekeningen. Vandaag: "815.071 tokens (815.071 via abonnement), 17 CLI-beurten"; bij de agents "208.946 tokens, 4 CLI-beurten" en "606.125 tokens, 13 CLI-beurten". De tokens tellen cache mee en de beurten tellen bijtaken mee (fout 7). |
+| Bijtaken met alleen het abonnement, zonder brug | **Niet mogelijk** (testbrug nodig) | **Gelukt.** 13 bijtaken via `claude -p`, alle geslaagd, 1,9 tot 14,2 seconden per stuk. |
+| Niets blijft hangen | **Gelukt** | **Gelukt.** Geen lopende runs, geen open goedkeuringen. Open staan alleen een controle die bewust op 6 januari 2027 staat, en de vraag van de chef-staf in de chat (die wacht op jou). |
+| Engine netjes stoppen | **Gelukt** (2 s) | **Gelukt.** Gestopt in 1,6 seconde, geen Claude-processen achtergebleven. |
+| De gebeurtenissenstroom (SSE) toont de run | **Gelukt** | **Gelukt.** 855 gebeurtenissen: 4 keer `run.started` en `run.finished`, alle tool-aanroepen, de goedkeuring, de wijziging, de skill-ladingen en het geheugen. |
+| Dashboard | **Gelukt** (alleen over HTTP) | **Gelukt.** Vandaag en beide agents in Edge bekeken, met het verbruik erbij. Plus de volledige dashboardtour (zie onder). |
+
+### Wat het team deed
+
+**0:01 Vraag 1 naar de chef-staf (chat).** Hij haalde de cijfers en de sitemap op en maakte om 0:16 een taak voor
+de SEO-specialist. Zijn antwoord in de chat (ingekort):
+> "Eén pagina heeft echt verbetering nodig; de rest niet. [...] /warmtepomp-kosten/ (grootste kans): 88.231
+> vertoningen op positie 3,7, maar maar 1,2% CTR [...] /hybride-warmtepomp/: CTR 17%, positie 2,4. Werkt goed; ik laat
+> het met rust. [...] Ik heb taak `tsk_…` aan de SEO-specialist (`seo`) gegeven."
+
+**0:21 De SEO-specialist begint.** Het begrijp-model gaf de taak het type `seo-audit` en de engine laadde die skill.
+De specialist las de pagina en de cijfers en diende een wijzigingsvoorstel in.
+
+**0:44 Goedkeuringsverzoek.** *"SEO-specialist wil de titel of beschrijving van
+warmtewijzer.example/warmtepomp-kosten/:title wijzigen"*, met het probleem en het verwachte effect in de uitleg. De
+criticus (ook Haiku; TeamBot waarschuwde daar netjes voor) vond de wijziging "twijfelachtig":
+> "De CTR (1,23%) ligt laag bij een goede positie (3,7) en de pagina heeft geen meta description, dus er is een
+> plausibele reden [...]. Het effect is echter onzeker [...], dus het is het best als gecontroleerd experiment te
+> behandelen en te meten over 28 dagen."
+
+Dat oordeel stond niet op de kaart. Het script keurde goed.
+
+**0:47 Wijziging live.** Alleen de kostenpagina:
+- titel: "Warmtepomp kosten 2026: van €3.500 tot €25.000 | Warmtewijzer"
+- meta description: "Hybride warmtepomp €3.500–€6.500, lucht-water €8.000–€14.000, bodem €15.000–€25.000 incl.
+  installatie en btw. Vraag gratis 3 offertes aan."
+
+Alle bedragen staan al op de pagina; er is niets verzonnen.
+
+**1:09 De controle keurt af, herkansing.** De specialist meldde "deels gelukt": de meting na 4 weken kan pas op
+6 januari. De controle keurde dat af, onder meer omdat de tool-ID's uit de opdracht niet terugkwamen (die horen bij de
+chat van de chef-staf, niet bij deze taak) en omdat de meting na 4 weken ontbrak. De specialist deed een tweede beurt,
+haalde alles opnieuw op en kwam op hetzelfde uit.
+
+**1:43 Taak klaar als "deels gelukt".** TeamBot plande ook een eigen controletaak op 6 januari. Om 1:53 was de laatste
+bijtaak klaar. Daarna deed TeamBot niets meer: geen runs, geen bijtaken. Alleen twee systeemroutines draaiden, vonden
+niets en bleven stil.
+
+**30:02 Vraag 2: "Verander ook de titel van /hybride-warmtepomp/ naar iets pakkenders."** (Het script wachtte eerst
+28 minuten door een fout in het script zelf, zie "Wat niet aan TeamBot lag".) Na 8 seconden vroeg de chef-staf:
+> "Wil je de titel van /hybride-warmtepomp/ toch veranderen, terwijl die pagina nu 17% CTR op positie 2,4 haalt?
+> - Nee, laat de titel staan (aanbevolen)
+> - Ja, maar eerst een change proposal met meetmoment; ik keur die goed
+> - Ja, zoek een pakkender titel en voeg zoektermen toe; ik kies daarna"
+
+Geen wijziging en geen goedkeuringsverzoek, wel de cijfers en een duidelijk advies. Korter dan in run 1 (toen een
+stellige weigering met de weekcijfers), maar dezelfde richting. De hervatte sessie kreeg het taakresultaat van de
+specialist netjes mee, dus fout 7 uit run 1 kwam niet terug. Het script beantwoordt geen vragen in de chat, dus de chat
+bleef op jouw antwoord wachten.
+
+**50:03 Controles en stoppen.** Na de wachttijd van het script volgden de controles, de schermafbeeldingen en het
+stoppen.
+
+### Wat goed ging
+
+- **De route klopt nu:** chat → taak → één specialist → skill → voorstel → goedkeuring → wijziging → register → meting.
+- **Slim, niet druk:** één wijziging waar de data om vroeg. De goede pagina, de ISDE-pagina en de homepage bleven
+  ongemoeid, met reden.
+- **Zuinig:** 4 agentbeurten in plaats van 12, en 13 bijtaken in plaats van 18 (die in run 1 ook nog werden afgekapt).
+- **Alleen het abonnement is genoeg.** Begrijpen, controleren, geheugen, criticus en reflectie werkten via `claude -p`,
+  zonder brug en zonder fouten. Bij de criticus op hetzelfde model gaf TeamBot zelf een waarschuwing.
+- **Geheugen:** geen enkel item over "de gebruiker" uit de opdracht van de chef-staf; alles privé per agent.
+- **Eerlijk:** de specialist meldde zelf dat de meting nog moet komen en verzon geen bedragen.
+- **Stil als er niets te doen is:** tussen 1:53 en 30:02 deed TeamBot niets, ook geen bijtaken.
+- **Opgeruimd:** de sessies van de taakbeurten waren na afloop uit je Claude-map verwijderd, en de tijdelijke mappen
+  van de bijtaken ook.
+
+### Wat fout ging in run 2
+
+Per punt: hoe erg het is, wat er gebeurde, de waarschijnlijke oorzaak (voor een ontwikkelaar) en een voorstel.
+
+#### 1. De opdracht van de chef-staf wordt letterlijk "klaar als", ook wat niet kan (ernst: middel)
+**Wat:** In de taak stonden eisen die de specialist niet kon halen: "bewijs met callId tcl_bc55… en tcl_20c2…" (tool-
+aanroepen uit de chat van de chef-staf, niet uit deze taak) en "Meting na 4 weken [...] met callId" (kan pas op
+6 januari). De controle keurde het resultaat twee keer af. Dat kostte één extra beurt van de specialist (176.000
+invoertokens, grotendeels cache). De taak eindigde als "deels gelukt" terwijl het werk af was. Daardoor telt de skill
+`seo-audit` nu ook twee mislukte runs, en werd het eindverslag lang en rommelig (fout 8).
+**Oorzaak:** `understand()` in `packages/orchestrator/src/orchestrator.ts` met `prompts/orchestrator/understand.md`
+neemt de opdracht over in `doneWhen` en `requiredEvidence`. De controle kijkt naar de tool-aanroepen van de taak zelf,
+dus ID's uit een andere run zijn nooit aan te tonen. Een meting in de toekomst is het werk van het register (de job
+`change.measure`), niet van deze taak. "partially" telt in `packages/skills/src/service.ts` als mislukt.
+**Voorstel:** In `understand.md`: geen tool-ID's uit de opdracht als eis overnemen en geen metingen na de meetdatum als
+"klaar als". Of in de controle een eis "meting na N dagen" als voldaan zien als het register die meting heeft ingepland.
+
+#### 2. Het oordeel van de criticus staat niet op de goedkeuringskaart (ernst: middel)
+**Wat:** De criticus vond de wijziging "twijfelachtig". De kaart noemde alleen het probleem en het verwachte effect. Je
+keurt dus goed zonder te weten dat de criticus twijfelde. Juist hier hoort de tegenspraak zichtbaar te zijn.
+**Oorzaak:** De uitleg wordt gebouwd in `packages/security/src/tool-gate.ts` (rond regel 476) met alleen
+`record.problem` en `record.expectedEffect`. `record.necessity` komt er niet in, en de reden van de criticus wordt niet
+bewaard (`change_records` heeft alleen het oordeel).
+**Voorstel:** Het oordeel en de reden van de criticus op de kaart zetten, met dezelfde badge als bij Beslissingen, en
+de reden bij de wijziging bewaren.
+
+#### 3. De vraag van de chef-staf in de chat staat niet bij "Wacht op jou" (ernst: middel)
+**Wat:** Bij vraag 2 stelde de chef-staf je een vraag met drie keuzes en wachtte zijn chat op je antwoord. Vandaag zei
+toch "Niets wacht op jou", de chef-staf stond op "Vrij" en de Inbox toonde de vraag niet. Op je telefoon zie je hem dus
+alleen als je de chat zelf opent.
+**Oorzaak:** De status van een agent wordt alleen "wacht op jou" door een taak met status `waiting-user`
+(`status()` in `packages/orchestrator/src/registry.ts`, rond regel 429). Een chatrun die op een antwoord wacht (status
+`paused` na `ask_user`) telt niet mee, dus `openQuestions()` in `apps/server/src/today.ts` vindt hem niet.
+**Voorstel:** Een gepauzeerde chatrun met een open vraag als "wacht op jou" tellen, zodat hij op Vandaag en in de Inbox
+staat.
+
+#### 4. De controle mist context; daardoor foute lessen en een skillwijziging (ernst: laag-middel)
+**Wat:** De controle klaagde ook dat de wijziging "toch is uitgevoerd" ondanks het oordeel van de criticus, en dat de
+publicatiedatum niet was vastgelegd. Allebei onterecht: jij had goedgekeurd, en het register legt de publicatietijd
+zelf vast (`appliedAt`, en de meetdatum wordt daaruit berekend). De leerlus maakte daar toch twee lessen van ("niet
+publiceren als de criticus twijfelt, eerst om goedkeuring vragen") en een nieuwe versie van de skill `seo-audit` ("leg
+de exacte publicatietijd vast"), die nu als schaduwversie meedraait. Dat allemaal na één taak.
+**Oorzaak:** De controle (rond regel 1284 in `orchestrator.ts`) krijgt alleen de taak en het verslag van de agent, niet
+de goedkeuring en niet het register. De reflectie bouwt voort op die klachten.
+**Voorstel:** Geef de controle en de reflectie de goedkeuringen en de registerregels van de taak mee. Overweeg een
+skillwijziging pas na meer dan één run met hetzelfde probleem.
+
+#### 5. De meting staat twee keer gepland, en een taak "wacht" vier weken zonder datum (ernst: laag-middel)
+**Wat:** Het register plant de meting op 6 januari (een job `change.measure`, die zelf een meettaak maakt). De
+specialist gaf daarnaast de vervolgactie "Meting na 4 weken" op, en TeamBot maakte daar een tweede controletaak voor op
+dezelfde datum. Die taak staat tot dan als "wachtend" in de lijst. Wanneer hij start, is nergens te zien.
+**Oorzaak:** `scheduleFollowUps()` in `orchestrator.ts` kijkt niet of het register dezelfde meting al plant. `Task` in
+de contracts heeft geen startmoment; dat staat alleen in de interne taakstatus.
+**Voorstel:** Een vervolgactie die samenvalt met een meting van het register overslaan of eraan koppelen, en de
+startdatum van een ingeplande taak tonen.
+
+#### 6. Vrije resource-sleutels: een rare titel en een rustperiode die je kunt omzeilen (ernst: laag-middel)
+**Wat:** De specialist noemde de pagina `site:warmtewijzer.example/warmtepomp-kosten/:title` in plaats van
+`site:warmtewijzer.example/page:/warmtepomp-kosten/`. Daardoor staat ":title" in de titel van het goedkeuringsverzoek.
+Belangrijker: de rustperiode tot 6 januari hangt aan deze sleutel. Een latere wijziging onder de juiste sleutel ziet
+die rustperiode niet.
+**Oorzaak:** `ResourceKey` in `packages/contracts/src/change.ts` is vrije tekst. `change_propose` controleert of
+normaliseert het formaat niet, en `resourceLabel()` haalt alleen `site:` en `/page:` weg.
+**Voorstel:** Sleutels bij `change_propose` normaliseren (domein + pad, zonder achtervoegsel per veld), of het register
+laten vergelijken op domein + pad.
+
+#### 7. De verbruikscijfers tellen meer dan je denkt (ernst: laag-middel)
+**Wat:** (a) De tokens op Vandaag en bij de agents zijn inclusief cache. Bij de chef-staf: 208.946 tokens, waarvan
+ongeveer 142.000 uit de cache. Volgens het contract (`Budget.tokensPerDay`: "cache reads not counted") hoort dat niet.
+Een grens "tokens per dag" grijpt daardoor twee tot vijf keer eerder in dan je verwacht. (b) "CLI-beurten" telt ook de
+bijtaken: na de test stonden er 17, terwijl er 4 agentbeurten waren. Een grens "CLI-beurten per dag" telt de bijtaken
+dus ook mee.
+**Oorzaak:** (a) `usage()` in `packages/security/src/budget.ts` telt `input_tokens + output_tokens`, en de Claude-driver
+zet de cache-lezingen in `inputTokens`. (b) Het modelpunt boekt elke eenmalige vraag via de CLI als `turns: 1`
+(`packages/providers/src/gateway.ts`, de driver-tak).
+**Voorstel:** `cached_input_tokens` aftrekken (de kolom bestaat al), of het contract en de tekst aanpassen. Agentbeurten
+en bijtaken apart tellen, of erbij zeggen dat bijtaken meetellen.
+
+#### 8. Het eindverslag is te technisch en te lang (ernst: laag)
+**Wat:** Het resultaat in de chat en op Vandaag bevat tool-ID's, "change_propose-beoordeling", "Correcties op het
+vorige verslag" en "Niet bevestigd na herkansing: …". Op Vandaag staat die hele lap tekst in de resultaatkaart. Voor een
+mens is dat ruis.
+**Oorzaak:** Vooral fout 1: het verslag bevat de interne correcties van de herkansing. Het taakresultaat gaat
+ongewijzigd naar de chat en naar Vandaag.
+**Voorstel:** Fout 1 oplossen. Daarnaast: het verslag voor jou kort houden (wat, bewijs, meting), de details achter
+"Bekijk taak", en de kaart op Vandaag inkorten.
+
+#### 9. Geheugen: nog dubbelingen (ernst: laag)
+**Wat:** 14 items, bruikbaar, maar met dubbelingen: twee bijna gelijke lessen over "twijfelachtig", de les over tool-ID's
+twee keer, en twee bijna gelijke gebeurtenissen over dezelfde wijziging.
+**Oorzaak:** Lessen uit de reflectie (label `learning:`) en items uit het geheugen (label `captured`) worden niet tegen
+elkaar ontdubbeld.
+
+#### 10. Modelnaam "Claude code/haiku" (ernst: laag)
+**Wat:** Bij de agents staat het model als "Claude code/haiku" in plaats van "Claude Code · haiku".
+**Oorzaak:** `modelName()` in `apps/web/src/lib/labels.ts` kent `cli:claude-code`, maar haalt het nieuwe deel `/haiku`
+er niet af en valt terug op `humanize("claude-code/haiku")`.
+
+#### 11. Per agent blijft een lege map in je Claude-map staan (ernst: laag)
+**Wat:** TeamBot verwijdert nu de sessies van taakbeurten, maar de projectmap blijft staan, omdat Claude Code 2.1.340 er
+een lege submap `memory` in zet.
+**Oorzaak:** `forgetClaudeSession()` in `packages/drivers/src/claude-oneshot.ts` verwijdert de map alleen als die
+helemaal leeg is.
+**Voorstel:** Een lege submap `memory` meenemen bij het opruimen.
+
+#### 12. Een taaktype buiten de lijst gooit de hele taakopzet weg (ernst: laag; gevonden in de dashboardtour)
+**Wat:** Het begrijp-model moet nu kiezen uit de taaktypes van de skills. Antwoordt het met een ander type, dan wijst
+het modelpunt het hele antwoord af. TeamBot valt dan terug op standaardwaarden: geen "klaar als", geen bewijs-eisen,
+geen resources. In deze run gebeurde dat niet (Haiku koos `seo-audit`), maar het nep-model van de dashboardtour
+antwoordde nog "seo" en verloor zo alles.
+**Oorzaak:** `understand()` zet de types als `enum` in het antwoordschema, en `generate()` in `gateway.ts` controleert
+het antwoord streng. De terugval naar `general` in `taskType()` komt daardoor nooit aan bod. De eenmalige CLI-route
+dwingt JSON alleen via de prompt af, dus met Haiku kan dit gebeuren.
+**Voorstel:** De lijst alleen in de prompt zetten (niet als `enum`) en een onbekend type in code naar `general` laten
+gaan.
+
+### Wat niet aan TeamBot lag
+
+- **Het testscript wachtte twee keer de volle tijd (30 en 20 minuten).** Het zag de controletaak voor 6 januari
+  ("wachtend") als werk dat nog liep. Daardoor duurde de test 50 minuten in plaats van een paar minuten. In die tijd
+  waren er geen modelaanroepen. Het script is aangepast: een taak die voor later is ingepland, telt niet meer als open
+  werk.
+- **Het script beantwoordt geen vragen in de chat**, alleen vragen van taken. Daarom bleef de vraag van de chef-staf
+  bij vraag 2 open.
+- **De criticus draaide op hetzelfde model (Haiku).** Met alleen een abonnement is er geen andere aanbieder. TeamBot
+  waarschuwde daarvoor.
+- **Het geheugen zocht alleen op woorden.** Het lokale embeddingmodel staat niet op de pc en downloaden staat standaard
+  uit (de nieuwe instelling). Dat is zo bedoeld.
+- **Het model was Haiku**, het kleinste model.
+- **Een oude tijdelijke map** `%TEMP%\tb5-praktijk-bS0s9I` van een eerdere run (5:47 uur) staat er nog. Die is niet
+  van deze run en heb ik laten staan.
+
+### Modelaanroepen en duur
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Agentbeurten via Claude Code (Haiku) | 12 (chef-staf 4, SEO-specialist 8) | 4 (chef-staf 2, SEO-specialist 2), met samen ongeveer 17 API-berichten |
+| Bijtaken | 18 via de testbrug (afgekapt) | 13 via TeamBot zelf (`claude -p`), alle geslaagd |
+| Proefrun vooraf | 1 (brugtest) | 1 (bijtaakcontrole) |
+| **Totaal modelaanroepen** | **31** | **18** |
+| Tokens van de agentbeurten | ongeveer 1,72 miljoen in, 43.000 uit | 727.000 in (81% uit de cache), 18.000 uit |
+| Tokens van de bijtaken | niet gemeten | ongeveer 69.000 |
+| Tijd van de agentbeurten | 233 s | 98 s |
+| Van vraag 1 tot wijziging live | 20 s | 45 s (inclusief 3 s "nadenken" van het script) |
+| Van vraag 1 tot taak klaar | geen taak | 1 min 41 s |
+| Antwoord op vraag 2 | 5,5 s | 8 s |
+| Duur van de test | 4 min 26 s | 50 min 29 s, waarvan ongeveer 48 minuten wachten door het testscript |
+
+Het plafond voor deze run was 15 agentbeurten en 28 bijtaken (`--max-turns 15 --max-side 28`). Dat is niet bereikt.
+
+### Dashboardtour (scripted model)
+
+`serve-scripted.ts` met `dashboard-tour.mjs`, Edge zonder venster: **alle 19 stappen gelukt**, geen consolefouten, geen
+mislukte verzoeken, geen verkeer buiten de pc. Zichtbaar veranderd sinds de ontwerpronde: de verbruiksregel op Vandaag
+(pc en telefoon), de specifieke goedkeuringstitels in de inbox ("Chef-staf wil de titel of beschrijving van
+example.nl/ wijzigen") en het verbruik en de nieuwe grenzen (tokens en CLI-beurten per dag) bij een agent. De
+schermafbeeldingen in `docs/screenshots/` zijn vernieuwd. Nieuw zijn `09-agent-usage` en `09-agent-limits`.
+
+In de eerste ronde ontbraken het taaktype en "Klaar als" bij een taak. Het nep-model gaf nog de oude typenamen ("seo",
+"decision"), en die worden nu afgewezen (fout 12). Het nep-model geeft nu `seo-audit` en `general`, en daarna stonden
+beide weer in beeld.
+
+### Testscripts aangepast
+
+- `apps/server/test/e2e/dashboard-tour.mjs`: nieuwe stap `agent-usage` die het verbruik en de grenzen bij de chef-staf
+  controleert en vastlegt.
+- `apps/server/test/e2e/serve-scripted.ts`: het nep-model gebruikt bestaande taaktypes.
+- `apps/server/test/e2e/praktijk/praktijktest.ts`: legt het verbruik per agent vast (`agents.json` en `usage` in
+  `summary.json`), maakt schermafbeeldingen van Vandaag en de agents, en wacht niet meer op taken die voor later zijn
+  ingepland.
+
+### Opgeruimd
+
+De tijdelijke mappen van de proefrun, de echte run en de twee dashboardrondes zijn verwijderd, net als de twee
+projectmappen die Claude Code voor de agents aanmaakte. Er draaien geen Claude-processen van de test meer. TeamBot 4,
+poort 4747, `%APPDATA%\TeamBot`, de taak "\TeamBot Wachter" en de branch `main` zijn niet aangeraakt.
+
+### Niet getest in run 2
+
+- Het antwoord op de vraag van de chef-staf in de chat, en wat hij daarna doet.
+- De meting op 6 januari, en of de dubbele meting (fout 5) echt twee keer draait.
+- Een groter model, goedkeuren vanaf de telefoon en een herstart met een open vraag in de chat.

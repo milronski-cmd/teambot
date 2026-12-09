@@ -11,6 +11,7 @@
 // and capped here. --dry stops after the setup checks without any model call. Approvals follow the rules in decide().
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -373,6 +374,22 @@ async function decide(a: Approval): Promise<void> {
 }
 
 const BUSY_TASK = new Set(["queued", "running", "waiting-approval"]);
+/** Checks planned for a later date (a finished task's follow-ups) stay queued until then; they are not open work now. */
+const scheduledLater = new Set<string>();
+const followUpsSeen = new Set<string>();
+async function noteScheduled(tasks: Task[]): Promise<void> {
+  for (const t of tasks) {
+    if (t.status !== "done" || followUpsSeen.has(t.id)) continue;
+    followUpsSeen.add(t.id);
+    const detail = await e.api<{ steps?: { step: string; output?: { taskId?: string; at?: string } }[] }>(`/tasks/${t.id}`);
+    for (const s of detail.steps ?? []) {
+      if (s.step === "follow-up" && s.output?.taskId && s.output.at && Date.parse(s.output.at) > Date.now()) {
+        scheduledLater.add(s.output.taskId);
+        log(`[settle] ${s.output.taskId} is a check planned for ${s.output.at}; not waiting for it`);
+      }
+    }
+  }
+}
 async function settle(label: string, maxMs: number): Promise<void> {
   const until = Date.now() + maxMs;
   let quiet = 0;
@@ -393,8 +410,9 @@ async function settle(label: string, maxMs: number): Promise<void> {
       log(`[guard] model-call budget reached (cli turns ${counts.cliTurns}, side calls ${sideCalls.length}): POST /stop-all`);
       await e.api("/stop-all", { json: {} }).catch((err) => log(`stop-all failed: ${String(err)}`));
     }
+    await noteScheduled(tasks);
     const running = [...(await e.api<Run[]>("/runs?status=running")), ...(await e.api<Run[]>("/runs?status=waiting-approval"))];
-    const busy = running.length > 0 || tasks.some((t) => BUSY_TASK.has(t.status));
+    const busy = running.length > 0 || tasks.some((t) => BUSY_TASK.has(t.status) && !(t.status === "queued" && scheduledLater.has(t.id)));
     if (Date.now() - lastReport > 30_000) {
       lastReport = Date.now();
       log(`[${label}] runs active: ${running.map((r) => `${r.id}(${r.status})`).join(", ") || "-"}; tasks: ${tasks.map((t) => `${t.title.slice(0, 40)}=${t.status}/${t.step}`).join("; ") || "-"}`);
@@ -414,6 +432,37 @@ async function snapshotPhase(name: string, threadId: string, startedAt: number):
     sideCallsSoFar: sideCalls.length,
     messages: messages.map((m) => ({ role: m.role, agentId: m.agentId, at: m.at, text: m.text, cards: m.cards })),
   };
+}
+
+/** Today and each agent's sheet in headless Edge (playwright-core from the website package); only loopback is allowed. */
+async function dashboardShots(base: string, agentIds: string[]): Promise<Record<string, string>> {
+  interface Loc { first(): Loc; innerText(): Promise<string> }
+  interface Page { goto(u: string, o: object): Promise<unknown>; waitForLoadState(s: string, o: object): Promise<void>; waitForTimeout(ms: number): Promise<void>; screenshot(o: object): Promise<unknown>; locator(s: string): Loc }
+  interface Route { request(): { url(): string }; continue(): Promise<void>; abort(): Promise<void> }
+  interface Browser { newContext(o: object): Promise<{ route(p: string, h: (r: Route) => Promise<void>): Promise<void>; newPage(): Promise<Page> }>; close(): Promise<void> }
+  const { chromium } = createRequire(join(repo, "website/package.json"))("playwright-core") as { chromium: { launch(o: object): Promise<Browser> } };
+  const dir = join(OUT, "shots");
+  mkdirSync(dir, { recursive: true });
+  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  const texts: Record<string, string> = {};
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL", colorScheme: "light" });
+    const host = new URL(base).host;
+    await ctx.route("**/*", (route) => (new URL(route.request().url()).host === host ? route.continue() : route.abort()));
+    const page = await ctx.newPage();
+    const shot = async (name: string, path: string, read: string) => {
+      await page.goto(base + path, { waitUntil: "domcontentloaded" });
+      await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: join(dir, `${name}.png`) });
+      texts[name] = (await page.locator(read).first().innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 600);
+    };
+    await shot("today", "/", "main");
+    for (const [i, id] of agentIds.entries()) await shot(`agent-${i + 1}`, `/team?agent=${id}`, "[role=dialog]");
+  } finally {
+    await browser.close();
+  }
+  return texts;
 }
 
 let threadId = "";
@@ -515,6 +564,10 @@ try {
   save("skills.json", skills);
   const today = await e.api<Record<string, unknown>>("/today");
   save("today.json", today);
+  const agents = await e.api<{ agent: AgentDefinition; status: { tokensToday?: number; turnsToday?: number; spentTodayUsd: number; state: string } }[]>("/agents");
+  save("agents.json", agents);
+  summary.usage = { today: today.usageToday ?? null, agents: agents.map((a) => ({ slug: a.agent.slug, state: a.status.state, tokensToday: a.status.tokensToday ?? null, turnsToday: a.status.turnsToday ?? null, spentTodayUsd: a.status.spentTodayUsd })) };
+  summary.shots = await dashboardShots(e.url, agents.map((a) => a.agent.id)).catch((err) => `screenshots failed: ${String(err)}`);
   save("providers.json", await e.api("/providers"));
   save("audit.json", await e.api("/audit").catch((err) => String(err)));
   save("knowledge-learning.json", { learning: await e.api("/learning").catch(String) });
@@ -565,7 +618,7 @@ try {
     today: { costTodayUsd: today.costTodayUsd },
     eventTypes,
     events: sse.events.length,
-    stuck: { runsActive: runsActive.map((r) => ({ id: r.id, status: r.status })), pendingApprovals: pendingApprovals.map((a) => ({ id: a.id, title: a.title })), openTasks: tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.status)).map((t) => ({ id: t.id, status: t.status, step: t.step })) },
+    stuck: { runsActive: runsActive.map((r) => ({ id: r.id, status: r.status })), pendingApprovals: pendingApprovals.map((a) => ({ id: a.id, title: a.title })), openTasks: tasks.filter((t) => !["done", "failed", "cancelled"].includes(t.status) && !scheduledLater.has(t.id)).map((t) => ({ id: t.id, status: t.status, step: t.step })), scheduledLater: [...scheduledLater] },
     dashboard: { status: dash.status, isHtml: /<html/i.test(dashHtml), hasRoot: /id="root"/.test(dashHtml), spaRoute: dashApp.status, assets: assetStatus },
     blockedNetwork: [...new Set(net.blocked)],
   });
