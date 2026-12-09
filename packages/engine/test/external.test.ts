@@ -240,6 +240,32 @@ describe("external agent CLIs", () => {
     expect(requested[0]).toMatchObject({ kind: "tool-call", agentId: "agt_seo", payload: { toolId: "Bash", action: "system-change" } });
   });
 
+  it("publishes a CLI tool the policy or the person refused as a lasting denial, so the task does not retry it", async () => {
+    const approvals = {
+      request: (a: Record<string, unknown>) => ({ ...a, id: newId("apr") }) as unknown as Approval,
+      waitFor: async (id: string) => ({ id, status: "denied" }) as Approval,
+    } as unknown as ApprovalService;
+    const driver = new FakeDriver(async (req) => {
+      if (isNudge(req)) return { finish: "stop" };
+      const tools: [string, string][] = [["c1", "Edit"], ["c2", "Bash"], ["c3", "Read"]];
+      for (const [callId, toolId] of tools) {
+        req.onEvent({ type: "tool-call", callId, toolId, input: {} });
+        const ok = await req.onPermission({ toolId, input: {}, description: "" });
+        req.onEvent({ type: "tool-result", callId, output: ok ? "ok" : "denied", ...(ok ? {} : { isError: true }) });
+      }
+      return { finish: "stop" };
+    });
+    const agent = cliAgent({ autonomy: 2, access: { tools: ["*"], policy: { read: "always", write: "ask", "system-change": "ask" } } });
+    const h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
+    const run = await h.runtime.run({ agent: cliAgent({ autonomy: 2, access: { tools: ["*"], policy: { read: "always", write: "never", "system-change": "never" } } }), input: "x", task: makeTask() });
+    const results = h.events.flatMap((e) => (e.type === "run.tool.result" && e.runId === run.id ? [e.data] : []));
+    expect(results.map((r) => [r.gate, r.blockedBy])).toEqual([["denied", "policy"], ["denied", "policy"], ["allowed", undefined]]);
+    const h2 = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
+    const run2 = await h2.runtime.run({ agent, input: "x", task: makeTask() });
+    const asked = h2.events.flatMap((e) => (e.type === "run.tool.result" && e.runId === run2.id ? [e.data] : []));
+    expect(asked.map((r) => [r.gate, r.blockedBy])).toEqual([["denied", "person"], ["denied", "person"], ["allowed", undefined]]);
+  });
+
   it("uses DEFAULT_POLICY for missing kinds and the autonomy floor: level 0 only reads, level 1 asks", async () => {
     const answers: boolean[] = [];
     let requested = 0;

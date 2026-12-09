@@ -47,7 +47,7 @@ describe("tool gate: approvals never block", () => {
     gate.register(tool("write_file", { action: "write" }), handler);
     const agent = makeAgent();
     expect(await callDecided(gate, approvals, callOf(agent, "write_file", { path: "a.md" }), ctxOf(agent), { approve: true })).toMatchObject({ ok: true });
-    expect(await callDecided(gate, approvals, callOf(agent, "write_file", { path: "a.md" }), ctxOf(agent), { approve: false })).toMatchObject({ ok: false, gate: "denied" });
+    expect(await callDecided(gate, approvals, callOf(agent, "write_file", { path: "a.md" }), ctxOf(agent), { approve: false })).toMatchObject({ ok: false, gate: "denied", blockedBy: "person" });
     expect(handler).toHaveBeenCalledTimes(1);
     expect(seen.filter((e) => e.type === "approval.requested")).toHaveLength(2);
   });
@@ -118,7 +118,7 @@ describe("tool gate: approvals never block", () => {
     gate.register(tool("send_mail", { action: "message-people" }), ok);
     const agent = makeAgent();
     await callDecided(gate, approvals, callOf(agent, "send_mail", { to: "x@example.com" }), ctxOf(agent), { approve: false });
-    expect(await gate.call(callOf(agent, "send_mail", { to: "x@example.com" }, { runId: "run_2" }), ctxOf(agent, { runId: "run_2" }))).toMatchObject({ gate: "denied" });
+    expect(await gate.call(callOf(agent, "send_mail", { to: "x@example.com" }, { runId: "run_2" }), ctxOf(agent, { runId: "run_2" }))).toMatchObject({ gate: "denied", blockedBy: "person" });
     expect(seen.filter((e) => e.type === "approval.requested")).toHaveLength(1);
   });
 

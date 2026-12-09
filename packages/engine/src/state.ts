@@ -61,6 +61,8 @@ export class ActiveRun {
   /** Approvals this run is blocked on right now (its own waits and gate approvals announced with its runId). */
   readonly approvalWaits = new Set<string>();
   external: { driver: ExternalAgentDriver; sessionId?: string } | undefined;
+  /** A CLI's own tool calls the policy or the person refused, matched to their tool results (consumed there). */
+  readonly refusals: { toolId: string; by: "policy" | "person" }[] = [];
 
   constructor(run: Run, agent: AgentDefinition, task: Task | undefined, threadId: string | undefined, input: string, limits: EngineLimits) {
     this.run = run;

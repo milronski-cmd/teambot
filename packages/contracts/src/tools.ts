@@ -73,6 +73,11 @@ export const ToolResult = z.object({
   gate: z.enum(["allowed", "denied", "pending-approval", "over-budget", "cooldown", "missing-evidence"]).default("allowed"),
   /** Always set with gate "pending-approval": the approval to wait for. The gate never blocks on approvals itself. */
   approvalId: Id.optional(),
+  /**
+   * Set on a denial that repeats until the person acts: the agent's policy or access ("policy"), the person's own
+   * refusal ("person") or a login that is missing ("login"). Retrying the same call in the same task is pointless.
+   */
+  blockedBy: z.enum(["policy", "person", "login"]).optional(),
   durationMs: z.number().int().nonnegative().default(0),
   costUsd: z.number().nonnegative().default(0),
 });
@@ -197,7 +202,16 @@ export async function callWithApproval(
   if (first.gate !== "pending-approval" || !first.approvalId) return first;
   const decided = await approvals.waitFor(first.approvalId, ctx.signal);
   if (decided.status !== "approved") {
-    return { callId: call.id, ok: false, error: `not approved (${decided.status})`, gate: "denied", approvalId: decided.id, durationMs: first.durationMs, costUsd: 0 };
+    return {
+      callId: call.id,
+      ok: false,
+      error: `not approved (${decided.status})`,
+      gate: "denied",
+      ...(decided.status === "denied" ? { blockedBy: "person" as const } : {}),
+      approvalId: decided.id,
+      durationMs: first.durationMs,
+      costUsd: 0,
+    };
   }
   return gate.call({ ...call, approvalId: decided.id }, ctx);
 }

@@ -251,7 +251,10 @@ class TurnRecorder {
         const output = capOutput(e.output, ctx.limits.maxToolResultChars);
         this.tool.push({ type: "tool-result", callId: e.callId, toolId, output, ...(e.isError ? { isError: true } : {}) });
         if (call?.traced ?? !isTeamBotTool(toolId)) {
-          ctx.emit(st, "run.tool.result", { callId: call?.id ?? (e.callId.length >= 3 ? e.callId : newId("tcl")), ok: !e.isError, output, gate: "allowed", durationMs: 0, costUsd: 0 });
+          const at = e.isError ? st.refusals.findIndex((r) => r.toolId === toolId) : -1;
+          const refusal = at >= 0 ? st.refusals.splice(at, 1)[0] : undefined;
+          const gate = refusal ? { gate: "denied" as const, blockedBy: refusal.by, error: refusal.by === "person" ? "the person denied this call" : "the agent's policy forbids this action" } : { gate: "allowed" as const };
+          ctx.emit(st, "run.tool.result", { callId: call?.id ?? (e.callId.length >= 3 ? e.callId : newId("tcl")), ok: !e.isError, output, ...gate, durationMs: 0, costUsd: 0 });
         }
         const verdict = st.guard.afterCall(toolId, call?.input ?? {}, e.output);
         if (verdict.kind === "loop") this.loop(verdict.toolId, verdict.count, true);
@@ -335,14 +338,18 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
   if (isTeamBotTool(req.toolId)) return true;
   const action = cliToolAction(req.toolId);
   let decision = st.agent.access.policy[action] ?? DEFAULT_POLICY[action];
+  const refuse = (by: "policy" | "person"): false => {
+    st.refusals.push({ toolId: req.toolId, by });
+    return false;
+  };
   if (action !== "read") {
-    if (st.agent.autonomy === 0) return false;
+    if (st.agent.autonomy === 0) return refuse("policy");
     if (st.agent.autonomy === 1 && decision === "always") decision = "ask";
   }
   if (decision === "always") return true;
-  if (decision === "never") return false;
+  if (decision === "never") return refuse("policy");
   const approvals = ctx.deps.approvals;
-  if (!approvals) return false;
+  if (!approvals) return refuse("policy");
   try {
     const approval = approvals.request({
       agentId: st.agent.id,
@@ -354,6 +361,7 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
       payload: { toolId: req.toolId, input: req.input, action },
     });
     const decided = await ctx.waitingFor(st, approval.id, () => approvals.waitFor(approval.id, st.signal));
+    if (decided.status === "denied") return refuse("person");
     return decided.status === "approved";
   } catch (err) {
     if (!st.signal.aborted) ctx.system(st, "warn", `approval for ${req.toolId} failed: ${errorMessage(err)}`);
