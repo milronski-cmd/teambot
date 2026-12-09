@@ -7,7 +7,9 @@
 //      TEAMBOT_REPO_URL    public repository (default https://github.com/milronski-cmd/teambot) → release and source links
 //      TEAMBOT_RELEASE_TAG release tag (default v<version of apps/desktop/package.json>, the tag release.yml builds)
 //      TEAMBOT_SHA256SUMS  path to the SHA256SUMS.txt of the published release → the download page shows the SHA-256
-//                          of TeamBot-Setup-<version>.exe (and the release counts as published)
+//                          of TeamBot-Setup-<version>.exe (and the release counts as published). Without it the build
+//                          reads website/src/SHA256SUMS.txt when that file is there (a copy of the release's file, for
+//                          hosts such as Vercel that build from the repository alone).
 //      TEAMBOT_FLAGS       comma list that overrides src/release.json for this build: "published,!integrated"
 // All links in the output are relative, so dist/ works from file:// and from any host or sub-folder.
 import fs from 'node:fs';
@@ -38,7 +40,8 @@ const URLS = {
 };
 /** SHA-256 of this version's installer from the release's SHA256SUMS.txt; null when that file is not given. */
 const SHA256 = (() => {
-  const f = process.env.TEAMBOT_SHA256SUMS;
+  const committed = path.join(src, 'SHA256SUMS.txt');
+  const f = process.env.TEAMBOT_SHA256SUMS || (fs.existsSync(committed) ? committed : '');
   if (!f) return null;
   const hit = fs
     .readFileSync(path.resolve(f), 'utf8')

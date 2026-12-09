@@ -119,7 +119,10 @@ heeft geen pakketten nodig.
 ## Vóór elke release
 
 - `src/release.json` nalopen: `published`, `integrated`, `iphone`, `signed`.
-- Na het publiceren van de installer: bouwen met `TEAMBOT_SHA256SUMS=<pad naar SHA256SUMS.txt>`.
+- Na het publiceren van de installer: bouwen met `TEAMBOT_SHA256SUMS=<pad naar SHA256SUMS.txt>`, of de
+  `SHA256SUMS.txt` van de release ongewijzigd in `src/` zetten (dat leest de build vanzelf; zo ook op Vercel). Staat er
+  in dat bestand geen regel voor de installer van de huidige versie, dan faalt de build: haal het weg of vervang het
+  bij een nieuwe versie.
 - *Wat nog niet kan* bijwerken: `home.notyet`, `features.notyet` in `nl.json`/`en.json` en hoofdstuk 18 van
   `docs/HANDLEIDING.md`.
 - **Vergelijking:** opnieuw lezen per bron in `src/sources.json`, teksten aanpassen en `checked`, `checkedText` en
