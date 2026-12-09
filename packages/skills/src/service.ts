@@ -1,7 +1,8 @@
 // Curation rules and progressive disclosure ported from Hermes Agent agent/curator.py, tools/skill_usage.py and
 // tools/skills_tool.py (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch as watchFolder, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, watch as watchFolder, writeFileSync } from "node:fs";
 import { basename, join, normalize, relative, resolve, sep } from "node:path";
+import { removeTree } from "@teambot/store";
 import { z } from "zod";
 import {
   isPersonActor, newId, nowIso, ServiceError, SkillFeedback, SkillMeta, systemClock,
@@ -796,7 +797,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
             if (hadOld) renameSync(backup, target);
             throw err;
           }
-          rmSync(backup, { recursive: true, force: true });
+          removeTree(backup);
           const rec: SkillRecord = existing ?? { id, dir: target, origin: "home", source: { kind: fetched.kind }, trust, contentHash: "", overrides: {}, createdAt: iso(), meta: undefined as unknown as SkillMeta };
           rec.dir = target;
           rec.origin = "home";
@@ -815,7 +816,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
           return { meta: rec.meta, scan };
         });
       } finally {
-        rmSync(staging, { recursive: true, force: true });
+        removeTree(staging);
       }
     });
   };
@@ -1253,7 +1254,7 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
         };
         return result;
       } finally {
-        rmSync(staging, { recursive: true, force: true });
+        removeTree(staging);
       }
     },
 

@@ -2,6 +2,7 @@
 // (MIT License, Copyright (c) 2025 Nous Research). See THIRD_PARTY_NOTICES.md.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve, sep } from "node:path";
+import { removeTree } from "@teambot/store";
 import { sha256 } from "./frontmatter.ts";
 import { LIMITS } from "./scanner.ts";
 
@@ -79,7 +80,7 @@ export function syncSupportFiles(dir: string, files: Map<string, Buffer>): void 
   for (const [rel, content] of files) {
     const target = safeJoin(dir, rel);
     const st = existsSync(target) ? lstatSync(target) : undefined;
-    if (st?.isSymbolicLink() || st?.isDirectory()) rmSync(target, { recursive: true, force: true });
+    if (st?.isSymbolicLink() || st?.isDirectory()) removeTree(target);
     else if (st && readFileSync(target).equals(content)) continue;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
