@@ -3,7 +3,7 @@ import { forwardRef, type InputHTMLAttributes, type SelectHTMLAttributes, type T
 import { cn } from "../../lib/cn.ts";
 
 const field =
-  "w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 transition-colors hover:border-line-strong focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-50";
+  "w-full rounded-lg border border-field bg-surface px-3 text-base text-ink placeholder:text-ink-3 transition-colors hover:border-ink-3 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(({ className, ...props }, ref) => (
   <input ref={ref} className={cn(field, "h-9", className)} {...props} />
@@ -21,5 +21,5 @@ export const NativeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttributes<H
 NativeSelect.displayName = "NativeSelect";
 
 export function Label({ className, ...props }: LabelHTMLAttributes<HTMLLabelElement>) {
-  return <label className={cn("text-[13px] font-medium text-ink-2", className)} {...props} />;
+  return <label className={cn("text-sm font-medium text-ink-2", className)} {...props} />;
 }

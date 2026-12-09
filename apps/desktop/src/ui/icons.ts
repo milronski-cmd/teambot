@@ -3,13 +3,14 @@ import type { TrayLevel } from "../status.ts";
 
 export type Rgb = readonly [number, number, number];
 
+/** The dashboard's status colours (apps/web/src/styles.css): live green, accent teal for work, warning amber, danger red. */
 export const LEVEL_COLORS: Record<TrayLevel, Rgb> = {
-  off: [138, 138, 138],
-  idle: [34, 150, 84],
-  working: [37, 99, 235],
-  "needs-you": [217, 119, 6],
-  "pc-control": [220, 38, 38],
-  error: [153, 27, 27],
+  off: [141, 145, 151],
+  idle: [49, 151, 81],
+  working: [32, 153, 147],
+  "needs-you": [228, 153, 33],
+  "pc-control": [204, 52, 48],
+  error: [172, 26, 28],
 };
 
 /** Anti-aliased filled circle with a darker rim on a transparent square (RGBA, row-major). */

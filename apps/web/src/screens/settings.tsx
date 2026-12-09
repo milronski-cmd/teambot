@@ -15,6 +15,8 @@ import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
 import { Input, Label, NativeSelect } from "../components/ui/input.tsx";
 import { Progress } from "../components/ui/progress.tsx";
 import { Switch } from "../components/ui/switch.tsx";
+import { Segmented } from "../components/ui/segmented.tsx";
+import { ModelName } from "../components/model-name.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
 import { ChannelsTab, McpTab } from "./settings-integrations.tsx";
@@ -37,7 +39,7 @@ export function Row({ label, hint, htmlFor, children }: { label: string; hint?: 
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 py-4">
       <div className="min-w-0">
-        <Label htmlFor={htmlFor} className="text-sm text-ink">{label}</Label>
+        <Label htmlFor={htmlFor} className="text-base text-ink">{label}</Label>
         {hint ? <p className="text-xs text-ink-3">{hint}</p> : null}
       </div>
       {children}
@@ -83,23 +85,16 @@ function GeneralTab({ settings }: { settings: Settings }) {
         </NativeSelect>
       </Row>
       <Row label={t("settings.theme")}>
-        <div className="flex rounded-lg border border-line bg-surface p-0.5" role="radiogroup" aria-label={t("settings.theme")}>
-          {(["system", "light", "dark"] as ThemePref[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              role="radio"
-              aria-checked={pref === p}
-              onClick={() => {
-                setPref(p);
-                persist({ theme: p });
-              }}
-              className={cn("h-8 rounded-md px-3 text-[13px] text-ink-3", pref === p && "bg-hover text-ink")}
-            >
-              {t(`theme.${p}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          mode="radio"
+          label={t("settings.theme")}
+          value={pref}
+          onChange={(p) => {
+            setPref(p);
+            persist({ theme: p });
+          }}
+          options={(["system", "light", "dark"] as ThemePref[]).map((p) => ({ value: p, label: t(`theme.${p}`) }))}
+        />
       </Row>
       <Row label={t("settings.phoneNotifications")} hint={t("settings.phoneNotificationsHint")} htmlFor="set-phone">
         <Switch
@@ -140,7 +135,7 @@ function DenyTools({ value, onChange }: { value: string[]; onChange: (v: string[
   const [pattern, setPattern] = useState("");
   return (
     <div className="py-4">
-      <Label htmlFor="set-deny" className="text-sm text-ink">{t("settings.denyTools")}</Label>
+      <Label htmlFor="set-deny" className="text-base text-ink">{t("settings.denyTools")}</Label>
       <p className="text-xs text-ink-3">{t("settings.denyToolsHint")}</p>
       {value.length ? (
         <ul className="mt-3 flex flex-wrap gap-2">
@@ -248,7 +243,7 @@ function LocalSearchModel({ settings }: { settings: Settings }) {
           {status.isError ? <ErrorState error={status.error} onRetry={() => void status.refetch()} /> : null}
           {s ? (
             <div className="space-y-2">
-              <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+              <p className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
                 <Badge tone={EMBEDDING_TONE[s.state]}>{t(`localModel.state.${s.state}`)}</Badge>
                 {downloading && s.progress !== undefined ? <span className="tabular text-xs text-ink-3">{fmt.percent(s.progress)}</span> : null}
                 <span className="font-mono text-xs text-ink-3">{s.model.replace(/^transformers:/, "")}</span>
@@ -307,7 +302,7 @@ function CustomProviderDialog({ settings, id, onClose }: { settings: Settings; i
             <Label htmlFor="cp-url">{t("settings.customUrl")}</Label>
             <Input id="cp-url" type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required placeholder="https://api.deepseek.com/v1" />
           </div>
-          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+          <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
             {t("settings.customNeedsKey")}
             <Switch checked={needsKey} onCheckedChange={setNeedsKey} aria-label={t("settings.customNeedsKey")} />
           </label>
@@ -358,14 +353,14 @@ function ProvidersTab({ settings }: { settings: Settings }) {
               <li key={p.id} className="flex flex-wrap items-center gap-4 px-4 py-3.5">
                 <Cpu className="size-4 text-ink-3" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-sm text-ink">
+                  <p className="flex flex-wrap items-center gap-2 text-base text-ink">
                     {p.label}
                     <Badge tone="outline">{custom(p.id) ? t("settings.customBadge") : t(`providerKind.${p.kind}`)}</Badge>
                     <Badge tone={STATE_TONE[p.state]}>{t(`providerState.${p.state}`)}</Badge>
                   </p>
                   {p.state === "benched" && p.benchedUntil ? <p className="text-xs text-ink-3">{t("settings.benchedUntil", { when: fmt.time(p.benchedUntil) })}</p> : null}
                   {p.detail ? <p className="text-xs text-ink-3">{p.detail}</p> : null}
-                  {conf?.baseUrl ? <p className="font-mono text-[11px] text-ink-3">{conf.baseUrl}</p> : null}
+                  {conf?.baseUrl ? <p className="font-mono text-2xs text-ink-3">{conf.baseUrl}</p> : null}
                   {p.usageWindows.map((w) => (
                     <div key={w.name} className="mt-2 flex max-w-sm items-center gap-3">
                       <span className="w-14 shrink-0 text-xs text-ink-3">{w.name}</span>
@@ -392,8 +387,8 @@ function ProvidersTab({ settings }: { settings: Settings }) {
       </Section>
       <LocalSearchModel settings={settings} />
       <Section title={t("settings.routing")} id="routing">
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <table className="w-full text-[13px]">
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-raised">
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line text-ink-3">
                 <th scope="col" className="px-4 py-2 text-start font-medium">{t("settings.role")}</th>
@@ -405,8 +400,19 @@ function ProvidersTab({ settings }: { settings: Settings }) {
               {Object.entries(settings.routing).map(([role, r]) => (
                 <tr key={role} className="border-b border-line last:border-0">
                   <td className="px-4 py-2 text-ink">{t(`modelRole.${role as "plan"}`)}</td>
-                  <td className="px-4 py-2 font-mono text-xs text-ink-2">{r.primary}</td>
-                  <td className="px-4 py-2 font-mono text-xs text-ink-3">{r.fallback.join(" → ") || "—"}</td>
+                  <td className="px-4 py-2 text-ink-2"><ModelName refId={r.primary} /></td>
+                  <td className="px-4 py-2 text-ink-3">
+                    {r.fallback.length ? (
+                      <span className="flex flex-wrap items-center gap-x-1.5">
+                        {r.fallback.map((f, i) => (
+                          <span key={f} className="inline-flex items-center gap-x-1.5">
+                            {i ? <span aria-hidden="true">→</span> : null}
+                            <ModelName refId={f} />
+                          </span>
+                        ))}
+                      </span>
+                    ) : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -475,7 +481,7 @@ export function Pairing({ purpose = "device" }: { purpose?: "device" | "channel-
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-line bg-surface p-5">
       {purpose === "device" ? <QrCode text={data.qrPayload} label={t("devices.qrLabel")} /> : null}
       <div className="space-y-2">
-        <p className="text-sm text-ink-2">{purpose === "device" ? t("devices.scan") : t("channels.sendCode")}</p>
+        <p className="text-base text-ink-2">{purpose === "device" ? t("devices.scan") : t("channels.sendCode")}</p>
         <p className="font-mono text-2xl font-semibold tracking-[0.2em] text-ink" aria-label={t("devices.code")}>
           {grouped}
         </p>
@@ -523,7 +529,7 @@ function DevicesTab({ settings }: { settings: Settings }) {
               <li key={d.id} className={cn("flex items-center gap-3 px-4 py-3", d.revoked && "opacity-60")}>
                 <Icon className="size-4 text-ink-3" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2 text-sm text-ink">
+                  <p className="flex items-center gap-2 text-base text-ink">
                     {d.name}
                     {d.hasPush && !d.revoked ? (
                       <Badge tone="neutral">

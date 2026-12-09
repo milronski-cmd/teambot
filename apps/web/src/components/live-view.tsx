@@ -24,7 +24,7 @@ export function LiveView({ viewUrl, label, className }: { viewUrl: string; label
   const target = resolveViewUrl(viewUrl, liveUrl);
   if (target?.kind === "external") {
     return (
-      <a href={target.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1.5 text-[13px] text-accent-text hover:underline">
+      <a href={target.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1.5 text-sm text-accent-text hover:underline">
         <ExternalLink className="size-4" aria-hidden="true" />
         {t("computers.openViewer")}
       </a>
@@ -32,7 +32,7 @@ export function LiveView({ viewUrl, label, className }: { viewUrl: string; label
   }
   if (!target || broken) {
     return (
-      <div className={cn("flex aspect-video flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line bg-sunken text-center text-[13px] text-ink-3", className)}>
+      <div className={cn("flex aspect-video flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line bg-sunken text-center text-sm text-ink-3", className)}>
         <MonitorOff className="size-6" aria-hidden="true" />
         {!target ? t("computers.noLiveDemo") : t("computers.liveFailed")}
       </div>

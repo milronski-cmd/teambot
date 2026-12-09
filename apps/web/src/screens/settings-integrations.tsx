@@ -48,7 +48,7 @@ function TelegramForm({ settings }: { settings: Settings }) {
         save.mutate({ body: { ...settings, channels: { ...settings.channels, telegram: draft } } });
       }}
     >
-      <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
         {t("channels.telegramEnabled")}
         <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label={t("channels.telegramEnabled")} />
       </label>
@@ -62,7 +62,7 @@ function TelegramForm({ settings }: { settings: Settings }) {
           </Link>
         </p>
       </div>
-      <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
         {t("channels.takesNotifications")}
         <Switch checked={draft.takesNotifications} onCheckedChange={(v) => setDraft({ ...draft, takesNotifications: v })} aria-label={t("channels.takesNotifications")} />
       </label>
@@ -88,7 +88,7 @@ function EmailForm({ settings }: { settings: Settings }) {
         save.mutate({ body: { ...settings, channels: { ...settings.channels, email } } });
       }}
     >
-      <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
         {t("channels.emailEnabled")}
         <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label={t("channels.emailEnabled")} />
       </label>
@@ -97,24 +97,24 @@ function EmailForm({ settings }: { settings: Settings }) {
         <Input id="em-address" type="email" value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} placeholder="agents@example.com" />
       </div>
       <fieldset className="grid gap-3 sm:grid-cols-[1fr_100px_1fr]">
-        <legend className="mb-1 text-[13px] font-medium text-ink-2">SMTP</legend>
+        <legend className="mb-1 text-sm font-medium text-ink-2">SMTP</legend>
         <Input aria-label={t("channels.smtpHost")} value={draft.smtp.host} onChange={(e) => setDraft({ ...draft, smtp: { ...draft.smtp, host: e.target.value } })} placeholder="smtp.example.com" />
         <Input aria-label={t("channels.smtpPort")} type="number" value={draft.smtp.port} onChange={(e) => setDraft({ ...draft, smtp: { ...draft.smtp, port: Number(e.target.value) || 587 } })} />
         <LoginSelect id="em-smtp-login" value={draft.smtp.loginId || undefined} onChange={(loginId) => setDraft({ ...draft, smtp: { ...draft.smtp, loginId: loginId ?? "" } })} filter={(l) => l.kind === "password"} />
       </fieldset>
-      <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
         {t("channels.imapEnabled")}
         <Switch checked={imap} onCheckedChange={setImap} aria-label={t("channels.imapEnabled")} />
       </label>
       {imap ? (
         <fieldset className="grid gap-3 sm:grid-cols-[1fr_100px_1fr]">
-          <legend className="mb-1 text-[13px] font-medium text-ink-2">IMAP</legend>
+          <legend className="mb-1 text-sm font-medium text-ink-2">IMAP</legend>
           <Input aria-label={t("channels.imapHost")} value={imapConf.host} onChange={(e) => setDraft({ ...draft, imap: { ...imapConf, host: e.target.value } })} placeholder="imap.example.com" />
           <Input aria-label={t("channels.imapPort")} type="number" value={imapConf.port} onChange={(e) => setDraft({ ...draft, imap: { ...imapConf, port: Number(e.target.value) || 993 } })} />
           <LoginSelect id="em-imap-login" value={imapConf.loginId || undefined} onChange={(loginId) => setDraft({ ...draft, imap: { ...imapConf, loginId: loginId ?? "" } })} filter={(l) => l.kind === "password"} />
         </fieldset>
       ) : null}
-      <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
         {t("channels.takesNotifications")}
         <Switch checked={draft.takesNotifications} onCheckedChange={(v) => setDraft({ ...draft, takesNotifications: v })} aria-label={t("channels.emailNotifications")} />
       </label>
@@ -137,13 +137,13 @@ function Senders() {
       <Pairing purpose="channel-sender" />
       {senders.isLoading ? <LoadingRows rows={2} /> : null}
       {senders.isError ? <ErrorState error={senders.error} onRetry={() => void senders.refetch()} /> : null}
-      {senders.data && !senders.data.length ? <p className="mt-3 text-[13px] text-ink-3">{t("channels.noSenders")}</p> : null}
+      {senders.data && !senders.data.length ? <p className="mt-3 text-sm text-ink-3">{t("channels.noSenders")}</p> : null}
       <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-surface empty:hidden">
         {senders.data?.map((s) => (
           <li key={`${s.channel}:${s.senderId}`} className={cn("flex items-center gap-3 px-4 py-3", s.revoked && "opacity-60")}>
             <MessageCircle className="size-4 text-ink-3" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-sm text-ink">
+              <p className="text-base text-ink">
                 {s.displayName ?? s.senderId} <span className="text-xs text-ink-3">· {t(`channelKind.${s.channel}`)}</span>
               </p>
               <p className="text-xs text-ink-3">
@@ -169,12 +169,13 @@ export function ChannelsTab({ settings }: { settings: Settings }) {
   const status = useApiQuery("channels");
   return (
     <div className="space-y-10">
+      {status.isLoading || status.isError || status.data?.length ? (
       <Section title={t("channels.status")} id="channel-status">
         {status.isLoading ? <LoadingRows rows={2} /> : null}
         {status.isError ? <ErrorState error={status.error} onRetry={() => void status.refetch()} /> : null}
         <ul className="flex flex-wrap gap-2">
           {status.data?.map((c) => (
-            <li key={c.kind} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[13px]">
+            <li key={c.kind} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
               {t(`channelKind.${c.kind}`)}
               <Badge tone={CHANNEL_TONE[c.state]}>{t(`channelState.${c.state}`)}</Badge>
               {c.error ? <span className="text-xs text-danger-text">{c.error}</span> : null}
@@ -182,14 +183,15 @@ export function ChannelsTab({ settings }: { settings: Settings }) {
           ))}
         </ul>
       </Section>
+      ) : null}
       <div className="grid gap-8 lg:grid-cols-2">
         <Section title={t("channelKind.telegram")} id="telegram">
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-xl border border-line bg-surface p-4 shadow-raised">
             <TelegramForm settings={settings} />
           </div>
         </Section>
         <Section title={t("channelKind.email")} id="email">
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-xl border border-line bg-surface p-4 shadow-raised">
             <Mail className="sr-only" aria-hidden="true" />
             <EmailForm settings={settings} />
           </div>
@@ -274,7 +276,7 @@ function McpDialog({ config, onClose }: { config?: McpServerConfig; onClose: () 
               </div>
             </div>
           )}
-          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+          <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
             {t("mcp.requireChange")}
             <Switch checked={requireChange} onCheckedChange={setRequireChange} aria-label={t("mcp.requireChange")} />
           </label>
@@ -305,13 +307,13 @@ function McpRow({ config, status, onEdit }: { config: McpServerConfig; status: M
       <div className="flex flex-wrap items-center gap-3">
         <Plug className="size-4 text-ink-3" aria-hidden="true" />
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 text-sm text-ink">
+          <p className="flex flex-wrap items-center gap-2 text-base text-ink">
             {config.label}
             <span className="font-mono text-xs text-ink-3">{config.id}</span>
             <Badge tone={MCP_TONE[status.state]}>{t(`mcpState.${status.state}`)}</Badge>
             {status.state === "connected" ? <span className="text-xs text-ink-3">{t("mcp.tools", { count: status.toolCount })}{status.deferred ? ` · ${t("mcp.deferred")}` : ""}</span> : null}
           </p>
-          <p className="truncate font-mono text-[11px] text-ink-3">{config.transport.kind === "http" ? config.transport.url : [config.transport.command, ...(config.transport.args ?? [])].join(" ")}</p>
+          <p className="truncate font-mono text-2xs text-ink-3">{config.transport.kind === "http" ? config.transport.url : [config.transport.command, ...(config.transport.args ?? [])].join(" ")}</p>
           {status.error ? <p className="mt-1 text-xs text-danger-text">{status.error}</p> : null}
           {status.nextRetryAt ? <p className="text-xs text-ink-3">{t("mcp.retry", { when: fmt.time(status.nextRetryAt), attempts: status.attempts })}</p> : null}
         </div>
@@ -332,7 +334,7 @@ function McpRow({ config, status, onEdit }: { config: McpServerConfig; status: M
       {status.stderr ? (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-ink-3">{t("mcp.stderr")}</summary>
-          <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-[11px] text-ink-2">{status.stderr}</pre>
+          <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-2xs text-ink-2">{status.stderr}</pre>
         </details>
       ) : null}
     </li>

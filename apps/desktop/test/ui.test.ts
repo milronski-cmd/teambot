@@ -79,7 +79,7 @@ describe("tray", () => {
     ctl.update(view(), hotkeyOn);
     ctl.update(view(), hotkeyOn);
     expect(menus).toHaveLength(1);
-    ctl.update(view({ level: "working", line: "1 agent(s) aan het werk", working: 1 }), hotkeyOn);
+    ctl.update(view({ level: "working", line: "1 agent aan het werk", working: 1 }), hotkeyOn);
     expect(tray.setImage).toHaveBeenCalledOnce();
     expect(menus).toHaveLength(2);
     lang = "en";
@@ -87,7 +87,7 @@ describe("tray", () => {
     expect(menus).toHaveLength(3);
     expect(menus[2]!.map((i) => i.label)).toContain("Open dashboard");
     halted = true;
-    ctl.update(view({ level: "working", line: "1 agent(s) aan het werk", working: 1 }), hotkeyOn);
+    ctl.update(view({ level: "working", line: "1 agent aan het werk", working: 1 }), hotkeyOn);
     expect(menus).toHaveLength(4);
     expect(menus[3]!.map((i) => i.label)).toContain("Let agents work again");
   });
@@ -137,7 +137,7 @@ describe("indicator", () => {
     ind.update({ active: true, state: "waiting-for-idle", agentId: "agt_a", queue: ["agt_a", "agt_b", "agt_c"] });
     const page = decodeURIComponent(win.loadURL.mock.calls[0]![0] as string);
     expect(page).toContain("Sanne neemt je pc over zodra je even niets doet (+2 wachten)");
-    expect(page).toContain("background:#b45309");
+    expect(page).toContain("background:#a05600");
     expect(page).not.toContain("stopt dit");
     lang = "en";
     ind.setLang("en");

@@ -11,7 +11,7 @@ export function NotFound() {
         title={t("notFound.title")}
         body={t("notFound.body")}
         action={
-          <Link to="/" className="mt-2 text-sm text-accent-text hover:underline">
+          <Link to="/" className="mt-2 text-base text-accent-text hover:underline">
             {t("nav.today")}
           </Link>
         }

@@ -51,8 +51,8 @@ export function Toaster() {
           )}
         >
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-ink">{item.title}</p>
-            {item.body ? <p className="mt-0.5 text-[13px] text-ink-2">{item.body}</p> : null}
+            <p className="text-base font-medium text-ink">{item.title}</p>
+            {item.body ? <p className="mt-0.5 text-sm text-ink-2">{item.body}</p> : null}
           </div>
           <button type="button" onClick={() => dismiss(item.id)} className="rounded-md p-0.5 text-ink-3 hover:bg-hover hover:text-ink" aria-label={t("common.close")}>
             <X className="size-4" aria-hidden="true" />

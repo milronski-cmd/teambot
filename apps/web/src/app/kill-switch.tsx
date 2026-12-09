@@ -58,7 +58,7 @@ export function useResumeAll() {
 function ResultLine({ result }: { result: StopAllResult }) {
   const { t } = useI18n();
   return (
-    <ul className="space-y-1 text-[13px] text-ink-2">
+    <ul className="space-y-1 text-sm text-ink-2">
       <li>{t("killSwitch.pausedTasks", { count: result.pausedTasks.length })}</li>
       <li>{t("killSwitch.stoppedRuns", { count: result.stoppedRuns.length })}</li>
       <li>{t("killSwitch.releasedComputers", { count: result.releasedComputers.length })}</li>
@@ -132,7 +132,7 @@ export function HaltedBanner() {
   const resume = useResumeAll();
   if (!at) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-danger-soft px-5 py-2.5 text-[13px] text-danger-text">
+    <div role="status" className="flex flex-wrap items-center gap-3 border-b border-line bg-danger-soft px-5 py-2.5 text-sm text-danger-text">
       <OctagonX className="size-4 shrink-0" aria-hidden="true" />
       <span className="flex-1">{t("killSwitch.halted", { when: fmt.relative(at) })}</span>
       <Button size="sm" onClick={() => resume.mutate({})} disabled={resume.isPending}>

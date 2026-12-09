@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Activity, BookOpen, Brain, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, FileDiff, Gavel, MessageCircleQuestion, MessageSquare, Navigation, Pause, Play, Rocket, ShieldQuestion, Wrench, type LucideIcon } from "lucide-react";
+import { Activity, BookOpen, Check, Brain, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, FileDiff, Gavel, MessageCircleQuestion, MessageSquare, Navigation, Pause, Play, Rocket, ShieldQuestion, Wrench, type LucideIcon } from "lucide-react";
 import type { Run, RunReport, Task, TaskAction, TaskStep, TaskStepRecord } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
 import { cn } from "../lib/cn.ts";
 import { runSteps, type RunStep } from "../lib/run-steps.ts";
+import { describeStep, type StepContext, type StepLine } from "../lib/step-log.ts";
+import { taskTypeLabel } from "../lib/labels.ts";
+import { ModelName } from "../components/model-name.tsx";
+import { Segmented } from "../components/ui/segmented.tsx";
+import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { AgentAvatar, EmptyState, ErrorState, EvidenceList, LoadingRows, OutcomeBadge, PageHeader, TaskStatusBadge, agentName } from "../components/common.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { Badge } from "../components/ui/badge.tsx";
@@ -36,10 +41,11 @@ function Stepper({ task }: { task: Task }) {
           <li key={s} className="flex items-center gap-1" aria-current={active ? "step" : undefined}>
             <span
               className={cn(
-                "rounded-full px-2.5 py-0.5 text-xs",
+                "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium",
                 active ? "bg-accent text-accent-ink" : done ? "bg-accent-soft text-accent-text" : "bg-hover text-ink-3",
               )}
             >
+              {done ? <Check className="size-3" aria-hidden="true" /> : null}
               {t(`taskStep.${s}`)}
             </span>
             {i < STEPS.length - 1 ? <span className="h-px w-3 bg-line-strong" aria-hidden="true" /> : null}
@@ -61,7 +67,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 export function ReportBlock({ report }: { report: RunReport }) {
   const { t } = useI18n();
   return (
-    <div className="mt-1 space-y-2 text-[13px] text-ink-2">
+    <div className="mt-1 space-y-2 text-sm text-ink-2">
       <p>
         <Badge tone="outline" className="me-2">{t(`runOutcome.${report.outcome}`)}</Badge>
         {report.summary}
@@ -82,14 +88,18 @@ function StepBody({ step }: { step: RunStep }) {
   const { t, fmt } = useI18n();
   switch (step.kind) {
     case "started":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepStarted", { model: step.model })}</p>;
+      return (
+        <p className="flex flex-wrap items-baseline gap-1 text-sm text-ink-2">
+          {t("runs.stepStartedWith")} <ModelName refId={step.model} className="text-sm" />
+        </p>
+      );
     case "skill":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepSkill", { skill: step.skillId, version: step.version })}</p>;
+      return <p className="text-sm text-ink-2">{t("runs.stepSkill", { skill: step.skillId, version: step.version })}</p>;
     case "tool": {
       const r = step.result;
       return (
         <div className="space-y-2">
-          <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-ink">
             <span className="font-mono">{step.call.toolId}</span>
             {r ? (
               r.gate !== "allowed" ? (
@@ -106,7 +116,7 @@ function StepBody({ step }: { step: RunStep }) {
           </p>
           <details className="group">
             <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink-2">{t("runs.inputOutput")}</summary>
-            <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-[11px] text-ink-2">
+            <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-2xs text-ink-2">
               {JSON.stringify({ input: step.call.input, output: r?.output, error: r?.error }, null, 2)}
             </pre>
           </details>
@@ -115,21 +125,21 @@ function StepBody({ step }: { step: RunStep }) {
     }
     case "text":
     case "message":
-      return <Markdown text={step.text} className="text-[13px]" />;
+      return <Markdown text={step.text} className="text-sm" />;
     case "reasoning":
-      return <p className="whitespace-pre-wrap text-[13px] italic text-ink-3">{step.text}</p>;
+      return <p className="whitespace-pre-wrap text-sm italic text-ink-3">{step.text}</p>;
     case "approval":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepApproval", { title: step.title })}</p>;
+      return <p className="text-sm text-ink-2">{t("runs.stepApproval", { title: step.title })}</p>;
     case "decision":
-      return <p className="text-[13px] text-ink-2">{step.label}</p>;
+      return <p className="text-sm text-ink-2">{step.label}</p>;
     case "change":
-      return <p className="text-[13px] text-ink-2"><span className="font-mono text-xs">{step.resource}</span> · {t(`changeStatus.${step.status as "proposed"}`)}</p>;
+      return <p className="text-sm text-ink-2"><span className="font-mono text-xs">{step.resource}</span> · {t(`changeStatus.${step.status as "proposed"}`)}</p>;
     case "status":
-      return <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}</p>;
+      return <p className="text-sm text-ink-2">{t(`runStatus.${step.status}`)}</p>;
     case "finished":
       return (
         <div>
-          <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}{step.error ? ` — ${step.error}` : ""}</p>
+          <p className="text-sm text-ink-2">{t(`runStatus.${step.status}`)}{step.error ? ` — ${step.error}` : ""}</p>
           {step.report ? <ReportBlock report={step.report} /> : null}
         </div>
       );
@@ -179,7 +189,7 @@ function AnswerBox({ task, report }: { task: Task; report: RunReport | undefined
   const send = (value: string) => answer.mutate({ params: { id: task.id }, body: { text: value } });
   return (
     <section className="rounded-xl border border-accent/40 bg-accent-soft/40 p-4" aria-label={t("runs.question")}>
-      <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
         <MessageCircleQuestion className="size-4 text-accent-text" aria-hidden="true" />
         {report?.question?.text ?? t("runs.waitingForYou")}
       </h3>
@@ -208,36 +218,75 @@ function AnswerBox({ task, report }: { task: Task; report: RunReport | undefined
   );
 }
 
-function stepOutput(output: unknown): string[] {
-  if (output === null || output === undefined) return [];
-  if (typeof output === "string") return [output];
-  if (Array.isArray(output)) return output.map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
-  if (typeof output === "object") {
-    return Object.entries(output as Record<string, unknown>).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" · ") : typeof v === "string" ? v : JSON.stringify(v)}`);
+const STEP_NAMES = new Set<string>(["understand", "research", "plan", "delegate", "verify", "report", "rework", "follow-up", "ladder:retry", "ladder:other-approach", "ladder:ask-colleague", "ladder:ask-user"]);
+
+function StepLineView({ line }: { line: StepLine }) {
+  const { t, fmt, locale } = useI18n();
+  switch (line.kind) {
+    case "text":
+      return <p className="whitespace-pre-line break-words text-ink">{line.text}</p>;
+    case "note": {
+      const vars = { ...line.vars };
+      if (line.note === "followUp" && typeof vars.at === "string") vars.at = fmt.dateTime(vars.at);
+      if (line.note === "goalReview" && typeof vars.status === "string") vars.status = t(`kpiStatus.${vars.status as "on-track"}`);
+      return <p className="text-ink-2">{t(`stepLog.note_${line.note}`, vars)}</p>;
+    }
+    case "taskType":
+      return <p className="text-ink-2">{t("stepLog.type", { type: taskTypeLabel(locale, line.type) ?? line.type })}</p>;
+    case "outcome":
+      return (
+        <p>
+          <Badge tone="outline">{t(`runOutcome.${line.outcome as "succeeded"}`)}</Badge>
+        </p>
+      );
+    case "field":
+      return (
+        <p className="break-words text-ink-2">
+          <span className="text-ink-3">{line.label}:</span> {line.value}
+        </p>
+      );
+    case "list":
+      return (
+        <div>
+          <p className="text-xs font-medium text-ink-3">{t(`stepLog.label_${line.label}`)}</p>
+          <ul className="mt-0.5 list-disc space-y-0.5 ps-5 text-ink-2 marker:text-ink-3">
+            {line.items.map((item, i) => (
+              <li key={i} className="break-words">{item}</li>
+            ))}
+          </ul>
+        </div>
+      );
   }
-  return [String(output)];
 }
 
-/** The task-flow step log (TaskStepRecord: understand → research → … with what each step produced). */
-function StepLog({ steps }: { steps: TaskStepRecord[] }) {
+/** The task-flow step log (TaskStepRecord: understand → research → … with what each step produced), as sentences. */
+function StepLog({ steps, task }: { steps: TaskStepRecord[]; task: StepContext }) {
   const { t, fmt } = useI18n();
   if (!steps.length) return null;
   return (
-    <div>
-      <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.stepLog")}</h3>
-      <ol className="space-y-2">
-        {steps.map((s, i) => (
-          <li key={i} className="rounded-lg border border-line px-3 py-2">
-            <p className="text-xs text-ink-3">
-              <span className="font-medium text-ink-2">{STEPS.includes(s.step as TaskStep) ? t(`taskStep.${s.step as TaskStep}`) : s.step}</span> · <time dateTime={s.at}>{fmt.time(s.at)}</time>
-            </p>
-            <ul className="mt-1 space-y-0.5 text-[13px] text-ink-2">
-              {stepOutput(s.output).map((line, j) => <li key={j} className="break-words">{line}</li>)}
-            </ul>
-          </li>
-        ))}
+    <section aria-labelledby="step-log">
+      <h3 id="step-log" className="mb-2 text-base font-semibold text-ink">{t("runs.stepLog")}</h3>
+      <ol className="relative space-y-4 border-s border-line ps-5">
+        {steps.map((s, i) => {
+          const lines = describeStep(s.step, s.output, task);
+          return (
+            <li key={i} className="relative">
+              <span className="absolute -start-[25px] top-1.5 size-2 rounded-full border-2 border-bg bg-line-strong" aria-hidden="true" />
+              <p className="text-xs text-ink-3">
+                <span className="font-semibold text-ink-2">{STEP_NAMES.has(s.step) ? t(`stepLog.step_${s.step.replace(":", "_") as "understand"}`) : s.step}</span> · <time dateTime={s.at}>{fmt.time(s.at)}</time>
+              </p>
+              {lines.length ? (
+                <div className="mt-1 space-y-1.5 text-sm">
+                  {lines.map((line, j) => (
+                    <StepLineView key={j} line={line} />
+                  ))}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
-    </div>
+    </section>
   );
 }
 
@@ -285,7 +334,7 @@ function Playback({ runId }: { runId: string }) {
         ) : (
           <span className="text-xs text-ink-3">{t("runs.noSkills")}</span>
         )}
-        <span className="text-[11px] text-ink-3">{t("runs.fromTrace")}</span>
+        <span className="text-2xs text-ink-3">{t("runs.fromTrace")}</span>
       </div>
 
       {steps.length ? (
@@ -336,7 +385,7 @@ function Playback({ runId }: { runId: string }) {
                   <span className="absolute -start-[29px] top-3 flex size-4 items-center justify-center rounded-full bg-bg">
                     {failed ? <CircleAlert className="size-4 text-warning-text" aria-hidden="true" /> : <Icon className="size-4 text-ink-3" aria-hidden="true" />}
                   </span>
-                  <p className="mb-0.5 text-[11px] text-ink-3">
+                  <p className="mb-0.5 text-2xs text-ink-3">
                     {t(`runStepKind.${s.kind}`)} · <time dateTime={s.at}>{fmt.time(s.at)}</time>
                   </p>
                   <StepBody step={s} />
@@ -349,7 +398,7 @@ function Playback({ runId }: { runId: string }) {
         <EmptyState title={t("runs.noSteps")} />
       )}
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
-        <span className="font-mono">{run.model}</span>
+        <ModelName refId={run.model} className="text-xs" />
         {usage ? <span className="tabular">{t("runs.tokens", { input: fmt.number(usage.inputTokens), output: fmt.number(usage.outputTokens) })}</span> : null}
         {usage ? <span className="tabular">{fmt.money(usage.costUsd)}</span> : null}
         {duration !== undefined ? <span className="tabular">{t("runs.duration", { minutes: fmt.number(duration, 1) })}</span> : null}
@@ -359,7 +408,7 @@ function Playback({ runId }: { runId: string }) {
 }
 
 function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
-  const { t, fmt } = useI18n();
+  const { t, fmt, locale } = useI18n();
   const navigate = useNavigate({ from: "/runs" });
   const q = useApiQuery("getTask", { params: { id: taskId } });
   const agents = useApiQuery("listAgents");
@@ -375,18 +424,19 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
   const selected = runs.find((r) => r.id === runId) ?? [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const terminal = ["done", "failed", "cancelled"].includes(task.status);
   const lastReport = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).find((r) => r.report)?.report;
+  const type = taskTypeLabel(locale, task.type);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <TaskStatusBadge status={task.status} />
           {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : null}
           {task.priority !== "normal" ? <Badge tone="outline">{t(`priority.${task.priority}`)}</Badge> : null}
-          <Badge tone="outline">{task.type}</Badge>
+          {type ? <Badge tone="outline">{type}</Badge> : null}
         </div>
-        <h2 className="mt-2 text-lg font-semibold text-ink">{task.title}</h2>
-        <p className="mt-1 text-[13px] text-ink-2">{task.goal}</p>
+        <h2 className="mt-2.5 font-display text-xl font-semibold tracking-[-0.01em] text-ink">{task.title}</h2>
+        {task.goal.trim() && task.goal.trim() !== task.title.trim() ? <p className="mt-1 text-base text-ink-2">{task.goal}</p> : null}
         <p className="mt-2 flex items-center gap-2 text-xs text-ink-3">
           {owner ? <AgentAvatar agent={owner} size="sm" /> : null}
           {owner?.name ?? task.ownerAgentId} · {task.createdBy === "user" ? t("runs.createdByYou") : t("runs.createdBy", { who: agentName(agents.data, task.createdBy) })} · {fmt.relative(task.createdAt)}
@@ -404,37 +454,41 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           <Button size="sm" variant="danger" onClick={() => act("cancel")}>{t("runs.cancel")}</Button>
         </div>
       ) : null}
+      {task.result ? (
+        <section className="rounded-xl border border-line bg-surface p-4 shadow-raised" aria-labelledby="task-result">
+          <h3 id="task-result" className="text-base font-semibold text-ink">{t("runs.result")}</h3>
+          <p className="mt-1 text-base text-ink">{task.result.summary}</p>
+          {task.result.evidence.length ? (
+            <>
+              <p className="mt-4 text-xs font-medium text-ink-3">{t("runs.evidence")}</p>
+              <EvidenceList evidence={task.result.evidence} className="mt-1.5" />
+            </>
+          ) : null}
+        </section>
+      ) : null}
       {task.doneWhen.length || task.requiredEvidence.length ? (
         <div className="grid gap-4 sm:grid-cols-2">
           {task.doneWhen.length ? (
             <div>
-              <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.doneWhen")}</h3>
-              <ul className="list-disc space-y-0.5 ps-5 text-[13px] text-ink-2">{task.doneWhen.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              <h3 className="mb-1.5 text-sm font-semibold text-ink">{t("runs.doneWhen")}</h3>
+              <ul className="list-disc space-y-0.5 ps-5 text-sm text-ink-2">{task.doneWhen.map((d, i) => <li key={i}>{d}</li>)}</ul>
             </div>
           ) : null}
           {task.requiredEvidence.length ? (
             <div>
-              <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.requiredEvidence")}</h3>
-              <ul className="list-disc space-y-0.5 ps-5 text-[13px] text-ink-2">{task.requiredEvidence.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              <h3 className="mb-1.5 text-sm font-semibold text-ink">{t("runs.requiredEvidence")}</h3>
+              <ul className="list-disc space-y-0.5 ps-5 text-sm text-ink-2">{task.requiredEvidence.map((d, i) => <li key={i}>{d}</li>)}</ul>
             </div>
           ) : null}
         </div>
       ) : null}
-      {task.result ? (
-        <div className="rounded-xl border border-line p-4">
-          <h3 className="text-[13px] font-semibold text-ink-2">{t("runs.result")}</h3>
-          <p className="mt-1 text-sm text-ink">{task.result.summary}</p>
-          <EvidenceList evidence={task.result.evidence} className="mt-3" />
-        </div>
-      ) : null}
-      <StepLog steps={steps} />
       {subtasks.length ? (
         <div>
-          <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.subtasks")}</h3>
+          <h3 className="mb-1.5 text-base font-semibold text-ink">{t("runs.subtasks")}</h3>
           <ul className="space-y-1">
             {subtasks.map((s) => (
               <li key={s.id}>
-                <button type="button" onClick={() => void navigate({ search: { task: s.id } })} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-[13px] hover:bg-hover">
+                <button type="button" onClick={() => void navigate({ search: { task: s.id } })} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-hover">
                   <span className="text-ink">{s.title}</span>
                   <TaskStatusBadge status={s.status} />
                 </button>
@@ -443,9 +497,10 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           </ul>
         </div>
       ) : null}
+      <StepLog steps={steps} task={task} />
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h3 className="text-[13px] font-semibold text-ink-2">{t("runs.playback")}</h3>
+          <h3 className="text-base font-semibold text-ink">{t("runs.playback")}</h3>
           {runs.length > 1
             ? runs.map((r) => (
                 <button
@@ -492,17 +547,20 @@ function RunsView({ runId }: { runId?: string }) {
         {runs.isLoading ? <LoadingRows rows={6} /> : null}
         {runs.isError ? <ErrorState error={runs.error} onRetry={() => void runs.refetch()} /> : null}
         {runs.data && !runs.data.length ? <EmptyState title={t("runs.noRuns")} /> : null}
-        <ul className="space-y-1">
+        <ul className={cn("divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-raised", !runs.data?.length && "hidden")}>
           {runs.data?.map((r) => (
             <li key={r.id}>
               <button
                 type="button"
                 onClick={() => void navigate({ search: { view: "runs", run: r.id } })}
                 aria-current={r.id === selected ? "true" : undefined}
-                className={cn("w-full rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-hover", r.id === selected && "bg-surface shadow-[0_0_0_1px_var(--line)]")}
+                className={cn(
+                  "relative block w-full px-4 py-3 text-start transition-colors hover:bg-hover",
+                  r.id === selected && "bg-accent-soft/60 before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-accent hover:bg-accent-soft/60",
+                )}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[13px] font-medium text-ink">{agentName(agents.data, r.agentId)}</span>
+                  <span className="truncate text-sm font-medium text-ink">{agentName(agents.data, r.agentId)}</span>
                   <Badge tone={r.status === "failed" ? "danger" : r.status === "running" ? "accent" : "neutral"}>{t(`runStatus.${r.status}`)}</Badge>
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-ink-3">
@@ -518,8 +576,33 @@ function RunsView({ runId }: { runId?: string }) {
   );
 }
 
+function TaskRow({ task, selected, owner, onOpen }: { task: Task; selected: boolean; owner: string; onOpen: () => void }) {
+  const { fmt } = useI18n();
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "relative block w-full px-4 py-3 text-start transition-colors hover:bg-hover",
+          selected && "bg-accent-soft/60 before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-accent hover:bg-accent-soft/60",
+        )}
+      >
+        <span className="flex items-start justify-between gap-3">
+          <span className="line-clamp-2 min-w-0 text-sm font-medium text-ink">{task.title}</span>
+          <span className="shrink-0">{task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}</span>
+        </span>
+        <span className="mt-0.5 block text-xs text-ink-3">
+          {owner} · {fmt.relative(task.updatedAt)}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function RunsScreen() {
-  const { t, fmt } = useI18n();
+  const { t } = useI18n();
   const search = useSearch({ from: "/runs" });
   const navigate = useNavigate({ from: "/runs" });
   const [filter, setFilter] = useState<Filter>("all");
@@ -532,63 +615,36 @@ export function RunsScreen() {
   return (
     <Page wide>
       <PageHeader title={t("runs.title")} description={t("runs.description")} />
-      <div className="mb-5 flex gap-1" role="tablist" aria-label={t("runs.view")}>
-        {(["tasks", "runs"] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            role="tab"
-            aria-selected={view === v}
-            onClick={() => void navigate({ search: { view: v } })}
-            className={cn("rounded-lg px-3 py-1.5 text-[13px]", view === v ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]" : "text-ink-3 hover:text-ink")}
-          >
-            {t(`runs.view_${v}`)}
-          </button>
-        ))}
-      </div>
+      <Tabs value={view} onValueChange={(v) => void navigate({ search: { view: v as "tasks" | "runs" } })} className="mb-6">
+        <TabsList aria-label={t("runs.view")}>
+          <TabsTrigger value="tasks">{t("runs.view_tasks")}</TabsTrigger>
+          <TabsTrigger value="runs">{t("runs.view_runs")}</TabsTrigger>
+        </TabsList>
+      </Tabs>
       {view === "runs" ? <RunsView {...(search.run ? { runId: search.run } : {})} /> : null}
       {view === "tasks" && tasks.isError ? <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} /> : null}
       {view === "tasks" ? (
-      <div className="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label={t("runs.filter")}>
-            {(Object.keys(FILTERS) as Filter[]).map((f) => (
-              <button
-                key={f}
-                type="button"
-                aria-pressed={filter === f}
-                onClick={() => setFilter(f)}
-                className={cn("rounded-full px-3 py-1 text-[13px]", filter === f ? "bg-ink text-bg" : "text-ink-3 hover:bg-hover hover:text-ink")}
-              >
-                {t(`runs.filter_${f}`)}
-              </button>
-            ))}
+        <div className="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-3">
+            <Segmented
+              label={t("runs.filter")}
+              size="sm"
+              value={filter}
+              onChange={setFilter}
+              options={(Object.keys(FILTERS) as Filter[]).map((f) => ({ value: f, label: t(`runs.filter_${f}`) }))}
+            />
+            {tasks.isLoading ? <LoadingRows rows={6} /> : null}
+            {tasks.data && !list.length ? <EmptyState compact title={t("runs.empty")} body={filter === "all" ? t("runs.emptyBody") : undefined} /> : null}
+            {list.length ? (
+              <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface shadow-raised">
+                {list.map((task) => (
+                  <TaskRow key={task.id} task={task} selected={task.id === selectedId} owner={agentName(agents.data, task.ownerAgentId)} onOpen={() => void navigate({ search: { task: task.id } })} />
+                ))}
+              </ul>
+            ) : null}
           </div>
-          {tasks.isLoading ? <LoadingRows rows={6} /> : null}
-          {tasks.data && !list.length ? <EmptyState title={t("runs.empty")} /> : null}
-          <ul className="space-y-1">
-            {list.map((task) => (
-              <li key={task.id}>
-                <button
-                  type="button"
-                  onClick={() => void navigate({ search: { task: task.id } })}
-                  aria-current={task.id === selectedId ? "true" : undefined}
-                  className={cn("w-full rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-hover", task.id === selectedId && "bg-surface shadow-[0_0_0_1px_var(--line)]")}
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13px] font-medium text-ink">{task.title}</span>
-                    {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}
-                  </span>
-                  <span className="mt-0.5 block text-xs text-ink-3">
-                    {agentName(agents.data, task.ownerAgentId)} · {fmt.relative(task.updatedAt)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="min-w-0">{selectedId ? <TaskDetail key={selectedId} taskId={selectedId} {...(search.run ? { runId: search.run } : {})} /> : null}</div>
         </div>
-        <div className="min-w-0">{selectedId ? <TaskDetail key={selectedId} taskId={selectedId} {...(search.run ? { runId: search.run } : {})} /> : null}</div>
-      </div>
       ) : null}
     </Page>
   );

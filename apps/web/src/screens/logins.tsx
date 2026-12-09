@@ -133,10 +133,10 @@ function LoginDialog({ login, onClose }: { login?: Login; onClose: () => void })
             ) : null}
           </div>
           <fieldset className="space-y-1.5">
-            <legend className="text-[13px] font-medium text-ink-2">{t("logins.agents")}</legend>
+            <legend className="text-sm font-medium text-ink-2">{t("logins.agents")}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {all.map((agent) => (
-                <label key={agent.id} className="flex items-center gap-1.5 text-[13px] text-ink-2">
+                <label key={agent.id} className="flex items-center gap-1.5 text-sm text-ink-2">
                   <input
                     type="checkbox"
                     checked={draft.allowedAgentIds.includes(agent.id)}
@@ -225,7 +225,7 @@ function StationDialog({ login, viewUrl, onClose }: { login: Login; viewUrl: str
       <DialogContent title={t("logins.stationTitle", { label: login.label })} description={t("logins.stationBody")} closeLabel={t("common.close")} className="max-w-3xl">
         <div className="space-y-4 p-5">
           <LiveView viewUrl={viewUrl} label={t("logins.stationLive", { label: login.label })} />
-          {state !== "open" ? <p role="status" className="text-[13px] text-ink-2">{t(`stationState.${state}`)}</p> : null}
+          {state !== "open" ? <p role="status" className="text-sm text-ink-2">{t(`stationState.${state}`)}</p> : null}
           <div className="flex justify-end gap-2">
             <Button onClick={() => cancel.mutate({ params: { id: login.id } })} disabled={cancel.isPending || state !== "open"}>
               {t("common.cancel")}
@@ -253,14 +253,14 @@ function LoginCard({ login, onStation, onEdit, onSecret }: { login: Login; onSta
     <article className="flex flex-col rounded-xl border border-line bg-surface p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold text-ink">{login.label}</h3>
+          <h3 className="truncate text-base font-semibold text-ink">{login.label}</h3>
           <p className="text-xs text-ink-3">
             {login.service} · {t(`loginKind.${login.kind}`)}
           </p>
         </div>
         <Badge tone={STATUS_TONE[login.status]}>{t(`loginStatus.${login.status}`)}</Badge>
       </div>
-      <dl className="mt-3 space-y-1.5 text-[13px]">
+      <dl className="mt-3 space-y-1.5 text-sm">
         <div className="flex items-center justify-between gap-3">
           <dt className="text-ink-3">{t("logins.agents")}</dt>
           <dd className="flex -space-x-1.5 rtl:space-x-reverse">
@@ -324,11 +324,11 @@ export function LoginsScreen() {
           </Button>
         }
       />
-      <p className="mb-6 flex items-center gap-2 text-[13px] text-ink-3">
+      <p className="mb-6 flex items-center gap-2 text-sm text-ink-3">
         <LockKeyhole className="size-4" aria-hidden="true" />
         {t("logins.secretsNote")}
       </p>
-      {needs ? <p className="mb-4 text-sm text-warning-text">{t("logins.needsAttention", { count: needs })}</p> : null}
+      {needs ? <p className="mb-4 text-base text-warning-text">{t("logins.needsAttention", { count: needs })}</p> : null}
       {logins.isError ? <ErrorState error={logins.error} onRetry={() => void logins.refetch()} /> : null}
       {logins.isLoading ? <LoadingRows rows={3} /> : null}
       {logins.data && !logins.data.length ? <EmptyState icon={KeyRound} title={t("logins.empty")} /> : null}

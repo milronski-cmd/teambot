@@ -212,11 +212,17 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
     const wasStopped = control.stopped;
     const msg: Message = {
       id: messageId, threadId: thread.id, role: "agent", agentId: run.agentId, runId: run.id,
-      text: wasStopped ? `${sent}…` : sent, cards: wasStopped ? [] : reply.cards, at: iso(),
+      text: wasStopped ? `${sent}…` : sent, cards: [], at: iso(),
     };
     s.messages.push(msg);
     thread.updatedAt = msg.at;
     bus.publish({ type: "message.created", agentId: run.agentId, runId: run.id, data: msg });
+    if (reply.result && !wasStopped) {
+      const r = reply.result;
+      const report: Message = { id: newId("msg"), threadId: thread.id, role: "agent", agentId: run.agentId, text: r.text, cards: [{ type: "task-result", data: { taskId: r.taskId, outcome: r.outcome } }], at: iso() };
+      s.messages.push(report);
+      bus.publish({ type: "message.created", agentId: run.agentId, data: report });
+    }
     const usage = { inputTokens: 2400, outputTokens: Math.ceil(sent.length / 4), cachedInputTokens: 1800, costUsd: 0.004 };
     const done: Run = { ...run, status: wasStopped ? "stopped" : "succeeded", usage, output: msg.text.slice(0, 20_000), endedAt: iso() };
     const ri = s.runs.findIndex((r) => r.id === run.id);

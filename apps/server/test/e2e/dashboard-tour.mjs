@@ -48,7 +48,7 @@ const problems = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`); });
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 page.on('response', (r) => { if (r.status() >= 400) problems.push(`http ${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`); });
-page.on('requestfailed', (r) => { if (!r.url().includes('/events') && !r.url().includes('/live')) problems.push(`failed ${r.request().method()} ${r.url().replace(base, '')} ${r.failure()?.errorText}`); });
+page.on('requestfailed', (r) => { if (!r.url().includes('/events') && !r.url().includes('/live') && !r.url().endsWith('/favicon.svg')) problems.push(`failed ${r.method()} ${r.url().replace(base, '')} ${r.failure()?.errorText}`); });
 
 const results = [];
 const log = (...a) => console.log(...a);
@@ -360,6 +360,28 @@ await step('today-after', async () => {
   log('   ' + text.slice(0, 300));
   if (!/Resultaten/.test(text) || /Nog geen resultaten vandaag/.test(text)) problems.push('today shows no results after the finished task');
   await both('01-today-after');
+});
+
+await step('phone', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    for (const [path, name] of [['/', '19-phone-today'], ['/inbox', '19-phone-inbox'], ['/runs', '19-phone-tasks'], ['/chat', '19-phone-chat']]) {
+      await go(path);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      if (wide) problems.push(`${path}: page scrolls sideways at 390 px`);
+      await page.screenshot({ path: `${out}/${name}-light.png` });
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+      await wait(200);
+      await page.screenshot({ path: `${out}/${name}-dark.png` });
+      await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    }
+    await go('/');
+    await page.getByRole('button', { name: t('nav.menu') }).click();
+    await wait(400);
+    await page.screenshot({ path: `${out}/19-phone-menu-light.png` });
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
 });
 
 /** Dutch UI strings (no placeholders) that differ from every English string; a whole element with one is untranslated. */

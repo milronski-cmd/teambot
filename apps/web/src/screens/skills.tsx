@@ -56,10 +56,10 @@ function SkillSheet({ id, onClose }: { id: string; onClose: () => void }) {
                   </Badge>
                 ) : null}
               </div>
-              {meta.requiredForTaskTypes.length ? <p className="text-[13px] text-ink-2">{t("skills.requiredFor", { types: meta.requiredForTaskTypes.join(", ") })}</p> : null}
+              {meta.requiredForTaskTypes.length ? <p className="text-sm text-ink-2">{t("skills.requiredFor", { types: meta.requiredForTaskTypes.join(", ") })}</p> : null}
               {meta.source.pin ? <p className="font-mono text-xs text-ink-3">{t("skills.pinnedTo", { pin: meta.source.pin })}</p> : null}
               {q.data?.stats ? (
-                <p className="text-[13px] text-ink-2">
+                <p className="text-sm text-ink-2">
                   {t("skills.usage", { loads: q.data.stats.loads, ok: q.data.stats.runsSucceeded, failed: q.data.stats.runsFailed })}
                   {q.data.stats.lastUsedAt ? ` · ${t("skills.lastUsed", { when: fmt.relative(q.data.stats.lastUsedAt) })}` : ""}
                 </p>
@@ -122,13 +122,13 @@ function InstallDialog({ onClose }: { onClose: () => void }) {
           </div>
           {scan ? (
             <div role="status" className={cn("rounded-lg border p-3", scan.verdict === "block" ? "border-danger bg-danger-soft" : scan.verdict === "warn" ? "border-warning bg-warning-soft" : "border-success bg-success-soft")}>
-              <p className="flex items-center gap-2 text-sm font-medium text-ink">
+              <p className="flex items-center gap-2 text-base font-medium text-ink">
                 <ShieldAlert className="size-4" aria-hidden="true" />
                 {t(`scanVerdict.${scan.verdict}`)}
               </p>
               <ul className="mt-2 space-y-1">
                 {scan.findings.map((f, i) => (
-                  <li key={i} className="text-[13px] text-ink-2">
+                  <li key={i} className="text-sm text-ink-2">
                     <span className="font-medium">{t(`scanRule.${f.rule}`)}</span> · <span className="font-mono text-xs">{f.file}{f.line ? `:${f.line}` : ""}</span>
                     <code className="mt-0.5 block font-mono text-xs text-ink-3">{f.excerpt}</code>
                   </li>
@@ -169,17 +169,17 @@ function SkillsTab() {
               <button type="button" onClick={() => setOpen(meta.id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-start hover:bg-hover">
                 <span className="min-w-0 flex-1 basis-64">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-ink">{meta.name}</span>
+                    <span className="text-base font-medium text-ink">{meta.name}</span>
                     {meta.pinned ? <Pin className="size-3.5 text-ink-3" aria-label={t("skills.pinned")} /> : null}
                     {meta.status !== "active" ? <Badge tone={STATUS_TONE[meta.status]}>{t(`skillStatus.${meta.status}`)}</Badge> : null}
                   </span>
-                  <span className="mt-0.5 block truncate text-[13px] text-ink-3">{meta.description}</span>
+                  <span className="mt-0.5 block truncate text-sm text-ink-3">{meta.description}</span>
                 </span>
                 <TrustBadge trust={meta.trust} />
                 <span className="w-28 text-end">
                   {runs ? (
                     <>
-                      <span className="tabular block text-sm font-medium text-ink">{fmt.percent(stats!.runsSucceeded / runs)}</span>
+                      <span className="tabular block text-base font-medium text-ink">{fmt.percent(stats!.runsSucceeded / runs)}</span>
                       <span className="block text-xs text-ink-3">{t("skills.runs", { count: runs })}</span>
                     </>
                   ) : (
@@ -236,7 +236,7 @@ function ForwardLink() {
       {r ? (
         <div role="status" className="mt-3 space-y-2 border-t border-line pt-3">
           <Badge tone={r.verdict === "useful" ? "success" : r.verdict === "unsure" ? "warning" : "neutral"}>{t(`forwardVerdict.${r.verdict}`)}</Badge>
-          <p className="text-[13px] text-ink-2">{r.reasoning}</p>
+          <p className="text-sm text-ink-2">{r.reasoning}</p>
           {r.proposals.map((p) => <LearningItem key={p.id} p={p} />)}
         </div>
       ) : null}
@@ -281,10 +281,10 @@ function WatcherDialog({ watcher, onClose }: { watcher?: Watcher; onClose: () =>
             <Input id="w-cron" value={draft.cron} onChange={(e) => setDraft({ ...draft, cron: e.target.value })} className="font-mono" />
           </div>
           <fieldset className="space-y-1.5">
-            <legend className="text-[13px] font-medium text-ink-2">{t("knowledge.forAgents")}</legend>
+            <legend className="text-sm font-medium text-ink-2">{t("knowledge.forAgents")}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {agents.data?.map(({ agent }) => (
-                <label key={agent.id} className="flex items-center gap-1.5 text-[13px] text-ink-2">
+                <label key={agent.id} className="flex items-center gap-1.5 text-sm text-ink-2">
                   <input
                     type="checkbox"
                     checked={draft.agentIds.includes(agent.id)}
@@ -295,7 +295,7 @@ function WatcherDialog({ watcher, onClose }: { watcher?: Watcher; onClose: () =>
               ))}
             </div>
           </fieldset>
-          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+          <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
             {t("knowledge.enabled")}
             <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} aria-label={t("knowledge.enabled")} />
           </label>
@@ -324,7 +324,7 @@ function Watchers() {
         {watchers.data?.map((w) => (
           <li key={w.id} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2">
             <div className="min-w-0 flex-1">
-              <p className="break-words text-[13px] text-ink">{w.target}</p>
+              <p className="break-words text-sm text-ink">{w.target}</p>
               <p className="text-xs text-ink-3">
                 {t(`watcherKind.${w.kind}`)}
                 {w.lastRunAt ? ` · ${fmt.relative(w.lastRunAt)}` : ""}
@@ -369,10 +369,10 @@ function KnowledgeTab() {
                 <Badge tone="outline">{t(`watcherKind.${k.sourceKind}`)}</Badge>
                 {k.confirmations.length ? <span className="text-xs text-ink-3">{t("knowledge.confirmations", { count: k.confirmations.length })}</span> : null}
               </div>
-              <a href={webHref(k.url)} target="_blank" rel="noreferrer noopener" className="mt-2 block text-sm font-medium text-ink hover:text-accent-text hover:underline">
+              <a href={webHref(k.url)} target="_blank" rel="noreferrer noopener" className="mt-2 block text-base font-medium text-ink hover:text-accent-text hover:underline">
                 {k.title}
               </a>
-              <p className="mt-1 text-[13px] text-ink-2">{k.summary}</p>
+              <p className="mt-1 text-sm text-ink-2">{k.summary}</p>
               <p className="mt-1.5 text-xs text-ink-3">{t("knowledge.fetched", { when: fmt.relative(k.fetchedAt) })}</p>
             </li>
           ))}
@@ -409,7 +409,7 @@ function WeekTab() {
         <Section title={t("week.read", { count: read.length })} id="week-read">
           <ul className="space-y-2">
             {read.map((k) => (
-              <li key={k.id} className="flex items-center gap-2 text-[13px]">
+              <li key={k.id} className="flex items-center gap-2 text-sm">
                 <TrustBadge trust={k.trust} />
                 <a href={webHref(k.url)} target="_blank" rel="noreferrer noopener" className="text-ink hover:underline">
                   {k.title}

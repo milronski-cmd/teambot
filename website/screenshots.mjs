@@ -67,7 +67,7 @@ async function chat(page, t) {
   const box = page.getByRole('textbox').last();
   await box.fill(t.ask);
   await box.press('Enter');
-  // the demo backend streams the canned reply word by word, then shows the proposal card
+  // the demo backend streams the canned reply word by word, then the task reports back with its result card
   await page.waitForTimeout(9000);
   await page.mouse.move(0, 0);
 }

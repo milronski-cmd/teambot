@@ -26,12 +26,12 @@ export function DialogContent({
 }) {
   return (
     <D.Portal>
-      <D.Overlay className="fixed inset-0 z-40 bg-black/30 animate-fade-in dark:bg-black/50" />
+      <D.Overlay className="fixed inset-0 z-40 bg-overlay animate-fade-in" />
       <D.Content
         className={cn(
           "fixed z-50 flex flex-col border border-line bg-surface shadow-float animate-fade-in focus:outline-none",
           side === "right"
-            ? "inset-y-0 end-0 w-full max-w-xl rounded-s-xl"
+            ? "inset-y-0 end-0 w-full max-w-xl rounded-s-2xl border-y-0 border-e-0"
             : "start-1/2 top-[12vh] max-h-[80vh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 rounded-xl rtl:translate-x-1/2",
           className,
         )}
@@ -39,8 +39,8 @@ export function DialogContent({
       >
         <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
           <div className="min-w-0">
-            <D.Title className="truncate text-base font-semibold text-ink">{title}</D.Title>
-            {description ? <D.Description className="mt-0.5 text-[13px] text-ink-3">{description}</D.Description> : null}
+            <D.Title className="truncate text-md font-semibold text-ink">{title}</D.Title>
+            {description ? <D.Description className="mt-0.5 text-sm text-ink-3">{description}</D.Description> : null}
           </div>
           <D.Close className="-me-1 rounded-md p-1 text-ink-3 hover:bg-hover hover:text-ink" aria-label={closeLabel}>
             <X className="size-4" aria-hidden="true" />

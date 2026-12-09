@@ -10,7 +10,7 @@ import { toast } from "../components/toaster.tsx";
 import { NAV } from "./nav.ts";
 
 const itemClass =
-  "flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-sm text-ink-2 data-[selected=true]:bg-hover data-[selected=true]:text-ink [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-3";
+  "flex h-10 cursor-pointer items-center gap-3 rounded-lg px-3 text-base text-ink-2 data-[selected=true]:bg-hover data-[selected=true]:text-ink [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-3";
 const groupClass = "px-2 pb-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-ink-3";
 
 /** Ctrl+K: ask the chief of staff, hand in a task, jump anywhere. */
@@ -56,17 +56,17 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
       open={open}
       onOpenChange={(v) => (v ? onOpenChange(true) : close())}
       label={t("command.label")}
-      overlayClassName="fixed inset-0 z-40 bg-black/30 dark:bg-black/50"
-      contentClassName="fixed start-1/2 top-[14vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-float rtl:translate-x-1/2"
+      overlayClassName="fixed inset-0 z-40 bg-overlay"
+      contentClassName="fixed start-1/2 top-[12vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-float rtl:translate-x-1/2"
     >
       <Command.Input
         value={text}
         onValueChange={setText}
         placeholder={t("command.placeholder")}
-        className="h-12 w-full border-b border-line bg-transparent px-4 text-[15px] text-ink placeholder:text-ink-3 focus:outline-none"
+        className="h-12 w-full border-b border-line bg-transparent px-4 text-md text-ink placeholder:text-ink-3 focus:outline-none"
       />
       <Command.List className="max-h-[60vh] overflow-y-auto">
-        <Command.Empty className="px-4 py-6 text-center text-sm text-ink-3">{t("command.empty")}</Command.Empty>
+        <Command.Empty className="px-4 py-6 text-center text-base text-ink-3">{t("command.empty")}</Command.Empty>
         <Command.Group heading={t("command.goTo")} className={groupClass}>
           {NAV.map((n) => (
             <Command.Item key={n.to} value={t(n.label)} className={itemClass} onSelect={go(() => void navigate({ to: n.to }))}>

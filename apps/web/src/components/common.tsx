@@ -1,5 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
-import { AlertTriangle, ExternalLink, type LucideIcon } from "lucide-react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, ChevronRight, ExternalLink, type LucideIcon } from "lucide-react";
 import type { AgentDefinition, AgentStatus, Evidence, Provenance, Task, TaskOutcome, Trust } from "@teambot/contracts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { cn } from "../lib/cn.ts";
@@ -17,7 +18,7 @@ function hueFor(agent: Pick<AgentDefinition, "id" | "color">): number {
   return h;
 }
 
-export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<AgentDefinition, "id" | "name" | "color">; size?: "sm" | "md" | "lg"; className?: string }) {
+export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<AgentDefinition, "id" | "name" | "color">; size?: "xs" | "sm" | "md" | "lg"; className?: string }) {
   const style = { "--h": hueFor(agent) } as CSSProperties;
   const initials = agent.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   return (
@@ -27,7 +28,7 @@ export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<Age
       className={cn(
         "inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold",
         "bg-[oklch(0.93_0.045_var(--h))] text-[oklch(0.4_0.1_var(--h))] dark:bg-[oklch(0.34_0.06_var(--h))] dark:text-[oklch(0.9_0.05_var(--h))]",
-        size === "sm" ? "size-6 text-[10px]" : size === "lg" ? "size-11 text-sm" : "size-8 text-xs",
+        size === "xs" ? "size-4 text-[8px]" : size === "sm" ? "size-6 text-2xs" : size === "lg" ? "size-11 text-base" : "size-8 text-xs",
         className,
       )}
     >
@@ -67,32 +68,55 @@ export function StatusDot({ state, className }: { state: State; className?: stri
 export function AgentStateLabel({ state, className }: { state: State; className?: string }) {
   const { t } = useI18n();
   return (
-    <span className={cn("inline-flex items-center gap-1.5 text-[13px] text-ink-2", className)}>
+    <span className={cn("inline-flex items-center gap-1.5 text-sm text-ink-2", className)}>
       <StatusDot state={state} />
       {t(`agentState.${state}`)}
     </span>
   );
 }
 
-export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
+/** The top of every page: title, one line about it, and at most a couple of actions. Actions go under the title on narrow screens. */
+export function PageHeader({ title, description, actions, meta }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; meta?: ReactNode }) {
   return (
-    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-[-0.01em] text-ink">{title}</h1>
-        {description ? <p className="mt-1 max-w-2xl text-sm text-ink-3">{description}</p> : null}
+        <h1 className="font-display text-2xl font-semibold tracking-[-0.015em] text-ink">{title}</h1>
+        {description ? <p className="mt-1 max-w-2xl text-base text-ink-3">{description}</p> : null}
+        {meta ? <div className="mt-3">{meta}</div> : null}
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }
 
-export function Section({ title, action, children, className, id }: { title: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string }) {
+/** A titled block of a page. `count` shows how many items it holds; `action` is a link or a small button on the right. */
+export function Section({
+  title,
+  action,
+  children,
+  className,
+  id,
+  count,
+  description,
+}: {
+  title: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  id?: string;
+  count?: number;
+  description?: ReactNode;
+}) {
   return (
     <section className={cn("min-w-0", className)} aria-labelledby={id}>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 id={id} className="text-[13px] font-semibold text-ink-2">
-          {title}
-        </h2>
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id={id} className="flex items-center gap-2 text-base font-semibold text-ink">
+            {title}
+            {count ? <span className="tabular rounded-full bg-hover px-1.5 text-xs font-medium text-ink-2">{count}</span> : null}
+          </h2>
+          {description ? <p className="mt-0.5 text-sm text-ink-3">{description}</p> : null}
+        </div>
         {action}
       </div>
       {children}
@@ -100,13 +124,57 @@ export function Section({ title, action, children, className, id }: { title: Rea
   );
 }
 
-export function EmptyState({ icon: Icon, title, body, action, className }: { icon?: LucideIcon; title: ReactNode; body?: ReactNode; action?: ReactNode; className?: string }) {
+/** "Alles bekijken"-style link next to a section title. */
+export function SectionLink({ children, ...props }: Omit<ComponentProps<typeof Link>, "className" | "children"> & { children: ReactNode }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line px-6 py-10 text-center", className)}>
-      {Icon ? <Icon className="size-5 text-ink-3" aria-hidden="true" /> : null}
-      <p className="text-sm font-medium text-ink-2">{title}</p>
-      {body ? <p className="max-w-sm text-[13px] text-ink-3">{body}</p> : null}
-      {action}
+    <Link {...props} className="inline-flex shrink-0 items-center gap-0.5 rounded-md text-sm font-medium text-accent-text hover:underline">
+      {children}
+      <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
+    </Link>
+  );
+}
+
+/**
+ * Nothing to show. The block variant fills the space of a list (icon, line, optional body and action); the compact
+ * variant is one quiet line inside a section.
+ */
+export function EmptyState({
+  icon: Icon,
+  title,
+  body,
+  action,
+  className,
+  compact = false,
+}: {
+  icon?: LucideIcon;
+  title: ReactNode;
+  body?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+  compact?: boolean;
+}) {
+  if (compact) {
+    return (
+      <div className={cn("flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3.5", className)}>
+        {Icon ? <Icon className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden="true" /> : null}
+        <div className="min-w-0 flex-1">
+          <p className="text-base text-ink-2">{title}</p>
+          {body ? <p className="text-sm text-ink-3">{body}</p> : null}
+        </div>
+        {action}
+      </div>
+    );
+  }
+  return (
+    <div className={cn("flex flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-sunken/60 px-6 py-10 text-center", className)}>
+      {Icon ? (
+        <span className="mb-1.5 flex size-9 items-center justify-center rounded-full bg-surface text-ink-3 shadow-raised">
+          <Icon className="size-[18px]" aria-hidden="true" />
+        </span>
+      ) : null}
+      <p className="text-base font-medium text-ink">{title}</p>
+      {body ? <p className="max-w-sm text-sm text-ink-3">{body}</p> : null}
+      {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );
 }
@@ -114,11 +182,11 @@ export function EmptyState({ icon: Icon, title, body, action, className }: { ico
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { t } = useI18n();
   return (
-    <div role="alert" className="flex items-start gap-3 rounded-xl border border-line bg-danger-soft px-4 py-3">
+    <div role="alert" className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3">
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger-text" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-danger-text">{t("common.loadError")}</p>
-        <p className="mt-0.5 break-words text-[13px] text-ink-2">{error instanceof Error ? error.message : String(error)}</p>
+        <p className="text-base font-medium text-danger-text">{t("common.loadError")}</p>
+        <p className="mt-0.5 break-words text-sm text-ink-2">{error instanceof Error ? error.message : String(error)}</p>
       </div>
       {onRetry ? (
         <Button size="sm" onClick={onRetry}>
@@ -134,7 +202,7 @@ export function LoadingRows({ rows = 3, className }: { rows?: number; className?
   return (
     <div className={cn("space-y-2", className)} role="status" aria-label={t("common.loading")}>
       {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} className="h-12 w-full" />
+        <Skeleton key={i} className="h-14 w-full rounded-xl" />
       ))}
     </div>
   );
@@ -149,9 +217,13 @@ export function TrustBadge({ trust }: { trust: Trust }) {
 
 const OUTCOME_TONE: Record<TaskOutcome, BadgeTone> = { succeeded: "success", "nothing-needed": "accent", partially: "warning", failed: "danger", "needs-decision": "warning" };
 
-export function OutcomeBadge({ outcome }: { outcome: TaskOutcome }) {
+export function OutcomeBadge({ outcome, className }: { outcome: TaskOutcome; className?: string }) {
   const { t } = useI18n();
-  return <Badge tone={OUTCOME_TONE[outcome]}>{t(`outcome.${outcome}`)}</Badge>;
+  return (
+    <Badge tone={OUTCOME_TONE[outcome]} {...(className ? { className } : {})}>
+      {t(`outcome.${outcome}`)}
+    </Badge>
+  );
 }
 
 const TASK_TONE: Record<Task["status"], BadgeTone> = {
@@ -192,8 +264,8 @@ export function EvidenceList({ evidence, className }: { evidence: Evidence[]; cl
       {evidence.map((e, i) => (
         <li key={i} className="rounded-lg bg-sunken px-3 py-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-[13px] text-ink">{e.claim}</span>
-            {e.value ? <span className="tabular text-[13px] font-semibold text-ink">{e.value}</span> : null}
+            <span className="text-sm text-ink">{e.claim}</span>
+            {e.value ? <span className="tabular text-sm font-semibold text-ink">{e.value}</span> : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <SourceLine source={e.source} />
@@ -223,8 +295,8 @@ export function Sparkline({ values, label, className, direction = "up" }: { valu
   );
 }
 
-export function KeyHint({ children }: { children: ReactNode }) {
-  return <kbd className="rounded border border-line bg-surface px-1.5 py-px font-mono text-[11px] text-ink-3">{children}</kbd>;
+export function KeyHint({ children, className }: { children: ReactNode; className?: string }) {
+  return <kbd className={cn("rounded-md border border-line bg-surface px-1.5 py-px font-sans text-2xs font-medium text-ink-3", className)}>{children}</kbd>;
 }
 
 export function agentName(agents: { agent: AgentDefinition }[] | AgentDefinition[] | undefined, id: string | undefined): string {

@@ -31,7 +31,7 @@ function QuestionItem({ q, agents }: { q: Message; agents: Parameters<typeof age
         <MessageCircleQuestion className="size-4 text-warning-text" aria-hidden="true" />
         {t("today.questionFrom", { name: agentName(agents, q.agentId) })} · {fmt.relative(q.at)}
       </p>
-      <p className="mt-1.5 text-sm text-ink">{q.text}</p>
+      <p className="mt-1.5 whitespace-pre-line text-base text-ink">{q.text}</p>
       <form
         className="mt-3 flex gap-2"
         onSubmit={(e) => {
@@ -67,7 +67,7 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
         {agent ? <AgentAvatar agent={agent} /> : <Lightbulb className="size-5 text-ink-3" aria-hidden="true" />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-ink">{p.title}</h3>
+            <h3 className="text-base font-semibold text-ink">{p.title}</h3>
             <Badge tone="outline">{t(`learningKind.${p.kind}`)}</Badge>
             <Badge tone={TEST_TONE[p.testResult]}>{t(`testResult.${p.testResult}`)}</Badge>
             {p.status !== "proposed" ? <Badge tone={p.status === "active" ? "success" : p.status === "shadow" ? "accent" : "neutral"}>{t(`learningStatus.${p.status}`)}</Badge> : null}
@@ -75,7 +75,7 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
           <p className="mt-0.5 text-xs text-ink-3">
             {agent?.name ?? p.agentId} · {fmt.relative(p.createdAt)}
           </p>
-          <p className="mt-2 text-[13px] text-ink-2">{p.rationale}</p>
+          <p className="mt-2 text-sm text-ink-2">{p.rationale}</p>
           <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-xs text-ink-2">{p.diff}</pre>
           {actions && p.status === "proposed" ? (
             <div className="mt-3 flex gap-2">

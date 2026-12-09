@@ -32,7 +32,7 @@ describe("createStatusModel", () => {
     model.seed({ agents: [{ agent: { id: "agt_a", name: "Sanne" }, status: { agentId: "agt_a", state: "working", spentTodayUsd: 0 } }] });
     expect(model.view()).toMatchObject({ level: "working", working: 1 });
     model.apply(ev("approval.requested", approval("apr_1")));
-    expect(model.view()).toMatchObject({ level: "needs-you", waiting: 1, line: "1 wacht(en) op jou · 1 agent(s) aan het werk" });
+    expect(model.view()).toMatchObject({ level: "needs-you", waiting: 1, line: "1 wacht op jou · 1 agent aan het werk" });
     model.apply(ev("approval.resolved", approval("apr_1", "approved")));
     expect(model.view().waiting).toBe(0);
     model.setPc({ active: true, state: "in-use", agentId: "agt_a", queue: [] });

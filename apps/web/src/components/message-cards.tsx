@@ -15,9 +15,9 @@ import { toast } from "./toaster.tsx";
 function TableCard({ data }: { data: z.infer<typeof CardData.table> }) {
   return (
     <figure className="overflow-hidden rounded-xl border border-line">
-      {data.title ? <figcaption className="border-b border-line bg-sunken px-4 py-2 text-[13px] font-semibold text-ink-2">{data.title}</figcaption> : null}
+      {data.title ? <figcaption className="border-b border-line bg-sunken px-4 py-2 text-sm font-semibold text-ink-2">{data.title}</figcaption> : null}
       <div className="overflow-x-auto">
-        <table className="w-full text-[13px]">
+        <table className="w-full text-sm">
           <thead>
             <tr>
               {data.columns.map((c, i) => (
@@ -48,7 +48,7 @@ function ApprovalCard({ approvalId }: { approvalId: string }) {
   const { t } = useI18n();
   const approvals = useApiQuery("approvals");
   const a = approvals.data?.find((x) => x.id === approvalId);
-  if (!a) return approvals.isLoading ? null : <p className="text-[13px] text-ink-3">{t("cards.approvalGone")}</p>;
+  if (!a) return approvals.isLoading ? null : <p className="text-sm text-ink-3">{t("cards.approvalGone")}</p>;
   return <ApprovalItem approval={a} />;
 }
 
@@ -56,11 +56,11 @@ function ProposalCard({ decisionId }: { decisionId: string }) {
   const { t } = useI18n();
   const decisions = useApiQuery("decisions");
   const d = decisions.data?.find((x) => x.decision.id === decisionId);
-  if (!d) return decisions.isLoading ? null : <p className="text-[13px] text-ink-3">{t("cards.decisionGone")}</p>;
+  if (!d) return decisions.isLoading ? null : <p className="text-sm text-ink-3">{t("cards.decisionGone")}</p>;
   return (
     <div className="space-y-2">
       <DecisionCard item={d} compact />
-      <Link to="/decisions" className="inline-block text-[13px] text-accent-text hover:underline">
+      <Link to="/decisions" className="inline-block text-sm text-accent-text hover:underline">
         {t("cards.openDecision")}
       </Link>
     </div>
@@ -74,13 +74,13 @@ function GoalCard({ goalId }: { goalId: string }) {
   if (!g) return null;
   return (
     <div className="rounded-xl border border-line p-4">
-      <p className="text-sm font-semibold text-ink">{g.title}</p>
+      <p className="text-base font-semibold text-ink">{g.title}</p>
       <div className="mt-3 space-y-3">
         {g.kpis.map((k) => {
           const p = kpiProgress(k);
           return (
             <div key={k.id}>
-              <div className="flex justify-between text-[13px]">
+              <div className="flex justify-between text-sm">
                 <span className="text-ink-2">{k.name}</span>
                 <span className="tabular text-ink">
                   {k.current === undefined ? "—" : fmt.number(k.current, 1)} / {fmt.number(k.target, 1)} {k.unit}
@@ -102,7 +102,7 @@ export function ChangeCard({ changeId }: { changeId: string }) {
   const { t, fmt } = useI18n();
   const changes = useApiQuery("changes");
   const c = changes.data?.find((x) => x.id === changeId);
-  if (!c) return changes.isLoading ? null : <p className="text-[13px] text-ink-3">{t("cards.changeGone")}</p>;
+  if (!c) return changes.isLoading ? null : <p className="text-sm text-ink-3">{t("cards.changeGone")}</p>;
   return (
     <div className="rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -110,17 +110,17 @@ export function ChangeCard({ changeId }: { changeId: string }) {
         {c.verdict ? <Badge tone="outline">{t(`changeVerdict.${c.verdict}`)}</Badge> : null}
         <span className="font-mono text-xs text-ink-3">{c.resource}</span>
       </div>
-      <p className="mt-2 text-sm text-ink">{c.problem}</p>
-      <p className="mt-1 text-[13px] text-ink-2">
+      <p className="mt-2 text-base text-ink">{c.problem}</p>
+      <p className="mt-1 text-sm text-ink-2">
         {t("changes.expected")}: {c.expectedEffect}
       </p>
       {c.baseline !== undefined && c.result !== undefined ? (
-        <p className="tabular mt-1 text-[13px] text-ink-2">
+        <p className="tabular mt-1 text-sm text-ink-2">
           {fmt.metric(c.baseline)} → {fmt.metric(c.result)} ({c.metric})
         </p>
       ) : null}
-      {c.rejectionReason ? <p className="mt-1 text-[13px] text-ink-3">{c.rejectionReason}</p> : null}
-      <Link to="/decisions" className="mt-2 inline-block text-[13px] text-accent-text hover:underline">
+      {c.rejectionReason ? <p className="mt-1 text-sm text-ink-3">{c.rejectionReason}</p> : null}
+      <Link to="/decisions" className="mt-2 inline-block text-sm text-accent-text hover:underline">
         {t("cards.openChanges")}
       </Link>
     </div>
@@ -132,7 +132,7 @@ function TaskResultCard({ data }: { data: z.infer<(typeof CardData)["task-result
   return (
     <div className="flex flex-wrap items-center gap-2">
       <OutcomeBadge outcome={data.outcome} />
-      <Link to="/runs" search={{ task: data.taskId }} className="text-[13px] text-accent-text hover:underline">
+      <Link to="/runs" search={{ task: data.taskId }} className="text-sm text-accent-text hover:underline">
         {t("cards.openTask")}
       </Link>
     </div>
@@ -159,7 +159,7 @@ function TaskQuestionCard({ data, threadId }: { data: z.infer<(typeof CardData)[
             </Button>
           ))
         : null}
-      <Link to="/runs" search={{ task: data.taskId }} className="text-[13px] text-accent-text hover:underline">
+      <Link to="/runs" search={{ task: data.taskId }} className="text-sm text-accent-text hover:underline">
         {t("cards.openTask")}
       </Link>
     </div>
@@ -168,7 +168,7 @@ function TaskQuestionCard({ data, threadId }: { data: z.infer<(typeof CardData)[
 
 function GenericCard({ card }: { card: Message["cards"][number] }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl border border-line p-4 text-[13px]">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl border border-line p-4 text-sm">
       {Object.entries(card.data).map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-ink-3">{k}</dt>

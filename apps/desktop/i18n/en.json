@@ -24,8 +24,6 @@
   "status.engine.stopped": "Engine is off",
   "status.disconnected": "Not connected to the engine",
   "status.idle": "No agent is working",
-  "status.working": "{count} agent(s) working",
-  "status.waiting": "{count} waiting for you",
   "status.pcControl": "{agent} is operating your PC",
   "status.engine.portInUse": "port {port} is already used by another program",
   "status.engine.alreadyRunning": "a TeamBot engine for this data folder is already running (on another port?)",
@@ -39,7 +37,7 @@
   "notify.keepsRunning.title": "TeamBot keeps running",
   "notify.keepsRunning.body": "The window is closed, your agents keep working. TeamBot is in the notification area.",
   "notify.stopped.title": "All agents stopped",
-  "notify.stopped.body": "{runs} run(s) stopped, {tasks} task(s) paused. Use the TeamBot icon to let agents work again.",
+  "notify.stopped.body": "Stopped runs: {runs}. Paused tasks: {tasks}. Use the TeamBot icon to let the agents work again.",
   "notify.stopKilled.body": "The engine did not respond and was stopped hard.",
   "notify.stopFailed.title": "Stopping failed",
   "notify.stopFailed.body": "The engine cannot be reached: {detail}",
@@ -60,5 +58,9 @@
   "page.failed.title": "The engine is not running",
   "page.failed.retry": "Try again",
   "page.noDashboard.title": "Dashboard not found",
-  "page.noDashboard.body": "The engine is running but serves no dashboard. Build apps/web (pnpm --filter @teambot/web build) or use the installed version."
+  "page.noDashboard.body": "The engine is running but serves no dashboard. Build apps/web (pnpm --filter @teambot/web build) or use the installed version.",
+  "status.working_one": "{count} agent working",
+  "status.working_other": "{count} agents working",
+  "status.waiting_one": "{count} waits for you",
+  "status.waiting_other": "{count} wait for you"
 }

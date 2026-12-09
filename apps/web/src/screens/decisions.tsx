@@ -3,6 +3,7 @@ import { Gavel, History } from "lucide-react";
 import { ChangeRejection, type ChangeLedgerStats, type ChangeRecord } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
+import { resourceLabel } from "../lib/step-log.ts";
 import { Page } from "../app/shell.tsx";
 import { AgentAvatar, EmptyState, ErrorState, EvidenceList, LoadingRows, PageHeader } from "../components/common.tsx";
 import { DecisionCard } from "../components/decision.tsx";
@@ -18,7 +19,7 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
   const agents = useApiQuery("listAgents");
   const agent = agents.data?.find((x) => x.agent.id === c.agentId)?.agent;
   return (
-    <article className="rounded-xl border border-line bg-surface p-4">
+    <article className="rounded-xl border border-line bg-surface p-4 shadow-raised">
       <div className="flex items-start gap-3">
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
@@ -28,10 +29,10 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
             <Badge tone="outline">{t(`changeKind.${c.kind}`)}</Badge>
             {c.rejectionCode ? <Badge tone="neutral">{t(`changeRejection.${c.rejectionCode}`)}</Badge> : null}
             {c.necessity && c.necessity !== "needed" ? <Badge tone="warning">{t(`necessity.${c.necessity}`)}</Badge> : null}
-            <span className="truncate font-mono text-xs text-ink-3">{c.resource}</span>
+            <span className="truncate text-xs text-ink-3" title={c.resource}>{resourceLabel(c.resource)}</span>
           </div>
-          <p className="mt-2 text-sm text-ink">{c.problem}</p>
-          <dl className="mt-2 grid gap-x-6 gap-y-1 text-[13px] sm:grid-cols-2">
+          <p className="mt-2 text-base text-ink">{c.problem}</p>
+          <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
             <div>
               <dt className="inline text-ink-3">{t("changes.expected")}: </dt>
               <dd className="inline text-ink-2">{c.expectedEffect}</dd>
@@ -61,12 +62,12 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
               </div>
             ) : null}
           </dl>
-          {c.rejectionReason ? <p className="mt-2 rounded-lg bg-sunken px-3 py-2 text-[13px] text-ink-2">{t("changes.rejected", { reason: c.rejectionReason })}</p> : null}
-          {c.lesson ? <p className="mt-2 rounded-lg bg-accent-soft px-3 py-2 text-[13px] text-ink">{t("changes.lesson", { lesson: c.lesson })}</p> : null}
+          {c.rejectionReason ? <p className="mt-2 rounded-lg bg-sunken px-3 py-2 text-sm text-ink-2">{t("changes.rejected", { reason: c.rejectionReason })}</p> : null}
+          {c.lesson ? <p className="mt-2 rounded-lg bg-accent-soft px-3 py-2 text-sm text-ink">{t("changes.lesson", { lesson: c.lesson })}</p> : null}
           <details className="mt-2">
             <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink-2">{t("changes.evidenceAndRollback")}</summary>
             <EvidenceList evidence={c.evidence} className="mt-2" />
-            <p className="mt-2 text-[13px] text-ink-2">{t("changes.rollback", { plan: c.rollbackPlan })}</p>
+            <p className="mt-2 text-sm text-ink-2">{t("changes.rollback", { plan: c.rollbackPlan })}</p>
           </details>
         </div>
       </div>
@@ -86,7 +87,7 @@ function ChangeStatsPanel() {
   return (
     <section className="mb-6 rounded-xl border border-line bg-surface p-4" aria-labelledby="change-stats">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="change-stats" className="text-[13px] font-semibold text-ink-2">{t("changes.statsTitle")}</h2>
+        <h2 id="change-stats" className="text-sm font-semibold text-ink-2">{t("changes.statsTitle")}</h2>
         <NativeSelect value={String(days)} onChange={(e) => setDays(Number(e.target.value))} aria-label={t("changes.period")} className="w-auto">
           <option value="30">{t("changes.last30")}</option>
           <option value="90">{t("changes.last90")}</option>
@@ -161,7 +162,7 @@ export function DecisionsScreen() {
           </div>
         </TabsContent>
         <TabsContent value="changes">
-          <p className="mb-4 max-w-2xl text-[13px] text-ink-3">{t("changes.intro")}</p>
+          <p className="mb-4 max-w-2xl text-sm text-ink-3">{t("changes.intro")}</p>
           <ChangeStatsPanel />
           {changes.isError ? <ErrorState error={changes.error} onRetry={() => void changes.refetch()} /> : null}
           {changes.isLoading ? <LoadingRows rows={3} /> : null}

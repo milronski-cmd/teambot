@@ -25,11 +25,11 @@ export function HostPanel({ host }: { host: HostControl }) {
     <section className="rounded-xl border border-line bg-surface p-5" aria-labelledby="host-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="host-title" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+          <h2 id="host-title" className="flex items-center gap-2 text-md font-semibold text-ink">
             <Monitor className="size-4 text-ink-3" aria-hidden="true" />
             {t("computers.hostTitle")}
           </h2>
-          <p className="mt-1 text-[13px] text-ink-2">
+          <p className="mt-1 text-sm text-ink-2">
             {stopped
               ? t("computers.hostStopped", { until: fmt.time(host.stoppedUntil!) })
               : host.state === "free"
@@ -72,7 +72,7 @@ function ComputerCard({ session }: { session: ComputerSession }) {
       <div className="flex items-center gap-3">
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-ink">{agent?.name ?? session.agentId}</p>
+          <p className="text-base font-semibold text-ink">{agent?.name ?? session.agentId}</p>
           <p className="text-xs text-ink-3">
             {t(`computerKind.${session.kind}`)} · {t("computers.since", { when: fmt.relative(session.startedAt) })}
           </p>

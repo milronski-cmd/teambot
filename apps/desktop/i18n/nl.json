@@ -24,8 +24,6 @@
   "status.engine.stopped": "Engine staat uit",
   "status.disconnected": "Geen verbinding met de Engine",
   "status.idle": "Geen agent aan het werk",
-  "status.working": "{count} agent(s) aan het werk",
-  "status.waiting": "{count} wacht(en) op jou",
   "status.pcControl": "{agent} bedient je pc",
   "status.engine.portInUse": "poort {port} is al in gebruik door een ander programma",
   "status.engine.alreadyRunning": "er draait al een TeamBot-engine met deze gegevensmap (op een andere poort?)",
@@ -39,7 +37,7 @@
   "notify.keepsRunning.title": "TeamBot draait door",
   "notify.keepsRunning.body": "Het venster is dicht, je agents werken door. Je vindt TeamBot in het systeemvak.",
   "notify.stopped.title": "Alle agents gestopt",
-  "notify.stopped.body": "{runs} run(s) gestopt, {tasks} taak/taken gepauzeerd. Via het TeamBot-icoon laat je agents weer werken.",
+  "notify.stopped.body": "Gestopte runs: {runs}. Gepauzeerde taken: {tasks}. Via het TeamBot-icoon laat je de agents weer werken.",
   "notify.stopKilled.body": "De Engine reageerde niet en is hard gestopt.",
   "notify.stopFailed.title": "Stoppen is niet gelukt",
   "notify.stopFailed.body": "De Engine is niet bereikbaar: {detail}",
@@ -60,5 +58,9 @@
   "page.failed.title": "De Engine draait niet",
   "page.failed.retry": "Opnieuw proberen",
   "page.noDashboard.title": "Dashboard niet gevonden",
-  "page.noDashboard.body": "De Engine draait, maar levert geen dashboard. Bouw apps/web (pnpm --filter @teambot/web build) of gebruik de geïnstalleerde versie."
+  "page.noDashboard.body": "De Engine draait, maar levert geen dashboard. Bouw apps/web (pnpm --filter @teambot/web build) of gebruik de geïnstalleerde versie.",
+  "status.working_one": "{count} agent aan het werk",
+  "status.working_other": "{count} agents aan het werk",
+  "status.waiting_one": "{count} wacht op jou",
+  "status.waiting_other": "{count} wachten op jou"
 }
