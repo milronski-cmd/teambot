@@ -110,10 +110,10 @@ Vercel bouwt vanuit de root van de repo volgens `vercel.json`: geen installatie,
 `node website/build.mjs`, uitvoermap `website/dist`, en `cleanUrls` zodat de adressen zonder `.html` (canonical,
 sitemap) werken; `/prijzen.html` stuurt door naar `/prijzen` (met de query, dus ook `bank.html` voor TeamBot 4).
 
-Sinds 20 november 2026 slaat het Vercel-project elke push over ("Canceled by Ignored Build Step"), ook een push
-naar `main` die `website/` verandert. Opnieuw automatisch publiceren: in Vercel bij het project › Settings › Git ›
-Ignored Build Step de instelling op *Automatic* zetten. Eenmalig met de hand: Deployments › de laatste deployment van
-`main` › Redeploy.
+Wanneer Vercel bouwt, staat in `ignoreCommand` in `vercel.json` (dat gaat voor de instelling *Ignored Build Step* in
+het Vercel-project): alleen vanaf `main`, en alleen als de push iets verandert in `website/`, `docs/HANDLEIDING.md`,
+`apps/desktop/package.json` (de versie) of `vercel.json`. Anders: "Canceled by Ignored Build Step". Eenmalig met de
+hand publiceren kan in Vercel via Deployments › de laatste deployment van `main` › Redeploy.
 
 - **Headers:** `dist/_headers` (strikte Content-Security-Policy, cachetijden voor `/assets/*` en `/img/*`) werkt op
   Cloudflare Pages en Netlify. **Vercel leest `_headers` niet.** Wil je die headers op Vercel, zet ze dan in een

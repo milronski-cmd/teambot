@@ -4,6 +4,7 @@
   "installCommand": "echo \"website/build.mjs needs no packages\"",
   "buildCommand": "node website/build.mjs",
   "outputDirectory": "website/dist",
+  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" != \"main\" ]; then exit 0; fi; git diff --quiet HEAD^ HEAD -- website docs/HANDLEIDING.md apps/desktop/package.json vercel.json",
   "cleanUrls": true,
   "trailingSlash": false
 }
