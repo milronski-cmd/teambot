@@ -83,7 +83,8 @@ export function request(over: Partial<DriverRunRequest> = {}) {
   return { req, events, permissions, text, usageSum };
 }
 
-export async function waitUntil(check: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+/** Polls until check() holds; the deadline is generous because it only matters when the test fails. */
+export async function waitUntil(check: () => boolean, timeoutMs = 20_000): Promise<boolean> {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (check()) return true;

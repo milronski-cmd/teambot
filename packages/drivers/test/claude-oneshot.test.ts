@@ -18,7 +18,7 @@ function make(env: Record<string, string> = {}, claude: ClaudeCodeOptions = {}) 
   return { driver, log };
 }
 
-describe("claude code driver: one-shot generate", { timeout: 20_000 }, () => {
+describe("claude code driver: one-shot generate", () => {
   it("runs claude -p without tools, MCP servers, settings or a stored session, with the prompt on stdin", async () => {
     const { driver, log } = make();
     const res = await driver.generate!({ system: "You classify tasks.", prompt: "Check the SEO of warmtewijzer.nl", model: "haiku" });
@@ -77,7 +77,7 @@ describe("claude code driver: one-shot generate", { timeout: 20_000 }, () => {
   });
 });
 
-describe("claude code driver: sessions and tools", { timeout: 20_000 }, () => {
+describe("claude code driver: sessions and tools", () => {
   it("loads TeamBot's MCP tools with the session instead of a ToolSearch round trip", async () => {
     const { driver, log } = make();
     await driver.run(request().req);
