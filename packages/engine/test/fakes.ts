@@ -2,22 +2,26 @@ import {
   AgentDefinition,
   newId,
   nowIso,
+  PLATFORM_TOOLS,
+  Task,
   type AgentDefinition as Agent,
   type ChatMessage,
+  type CreateSkillInput,
   type GenerateChunk,
   type GenerateRequest,
   type ModelGateway,
+  type ModelRef,
+  type RecordedCall,
   type SkillMeta,
   type SkillOffer,
   type SkillService,
   type TeamBotEvent,
   type ToolCall,
-  type ToolContext,
+  type ToolCallContext,
   type ToolDescriptor,
   type ToolGate,
   type ToolHandler,
   type ToolResult,
-  Task,
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createAgentRuntime, type EngineDeps, type EngineRuntime } from "../src/index.ts";
@@ -65,12 +69,22 @@ export function tool(id: string, over: Partial<ToolDescriptor> = {}): ToolDescri
   };
 }
 
-/** ToolGate fake: access list "*" or ids, optional deny list and pending-approval list; records calls. */
+const BASE_TOOLS = new Set(Object.entries(PLATFORM_TOOLS).filter(([, t]) => t.base).map(([id]) => id));
+
+/**
+ * ToolGate fake with the v2 contract semantics the engine relies on: base platform tools are always visible,
+ * pending approvals return approvalId and a re-submit with approvalId runs the call, handlers get lookupCall over
+ * the calls of the same run or task. Records every call.
+ */
 export class FakeGate implements ToolGate {
   readonly tools = new Map<string, { d: ToolDescriptor; h: ToolHandler }>();
   readonly calls: ToolCall[] = [];
+  readonly recorded: RecordedCall[] = [];
   readonly denied = new Set<string>();
+  /** toolId -> approvalId: the first call of that tool waits for this approval. */
   readonly pending = new Map<string, string>();
+  readonly searches: string[] = [];
+  private stopped = false;
 
   register(d: ToolDescriptor, h: ToolHandler): void {
     this.tools.set(d.id, { d, h });
@@ -80,24 +94,52 @@ export class FakeGate implements ToolGate {
   }
   toolsFor(agent: Agent): ToolDescriptor[] {
     const allowed = agent.access.tools;
-    return [...this.tools.values()].map((t) => t.d).filter((d) => allowed.includes("*") || allowed.includes(d.id));
+    return [...this.tools.values()].map((t) => t.d).filter((d) => BASE_TOOLS.has(d.id) || allowed.includes("*") || allowed.includes(d.id));
   }
-  async call(call: ToolCall, ctx: Omit<ToolContext, "credentials">): Promise<ToolResult> {
+  search(agent: Agent, query: string, limit = 10): ToolDescriptor[] {
+    this.searches.push(query);
+    const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 1);
+    return this.toolsFor(agent)
+      .filter((d) => d.deferred)
+      .map((d) => ({ d, score: words.filter((w) => `${d.id} ${d.description}`.toLowerCase().includes(w)).length }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit)
+      .map((x) => x.d);
+  }
+  async call(call: ToolCall, ctx: ToolCallContext): Promise<ToolResult> {
     this.calls.push(call);
     const base = { callId: call.id, durationMs: 0, costUsd: 0 };
     const t = this.tools.get(call.toolId);
+    if (this.stopped) return { ...base, ok: false, error: "halted", gate: "denied" };
     if (!t) return { ...base, ok: false, error: "unknown tool", gate: "denied" };
     if (this.denied.has(call.toolId)) return { ...base, ok: false, error: "policy: never", gate: "denied" };
     const approvalId = this.pending.get(call.toolId);
-    if (approvalId) {
-      this.pending.delete(call.toolId);
-      return { ...base, ok: false, error: "waiting for approval", output: { approvalId }, gate: "pending-approval" };
-    }
+    if (approvalId && call.approvalId !== approvalId) return { ...base, ok: false, error: "waiting for approval", gate: "pending-approval", approvalId };
+    const rec: RecordedCall = { id: call.id, toolId: call.toolId, runId: call.runId, ...(call.taskId ? { taskId: call.taskId } : {}), at: call.at, ok: false };
+    this.recorded.push(rec);
     try {
-      return { ...base, ok: true, output: await t.h(call.input, ctx), gate: "allowed" };
+      const output = await t.h(call.input, {
+        ...ctx,
+        ...(call.approvalId ? { approvalId: call.approvalId } : {}),
+        reportCost: () => {},
+        lookupCall: (id) => this.recorded.find((r) => r.id === id && (r.runId === call.runId || (r.taskId !== undefined && r.taskId === call.taskId))),
+      });
+      rec.ok = true;
+      return { ...base, ok: true, output, gate: "allowed" };
     } catch (err) {
       return { ...base, ok: false, error: err instanceof Error ? err.message : String(err), gate: "allowed" };
     }
+  }
+  stopAll(): { aborted: number } {
+    this.stopped = true;
+    return { aborted: 0 };
+  }
+  resumeAll(): void {
+    this.stopped = false;
+  }
+  halted(): boolean {
+    return this.stopped;
   }
 }
 
@@ -112,36 +154,47 @@ export const callTool = (toolId: string, input: Record<string, unknown> = {}, ca
   { type: "tool-call", callId, toolId, input },
   { type: "finish", reason: "tool-calls", usage: usage(), model: "anthropic:test-model" },
 ];
+export const callTools = (...calls: [string, Record<string, unknown>][]): GenerateChunk[] => [
+  ...calls.map(([toolId, input]): GenerateChunk => ({ type: "tool-call", callId: newId("call"), toolId, input })),
+  { type: "finish", reason: "tool-calls", usage: usage(), model: "anthropic:test-model" },
+];
 
-/** ModelGateway fake that plays a script of steps and records every request. */
+/** An error as the ModelGateway throws it (ModelErrorInfo). */
+export function modelError(code: string, extra: Record<string, unknown> = {}): Error {
+  return Object.assign(new Error(`model error: ${code}`), { code, ...extra });
+}
+
+/** ModelGateway fake that plays a script of steps and records every request. A step may be an Error to throw. */
 export class ScriptedModel implements ModelGateway {
   readonly requests: GenerateRequest[] = [];
-  private readonly steps: Step[];
-  failModels = new Set<string>();
+  private readonly steps: (Step | Error)[];
+  roles = new Map<string, ModelRef>();
 
-  constructor(steps: Step[]) {
+  constructor(steps: (Step | Error)[]) {
     this.steps = [...steps];
   }
 
   async *stream(req: GenerateRequest): AsyncIterable<GenerateChunk> {
     this.requests.push({ ...req, messages: structuredClone(req.messages) });
-    if (req.model && this.failModels.has(req.model)) throw new Error(`provider down: ${req.model}`);
     const step = this.steps.shift();
     if (!step) throw new Error("script exhausted");
+    if (step instanceof Error) throw step;
     const chunks = typeof step === "function" ? await step(req) : step;
     for (const c of chunks) {
       req.signal?.throwIfAborted();
-      yield c.type === "finish" && req.model ? { ...c, model: req.model } : c;
+      yield c;
     }
   }
   async generate(): Promise<never> {
     throw new Error("not used");
   }
-  async embed(): Promise<number[][]> {
-    return [];
+  async embed() {
+    return { vectors: [], model: "test:embed" };
   }
-  async resolve(): Promise<string> {
-    return "anthropic:test-model";
+  async resolve(role: string): Promise<ModelRef> {
+    const ref = this.roles.get(role);
+    if (!ref) throw modelError("no-model-for-role", { role });
+    return ref;
   }
   async status() {
     return [];
@@ -155,8 +208,9 @@ export class ScriptedModel implements ModelGateway {
 export class FakeSkills implements SkillService {
   readonly metas = new Map<string, SkillMeta>();
   readonly bodies = new Map<string, string>();
-  readonly loads: { skillId: string; runId: string }[] = [];
+  readonly loads: { skillId: string; runId: string; agentId?: string; version: string; at: string }[] = [];
   readonly feedbacks: unknown[] = [];
+  readonly outcomes: { runId: string; outcome: string }[] = [];
   offerValue: SkillOffer = { required: [], fixed: [], suggested: [] };
   requiredFor = new Map<string, string[]>();
   failLoad = new Set<string>();
@@ -189,10 +243,16 @@ export class FakeSkills implements SkillService {
   async offer(_agent: Agent, task: { type: string; text: string }): Promise<SkillOffer> {
     return { ...this.offerValue, required: [...new Set([...this.offerValue.required, ...(this.requiredFor.get(task.type) ?? [])])] };
   }
-  async load(skillId: string, runId: string) {
+  async load(skillId: string, runId: string, agentId?: string) {
     if (this.failLoad.has(skillId) || !this.bodies.has(skillId)) throw new Error(`skill ${skillId} not found`);
-    this.loads.push({ skillId, runId });
+    this.loads.push({ skillId, runId, ...(agentId ? { agentId } : {}), version: "1.0.0", at: nowIso() });
     return { body: this.bodies.get(skillId) ?? "", references: [], version: "1.0.0" };
+  }
+  async body(skillId: string) {
+    return this.bodies.get(skillId) ?? "";
+  }
+  loadsForRun(runId: string) {
+    return this.loads.filter((l) => l.runId === runId).map((l) => ({ skillId: l.skillId, version: l.version, at: l.at }));
   }
   assertRequiredLoaded(taskType: string, runId: string): { ok: true } | { ok: false; missing: string[] } {
     const loaded = new Set(this.loads.filter((l) => l.runId === runId).map((l) => l.skillId));
@@ -203,13 +263,22 @@ export class FakeSkills implements SkillService {
     this.feedbacks.push(f);
     return { ...f, id: newId("skf"), at: nowIso() };
   }
+  recordOutcome(runId: string, outcome: string): void {
+    this.outcomes.push({ runId, outcome });
+  }
   stats() {
     return [];
   }
   async install(): Promise<never> {
     throw new Error("not used");
   }
+  async create(_input: CreateSkillInput): Promise<never> {
+    throw new Error("not used");
+  }
   async proposeVersion(): Promise<never> {
+    throw new Error("not used");
+  }
+  async act(): Promise<never> {
     throw new Error("not used");
   }
   async curate() {
@@ -227,9 +296,9 @@ export interface Harness {
   types: (runId?: string) => string[];
 }
 
-export function harness(steps: Step[], extra: Partial<EngineDeps> = {}): Harness {
-  const db = Db.memory();
-  const bus = new EventLog(db);
+export function harness(steps: (Step | Error)[], extra: Partial<EngineDeps> = {}): Harness {
+  const db = (extra.db as Db | undefined) ?? Db.memory();
+  const bus = (extra.bus as EventLog | undefined) ?? new EventLog(db);
   const events: TeamBotEvent[] = [];
   bus.subscribe((e) => events.push(e));
   const gate = (extra.tools as FakeGate | undefined) ?? new FakeGate();
@@ -247,6 +316,13 @@ export function lastToolResult(req: GenerateRequest): unknown {
   const tool = [...req.messages].reverse().find((m) => m.role === "tool");
   const part = tool?.parts.find((p) => p.type === "tool-result");
   return part && part.type === "tool-result" ? part.output : undefined;
+}
+
+/** callId of the last tool result in the request (the engine's ToolCall id). */
+export function lastCallId(req: GenerateRequest): string | undefined {
+  const tool = [...req.messages].reverse().find((m) => m.role === "tool");
+  const part = tool?.parts.find((p) => p.type === "tool-result");
+  return part && part.type === "tool-result" ? part.callId : undefined;
 }
 
 export function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {

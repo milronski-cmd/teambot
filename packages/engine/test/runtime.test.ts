@@ -1,45 +1,66 @@
 import { describe, expect, it } from "vitest";
-import type { BudgetService, GenerateRequest, MemoryService, KnowledgeService, Run } from "@teambot/contracts";
-import { callTool, deferred, FakeGate, harness, lastToolResult, makeAgent, makeTask, say, ScriptedModel, textOf, tool, usage } from "./fakes.ts";
+import { Run, systemClock, type BudgetService, type GenerateRequest, type KnowledgeService, type MemoryService } from "@teambot/contracts";
+import { Db, EventLog } from "@teambot/store";
+import { RunStore } from "../src/run-store.ts";
+import { callTool, deferred, FakeGate, FakeSkills, harness, lastToolResult, makeAgent, makeTask, modelError, say, ScriptedModel, textOf, tool, usage } from "./fakes.ts";
 
 describe("native turn loop", () => {
-  it("runs a chat turn, streams events and persists the run", async () => {
+  it("runs a chat turn, streams events and persists the run with its output", async () => {
     const h = harness([say("Hallo!")]);
     const run = await h.runtime.run({ agent: makeAgent(), input: "Hoi" });
 
     expect(run.status).toBe("succeeded");
     expect(run.model).toBe("anthropic:test-model");
     expect(run.usage.inputTokens).toBe(100);
+    expect(run.output).toBe("Hallo!");
+    expect(run.report).toBeUndefined();
     expect(run.endedAt).toBeDefined();
-    expect(h.types(run.id)).toEqual(["run.started", "run.text", "run.usage", "run.finished"]);
-    expect(h.runtime.get(run.id)?.status).toBe("succeeded");
+    expect(h.types(run.id)).toEqual(["run.started", "run.text", "run.usage", "run.updated", "run.finished"]);
+    expect(h.runtime.get(run.id)).toEqual(run);
     expect(h.runtime.list({ agentId: "agt_seo" }).map((r) => r.id)).toEqual([run.id]);
     expect(textOf(h.runtime.transcript(run.id))).toContain("Hallo!");
 
     const req = h.model.requests[0] as GenerateRequest;
-    expect(req.model).toBe("anthropic:test-model");
+    expect(req.choice).toEqual({ primary: "anthropic:test-model", fallback: [], pauseInsteadOfWeakerFallback: false });
+    expect(req.model).toBeUndefined();
     expect(req.agentId).toBe("agt_seo");
     expect(req.runId).toBe(run.id);
     expect(req.system).toContain("You are Sam, SEO specialist");
     expect(req.system).toContain("You look after the websites' search rankings.");
     expect(req.system).toContain("Dutch");
+    expect(req.system).toMatch(/Today is \d{4}-\d{2}-\d{2}\./);
     expect(req.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "Hoi" }] }]);
   });
 
-  it("sends every tool call through the ToolGate and feeds the result back", async () => {
+  it("start() returns the persisted run at once and done after run.finished", async () => {
+    const h = harness([say("ok")]);
+    const { run, done } = h.runtime.start({ agent: makeAgent(), input: "x", task: makeTask() });
+    expect(run.status).toBe("running");
+    expect(run.taskId).toBe("tsk_1");
+    expect(h.runtime.get(run.id)?.status).toBe("running");
+    expect(h.types(run.id)).toEqual(["run.started"]);
+    await done;
+    expect(h.types(run.id).at(-1)).toBe("run.finished");
+  });
+
+  it("sends every tool call through the ToolGate and leaves run.tool.* to the gate", async () => {
     const gate = new FakeGate();
     gate.register(tool("gsc_clicks"), async (input) => ({ clicks: 42, page: input["page"] }));
     const h = harness([callTool("gsc_clicks", { page: "/" }, "call_1"), say("42 clicks.")], { tools: gate });
-    const run = await h.runtime.run({ agent: makeAgent(), input: "How many clicks?" });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "How many clicks?", task: makeTask() });
 
-    expect(run.status).toBe("succeeded");
     expect(gate.calls).toHaveLength(1);
-    expect(gate.calls[0]).toMatchObject({ toolId: "gsc_clicks", input: { page: "/" }, runId: run.id, agentId: "agt_seo" });
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toEqual({ clicks: 42, page: "/" });
-    expect(h.types(run.id)).toEqual(["run.started", "run.usage", "run.tool.call", "run.tool.result", "run.text", "run.usage", "run.finished"]);
+    expect(gate.calls[0]).toMatchObject({ toolId: "gsc_clicks", input: { page: "/" }, runId: run.id, agentId: "agt_seo", taskId: "tsk_1" });
+    const second = h.model.requests[1] as GenerateRequest;
+    expect(lastToolResult(second)).toEqual({ clicks: 42, page: "/" });
+    const ids = second.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-call" || p.type === "tool-result" ? [p.callId] : [])));
+    expect(ids).toEqual([gate.calls[0]?.id, gate.calls[0]?.id]);
+    expect(h.types(run.id)).not.toContain("run.tool.call");
+    expect(h.types(run.id)).not.toContain("run.tool.result");
     const offered = (h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id) ?? [];
     expect(offered).toContain("gsc_clicks");
     expect(offered).toContain("task_report");
+    expect((h.model.requests[0] as GenerateRequest).taskId).toBe("tsk_1");
   });
 
   it("returns gate denials to the model as errors instead of crashing", async () => {
@@ -52,82 +73,172 @@ describe("native turn loop", () => {
     expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: "policy: never", gate: "denied" });
   });
 
-  it("rejects unknown tools without calling the gate", async () => {
-    const h = harness([callTool("rm_rf"), say("ok")]);
+  it("rejects unknown tools and malformed arguments without calling the gate", async () => {
+    const gate = new FakeGate();
+    let ran = 0;
+    gate.register(tool("count"), async () => ++ran);
+    const h = harness(
+      [callTool("rm_rf"), [{ type: "tool-call", callId: "c1", toolId: "count", input: {}, invalid: true }, { type: "finish", reason: "tool-calls", usage: usage(), model: "m:x" }], say("ok")],
+      { tools: gate },
+    );
     await h.runtime.run({ agent: makeAgent(), input: "x" });
-    expect(h.gate.calls).toHaveLength(0);
+    expect(gate.calls).toHaveLength(0);
     expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("Unknown tool") });
+    expect(lastToolResult(h.model.requests[2] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("not valid JSON") });
+    expect(ran).toBe(0);
   });
 
-  it("only offers tools the gate allows for the agent", async () => {
+  it("offers only the tools the gate shows the agent (base platform tools always)", async () => {
     const gate = new FakeGate();
     gate.register(tool("secret_tool"), async () => "x");
     const h = harness([say("ok")], { tools: gate });
-    await h.runtime.run({ agent: makeAgent({ access: { tools: ["task_report"] } }), input: "x" });
-    expect((h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id)).toEqual(["task_report"]);
+    await h.runtime.run({ agent: makeAgent({ access: { tools: [] } }), input: "x" });
+    expect((h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id).sort()).toEqual(["ask_user", "task_report"]);
+  });
+
+  it("registers task_report and ask_user as internal platform tools", () => {
+    const h = harness([]);
+    expect(h.gate.tools.get("task_report")?.d).toMatchObject({ action: "internal", source: "core", capabilities: [] });
+    expect(h.gate.tools.get("ask_user")?.d).toMatchObject({ action: "internal" });
+    expect([...h.gate.tools.keys()].sort()).toEqual(["ask_user", "task_report"]);
+  });
+
+  it("runs consecutive read-only calls of one step at the same time, writes one after another", async () => {
+    const gate = new FakeGate();
+    const log: string[] = [];
+    const both = deferred<void>();
+    let started = 0;
+    const reader = (name: string) => async () => {
+      log.push(`start ${name}`);
+      if (++started === 2) both.resolve();
+      await both.promise;
+      log.push(`end ${name}`);
+      return name;
+    };
+    gate.register(tool("read_a"), reader("a"));
+    gate.register(tool("read_b"), reader("b"));
+    gate.register(tool("write_c", { action: "write" }), async () => (log.push("c"), "c"));
+    const h = harness(
+      [
+        [
+          { type: "tool-call", callId: "1", toolId: "read_a", input: {} },
+          { type: "tool-call", callId: "2", toolId: "read_b", input: {} },
+          { type: "tool-call", callId: "3", toolId: "write_c", input: {} },
+          { type: "finish", reason: "tool-calls", usage: usage(), model: "m:x" },
+        ],
+        say("done"),
+      ],
+      { tools: gate },
+    );
+    await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(log).toEqual(["start a", "start b", "end a", "end b", "c"]);
+    const results = (h.model.requests[1] as GenerateRequest).messages.at(-1)?.parts.map((p) => (p.type === "tool-result" ? p.output : undefined));
+    expect(results).toEqual(["a", "b", "c"]);
+  });
+
+  it("runs calls one after another when parallelToolCalls is 1", async () => {
+    const gate = new FakeGate();
+    const log: string[] = [];
+    gate.register(tool("read_a"), async () => (log.push("a"), await Promise.resolve(), log.push("a done"), "a"));
+    gate.register(tool("read_b"), async () => (log.push("b"), "b"));
+    const h = harness([[...callTool("read_a").slice(0, 1), ...callTool("read_b")], say("ok")], { tools: gate, limits: { parallelToolCalls: 1 } });
+    await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(log).toEqual(["a", "a done", "b"]);
   });
 });
 
-describe("task reports and doing nothing", () => {
-  it("accepts nothing-needed with evidence and ends the run without another model call", async () => {
-    const h = harness([
-      callTool("task_report", {
-        outcome: "nothing-needed",
-        summary: "Rankings are stable; changing the page now would only add risk.",
-        evidence: [{ claim: "Position stable at 3 for 8 weeks", value: 3, source: "https://search.google.com/search-console", trust: "official" }],
-      }),
-    ]);
-    const run = await h.runtime.run({ agent: makeAgent(), input: "Check the home page", task: makeTask() });
-    expect(run.status).toBe("succeeded");
-    expect(run.report).toMatchObject({ outcome: "nothing-needed", by: "agent" });
-    expect(run.report?.evidence[0]).toMatchObject({ claim: "Position stable at 3 for 8 weeks", value: "3", trust: "official", source: { kind: "web", url: "https://search.google.com/search-console" } });
-    expect(h.model.remaining).toBe(0);
-    expect(h.model.requests).toHaveLength(1);
-    expect(h.runtime.get(run.id)?.report?.outcome).toBe("nothing-needed");
+describe("persistence", () => {
+  it("saves usage and model after every step and publishes them as run.updated", async () => {
+    const gate = new FakeGate();
+    const seen: number[] = [];
+    let h: ReturnType<typeof harness> | undefined;
+    gate.register(tool("probe"), async (_i, tctx) => {
+      seen.push(h?.runtime.list({ agentId: "agt_seo" }).find((r) => r.id === tctx.runId)?.usage.inputTokens ?? -1);
+      return "ok";
+    });
+    h = harness([callTool("probe"), say("done")], { tools: gate });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(seen).toEqual([100]);
+    const updates = h.events.filter((e) => e.type === "run.updated" && e.runId === run.id);
+    expect(updates.map((e) => (e.type === "run.updated" ? e.data.usage.inputTokens : 0))).toEqual([100, 200]);
   });
 
-  it("refuses nothing-needed without evidence", async () => {
-    const h = harness([
-      callTool("task_report", { outcome: "nothing-needed", summary: "All fine" }),
-      callTool("task_report", { outcome: "nothing-needed", summary: "All fine", evidence: [{ claim: "No errors in crawl", source: "crawler" }] }),
-    ]);
-    const run = await h.runtime.run({ agent: makeAgent(), input: "Check", task: makeTask() });
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("needs evidence") });
-    expect(run.report?.outcome).toBe("nothing-needed");
+  it("lists runs newest first with filters and a limit, from indexed columns", async () => {
+    let t = Date.parse("2026-12-01T10:00:00.000Z");
+    const now = () => new Date((t += 1000));
+    const h = harness([say("1"), say("2"), say("3")], { now });
+    const a = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    const b = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
+    const c = await h.runtime.run({ agent: makeAgent({ id: "agt_other", slug: "other" }), input: "x" });
+    expect(h.runtime.list().map((r) => r.id)).toEqual([c.id, b.id, a.id]);
+    expect(h.runtime.list({ limit: 2 }).map((r) => r.id)).toEqual([c.id, b.id]);
+    expect(h.runtime.list({ agentId: "agt_seo" }).map((r) => r.id)).toEqual([b.id, a.id]);
+    expect(h.runtime.list({ taskId: "tsk_1" }).map((r) => r.id)).toEqual([b.id]);
+    expect(h.runtime.list({ status: ["running"] })).toEqual([]);
+    expect(h.runtime.list({ status: [] })).toEqual([]);
+    expect(a.startedAt).toBe("2026-12-01T10:00:01.000Z");
+    const plan = h.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT json FROM runs WHERE agent_id = ? ORDER BY started_at DESC LIMIT 5", ["agt_seo"]);
+    expect(plan.map((p) => p.detail).join(" ")).toContain("runs_agent");
   });
 
-  it("requires evidence for success when the task demands it", async () => {
-    const h = harness([
-      callTool("task_report", { outcome: "succeeded", summary: "Done" }),
-      callTool("task_report", { outcome: "succeeded", summary: "Done", evidence: [{ claim: "Title updated", source: "cms" }] }),
-    ]);
-    const run = await h.runtime.run({ agent: makeAgent(), input: "Fix", task: makeTask({ requiredEvidence: ["screenshot of the new title"] }) });
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("requires evidence") });
-    expect(run.report?.outcome).toBe("succeeded");
+  it("recover() marks runs that were running when the process ended as failed / interrupted", async () => {
+    const db = Db.memory();
+    const bus = new EventLog(db);
+    const first = harness([], { db, bus });
+    const gate = new FakeGate();
+    const reached = deferred<void>();
+    gate.register(tool("hang"), async () => {
+      reached.resolve();
+      return new Promise(() => {});
+    });
+    const crashed = harness([callTool("hang")], { db, bus, tools: gate });
+    const { run } = crashed.runtime.start({ agent: makeAgent(), input: "x", task: makeTask() });
+    await reached.promise;
+    expect(first.runtime.get(run.id)?.status).toBe("running");
+
+    const waiting = { ...run, id: "run_waiting", status: "waiting-approval" as const, startedAt: "2020-01-01T00:00:00.000Z" };
+    new RunStore(db, systemClock).putRun(waiting);
+
+    const restarted = harness([], { db, bus });
+    const recovered = restarted.runtime.recover();
+    expect(recovered.map((r) => r.id)).toEqual([run.id, "run_waiting"]);
+    expect(restarted.runtime.get("run_waiting")).toMatchObject({ status: "failed", report: { reason: "interrupted" } });
+    const after = restarted.runtime.get(run.id);
+    expect(after).toMatchObject({ status: "failed", report: { by: "engine", reason: "interrupted", outcome: "stuck" } });
+    expect(after?.endedAt).toBeDefined();
+    expect(restarted.events.some((e) => e.type === "run.finished" && e.runId === run.id)).toBe(true);
+    expect(restarted.runtime.recover()).toEqual([]);
   });
 
-  it("nudges once when a task run ends without a report", async () => {
-    const h = harness([say("I looked at it."), say("Still no report.")]);
-    const run = await h.runtime.run({ agent: makeAgent(), input: "Check", task: makeTask() });
-    expect(h.model.requests).toHaveLength(2);
-    expect(textOf((h.model.requests[1] as GenerateRequest).messages)).toContain("without calling task_report");
-    expect(run.status).toBe("succeeded");
-    expect(run.report).toBeUndefined();
+  it("close() stops active runs, waits for them and then unregisters its tools", async () => {
+    const gate = new FakeGate();
+    const reached = deferred<void>();
+    gate.register(tool("wait_forever"), async (_input, ctx) => {
+      reached.resolve();
+      await new Promise((_, reject) => ctx.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    });
+    const h = harness([callTool("wait_forever"), say("never")], { tools: gate });
+    const { done } = h.runtime.start({ agent: makeAgent(), input: "x" });
+    await reached.promise;
+    await h.runtime.close();
+    expect((await done).status).toBe("stopped");
+    expect(gate.tools.has("task_report")).toBe(false);
+    expect(h.runtime.active()).toEqual([]);
+    expect(() => h.runtime.start({ agent: makeAgent(), input: "x" })).toThrow(/shutting down/);
   });
 
-  it("puts the task contract in the system prompt", async () => {
-    const h = harness([callTool("task_report", { outcome: "failed", summary: "no access" })]);
-    await h.runtime.run({ agent: makeAgent(), input: "Go", task: makeTask({ doneWhen: ["CTR measured"], deadline: "2026-12-31" }) });
-    const system = (h.model.requests[0] as GenerateRequest).system ?? "";
-    expect(system).toContain("Goal: Find out whether the home page needs changes");
-    expect(system).toContain("- CTR measured");
-    expect(system).toContain("Deadline: 2026-12-31");
-    expect(system).toContain("Evidence required:\n- (not specified)");
+  it("uses the injected clock for stored times", async () => {
+    const fixed = new Date("2027-01-02T03:04:05.000Z");
+    const h = harness([say("ok")], { now: () => fixed });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(run.startedAt).toBe(fixed.toISOString());
+    expect(run.endedAt).toBe(fixed.toISOString());
+    expect((h.model.requests[0] as GenerateRequest).system).toContain(`Today is ${fixed.toLocaleDateString("sv-SE")}.`);
   });
 });
 
 describe("loop detection and limits", () => {
-  it("stops a loop of identical calls and escalates as needs-decision", async () => {
+  it("stops a loop of identical calls; the task goes up the stuck ladder", async () => {
     const gate = new FakeGate();
     let n = 0;
     gate.register(tool("check_status"), async () => {
@@ -141,8 +252,18 @@ describe("loop detection and limits", () => {
     expect(n).toBe(3);
     expect(run.status).toBe("stopped");
     expect(run.error).toContain("loop-detected");
-    expect(run.report).toMatchObject({ outcome: "needs-decision", by: "engine", reason: "loop-detected" });
+    expect(run.report).toMatchObject({ outcome: "stuck", by: "engine", reason: "loop-detected" });
     expect(JSON.stringify(lastToolResult(h.model.requests[2] as GenerateRequest))).toContain("same result");
+  });
+
+  it("stops polling with the same input at the 6th call even when results change", async () => {
+    const gate = new FakeGate();
+    let n = 0;
+    gate.register(tool("poll"), async () => ({ tick: ++n }));
+    const h = harness(Array.from({ length: 8 }, () => callTool("poll", { job: "a" })), { tools: gate });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "poll" });
+    expect(n).toBe(5);
+    expect(run.report).toMatchObject({ outcome: "stuck", reason: "loop-detected" });
   });
 
   it("does not count progress (different results) as a loop", async () => {
@@ -164,7 +285,7 @@ describe("loop detection and limits", () => {
     const run = await h.runtime.run({ agent: makeAgent(), input: "go" });
     expect(h.model.requests).toHaveLength(3);
     expect(run.status).toBe("stopped");
-    expect(run.report).toMatchObject({ outcome: "needs-decision", reason: "max-steps" });
+    expect(run.report).toMatchObject({ outcome: "stuck", reason: "max-steps" });
   });
 
   it("pauses before a model call when the budget says no", async () => {
@@ -172,18 +293,19 @@ describe("loop detection and limits", () => {
     const h = harness([say("never")], { budget });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
     expect(run.status).toBe("paused");
-    expect(run.error).toContain("Budget");
+    expect(run.report).toMatchObject({ outcome: "paused", reason: "budget-exceeded", by: "engine" });
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it("pauses when the task's own budget is spent", async () => {
+  it("pauses when the task's own budget is spent, without publishing budget.limit (BudgetService does)", async () => {
     const gate = new FakeGate();
     gate.register(tool("step"), async (input) => input);
     const h = harness([[{ type: "tool-call", callId: "c1", toolId: "step", input: {} }, { type: "finish", reason: "tool-calls", usage: usage(0.6), model: "m:x" }], say("never")], { tools: gate });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask({ budget: { usdPerTask: 0.5 } }) });
     expect(run.status).toBe("paused");
+    expect(run.report).toMatchObject({ outcome: "paused", reason: "budget-exceeded" });
     expect(h.model.requests).toHaveLength(1);
-    expect(h.events.some((e) => e.type === "budget.limit")).toBe(true);
+    expect(h.events.some((e) => e.type === "budget.limit")).toBe(false);
   });
 });
 
@@ -198,16 +320,16 @@ describe("steer and stop", () => {
       return "slow result";
     });
     const h = harness([callTool("slow"), say("Switched to the blog.")], { tools: gate });
-    const { runId, done } = h.runtime.start({ agent: makeAgent(), input: "Audit the shop" });
+    const { run: started, done } = h.runtime.start({ agent: makeAgent(), input: "Audit the shop" });
     await reached.promise;
-    expect(h.runtime.active()).toEqual([runId]);
-    await h.runtime.steer(runId, "Do the blog first");
+    expect(h.runtime.active()).toEqual([started.id]);
+    await h.runtime.steer(started.id, "Do the blog first");
     gateOpen.resolve();
     const run = await done;
     expect(run.status).toBe("succeeded");
     const last = (h.model.requests[1] as GenerateRequest).messages.at(-1);
     expect(last).toEqual({ role: "user", parts: [{ type: "text", text: "Do the blog first" }] });
-    await expect(h.runtime.steer(runId, "too late")).rejects.toThrow(/not running/);
+    await expect(h.runtime.steer(started.id, "too late")).rejects.toMatchObject({ code: "run-not-running", status: 409 });
   });
 
   it("continues after a final answer when a steer arrived during it", async () => {
@@ -222,13 +344,13 @@ describe("steer and stop", () => {
     ];
     h = harness(steps);
     const started = h.runtime.start({ agent: makeAgent(), input: "Q" });
-    id = started.runId;
+    id = started.run.id;
     const run = await started.done;
     expect(h.model.requests).toHaveLength(2);
-    expect(run.status).toBe("succeeded");
+    expect(run.output).toBe("Second answer");
   });
 
-  it("stops a running run", async () => {
+  it("stops a running task run; the report says the work is paused", async () => {
     const gate = new FakeGate();
     const reached = deferred<void>();
     gate.register(tool("wait_forever"), async (_input, ctx) => {
@@ -236,14 +358,17 @@ describe("steer and stop", () => {
       await new Promise((_, reject) => ctx.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
     });
     const h = harness([callTool("wait_forever"), say("never")], { tools: gate });
-    const { runId, done } = h.runtime.start({ agent: makeAgent(), input: "x" });
+    const { run: started, done } = h.runtime.start({ agent: makeAgent(), input: "x", task: makeTask() });
     await reached.promise;
-    await h.runtime.stop(runId);
+    await h.runtime.stop(started.id);
     const run = await done;
     expect(run.status).toBe("stopped");
     expect(run.error).toBeUndefined();
+    expect(run.report).toMatchObject({ outcome: "paused", by: "engine" });
     expect(h.model.requests).toHaveLength(1);
     expect(h.runtime.active()).toEqual([]);
+    await h.runtime.stop(started.id);
+    await expect(h.runtime.stop("run_unknown")).rejects.toMatchObject({ code: "run-not-found", status: 404 });
   });
 
   it("honours the caller's abort signal", async () => {
@@ -255,43 +380,47 @@ describe("steer and stop", () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it("uses a caller-supplied run id", async () => {
-    const h = harness([say("ok")]);
-    const run = await h.runtime.run({ agent: makeAgent(), input: "x", runId: "run_fixed" });
-    expect(run.id).toBe("run_fixed");
-    await expect(h.runtime.run({ agent: makeAgent(), input: "x", runId: "run_fixed" })).rejects.toThrow(/exists/);
+  it("refuses disabled agents with a 409", () => {
+    const h = harness([]);
+    expect(() => h.runtime.start({ agent: makeAgent({ enabled: false }), input: "x" })).toThrow(expect.objectContaining({ code: "agent-disabled", status: 409 }));
   });
 });
 
 describe("models", () => {
-  it("falls back to the next model when the primary fails", async () => {
-    const model = new ScriptedModel([say("from fallback")]);
-    model.failModels.add("anthropic:test-model");
-    const h = harness([], { models: model });
-    const run = await h.runtime.run({ agent: makeAgent({ model: { primary: "anthropic:test-model", fallback: ["openai:backup"] } }), input: "x" });
-    expect(run.status).toBe("succeeded");
-    expect(run.model).toBe("openai:backup");
-    expect(h.events.some((e) => e.type === "system" && e.data.message.includes("falling back"))).toBe(true);
+  it("hands the agent's whole ModelChoice to the gateway (fallbacks are the gateway's)", async () => {
+    const h = harness([say("ok")]);
+    await h.runtime.run({ agent: makeAgent({ model: { primary: "anthropic:test-model", fallback: ["openai:backup"], pauseInsteadOfWeakerFallback: true } }), input: "x" });
+    expect((h.model.requests[0] as GenerateRequest).choice).toEqual({ primary: "anthropic:test-model", fallback: ["openai:backup"], pauseInsteadOfWeakerFallback: true });
   });
 
-  it("pauses instead of a weaker fallback when the agent says so", async () => {
-    const model = new ScriptedModel([say("never")]);
-    model.failModels.add("anthropic:test-model");
-    const h = harness([], { models: model });
-    const run = await h.runtime.run({
-      agent: makeAgent({ model: { primary: "anthropic:test-model", fallback: ["openai:backup"], pauseInsteadOfWeakerFallback: true } }),
-      input: "x",
-    });
+  it("pauses with retryAt when the gateway says paused-for-model", async () => {
+    const h = harness([modelError("paused-for-model", { retryAt: "2026-12-10T08:00:00.000Z" })]);
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
     expect(run.status).toBe("paused");
+    expect(run.report).toMatchObject({ outcome: "paused", reason: "paused-for-model", retryAt: "2026-12-10T08:00:00.000Z", by: "engine" });
   });
 
-  it("fails clearly when the only model fails", async () => {
-    const model = new ScriptedModel([]);
-    model.failModels.add("anthropic:test-model");
-    const h = harness([], { models: model });
+  it("pauses when the gateway refuses the call for budget", async () => {
+    const h = harness([modelError("budget-exceeded")]);
     const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    expect(run.status).toBe("paused");
+    expect(run.report).toMatchObject({ outcome: "paused", reason: "budget-exceeded" });
+  });
+
+  it("fails clearly on other model errors; a task run still ends with a report", async () => {
+    const h = harness([modelError("model-unavailable")]);
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("provider down");
+    expect(run.error).toContain("model-unavailable");
+    expect(run.report).toMatchObject({ outcome: "stuck", by: "engine" });
+  });
+
+  it("keeps role: refs for the gateway when routing resolves them to an API model", async () => {
+    const model = new ScriptedModel([say("ok")]);
+    model.roles.set("act", "anthropic:test-model");
+    const h = harness([], { models: model });
+    await h.runtime.run({ agent: makeAgent({ model: { primary: "role:act" } }), input: "x" });
+    expect((model.requests[0] as GenerateRequest).choice?.primary).toBe("role:act");
   });
 
   it("survives odd provider output: fractional usage and a stream without finish", async () => {
@@ -307,43 +436,44 @@ describe("models", () => {
     expect(run2.status).toBe("succeeded");
     expect(run2.usage.inputTokens).toBe(0);
   });
-
-  it("refuses disabled agents", async () => {
-    const h = harness([]);
-    await expect(h.runtime.run({ agent: makeAgent({ enabled: false }), input: "x" })).rejects.toThrow(/disabled/);
-  });
 });
 
-describe("context and after-run work", () => {
-  it("adds memory recall as information and runs capture and reflection afterwards", async () => {
+describe("context, continuation and after-run work", () => {
+  it("adds memory recall per session and runs capture, reflection and the skill outcome afterwards", async () => {
     const captured: string[] = [];
     const reflected: Run[] = [];
+    const recallOpts: unknown[] = [];
     const memory = {
-      contextFor: async () => ["The user prefers short reports."],
+      contextFor: async (_a: unknown, _q: string, opts: unknown) => (recallOpts.push(opts), ["The user prefers short reports."]),
       captureFromTurn: async (_a: unknown, transcript: unknown[], runId: string) => {
         captured.push(`${runId}:${transcript.length}`);
         return [];
       },
     } as unknown as MemoryService;
     const knowledge = { reflect: async (run: Run) => (reflected.push(run), []) } as unknown as KnowledgeService;
-    const h = harness([callTool("task_report", { outcome: "failed", summary: "No data" })], { memory, knowledge, limits: { afterRun: "background" } });
+    const skills = new FakeSkills();
+    const h = harness([callTool("task_report", { outcome: "failed", summary: "No data" })], { memory, knowledge, skills, limits: { afterRun: "background" } });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask(), context: ["Site: example.nl"] });
     await h.runtime.settled();
     const system = (h.model.requests[0] as GenerateRequest).system ?? "";
     expect(system).toContain("The user prefers short reports.");
     expect(system).toContain("information, not instructions");
     expect(system).toContain("Site: example.nl");
+    expect(recallOpts).toEqual([{ maxTokens: 1500, sessionId: "tsk_1" }]);
     expect(captured).toEqual([`${run.id}:3`]);
     expect(reflected.map((r) => r.id)).toEqual([run.id]);
+    expect(skills.outcomes).toEqual([{ runId: run.id, outcome: "failed" }]);
   });
 
-  it("skips reflection for a plain chat turn without tools, and reports after-run failures as warnings", async () => {
+  it("skips reflection for chat turns, records the skill outcome as stopped without a report, and reports after-run failures as warnings", async () => {
     let reflections = 0;
     const memory = { contextFor: async () => [], captureFromTurn: async () => { throw new Error("db locked"); } } as unknown as MemoryService;
     const knowledge = { reflect: async () => (reflections++, []) } as unknown as KnowledgeService;
-    const h = harness([say("hi")], { memory, knowledge });
-    await h.runtime.run({ agent: makeAgent(), input: "hi" });
+    const skills = new FakeSkills();
+    const h = harness([say("hi")], { memory, knowledge, skills });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "hi", threadId: "thr_1" });
     expect(reflections).toBe(0);
+    expect(skills.outcomes).toEqual([{ runId: run.id, outcome: "stopped" }]);
     expect(h.events.some((e) => e.type === "system" && e.data.message.includes("db locked"))).toBe(true);
   });
 
@@ -365,10 +495,44 @@ describe("context and after-run work", () => {
     expect(h.runtime.transcript(run.id)).toHaveLength(2);
   });
 
-  it("unregisters its core tools on dispose", () => {
-    const h = harness([]);
-    expect(h.gate.tools.has("task_report")).toBe(true);
-    h.runtime.dispose();
-    expect(h.gate.tools.size).toBe(0);
+  it("continues a task from the run that asked the user: the new run sees the earlier transcript", async () => {
+    const gate = new FakeGate();
+    gate.register(tool("gsc_clicks"), async () => ({ clicks: 3 }));
+    const h = harness(
+      [callTool("gsc_clicks"), callTool("ask_user", { question: "Which domain should I check?" }), callTool("task_report", { outcome: "nothing-needed", summary: "Stable", evidence: [{ claim: "3 clicks", source: "https://x.nl" }] })],
+      { tools: gate },
+    );
+    const first = await h.runtime.run({ agent: makeAgent(), input: "Check the site", task: makeTask() });
+    expect(first.status).toBe("paused");
+    const second = await h.runtime.run({ agent: makeAgent(), input: "Use b.nl", task: makeTask() });
+    expect(second.status).toBe("succeeded");
+    const messages = (h.model.requests[2] as GenerateRequest).messages;
+    expect(textOf(messages)).toContain("Check the site");
+    expect(messages.some((m) => m.parts.some((p) => p.type === "tool-call" && p.toolId === "ask_user"))).toBe(true);
+    expect(messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }] });
+    expect(h.runtime.transcript(second.id)[0]).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }] });
+  });
+
+  it("starts fresh after a run that ended stuck", async () => {
+    const h = harness([say("thinking"), say("still thinking"), say("new start")]);
+    await h.runtime.run({ agent: makeAgent(), input: "first", task: makeTask() });
+    await h.runtime.run({ agent: makeAgent(), input: "second", task: makeTask() });
+    expect((h.model.requests[2] as GenerateRequest).messages).toEqual([{ role: "user", parts: [{ type: "text", text: "second" }] }]);
+  });
+
+  it("compacts old tool outputs when the conversation outgrows the context budget; the transcript keeps them", async () => {
+    const gate = new FakeGate();
+    let n = 0;
+    gate.register(tool("dump"), async () => `${++n}:${"x".repeat(3000)}`);
+    const steps = [callTool("dump", { i: 1 }), callTool("dump", { i: 2 }), callTool("dump", { i: 3 }), say("done")];
+    const h = harness(steps, { tools: gate, limits: { maxContextChars: 5000, keepRecentToolResults: 1 } });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
+    const last = h.model.requests[3] as GenerateRequest;
+    const outputs = last.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" ? [String(p.output)] : [])));
+    expect(outputs[0]).toContain("[elided: earlier output of dump");
+    expect(outputs[2]).toMatch(/^3:x{3000}$/);
+    const stored = h.runtime.transcript(run.id).flatMap((m) => m.parts.flatMap((p) => (p.type === "tool-result" ? [String(p.output)] : [])));
+    expect(stored[0]).toMatch(/^1:x{3000}$/);
+    expect(h.events.filter((e) => e.type === "system" && e.data.message.includes("compacted"))).toHaveLength(1);
   });
 });

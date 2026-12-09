@@ -1,10 +1,8 @@
 # Third-party notices — @teambot/engine
 
 ## Hermes Agent (MIT)
-`src/tool-search.ts` is a TypeScript port of the BM25 tool-search catalog in Hermes Agent
-`tools/tool_search_catalog.py` (BM25 scoring, rarest-token admission gate, term-coverage floor,
-exact-name-first ranking). The tool_search / tool_describe / tool_call bridge follows the design of
-Hermes Agent `tools/deferral.py`.
+The tool_search / tool_describe / tool_call bridge in `src/tools.ts` follows the design of Hermes Agent
+`tools/deferral.py`.
 
 Source: https://github.com/NousResearch/hermes-agent
 

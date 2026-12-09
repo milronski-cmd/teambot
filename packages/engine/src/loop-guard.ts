@@ -18,15 +18,15 @@ export class LoopGuard {
 
   constructor(repeatLimit: number, sameInputLimit: number) {
     this.repeatLimit = Math.max(2, repeatLimit);
-    this.sameInputLimit = Math.max(this.repeatLimit, sameInputLimit);
+    this.sameInputLimit = Math.max(this.repeatLimit + 1, sameInputLimit);
   }
 
-  /** Records a call before it runs; returns "loop" when the same input has been used too often. */
+  /** Records a call before it runs; "loop" on the sameInputLimit-th call with this input (that call is not run). */
   beforeCall(toolId: string, input: unknown): LoopVerdict {
     const key = `${toolId}\u0000${stableStringify(input)}`;
     const n = (this.inputs.get(key) ?? 0) + 1;
     this.inputs.set(key, n);
-    if (n > this.sameInputLimit) return { kind: "loop", toolId, count: n, why: "same-input" };
+    if (n >= this.sameInputLimit) return { kind: "loop", toolId, count: n, why: "same-input" };
     return { kind: "ok" };
   }
 

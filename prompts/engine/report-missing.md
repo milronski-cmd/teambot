@@ -1,1 +1,1 @@
-[engine] You stopped without calling task_report. Call task_report now with the outcome, a short summary and the evidence. If nothing was needed, report "nothing-needed" with the evidence that shows why.
+[engine] You stopped without calling task_report. Call task_report now with the outcome, a short summary and the evidence. If nothing was needed, report "nothing-needed" with the evidence that shows why. If you could not finish, report "stuck" or "needs-decision" and say what is missing.

@@ -6,6 +6,7 @@ export const DEFAULT_PROMPTS_DIR = fileURLToPath(new URL("../../../prompts/engin
 
 export const PROMPT_FILES = [
   "system",
+  "today",
   "autonomy",
   "agent",
   "task",
@@ -13,6 +14,7 @@ export const PROMPT_FILES = [
   "skills-available",
   "memory",
   "context",
+  "history",
   "tools",
   "tool-listing",
   "loop-warning",
