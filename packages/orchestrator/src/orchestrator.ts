@@ -1061,6 +1061,30 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return issues;
   }
 
+  /**
+   * A lead may not call delegated work done while a subtask of its last delegation round came back without its result
+   * (not succeeded or nothing-needed, cancelled, or without checkable evidence for its required evidence), unless the
+   * lead's own report carries checkable evidence (it verified the data itself). Consult subtasks do not count.
+   */
+  function weakSubtaskIssues(loc: Locale, task: Task, evidence: Evidence[]): string[] {
+    if (evidence.some((e) => e.source.kind !== "agent")) return [];
+    const delegated = store.children(task.id).flatMap((c) => {
+      const origin = store.state(c.id).origin;
+      return origin?.parentTaskId === task.id ? [{ c, round: origin.round }] : [];
+    });
+    if (delegated.length === 0) return [];
+    const last = Math.max(...delegated.map((d) => d.round));
+    return delegated
+      .filter((d) => d.round === last)
+      .map((d) => d.c)
+      .filter((c) => {
+        const r = c.result;
+        if (c.status === "cancelled" || !r || (r.outcome !== "succeeded" && r.outcome !== "nothing-needed")) return true;
+        return c.requiredEvidence.length > 0 && !r.evidence.some((e) => e.source.kind !== "agent");
+      })
+      .map((c) => t(loc, "verify.weakSubtask", { title: c.title, outcome: c.status === "cancelled" ? t(loc, "task.cancelled") : (c.result?.outcome ?? c.status) }));
+  }
+
   async function verifyStep(task: Task, st: TaskState): Promise<Step> {
     const out = st.output;
     const loc = localeOf(task.ownerAgentId);
@@ -1073,6 +1097,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (st.unstructured) issues.push(t(loc, "verify.unstructured"));
     const needsEvidence = out.outcome === "succeeded" || out.outcome === "partially";
     if (needsEvidence && task.requiredEvidence.length > 0) issues.push(...evidenceIssues(loc, task.requiredEvidence, out.evidence, deps.models !== undefined));
+    if (out.outcome === "succeeded") issues.push(...weakSubtaskIssues(loc, task, out.evidence));
     const judged = out.outcome === "succeeded" || out.outcome === "partially" || out.outcome === "nothing-needed";
     if (deps.models && judged && issues.length === 0 && (task.doneWhen.length > 0 || task.requiredEvidence.length > 0)) {
       try {
@@ -1103,6 +1128,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       } catch (err) {
         if (err instanceof StaleJob) throw err;
         events.publish({ type: "system", data: { level: "warn", message: `verification model failed, code checks only: ${errorText(err)}` } });
+        // Without the model's judgement the full code check applies: each required item needs its own matching entry.
+        if (needsEvidence && task.requiredEvidence.length > 0) issues.push(...evidenceIssues(loc, task.requiredEvidence, out.evidence, false));
       }
     }
     store.recordStep(task.id, "verify", { pass: issues.length === 0, issues }, out.runId);

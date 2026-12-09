@@ -30,6 +30,7 @@
   "goalStatus.off-track": "Behind",
   "goalStatus.no-data": "No measurements yet",
   "verify.unverifiedEvidence": "Evidence not backed by a tool or source: {{item}}",
+  "verify.weakSubtask": "Subtask \"{{title}}\" came back {{outcome}} without its required result",
   "task.jobLost": "The task's job stopped unexpectedly {{count}} times; stopped trying.",
   "chat.failed": "The answer failed: {{error}}",
   "chat.paused": "Paused before answering: {{error}}",

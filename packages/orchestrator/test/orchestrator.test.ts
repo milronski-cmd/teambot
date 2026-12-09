@@ -185,6 +185,44 @@ describe("delegation", () => {
     expect(s.threads.messages(thread.id).map((m) => m.text)).toEqual(["Alles samengevoegd."]);
   });
 
+  describe("a lead may not call delegated work done while a subtask came back without its result", () => {
+    const lazy = (lead: (req: RunRequest) => TurnScript): Script => (req) => {
+      if (req.agent.slug === "chief-of-staff") {
+        if (ctx(req).includes("The colleagues you delegated to have finished") || ctx(req).includes("was sent back once")) return lead(req);
+        return report({ outcome: "delegate", summary: "x", subtasks: [{ agent: "seo", title: "Verkeer", goal: "Klikken deze maand?", doneWhen: [], requiredEvidence: ["klikken 28 dagen"], claims: [] }] as never });
+      }
+      return report({ outcome: "partially", summary: "Niet nagekeken.", evidence: [] });
+    };
+    const cited = [ev("SEO zegt: prima", "agent")];
+
+    it("sends a 'succeeded' over a weak subtask back once and settles on 'partially' when the lead insists", async () => {
+      const s = setup(lazy(() => done("Verkeer is prima.", cited)));
+      const task = await s.orch.submit({ text: "Is het verkeer gedaald?", attachments: [] }, "user");
+      await s.scheduler.idle();
+      expect(s.orch.subtasks(task.id)[0]?.result?.outcome).toBe("partially");
+      const final = s.orch.getTask(task.id)!;
+      expect(final.result?.outcome).toBe("partially");
+      expect(final.result?.summary).toContain('Subtaak "Verkeer" kwam terug als partially');
+      const verify = s.orch.steps(task.id).filter((x) => x.step === "verify");
+      expect(verify[0]?.output).toMatchObject({ pass: false });
+      expect(s.orch.steps(task.id).map((x) => x.step)).toContain("rework");
+    });
+
+    it("accepts the lead's honest correction after the rework", async () => {
+      const s = setup(lazy((req) => (ctx(req).includes("was sent back once") ? report({ outcome: "partially", summary: "Niet bevestigd: geen cijfers.", evidence: [] }) : done("Verkeer is prima.", cited))));
+      const task = await s.orch.submit({ text: "Is het verkeer gedaald?", attachments: [] }, "user");
+      await s.scheduler.idle();
+      expect(s.orch.getTask(task.id)?.result).toMatchObject({ outcome: "partially", summary: "Niet bevestigd: geen cijfers." });
+    });
+
+    it("lets the lead claim success when it backs the result with its own data", async () => {
+      const s = setup(lazy(() => done("Zelf nagekeken: geen daling.", [ev("Klikken 28 dagen", "tool", { value: "4.210 (was 4.390)" })])));
+      const task = await s.orch.submit({ text: "Is het verkeer gedaald?", attachments: [] }, "user");
+      await s.scheduler.idle();
+      expect(s.orch.getTask(task.id)?.result?.outcome).toBe("succeeded");
+    });
+  });
+
   it("refuses delegation to agents outside mayContact and lets the chief do it itself", async () => {
     const s = setup((req) => {
       if (req.agent.slug !== "chief-of-staff") return done();
@@ -281,6 +319,20 @@ describe("verify", () => {
     expect(final.result?.outcome).toBe("partially");
     expect(s.runtime.calls).toHaveLength(2);
     expect(s.notes[0]?.reason).toBe("important-change");
+  });
+
+  it("falls back to the full code check when the verification model fails", async () => {
+    const contract = { title: "Rapport", type: "report", doneWhen: ["Rapport met cijfers"], requiredEvidence: ["conversies uit analytics", "klikken uit search console"] };
+    const s = setup(() => done("Klaar", [ev("Klikken uit Search Console", "tool", { value: "4.210" }), ev("Paginatitel gecontroleerd", "tool")]), {
+      models: (req) => (req.system?.includes("task contract") ? contract : new Error("model offline")),
+    });
+    const task = await s.orch.submit({ text: "Maak een rapport", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(final.result?.outcome).toBe("partially");
+    expect(final.result?.summary).toContain("conversies uit analytics");
+    expect(final.result?.summary).not.toContain("klikken uit search console");
+    expect(s.seen.some((e) => e.type === "system" && JSON.stringify(e.data).includes("verification model failed"))).toBe(true);
   });
 
   it("does not report a run without a report as succeeded", async () => {

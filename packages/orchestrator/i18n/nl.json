@@ -30,6 +30,7 @@
   "goalStatus.off-track": "Achter",
   "goalStatus.no-data": "Nog geen metingen",
   "verify.unverifiedEvidence": "Bewijs niet onderbouwd met een tool of bron: {{item}}",
+  "verify.weakSubtask": "Subtaak \"{{title}}\" kwam terug als {{outcome}} zonder het vereiste resultaat",
   "task.jobLost": "De taak is {{count}} keer onverwacht gestopt; niet verder geprobeerd.",
   "chat.failed": "Het antwoord is mislukt: {{error}}",
   "chat.paused": "Gepauzeerd voor het antwoord: {{error}}",
