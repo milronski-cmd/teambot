@@ -38,7 +38,8 @@ const brain: Brain = (req): Reply | undefined => {
   const keys = schemaKeys(req);
   if (req.schema) {
     if (keys.includes("workAlone")) {
-      return { json: { title: firstSentence(req.userText), type: /linkbuilding|kiezen|besluit/i.test(req.userText) ? "decision" : "seo", doneWhen: ["Het resultaat is aangetoond met data"], requiredEvidence: [], workAlone: false, resources: [] } };
+      // Types come from the installed skills (or "general"); the gateway rejects any other value.
+      return { json: { title: firstSentence(req.userText), type: /linkbuilding|kiezen|besluit/i.test(req.userText) ? "general" : "seo-audit", doneWhen: ["Het resultaat is aangetoond met data"], requiredEvidence: [], workAlone: false, resources: [] } };
     }
     if (keys.includes("verdict") && keys.includes("missing")) return { json: { verdict: "pass", missing: [], reason: "Het resultaat is met tool-aanroepen aangetoond." } };
     if (keys.includes("strongestCounterArgument")) {

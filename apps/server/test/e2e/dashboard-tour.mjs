@@ -229,6 +229,26 @@ await step('team', async () => {
   await both('07-team-orgchart');
 });
 
+await step('agent-usage', async () => {
+  await go('/team');
+  await main().getByText(t('team.viewList'), { exact: true }).first().click();
+  await wait(500);
+  await main().locator('table button', { hasText: 'Chef-staf' }).first().click();
+  await wait(1200);
+  const sheet = page.locator('[role=dialog]');
+  const text = (await sheet.innerText()).replace(/\s+/g, ' ');
+  const usage = new RegExp(dict[lang].get('team.usageToday').replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\\?\{\w+\\?\}|\{\w+\}/g, '[\\d.,]+'));
+  log('   ' + text.slice(0, 400));
+  if (!usage.test(text)) problems.push('agent sheet shows no usage today');
+  await bothDialog('09-agent-usage');
+  await sheet.locator('#agent-tokens').scrollIntoViewIfNeeded();
+  await wait(300);
+  if (!(await sheet.locator('#agent-turns').count())) problems.push('no CLI-turn limit field on the agent');
+  await bothDialog('09-agent-limits');
+  await page.keyboard.press('Escape');
+  await page.getByText(t('team.viewChart'), { exact: true }).first().click().catch(() => {});
+});
+
 await step('goals', async () => {
   await go('/goals');
   await page.getByRole('button', { name: t('goals.new') }).first().click();
