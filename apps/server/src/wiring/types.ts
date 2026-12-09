@@ -138,7 +138,7 @@ export interface PackageFactories {
   }): GateHandle;
   createSecuritySweep(d: { approvals: ApprovalsHandle; gate?: GateHandle; budget?: BudgetHandle; now?: Clock }): { handler: JobHandler };
   // @teambot/drivers
-  createDrivers(d?: { db?: Db; bus?: EventBus; promptsDir?: string; now?: Clock }): ExternalAgentDriver[];
+  createDrivers(d?: { db?: Db; bus?: EventBus; promptsDir?: string; now?: Clock; locale?: PersonLocale }): ExternalAgentDriver[];
   // @teambot/providers
   createModelGateway(d: {
     getRouting: () => { roles: Settings["routing"] };

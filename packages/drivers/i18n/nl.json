@@ -1,0 +1,10 @@
+{
+  "warn.sessionNotLoaded": "{{label}} kon sessie {{session}} niet laden ({{error}}); er wordt een nieuwe gestart.",
+  "warn.noResume": "{{label}} kan geen sessies hervatten; elke beurt begint een nieuwe.",
+  "warn.threadNotResumed": "{{label}} kon thread {{session}} niet hervatten ({{error}}); er wordt een nieuwe gestart.",
+  "warn.mcpNotStarted": "{{label}} kon MCP-server \"{{name}}\" niet starten.",
+  "warn.mcpNotStartedWhy": "{{label}} kon MCP-server \"{{name}}\" niet starten: {{error}}",
+  "warn.sessionNotRemoved": "{{label}} kon de afgeronde sessie {{session}} niet opruimen: {{error}}",
+  "warn.mcpDropped": "{{label}} koppelt alleen de eigen MCP-server van TeamBot; \"{{name}}\" is weggelaten (de tools daarvan bereiken de agents via TeamBot).",
+  "warn.mcpHttpOnly": "{{label}} kan de MCP-server van TeamBot niet via HTTP gebruiken en de run heeft er geen stdio-ingang voor."
+}

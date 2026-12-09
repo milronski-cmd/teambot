@@ -1,0 +1,10 @@
+{
+  "warn.sessionNotLoaded": "{{label}} could not load session {{session}} ({{error}}); a new one is started.",
+  "warn.noResume": "{{label}} cannot resume sessions; each turn starts a new one.",
+  "warn.threadNotResumed": "{{label}} could not resume thread {{session}} ({{error}}); a new one is started.",
+  "warn.mcpNotStarted": "{{label}} could not start MCP server \"{{name}}\".",
+  "warn.mcpNotStartedWhy": "{{label}} could not start MCP server \"{{name}}\": {{error}}",
+  "warn.sessionNotRemoved": "{{label}} could not remove the finished session {{session}}: {{error}}",
+  "warn.mcpDropped": "{{label}} mounts only TeamBot's own MCP server; \"{{name}}\" was left out (its tools reach the agents through TeamBot).",
+  "warn.mcpHttpOnly": "{{label}} cannot use TeamBot's MCP server over HTTP and the run has no stdio entry for it."
+}

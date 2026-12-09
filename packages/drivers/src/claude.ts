@@ -327,7 +327,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
           const failed = (Array.isArray(o.mcp_servers) ? o.mcp_servers : [])
             .map(asRecord)
             .filter((s) => s.status === "failed" && s.name === TEAMBOT_MCP.serverId);
-          for (const s of failed) warn(shared, `${LABEL} could not start MCP server "${String(s.name)}"`);
+          for (const s of failed) warn(shared, shared.text("warn.mcpNotStarted", { label: LABEL, name: String(s.name) }));
         } else if (o.subtype === "compact_boundary") {
           shared.state.resetCurrent(CLAUDE_DRIVER_ID, p.sessionId);
         }
@@ -604,7 +604,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
       try {
         forgetClaudeSession(sessionId, cwd, shared.env);
       } catch (err) {
-        warn(shared, `${LABEL}: could not remove the finished session ${sessionId}: ${(err as Error).message}`);
+        warn(shared, shared.text("warn.sessionNotRemoved", { label: LABEL, session: sessionId, error: (err as Error).message }));
       }
     },
 

@@ -158,7 +158,7 @@ export function wireServices(opts: WireOptions): Wiring {
   const budget = f.createBudgetService({ db, events: bus, agents: fwd.registry, now });
   // 5-6. drivers, models
   // Settings hold no per-driver options yet, so the drivers look their CLIs up on PATH.
-  const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now });
+  const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now, locale });
   const models: ModelGateway & { localEmbedding?: Services["embeddings"] } =
     opts.models ??
     f.createModelGateway({

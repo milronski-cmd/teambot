@@ -1,4 +1,4 @@
-import type { Clock, DriverGenerateRequest, DriverGenerateResult, DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
+import type { Clock, DriverGenerateRequest, Locale, DriverGenerateResult, DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { Env, Launch } from "./proc.ts";
 
@@ -18,6 +18,8 @@ export interface CommonDeps {
   promptsDir?: string;
   /** Clock for stored and compared times (session pruning, usage-window cache). Default systemClock. */
   now?: Clock;
+  /** Settings.locale: the language of the "system" warnings (CONTRACT-DECISIONS section 16). Default Dutch. */
+  locale?: () => Locale;
 }
 
 interface CliOptions {

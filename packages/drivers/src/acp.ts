@@ -290,10 +290,10 @@ export function acpDriver(shared: Shared, cfg: AcpAgentConfig): ExternalAgentDri
             sessionId = req.resumeSessionId;
           } catch (err) {
             if (!(err instanceof RpcError)) throw err;
-            warn(shared, `${label} could not load session ${req.resumeSessionId} (${err.message}); starting a new one`);
+            warn(shared, shared.text("warn.sessionNotLoaded", { label, session: req.resumeSessionId, error: err.message }));
           }
         } else {
-          warnOnce(shared, `${id}:no-load`, `${label} cannot resume sessions; each turn starts a new one`);
+          warnOnce(shared, `${id}:no-load`, shared.text("warn.noResume", { label }));
         }
         if (!sessionId) composed = composeTurn(shared, id, { ...req, resumeSessionId: undefined }, { systemChannel: false });
       }
