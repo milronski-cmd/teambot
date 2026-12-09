@@ -70,7 +70,7 @@ export function humanize(key: string): string {
 
 /** `site:example.nl/page:/prijzen` → `example.nl /prijzen`. */
 export function resourceLabel(key: string): string {
-  const parts = key.split("/").map((p) => p.replace(/^[a-z-]+:/i, ""));
+  const parts = key.split(/\/(?=[a-z-]+:)/i).map((p) => p.replace(/^[a-z-]+:/i, ""));
   return parts.filter(Boolean).join(" ") || key;
 }
 
