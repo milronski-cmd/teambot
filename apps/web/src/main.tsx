@@ -1,3 +1,4 @@
+import "@xyflow/react/dist/style.css";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { createDashboard } from "./app/dashboard.tsx";
