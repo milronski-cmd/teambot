@@ -3,6 +3,7 @@ import {
   ChangeRecord,
   DEFAULT_COOLDOWN_DAYS,
   JOB_KIND,
+  normalizeResourceKey,
   ServiceError,
   actor,
   newId,
@@ -150,6 +151,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
   const decisionKinds = new Set<ChangeKind>(deps.decisionRequiredFor ?? DEFAULT_DECISION_REQUIRED_FOR);
   const cooldownDays = (kind: ChangeKind): number => deps.cooldownDays?.[kind] ?? DEFAULT_COOLDOWN_DAYS[kind] ?? 14;
   const evaluations = new Map<string, Promise<ChangeRecord>>();
+  normalizeStoredResources();
 
   const agentOf = (id: string): AgentDefinition | undefined => deps.agents?.get(id);
   /** Text the person reads. */
@@ -219,6 +221,19 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     });
     return r;
   };
+
+  /** Records from before keys were normalized get the normalized key, so cooldowns and history find them. */
+  function normalizeStoredResources(): void {
+    const rows = deps.db.all<{ id: string; resource: string }>("SELECT id, resource FROM change_records");
+    const stale = rows.flatMap((r) => {
+      const key = normalizeResourceKey(r.resource);
+      return key === r.resource ? [] : [{ id: r.id, key }];
+    });
+    if (stale.length === 0) return;
+    deps.db.tx(() => {
+      for (const { id, key } of stale) deps.db.run("UPDATE change_records SET resource = ?, json = json_set(json, '$.resource', ?) WHERE id = ?", [key, key, id]);
+    });
+  }
 
   const history = (resource: string): ChangeRecord[] =>
     deps.db
@@ -403,6 +418,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
         const value = (p as Record<string, unknown> | undefined)?.[key];
         if (value !== undefined) fields[key] = value;
       }
+      if (typeof fields.resource === "string") fields.resource = normalizeResourceKey(fields.resource);
       const sent = ChangeRecord.safeParse({ ...fields, ...base, status: "rejected" });
       if (!sent.success) throw new ServiceError("invalid-change-proposal", 400, `invalid change proposal: ${issuesOf(sent.error)}`);
       const reject = (rejectionCode: ChangeRejection, rejectionReason: string, necessity?: Necessity): ChangeRecord =>
@@ -511,7 +527,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
       const params: (string | number)[] = [];
       if (filter?.resource) {
         where.push("resource = ?");
-        params.push(filter.resource);
+        params.push(normalizeResourceKey(filter.resource));
       }
       if (filter?.agentId) {
         where.push("agent_id = ?");

@@ -1296,6 +1296,16 @@ describe("agent tools", () => {
     expect(s.orch.getTask(a.id)?.claims).toEqual(["site:q/page:/"]);
   });
 
+  it("matches claims on the normalised resource key, so another spelling of the same page is held too", async () => {
+    const s = setup(never, { models: (req) => (req.system?.includes("task contract") ? { title: "Titel", resources: ["site:warmtewijzer.example/warmtepomp-kosten/:title"] } : { verdict: "pass" }) });
+    const a = await s.orch.submit({ text: "Verbeter de titel van /warmtepomp-kosten/", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(a.claims).toEqual(["site:warmtewijzer.example/page:/warmtepomp-kosten"]);
+    await tick(20);
+    const b = await s.orch.submit({ text: "B", toAgentId: s.content.id, attachments: [] }, "user", { understanding: Understanding.parse({ title: "B" }) });
+    expect(s.orch.claim(b.id, ["site:warmtewijzer.example/page:/warmtepomp-kosten/"])).toMatchObject({ ok: false, heldByTaskId: a.id });
+    expect(s.orch.claim(b.id, ["site:warmtewijzer.example/warmtepomp-kosten/:meta-description"])).toMatchObject({ ok: false, heldByTaskId: a.id });
+  });
+
   it("kpi_record stores tool-measured values as verified and other values as the agent's own claim", async () => {
     const s = setup(() => done());
     s.orch.goals.upsert({

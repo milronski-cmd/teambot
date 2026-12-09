@@ -2,6 +2,7 @@ import {
   Assignment,
   JOB_KIND,
   newId,
+  normalizeResourceKey,
   nowIso,
   ServiceError,
   systemClock,
@@ -643,7 +644,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         ...(n.a.deadline ? { deadline: n.a.deadline } : {}),
         status: "queued",
         step: "research",
-        claims: [...new Set(n.u.resources)],
+        claims: [...new Set(n.u.resources.map(normalizeResourceKey))],
         usage: addUsage(ZERO_USAGE, n.usage),
         createdAt: at,
         updatedAt: at,
@@ -771,7 +772,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       else if (agent.id === owner.id) errors.push(`do not delegate "${spec.title}" to yourself; do it in this task`);
       else if (!allowed.has(agent.id)) errors.push(`you may not hand work to "${agent.slug}"`);
       else resolved.push({ ...spec, agentId: agent.id });
-      for (const c of spec.claims) {
+      for (const c of spec.claims.map(normalizeResourceKey)) {
         const other = claimed.get(c);
         if (other !== undefined && other !== spec.title) errors.push(`"${spec.title}" and "${other}" both change ${c}; give it to one of them`);
         claimed.set(c, spec.title);
@@ -1592,7 +1593,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return deliverAnswer(task, text);
   }
 
-  function claim(taskId: string, resources: string[]): ClaimResult {
+  function claim(taskId: string, requested: string[]): ClaimResult {
+    const resources = [...new Set(requested.map(normalizeResourceKey))];
     const task = store.get(taskId);
     if (!task || isTerminal(task)) throw new ServiceError("task-not-active", 409, `no active task ${taskId}`);
     const res = acquire(task, resources);

@@ -68,4 +68,25 @@ test("approval phrases: callValue, callFields and describeWith", () => {
   expect(d({ path: "" }, "nl")).toBe("iets schrijven");
   expect(C.describeWith({ nl: "{x}", en: "{x}" })({}, "nl")).toBeUndefined();
   expect(C.resourceLabel("site:example.nl/page:/kopen")).toBe("example.nl/kopen");
+  expect(C.resourceLabel("site:warmtewijzer.example/warmtepomp-kosten/:title")).toBe("warmtewijzer.example/warmtepomp-kosten");
+});
+
+test("normalizeResourceKey gives one key per page, whatever the agent wrote (run 2: '/warmtepomp-kosten/:title')", () => {
+  const page = "site:warmtewijzer.example/page:/warmtepomp-kosten";
+  for (const written of [
+    "site:warmtewijzer.example/warmtepomp-kosten/:title",
+    "site:warmtewijzer.example/warmtepomp-kosten/:meta-description",
+    "site:warmtewijzer.example/page:/warmtepomp-kosten/",
+    "site:warmtewijzer.example/page:/warmtepomp-kosten",
+    " Site:https://www.Warmtewijzer.example/warmtepomp-kosten/?utm=x#top ",
+    "site:warmtewijzer.example//warmtepomp-kosten",
+  ]) expect(C.normalizeResourceKey(written)).toBe(page);
+  expect(C.normalizeResourceKey("site:example.nl/")).toBe("site:example.nl/page:/");
+  expect(C.normalizeResourceKey("site:example.nl/:title")).toBe("site:example.nl/page:/");
+  expect(C.normalizeResourceKey("site:Example.nl")).toBe("site:example.nl");
+  expect(C.normalizeResourceKey("site:example.nl/page:/a/b/")).toBe("site:example.nl/page:/a/b");
+  expect(C.normalizeResourceKey("GBP:listing-123")).toBe("gbp:listing-123");
+  expect(C.normalizeResourceKey("file:C:/Rapporten/Q4.xlsx")).toBe("file:C:/Rapporten/Q4.xlsx");
+  expect(C.normalizeResourceKey("ads")).toBe("ads");
+  expect(C.normalizeResourceKey(page)).toBe(page);
 });

@@ -13,12 +13,40 @@ import { Evidence, Id, Timestamp } from "./common.ts";
  * publishes change.measured.
  */
 
-/** A stable key for the thing being changed, e.g. "site:warmtepompkopen.nl/page:/kopen" or "gbp:listing-123". */
+/**
+ * A stable key for the thing being changed, e.g. "site:warmtepompkopen.nl/page:/kopen" or "gbp:listing-123". Agents
+ * write keys freely; the ledger and the orchestrator store and compare them as normalizeResourceKey() gives them.
+ */
 export const ResourceKey = z.string().min(3);
+
+/**
+ * The one form of a resource key, so cooldowns, history and claims match however an agent wrote it. Site keys become
+ * "site:<host>" (the whole site) or "site:<host>/page:<path>": scheme, "www." and a trailing dot of the host dropped and
+ * the host lowercased; the path with one leading "/", without a trailing "/" (the home page stays "/"), without query,
+ * fragment or a field suffix such as ":title" or ":meta-description" (the change kind says what changes). Other keys
+ * keep their text, with the scheme lowercased: "gbp:listing-123", "file:C:/report.xlsx".
+ */
+export function normalizeResourceKey(key: string): string {
+  const raw = key.trim();
+  const colon = raw.indexOf(":");
+  if (colon <= 0) return raw;
+  const scheme = raw.slice(0, colon).toLowerCase();
+  const rest = raw.slice(colon + 1).trim();
+  if (scheme !== "site") return `${scheme}:${rest}`;
+  const url = rest.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const slash = url.indexOf("/");
+  const host = (slash < 0 ? url : url.slice(0, slash)).toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  if (slash < 0) return `site:${host}`;
+  let path = url.slice(slash).replace(/^\/page:/i, "");
+  path = (path.split(/[?#]/)[0] ?? "").replace(/\/?:[a-z][a-z0-9_-]*$/i, "/");
+  path = `/${path}`.replace(/\/{2,}/g, "/");
+  if (path.length > 1) path = path.replace(/\/+$/, "");
+  return `site:${host}/page:${path}`;
+}
 
 /** A resource key as a person reads it: "site:example.nl/page:/kopen" becomes "example.nl/kopen". */
 export function resourceLabel(key: string): string {
-  return key.replace(/^site:/, "").replace(/\/page:/, "");
+  return normalizeResourceKey(key).replace(/^site:/, "").replace(/\/page:/, "");
 }
 
 export const ChangeKind = z.enum([
