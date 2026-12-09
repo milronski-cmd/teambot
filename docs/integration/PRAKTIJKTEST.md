@@ -708,3 +708,55 @@ poort 4747, `%APPDATA%\TeamBot`, de taak "\TeamBot Wachter" en de branch `main` 
 - Het antwoord op de vraag van de chef-staf in de chat, en wat hij daarna doet.
 - De meting op 6 januari, en of de dubbele meting (fout 5) echt twee keer draait.
 - Een groter model, goedkeuren vanaf de telefoon en een herstart met een open vraag in de chat.
+
+## Opgelost na run 2
+
+Op branch `ws/run2`. Bij elke oplossing hoort een test die eerst faalde en nu slaagt. De nummers zijn die van "Wat
+fout ging in run 2".
+
+- **1. "Klaar als" die niet te halen is** (`68f07d6`). Wat de chef-staf als "klaar als" meegeeft, is nu een voorstel. Het
+  begrijp-model herschrijft het tot eisen die de specialist binnen de taak kan halen. TeamBot controleert dat daarna
+  zelf: tool-ID's (`tcl_…`, `run_…`) gaan eruit, en een meting die pas weken later kan ("meting na 4 weken") gaat naar
+  een aparte lijst "later gemeten". De specialist ziet die lijst met de uitleg dat het register die meting doet. Wat jij
+  zelf als "klaar als" opgeeft, blijft zoals het is.
+- **2. Oordeel van de criticus op de kaart** (`7748506`). Het register bewaart nu ook de reden van de criticus. De
+  goedkeuringskaart toont het oordeel als label ("Criticus: twijfelachtig") met de reden, in de Inbox en op Vandaag. De
+  zin staat ook in de uitleg zelf, bij twijfel vooraan. Zo ziet ook een app die alleen de uitleg toont (zoals de
+  iPhone-app) het oordeel. Beslissingen van de
+  raad krijgen hetzelfde.
+- **3. Vraag in de chat telt als "wacht op jou"** (`f30d1a8`). Stelt een agent in de chat een vraag en wacht hij op je
+  antwoord, dan staat hij op "Wacht op jou", met de vraag erbij. De vraag staat op Vandaag en in de Inbox, en het getal
+  in het menu telt hem mee. Antwoord je vanuit de Inbox of via Vandaag, dan gaat dat naar die chat en loopt het gesprek
+  verder. Daarna verdwijnt de vraag.
+- **4. Controle met context; skillwijziging pas na meer dan één taak** (`e37a6fb`). De controle krijgt nu de
+  wijzigingen van de taak uit het register (status, oordeel van de criticus, publicatie- en meetdatum,
+  terugdraaiplan) en jouw goedkeuringen. Een wijziging die jij goedkeurde en een meting die het register plant, keurt
+  hij dus niet meer af. Een skillwijziging uit de leerlus wacht nu tot een tweede, andere taak dezelfde skill wil
+  aanpassen. Een tweede beurt van dezelfde taak telt niet. Je kunt zo'n wijziging wel zelf goedkeuren.
+- **5. Meting maar één keer** (`7be15e9`). Valt een vervolgactie binnen 3 dagen van de meetdatum van een wijziging uit
+  deze taak, dan maakt TeamBot er geen controletaak voor: het register meet zelf. Een vervolgtaak die wel blijft, toont
+  "Gepland voor <datum>" in plaats van "In de wachtrij".
+- **6. Eén sleutel per pagina** (`8222f85`). Alle schrijfwijzen van een pagina worden één sleutel:
+  `site:warmtewijzer.example/warmtepomp-kosten/:title` wordt `site:warmtewijzer.example/page:/warmtepomp-kosten`. Het
+  register, de rustperiode en de claims van taken gebruiken die sleutel. Oude registerregels worden bij de start
+  omgezet. De titel van de kaart toont "warmtewijzer.example/warmtepomp-kosten", zonder ":title".
+- **7. Verbruikscijfers** (`549f8b8`). Tokens tellen nu zonder cache-lezingen, zoals het contract zegt. "CLI-beurten"
+  telt alleen beurten van een agent, niet de bijtaken (begrijpen, controleren, geheugen, criticus). De tokens van
+  bijtaken tellen wel mee bij de tokens. Bijtaken worden niet apart getoond.
+- **8. Eindverslag te technisch** (geen eigen wijziging). De oorzaak was vooral fout 1 (de herkansing met haar
+  correcties); die is weg. Het verslag inkorten en de kaart op Vandaag korter maken is niet gedaan.
+- **9. Dubbelingen in het geheugen** (`cb222da`). De ontdubbelcontrole zit op één plek. Gebeurtenissen gaan er nu ook
+  langs, maar alleen tegen gebeurtenissen van de laatste 2 dagen in hetzelfde bereik. Zo wordt één gebeurtenis die twee
+  beurten van één taak beschrijven, maar één keer bewaard. Lessen uit de leerlus gaan ook langs die controle. Staat de
+  les al in het geheugen, dan wordt hij niet nog eens bewaard. Een Engelse en een Nederlandse versie van dezelfde les
+  vindt de controle alleen met embeddings aan.
+- **10. Modelnaam** (`7c59219`). Het model staat er nu als "Claude Code · Haiku".
+- **11. Lege map in je Claude-map** (`e3355bd`). Bevat de projectmap van TeamBot alleen nog lege mappen (zoals
+  `memory`), dan gaat hij weg. Staat er een bestand in, dan blijft hij staan. Andere mappen raakt TeamBot niet aan.
+- **12. Onbekend taaktype** (`9682799`, `753fa14`). De taaktypes staan nu in de prompt en niet meer als vaste lijst in
+  het antwoordschema. Een type buiten de lijst wordt `general`; "klaar als", bewijs-eisen en resources blijven staan.
+
+Controles na deze ronde: `pnpm -r typecheck` slaagt; `pnpm vitest run` geeft 2124 geslaagd, 9 overgeslagen, 0 mislukt
+(één keer faalde de chattest "steers a reply while it is still streaming" onder volle last; los en bij herhaling
+slaagt hij); `pnpm --filter @teambot/web build` slaagt; de offline evals geven 46/46; `praktijktest.ts --dry` start
+de engine en stopt zonder modelaanroep. Niet opnieuw gedaan: een echte run met Haiku.
