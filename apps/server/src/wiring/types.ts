@@ -166,7 +166,7 @@ export interface PackageFactories {
   } & Promptable): SchedulerHandle;
   createWindowsWakeTimer(opts?: { taskName?: string }): WakeTimerHandle;
   // @teambot/orchestrator
-  createAgentRegistry(d: { db: Db; events?: EventBus; models?: ModelGateway; agentsDir?: string; templatesDir?: string } & Promptable): RegistryHandle;
+  createAgentRegistry(d: { db: Db; events?: EventBus; models?: ModelGateway; agentsDir?: string; templatesDir?: string; locale?: () => Locale } & Promptable): RegistryHandle;
   createThreadStore(d: { db: Db; events?: EventBus; now?: Clock }): ThreadStore;
   createGoalService(
     d: { db: Db; events?: EventBus; scheduler?: Pick<Scheduler, "routines" | "upsertRoutine" | "removeRoutine">; registry?: Pick<AgentRegistry, "chiefOfStaff">; locale?: LocaleOrGetter } & Promptable,

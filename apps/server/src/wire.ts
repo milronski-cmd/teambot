@@ -206,7 +206,7 @@ export function wireServices(opts: WireOptions): Wiring {
 
   // 8-11. approvals, registry, threads, memory
   const approvals = f.createApprovalService({ db, events: bus, audit, scheduler, now });
-  const registry = f.createAgentRegistry({ db, events: bus, models, agentsDir: home.agents, templatesDir: res.templates, promptsDir: prompts("orchestrator"), now });
+  const registry = f.createAgentRegistry({ db, events: bus, models, agentsDir: home.agents, templatesDir: res.templates, promptsDir: prompts("orchestrator"), locale, now });
   registryRef = registry;
   const threads = f.createThreadStore({ db, events: bus, now });
   const memory = f.createMemoryService({ db, models, events: bus, agents: registry, memoryDir: home.memory, promptsDir: prompts("memory"), now });

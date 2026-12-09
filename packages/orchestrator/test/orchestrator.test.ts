@@ -391,7 +391,7 @@ describe("verify", () => {
     expect(final.result?.outcome).toBe("partially");
     expect(final.result?.summary).toContain("conversies uit analytics");
     expect(final.result?.summary).not.toContain("klikken uit search console");
-    expect(s.seen.some((e) => e.type === "system" && JSON.stringify(e.data).includes("verification model failed"))).toBe(true);
+    expect(s.seen.some((e) => e.type === "system" && JSON.stringify(e.data).includes("Het controlemodel is mislukt"))).toBe(true);
   });
 
   it("does not report a run without a report as succeeded", async () => {

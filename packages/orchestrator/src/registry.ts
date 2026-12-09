@@ -21,6 +21,7 @@ import {
 import { DocTable, fromJson, paths, toJson, type Db } from "@teambot/store";
 import { z } from "zod";
 import { AGENT_FILE_SUFFIX, readAgentFields, serializeAgentFile } from "./agent-file.ts";
+import { t, type Locale } from "./i18n.ts";
 import { parseStructured } from "./output.ts";
 import { createPrompts, defaultTemplatesDir, type Prompts } from "./prompts.ts";
 import { AgentDraftOutput, jsonSchemaOf } from "./schemas.ts";
@@ -49,6 +50,8 @@ export interface AgentRegistryDeps extends AgentStatusSources {
   promptsDir?: string;
   /** Model for agents created from templates or drafts that do not name one ("role:<ModelRole>" lets routing pick). */
   defaultModel?: string;
+  /** Settings.locale: warnings and status details the person reads (CONTRACT-DECISIONS section 16). */
+  locale?: () => Locale;
   now?: Clock;
 }
 
@@ -125,6 +128,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   const templatesDir = deps.templatesDir ?? defaultTemplatesDir();
   const defaultModel = deps.defaultModel ?? DEFAULT_MODEL;
   const now = deps.now ?? systemClock;
+  const personLocale = (): Locale => deps.locale?.() ?? "nl";
   const sources: AgentStatusSources = {
     ...(deps.runtime ? { runtime: deps.runtime } : {}),
     ...(deps.tasks ? { tasks: deps.tasks } : {}),
@@ -261,11 +265,11 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
       report.removed++;
     }
     for (const e of report.errors) {
-      deps.events?.publish({ type: "system", data: { level: "warn", message: `agent file ${e.file}: ${e.error}` } });
+      deps.events?.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.agentFile", { file: e.file, error: e.error }) } });
     }
     const chiefs = agents.all().filter((a) => a.isChiefOfStaff);
     if (chiefs.length > 1) {
-      deps.events?.publish({ type: "system", data: { level: "warn", message: `more than one chief of staff: ${chiefs.map((c) => c.slug).join(", ")}` } });
+      deps.events?.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.twoChiefs", { slugs: chiefs.map((c) => c.slug).join(", ") }) } });
     }
     return report;
   }
@@ -347,7 +351,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
   function watchDir(): () => void {
     mkdirSync(dir, { recursive: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const warn = (err: unknown) => deps.events?.publish({ type: "system", data: { level: "warn", message: `agents folder: ${err instanceof Error ? err.message : String(err)}` } });
+    const warn = (err: unknown) => deps.events?.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.agentsFolder", { error: err instanceof Error ? err.message : String(err) }) } });
     const w = watch(dir, () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -414,7 +418,7 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
         ...(extra.detail ? { detail: extra.detail } : {}),
       });
     if (!a) return make("idle");
-    if (!a.enabled) return make("paused", { detail: "disabled" });
+    if (!a.enabled) return make("paused", { detail: t(personLocale(), "agent.disabled") });
     const runs = sources.runtime?.list({ agentId, status: ["waiting-approval", "running"], limit: 20 }) ?? [];
     const tasks = sources.tasks?.listTasks({ agentId, status: OPEN_TASK }) ?? [];
     const runWaiting = runs.find((r) => r.status === "waiting-approval");
