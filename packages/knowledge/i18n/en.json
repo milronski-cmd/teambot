@@ -4,5 +4,8 @@
   "forwarded.blocked": "{url} points to this computer or the local network. I do not open such links, so I cannot judge it.",
   "watch.summary": "{count} new knowledge item(s) from {source}.",
   "watch.routineName": "Knowledge watch · {label}",
-  "watch.routineInstruction": "Fetches new items from {source} and keeps what the agents can use."
+  "watch.routineInstruction": "Fetches new items from {source} and keeps what the agents can use.",
+  "warn.watcherFailed": "Knowledge watcher {id} ({kind} {target}) failed: {error}",
+  "warn.watcherNote": "Knowledge watcher {id} ({kind} {target}): {warning}",
+  "warn.learningNotActivated": "Learning proposal {id} ({kind}) could not be activated: {error}"
 }

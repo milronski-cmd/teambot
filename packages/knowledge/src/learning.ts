@@ -2,6 +2,7 @@ import { actor, errorStatus, ServiceError, type LearningAction, type LearningPro
 import type { Ctx } from "./context.ts";
 import { applyEdits, parseSkillMd } from "./skillpatch.ts";
 import type { Activation, ProposalExtra, StoredProposal } from "./store.ts";
+import { t } from "./i18n.ts";
 
 const ACTOR = actor.system("knowledge");
 
@@ -189,7 +190,7 @@ export function createLearning(ctx: Ctx): Learning {
             const sp = load(p.id);
             out.push(save({ ...sp.proposal, status: "rejected" }, activation(sp.extra, { note: err instanceof Error ? err.message : String(err) })));
           } else {
-            if (code !== "not-wired") ctx.warn(`learning proposal ${p.id} (${p.kind}) could not be activated: ${err instanceof Error ? err.message : String(err)}`);
+            if (code !== "not-wired") ctx.warn(t(ctx.personLanguage(), "warn.learningNotActivated", { id: p.id, kind: p.kind, error: err instanceof Error ? err.message : String(err) }));
             out.push(load(p.id).proposal);
           }
         }
