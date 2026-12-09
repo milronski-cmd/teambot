@@ -1,6 +1,7 @@
 // TeamBot website builder — no framework. Renders website/src (one template + nl.json/en.json) to website/dist.
 // Usage: npm run website:build   (= node --import tsx website/build.mjs; tsx is needed to import ui/src/lib/botface.ts)
-// Env: TEAMBOT_SITE_URL   absolute site address (https://…, no trailing slash) → canonical, hreflang, og:url, og:image,
+// Env: TEAMBOT_SITE_VERSION  the published release the site offers (default: version in package.json)
+//      TEAMBOT_SITE_URL   absolute site address (https://…, no trailing slash) → canonical, hreflang, og:url, og:image,
 //                         sitemap.xml and robots.txt
 //      TEAMBOT_REPO_URL   public repository (https://github.com/<org>/teambot) → source, licence and release links
 //      TEAMBOT_SHA256SUMS the SHA256SUMS.txt of the published release (made by .github/workflows/release.yml) → the
@@ -32,7 +33,7 @@ const { gfm, gfmHtml } = await import('micromark-extension-gfm');
 const SITE_URL = (process.env.TEAMBOT_SITE_URL || '').replace(/\/+$/, '');
 const REPO_URL = (process.env.TEAMBOT_REPO_URL || 'https://github.com/<org>/teambot').replace(/\/+$/, '');
 const REPO_PLACEHOLDER = REPO_URL.includes('<org>');
-const VERSION = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).version;
+const VERSION = process.env.TEAMBOT_SITE_VERSION || JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')).version;
 const INSTALLER = `TeamBot-Setup-${VERSION}.exe`;
 const RELEASE_TAG = process.env.TEAMBOT_RELEASE_TAG || `teambot-${VERSION}`;
 const MAC_FILE = `TeamBot-${VERSION}-mac-arm64.dmg`;

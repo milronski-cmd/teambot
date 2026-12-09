@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm install --no-save --no-package-lock --ignore-scripts --prefix website tsx@4 micromark@4 micromark-extension-gfm@3 @fontsource-variable/inter@5",
+  "buildCommand": "NODE_PATH=website/node_modules TEAMBOT_SITE_VERSION=4.17.0 TEAMBOT_SITE_URL=https://teambot-beta.vercel.app TEAMBOT_REPO_URL=https://github.com/milronski-cmd/teambot node --import ./website/node_modules/tsx/dist/loader.mjs website/build.mjs",
+  "outputDirectory": "website/dist",
+  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" != \"main\" ]; then exit 0; fi; git diff --quiet HEAD^ HEAD -- website docs/HANDLEIDING.md vercel.json"
+}
