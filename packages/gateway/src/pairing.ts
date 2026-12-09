@@ -1,7 +1,7 @@
-import { Device, newId, type ChannelKind } from "@teambot/contracts";
+import { Device, DeviceView, newId, type ChannelKind, type ChannelSender, type SenderRole } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { isPairingCode, newDeviceToken, newPairingCode, normalizePairingCode, sha256 } from "./codes.ts";
-import type { ChannelSender, PairingPurpose, SenderRole } from "./types.ts";
+import type { PairingPurpose, StoredSender } from "./types.ts";
 
 export const PAIRING_TTL_MS = 5 * 60_000;
 const SEEN_WRITE_EVERY_MS = 60_000;
@@ -38,7 +38,18 @@ const toDevice = (r: DeviceRow, withPushToken: boolean): Device =>
     revoked: r.revoked === 1,
   });
 
-const toSender = (r: SenderRow): ChannelSender => ({
+const toView = (r: DeviceRow): DeviceView =>
+  DeviceView.parse({
+    id: r.id,
+    name: r.name,
+    platform: r.platform,
+    pairedAt: r.paired_at,
+    ...(r.last_seen_at ? { lastSeenAt: r.last_seen_at } : {}),
+    revoked: r.revoked === 1,
+    hasPush: !!r.push_token,
+  });
+
+const toSender = (r: SenderRow): StoredSender => ({
   channel: r.channel as ChannelKind,
   senderId: r.sender_id,
   replyTo: r.reply_to,
@@ -47,6 +58,17 @@ const toSender = (r: SenderRow): ChannelSender => ({
   pairedAt: r.paired_at,
   revoked: r.revoked === 1,
   ...(r.thread_id ? { threadId: r.thread_id } : {}),
+});
+
+/** The contract shape (no reply address). */
+export const senderView = (s: StoredSender): ChannelSender => ({
+  channel: s.channel,
+  senderId: s.senderId,
+  ...(s.displayName ? { displayName: s.displayName } : {}),
+  role: s.role,
+  pairedAt: s.pairedAt,
+  revoked: s.revoked,
+  ...(s.threadId ? { threadId: s.threadId } : {}),
 });
 
 const DEFAULT_NAMES: Record<Device["platform"], string> = { ios: "iPhone", android: "Android", web: "Browser", desktop: "Desktop" };
@@ -70,7 +92,6 @@ export class PairingStore {
     while (this.db.get("SELECT 1 FROM gateway_pairing_codes WHERE code_hash = ?", [sha256(code)])) code = newPairingCode();
     this.db.tx(() => {
       this.db.run("UPDATE gateway_pairing_codes SET cancelled = 1 WHERE purpose = ? AND used_at IS NULL AND cancelled = 0", [purpose]);
-      this.db.run("DELETE FROM gateway_pairing_codes WHERE expires_at < ?", [new Date(created.getTime() - 86_400_000).toISOString()]);
       this.db.run(
         "INSERT INTO gateway_pairing_codes (code_hash, purpose, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
         [sha256(code), purpose, role, created.toISOString(), expiresAt],
@@ -99,7 +120,7 @@ export class PairingStore {
 
   // ── devices ──────────────────────────────────────────────────────────────────────────────
 
-  addDevice(input: { name: string; platform: Device["platform"]; pushToken?: string }): { device: Device; token: string } {
+  addDevice(input: { name: string; platform: Device["platform"]; pushToken?: string }): { device: DeviceView; token: string } {
     const token = newDeviceToken();
     const id = newId("dev");
     const name = input.name.trim().slice(0, 60) || DEFAULT_NAMES[input.platform];
@@ -107,18 +128,26 @@ export class PairingStore {
       "INSERT INTO gateway_devices (id, name, platform, push_token, token_hash, paired_at) VALUES (?, ?, ?, ?, ?, ?)",
       [id, name, input.platform, input.pushToken ?? null, sha256(token), this.now().toISOString()],
     );
-    return { device: this.device(id)!, token };
+    return { device: this.view(id)!, token };
   }
 
-  device(id: string, withPushToken = false): Device | undefined {
-    const r = this.db.get<DeviceRow>("SELECT * FROM gateway_devices WHERE id = ?", [id]);
-    return r ? toDevice(r, withPushToken) : undefined;
+  private row(id: string): DeviceRow | undefined {
+    return this.db.get<DeviceRow>("SELECT * FROM gateway_devices WHERE id = ?", [id]);
   }
 
-  devices(withPushToken = false): Device[] {
-    return this.db
-      .all<DeviceRow>("SELECT * FROM gateway_devices ORDER BY revoked, COALESCE(last_seen_at, paired_at) DESC")
-      .map((r) => toDevice(r, withPushToken));
+  /** With the push token: only for the Notifier and push-token validation, never for the API. */
+  device(id: string): Device | undefined {
+    const r = this.row(id);
+    return r ? toDevice(r, true) : undefined;
+  }
+
+  view(id: string): DeviceView | undefined {
+    const r = this.row(id);
+    return r ? toView(r) : undefined;
+  }
+
+  devices(): DeviceView[] {
+    return this.db.all<DeviceRow>("SELECT * FROM gateway_devices ORDER BY revoked, COALESCE(last_seen_at, paired_at) DESC").map(toView);
   }
 
   /** Active devices that have a push token (for the Notifier). */
@@ -129,9 +158,10 @@ export class PairingStore {
   }
 
   /** Revoking also drops the push token: a revoked device never gets another notification. */
-  revokeDevice(id: string): boolean {
+  revokeDevice(id: string): DeviceView | undefined {
     const at = this.now().toISOString();
-    return this.db.run("UPDATE gateway_devices SET revoked = 1, revoked_at = ?, push_token = NULL WHERE id = ? AND revoked = 0", [at, id]).changes > 0;
+    const done = this.db.run("UPDATE gateway_devices SET revoked = 1, revoked_at = ?, push_token = NULL WHERE id = ? AND revoked = 0", [at, id]).changes > 0;
+    return done ? this.view(id) : undefined;
   }
 
   verifyToken(token: string): Device | undefined {
@@ -148,25 +178,25 @@ export class PairingStore {
     return toDevice(r, false);
   }
 
-  setPushToken(id: string, pushToken: string | undefined): Device | undefined {
+  setPushToken(id: string, pushToken: string | undefined): DeviceView | undefined {
     const res = this.db.run("UPDATE gateway_devices SET push_token = ? WHERE id = ? AND revoked = 0", [pushToken ?? null, id]);
-    return res.changes ? this.device(id) : undefined;
+    return res.changes ? this.view(id) : undefined;
   }
 
   // ── channel senders ──────────────────────────────────────────────────────────────────────
 
-  sender(channel: ChannelKind, senderId: string): ChannelSender | undefined {
+  sender(channel: ChannelKind, senderId: string): StoredSender | undefined {
     const r = this.db.get<SenderRow>("SELECT * FROM gateway_senders WHERE channel = ? AND sender_id = ?", [channel, senderId]);
     return r ? toSender(r) : undefined;
   }
 
-  activeSender(channel: ChannelKind, senderId: string): ChannelSender | undefined {
+  activeSender(channel: ChannelKind, senderId: string): StoredSender | undefined {
     const s = this.sender(channel, senderId);
     return s && !s.revoked ? s : undefined;
   }
 
   /** Pairing again after a revoke re-activates the sender and starts a fresh thread. */
-  addSender(s: { channel: ChannelKind; senderId: string; replyTo: string; displayName?: string; role: SenderRole }): ChannelSender {
+  addSender(s: { channel: ChannelKind; senderId: string; replyTo: string; displayName?: string; role: SenderRole }): StoredSender {
     this.db.run(
       `INSERT INTO gateway_senders (channel, sender_id, reply_to, display_name, role, paired_at, revoked, thread_id)
        VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
@@ -177,28 +207,29 @@ export class PairingStore {
     return this.sender(s.channel, s.senderId)!;
   }
 
-  senders(): ChannelSender[] {
+  senders(): StoredSender[] {
     return this.db.all<SenderRow>("SELECT * FROM gateway_senders ORDER BY revoked, paired_at DESC").map(toSender);
   }
 
-  revokeSender(channel: ChannelKind, senderId: string): boolean {
-    return this.db.run("UPDATE gateway_senders SET revoked = 1, thread_id = NULL WHERE channel = ? AND sender_id = ? AND revoked = 0", [channel, senderId]).changes > 0;
+  revokeSender(channel: ChannelKind, senderId: string): StoredSender | undefined {
+    const done = this.db.run("UPDATE gateway_senders SET revoked = 1, thread_id = NULL WHERE channel = ? AND sender_id = ? AND revoked = 0", [channel, senderId]).changes > 0;
+    return done ? this.sender(channel, senderId) : undefined;
   }
 
   setThread(channel: ChannelKind, senderId: string, threadId: string | undefined): void {
     this.db.run("UPDATE gateway_senders SET thread_id = ? WHERE channel = ? AND sender_id = ?", [threadId ?? null, channel, senderId]);
   }
 
-  sendersByThread(threadId: string): ChannelSender[] {
+  sendersByThread(threadId: string): StoredSender[] {
     return this.db.all<SenderRow>("SELECT * FROM gateway_senders WHERE thread_id = ? AND revoked = 0", [threadId]).map(toSender);
   }
 
-  activeRecipient(channel: ChannelKind, replyTo: string): ChannelSender | undefined {
+  activeRecipient(channel: ChannelKind, replyTo: string): StoredSender | undefined {
     const r = this.db.get<SenderRow>("SELECT * FROM gateway_senders WHERE channel = ? AND reply_to = ? AND revoked = 0", [channel, replyTo]);
     return r ? toSender(r) : undefined;
   }
 
-  owners(): ChannelSender[] {
+  owners(): StoredSender[] {
     return this.db.all<SenderRow>("SELECT * FROM gateway_senders WHERE role = 'owner' AND revoked = 0").map(toSender);
   }
 }

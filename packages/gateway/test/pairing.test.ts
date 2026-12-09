@@ -1,21 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { Db } from "@teambot/store";
+import { errorStatus, type EventOf } from "@teambot/contracts";
+import { Db, EventLog } from "@teambot/store";
 import { CODE_ALPHABET, CODE_LENGTH, createChannelGateway, GatewayError, generateVapidKeys, pairCodeIn } from "../src/index.ts";
 import { quietLog } from "./helpers.ts";
 
-function setup(start = Date.parse("2026-12-08T12:00:00Z")) {
-  let nowMs = start;
-  const db = Db.memory();
+function setup(opts: { db?: Db; start?: number } = {}) {
+  let nowMs = opts.start ?? Date.parse("2026-12-08T12:00:00Z");
+  const db = opts.db ?? Db.memory();
+  const bus = new EventLog(db);
   const audit: string[] = [];
+  const actors: string[] = [];
   const gw = createChannelGateway({
     db,
+    bus,
     now: () => new Date(nowMs),
     log: quietLog,
     pairingBaseUrl: "http://192.168.1.20:4748",
-    audit: { append: (_actor, action) => (audit.push(action), { seq: 0, at: "", actor: "", action, data: {}, prevHash: "", hash: "" }) },
+    audit: { append: (who, action) => (audit.push(action), actors.push(who), { seq: 0, at: "", actor: who, action, data: {}, prevHash: "", hash: "" }) },
   });
-  return { db, gw, audit, advance: (ms: number) => (nowMs += ms) };
+  const pairing = () => bus.since(0).filter((e): e is EventOf<"pairing.changed"> => e.type === "pairing.changed").map((e) => e.data);
+  return { db, gw, audit, actors, pairing, advance: (ms: number) => (nowMs += ms) };
 }
+
+const thrown = (fn: () => unknown): unknown => {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  throw new Error("did not throw");
+};
 
 const iphone = { name: "iPhone van Ronnie", platform: "ios" as const };
 
@@ -66,14 +80,44 @@ describe("pairing codes", () => {
     expect(gw.redeemPairingCode(code, iphone)).toBeUndefined();
   });
 
-  it("blocks device pairing after too many wrong codes", () => {
+  it("blocks a client that guesses codes, but not the other clients", () => {
     const { gw, advance } = setup();
-    for (let i = 0; i < 30; i++) gw.redeemPairingCode("ZZZZZZZZ", iphone);
+    for (let i = 0; i < 10; i++) expect(gw.redeemPairingCode("ZZZZZZZZ", iphone, { clientKey: "10.0.0.66" })).toBeUndefined();
     const { code } = gw.createPairingCode("device");
-    expect(gw.redeemPairingCode(code, iphone)).toBeUndefined();
+    const err = thrown(() => gw.redeemPairingCode(code, iphone, { clientKey: "10.0.0.66" }));
+    expect(err).toBeInstanceOf(GatewayError);
+    expect(errorStatus(err)).toBe(429);
+    expect(gw.redeemPairingCode(code, iphone, { clientKey: "192.168.1.30" })?.device.name).toBe("iPhone van Ronnie");
     advance(5 * 60_000 + 1);
     const again = gw.createPairingCode("device");
-    expect(gw.redeemPairingCode(again.code, iphone)).toBeDefined();
+    expect(gw.redeemPairingCode(again.code, iphone, { clientKey: "10.0.0.66" })).toBeDefined();
+  });
+
+  it("keeps a global limit as backstop against guessing from many clients", () => {
+    const { gw } = setup();
+    for (let i = 0; i < 100; i++) gw.redeemPairingCode("ZZZZZZZZ", iphone, { clientKey: `10.0.${Math.floor(i / 9)}.${i}` });
+    const { code } = gw.createPairingCode("device");
+    expect(errorStatus(thrown(() => gw.redeemPairingCode(code, iphone, { clientKey: "192.168.1.30" })))).toBe(429);
+  });
+
+  it("remembers wrong codes across a restart", () => {
+    const db = Db.memory();
+    const first = setup({ db });
+    for (let i = 0; i < 10; i++) first.gw.redeemPairingCode("ZZZZZZZZ", iphone);
+    const second = setup({ db });
+    const { code } = second.gw.createPairingCode("device");
+    expect(errorStatus(thrown(() => second.gw.redeemPairingCode(code, iphone)))).toBe(429);
+  });
+
+  it("answers 400 for an invalid platform or push token without using up the code", () => {
+    const { gw } = setup();
+    const { code } = gw.createPairingCode("device");
+    const platform = thrown(() => gw.redeemPairingCode(code, { name: "x", platform: "symbian" as never }));
+    expect(platform).toMatchObject({ code: "invalid-platform", status: 400 });
+    const token = thrown(() => gw.redeemPairingCode(code, { ...iphone, pushToken: "not-a-token" }));
+    expect(token).toMatchObject({ code: "invalid-push-token", status: 400 });
+    expect(errorStatus(token)).toBe(400);
+    expect(gw.redeemPairingCode(code, iphone)).toBeDefined();
   });
 
   it("finds codes in channel messages", () => {
@@ -89,7 +133,7 @@ describe("pairing codes", () => {
 
 describe("devices", () => {
   it("get a token that is stored hashed and verifies until revoked", () => {
-    const { gw, db, audit } = setup();
+    const { gw, db, audit, actors, pairing } = setup();
     const { code } = gw.createPairingCode("device");
     const { device, token } = gw.redeemPairingCode(code, iphone)!;
     expect(token).toMatch(/^tbd_/);
@@ -100,6 +144,13 @@ describe("devices", () => {
     expect(gw.verifyDeviceToken(token)).toBeUndefined();
     expect(gw.devices().find((d) => d.id === device.id)?.revoked).toBe(true);
     expect(audit).toEqual(["pairing.code-created", "device.paired", "device.revoked"]);
+    expect(actors).toEqual(["user", `user:${device.id}`, "user"]);
+    expect(pairing()).toEqual([
+      { purpose: "device", id: device.id, label: "iPhone van Ronnie", state: "paired" },
+      { purpose: "device", id: device.id, label: "iPhone van Ronnie", state: "revoked" },
+    ]);
+    gw.revokeDevice(device.id);
+    expect(pairing()).toHaveLength(2);
   });
 
   it("updates lastSeenAt on use, at most once a minute", () => {
@@ -118,7 +169,9 @@ describe("devices", () => {
     const { code } = gw.createPairingCode("device");
     expect(() => gw.redeemPairingCode(code, { ...iphone, pushToken: "not-a-token" })).toThrow(GatewayError);
     const { device } = gw.redeemPairingCode(code, { ...iphone, pushToken: "AB".repeat(32) })!;
-    expect(gw.devices()[0]?.pushToken).toBeUndefined();
+    expect(device.hasPush).toBe(true);
+    expect(gw.devices()[0]).toEqual({ id: device.id, name: "iPhone van Ronnie", platform: "ios", pairedAt: device.pairedAt, revoked: false, hasPush: true });
+    expect(JSON.stringify(gw.devices())).not.toContain("ab".repeat(32));
     expect(gw.pushTargets()[0]?.pushToken).toBe("ab".repeat(32));
     gw.revokeDevice(device.id);
     expect(gw.pushTargets()).toEqual([]);
@@ -132,7 +185,10 @@ describe("devices", () => {
     const { device } = gw.redeemPairingCode(code, { name: "", platform: "web", pushToken: sub("https://fcm.googleapis.com/fcm/send/abc") })!;
     expect(device.name).toBe("Browser");
     expect(() => gw.setPushToken(device.id, sub("https://evil.example.com/push"))).toThrow(/unknown push service/);
-    expect(gw.setPushToken(device.id, undefined)?.id).toBe(device.id);
+    expect(gw.setPushToken(device.id, undefined)).toMatchObject({ id: device.id, hasPush: false });
     expect(gw.pushTargets()).toEqual([]);
+    expect(gw.setPushToken(device.id, sub("https://web.push.apple.com/renewed"))).toMatchObject({ id: device.id, hasPush: true });
+    gw.revokeDevice(device.id);
+    expect(gw.setPushToken(device.id, sub("https://web.push.apple.com/again"))).toBeUndefined();
   });
 });

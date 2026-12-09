@@ -1,14 +1,17 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
+  actor,
+  ChannelSettings,
   Device,
   OutboundMessage,
+  systemClock,
   type Approval,
   type ApprovalService,
   type AuditLog,
   type ChannelAdapter,
   type ChannelKind,
+  type ChannelStatus,
+  type Clock,
   type EventBus,
   type InboundMessage,
   type Locale,
@@ -17,30 +20,31 @@ import {
   type Vault,
 } from "@teambot/contracts";
 import { teambotHome, type Db } from "@teambot/store";
-import { createEmailAdapter, type EmailConfig } from "./channels/email.ts";
+import { createEmailAdapter, type EmailConfig, type Mailbox, type MailTransport } from "./channels/email.ts";
 import { createTelegramAdapter, type TelegramConfig } from "./channels/telegram.ts";
-import { isPairingCode, newActionToken, normalizePairingCode } from "./codes.ts";
-import { migrate } from "./db.ts";
+import { isPairingCode, newActionToken, normalizePairingCode, sha256 } from "./codes.ts";
+import { housekeeping, migrate } from "./db.ts";
 import { translator, type Translate } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
-import { PairingStore } from "./pairing.ts";
+import { PairingStore, senderView } from "./pairing.ts";
 import { normalizePushToken } from "./push/token.ts";
-import {
-  consoleLogger,
-  GatewayError,
-  type AdapterStatus,
-  type ChannelSender,
-  type GatewayAdapter,
-  type InboundEnvelope,
-  type Logger,
-  type TeamBotGateway,
-} from "./types.ts";
+import { consoleLogger, GatewayError, type GatewayAdapter, type InboundEnvelope, type Logger, type StoredSender, type TeamBotGateway } from "./types.ts";
+
+/** What Settings.channels does not carry: test seams, a self-hosted Bot API, mail-server specifics. */
+export interface ChannelOptions {
+  telegram?: Omit<TelegramConfig, "loginId" | "takesNotifications"> & { fetch?: typeof fetch };
+  email?: Pick<EmailConfig, "requireAuthenticatedSender" | "authServId"> & {
+    pollSeconds?: number;
+    transport?: MailTransport;
+    openMailbox?: () => Promise<Mailbox>;
+  };
+}
 
 export interface ChannelGatewayDeps {
   db: Db;
-  /** Agent replies (message.created) flow back to the channel they came from. */
+  /** Agent replies (message.created) flow back to the channel they came from; pairing.changed and system events. */
   bus?: EventBus;
-  /** Bot tokens and mail credentials for the configured channels. */
+  /** Bot tokens and mail credentials of the configured channels (Settings.channels loginIds). */
   vault?: Pick<Vault, "getSecret">;
   /** Default route for messages from paired senders. */
   orchestrator?: Pick<Orchestrator, "chat">;
@@ -49,19 +53,19 @@ export interface ChannelGatewayDeps {
   audit?: Pick<AuditLog, "append">;
   /** Overrides the orchestrator route (composition root or tests). Returns the thread the message landed in. */
   onInbound?: (m: InboundMessage) => Promise<{ threadId?: string } | void>;
-  channels?: { telegram?: TelegramConfig; email?: EmailConfig };
-  /** Extra or custom adapters (other channels, fakes). */
+  /** Settings.channels, applied by start() unless configure() ran first. */
+  channels?: ChannelSettings;
+  channelOptions?: ChannelOptions;
+  /** Extra or custom adapters (other channels, fakes). A custom adapter wins over the settings for its channel. */
   adapters?: (GatewayAdapter | ChannelAdapter)[];
   /** Address the phone reaches the engine at, put into the device QR payload. */
   pairingBaseUrl?: string | (() => string | undefined);
   locale?: () => Locale;
-  /** Default <TEAMBOT_HOME>/gateway/media. */
+  /** Where channel attachments are saved. Default <TEAMBOT_HOME>/gateway/media. */
   mediaDir?: string;
-  /** Default <repo>/prompts/gateway. */
-  promptsDir?: string;
   /** Extra Web Push hosts accepted in device push subscriptions. */
   pushHosts?: string[];
-  now?: () => Date;
+  now?: Clock;
   log?: Logger;
 }
 
@@ -77,7 +81,29 @@ interface ActionRow {
   done: number;
 }
 
+type ManagedKind = "telegram" | "email";
+const MANAGED: ManagedKind[] = ["telegram", "email"];
+
+/** A channel run from Settings.channels: its adapter, or why there is none. */
+interface Slot {
+  adapter?: GatewayAdapter;
+  fingerprint?: string;
+  error?: string;
+}
+
+interface Wanted {
+  /** Settings part plus the secrets it points at; a change of either restarts the adapter. */
+  identity: unknown;
+  loginIds: string[];
+  create(): GatewayAdapter;
+}
+
 const APPROVAL_ACTION = /^approval:(.+):(approve|deny)$/;
+
+/** Per client: 10 wrong device codes in 5 minutes; for everyone together: 100 (backstop). */
+const DEVICE_FAILS_PER_CLIENT = 10;
+const DEVICE_FAILS_ALL = 100;
+const DEVICE_FAILS_WINDOW_MS = 5 * 60_000;
 
 export const approvalActions = (t: Translate, approvalId: string) => [
   { id: `approval:${approvalId}:approve`, label: t("approval.approve") },
@@ -106,6 +132,8 @@ export function fromChannelAdapter(a: ChannelAdapter): GatewayAdapter {
 
 const isGatewayAdapter = (a: GatewayAdapter | ChannelAdapter): a is GatewayAdapter => "supportsActions" in a;
 
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
 /**
  * `/pair CODE`, `/start CODE` (Telegram deep link) or, on the first line, a bare string that is a well-formed code
  * (only the code alphabet, so ordinary 8-letter words do not count).
@@ -119,49 +147,59 @@ export function pairCodeIn(text: string): string | undefined {
   return code && isPairingCode(code) ? code : undefined;
 }
 
-function loadPrompt(dir: string, name: string): string {
-  return readFileSync(join(dir, `${name}.md`), "utf8");
-}
-
 export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
   const { db } = deps;
   migrate(db);
-  const now = deps.now ?? (() => new Date());
+  const now = deps.now ?? systemClock;
   const clock = () => now().getTime();
   const log = deps.log ?? consoleLogger;
   const t = translator(deps.locale ?? (() => "en"));
   const store = new PairingStore(db, now);
   const mediaDir = deps.mediaDir ?? join(teambotHome(), "gateway", "media");
-  const promptsDir = deps.promptsDir ?? fileURLToPath(new URL("../../../prompts/gateway/", import.meta.url));
-  const audit = (action: string, subject?: string, data?: Record<string, unknown>) => deps.audit?.append("gateway", action, subject, data);
+  const audit = (who: string, action: string, subject?: string, data?: Record<string, unknown>) => deps.audit?.append(who, action, subject, data);
+  const pairingChanged = (purpose: "device" | "channel-sender", id: string, label: string | undefined, state: "paired" | "revoked") =>
+    deps.bus?.publish({ type: "pairing.changed", data: { purpose, id, ...(label ? { label } : {}), state } });
 
-  const deviceCodeFails = new Limiter(30, 5 * 60_000, clock);
-  const senderCodeFails = new Limiter(5, 15 * 60_000, clock);
-  const unknownHints = new Limiter(1, 24 * 3_600_000, clock);
-  const allHints = new Limiter(30, 3_600_000, clock);
-  const inboundRate = new Limiter(20, 60_000, clock);
-  const slowNotices = new Limiter(1, 5 * 60_000, clock);
+  const limiter = (name: string, max: number, windowMs: number) => new Limiter(db, name, max, windowMs, clock);
+  const deviceFails = limiter("pair-device", DEVICE_FAILS_PER_CLIENT, DEVICE_FAILS_WINDOW_MS);
+  const deviceFailsAll = limiter("pair-device-all", DEVICE_FAILS_ALL, DEVICE_FAILS_WINDOW_MS);
+  const senderCodeFails = limiter("pair-sender", 5, 15 * 60_000);
+  const unknownHints = limiter("hint", 1, 24 * 3_600_000);
+  const allHints = limiter("hint-all", 30, 3_600_000);
+  const inboundRate = limiter("inbound", 20, 60_000);
+  const slowNotices = limiter("slow", 1, 5 * 60_000);
 
-  const adapters = new Map<ChannelKind, GatewayAdapter>();
-  const startErrors = new Map<ChannelKind, string>();
-  const add = (a: GatewayAdapter) => {
-    if (adapters.has(a.kind)) throw new Error(`two adapters for channel ${a.kind}`);
-    adapters.set(a.kind, a);
-  };
-  if (deps.channels?.telegram || deps.channels?.email) {
-    if (!deps.vault) throw new Error("channel credentials need the vault");
-    if (deps.channels.telegram) add(createTelegramAdapter({ vault: deps.vault, db, config: deps.channels.telegram, mediaDir, log }));
-    if (deps.channels.email) add(createEmailAdapter({ vault: deps.vault, db, config: deps.channels.email, mediaDir, t, log }));
+  const statics = new Map<ChannelKind, GatewayAdapter>();
+  for (const a of deps.adapters ?? []) {
+    const adapter = isGatewayAdapter(a) ? a : fromChannelAdapter(a);
+    if (statics.has(adapter.kind)) throw new Error(`two adapters for channel ${adapter.kind}`);
+    statics.set(adapter.kind, adapter);
   }
-  for (const a of deps.adapters ?? []) add(isGatewayAdapter(a) ? a : fromChannelAdapter(a));
+  const managed = new Map<ManagedKind, Slot>();
+  let settings: ChannelSettings | undefined;
+  let configured = false;
+  let started = false;
+  let lock: Promise<unknown> = Promise.resolve();
 
-  const running = new Set<ChannelKind>();
+  const running = new Set<GatewayAdapter>();
+  const startErrors = new Map<GatewayAdapter, string>();
   const queues = new Map<string, Promise<void>>();
   const outQueues = new Map<string, Promise<void>>();
   const delivered = new Set<string>();
   const unbound = new Map<string, { m: Message; at: number }[]>();
   let unsubscribe: (() => void) | undefined;
   let warnedNoRoute = false;
+
+  /** configure, start and stop run one at a time: two quick settings saves never race. */
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = lock.then(fn, fn);
+    lock = next.catch(() => undefined);
+    return next;
+  }
+
+  const adapterOf = (kind: ChannelKind): GatewayAdapter | undefined => statics.get(kind) ?? managed.get(kind as ManagedKind)?.adapter;
+  const allAdapters = (): GatewayAdapter[] => [...statics.values(), ...[...managed.values()].flatMap((s) => (s.adapter ? [s.adapter] : []))];
+  const isLive = (a: GatewayAdapter): boolean => running.has(a) && adapterOf(a.kind) === a;
 
   async function deliver(
     adapter: GatewayAdapter,
@@ -186,7 +224,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
   }
 
   async function reply(adapter: GatewayAdapter, to: string, text: string): Promise<void> {
-    await deliver(adapter, to, text).catch((err: unknown) => log.warn(`${adapter.kind}: reply failed`, { error: err instanceof Error ? err.message : String(err) }));
+    await deliver(adapter, to, text).catch((err: unknown) => log.warn(`${adapter.kind}: reply failed`, { error: errText(err) }));
   }
 
   async function closeActions(group: string, note: string): Promise<void> {
@@ -198,22 +236,14 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       const key = `${r.channel}|${r.chat_id}|${r.message_ref}`;
       if (!r.message_ref || seen.has(key)) continue;
       seen.add(key);
-      const adapter = adapters.get(r.channel as ChannelKind);
+      const adapter = adapterOf(r.channel as ChannelKind);
       await adapter?.closeActions?.(r.chat_id, r.message_ref, `${r.text}\n\n${note}`).catch((err: unknown) =>
-        log.warn(`${r.channel}: closing buttons failed`, { error: err instanceof Error ? err.message : String(err) }),
+        log.warn(`${r.channel}: closing buttons failed`, { error: errText(err) }),
       );
     }
   }
 
-  function withAttachments(m: InboundMessage): string {
-    if (!m.attachments.length) return m.text;
-    const list = m.attachments.map((a) => `- ${a.name} (${a.mime}): ${a.path}`).join("\n");
-    return loadPrompt(promptsDir, "inbound-attachments")
-      .replace(/\{\{(text|list)\}\}/g, (_, k: string) => (k === "text" ? m.text : list))
-      .trim();
-  }
-
-  function bindThread(sender: ChannelSender, threadId: string | undefined): void {
+  function bindThread(sender: StoredSender, threadId: string | undefined): void {
     if (!threadId || threadId === sender.threadId) return;
     store.setThread(sender.channel, sender.senderId, threadId);
     const waiting = unbound.get(threadId);
@@ -221,7 +251,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     for (const w of waiting ?? []) forwardInOrder(w.m);
   }
 
-  async function route(adapter: GatewayAdapter, env: InboundEnvelope, queued: ChannelSender): Promise<void> {
+  async function route(adapter: GatewayAdapter, env: InboundEnvelope, queued: StoredSender): Promise<void> {
     const sender = store.activeSender(queued.channel, queued.senderId);
     if (!sender) return;
     try {
@@ -232,7 +262,12 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       let threadId: string | undefined;
       if (deps.onInbound) threadId = (await deps.onInbound(msg))?.threadId;
       else if (deps.orchestrator) {
-        const res = await deps.orchestrator.chat({ text: withAttachments(msg), ...(msg.threadId ? { threadId: msg.threadId } : {}), channel: msg.channel });
+        const res = await deps.orchestrator.chat({
+          text: msg.text,
+          ...(msg.threadId ? { threadId: msg.threadId } : {}),
+          channel: msg.channel,
+          ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, path: a.path })) } : {}),
+        });
         threadId = res.threadId;
       } else {
         if (!warnedNoRoute) log.warn("no orchestrator or onInbound: channel messages are not routed anywhere");
@@ -242,12 +277,12 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       }
       bindThread(sender, threadId);
     } catch (err) {
-      log.error(`${adapter.kind}: routing inbound message failed`, { error: err instanceof Error ? err.message : String(err) });
+      log.error(`${adapter.kind}: routing inbound message failed`, { error: errText(err) });
       await reply(adapter, env.replyTo, t("error.generic"));
     }
   }
 
-  async function handleAction(adapter: GatewayAdapter, env: InboundEnvelope, sender: ChannelSender | undefined): Promise<void> {
+  async function handleAction(adapter: GatewayAdapter, env: InboundEnvelope, sender: StoredSender | undefined): Promise<void> {
     const action = env.action!;
     const row = db.get<ActionRow>("SELECT * FROM gateway_actions WHERE token = ?", [action.token]);
     if (!sender) return action.ack(t("action.notAllowed"));
@@ -265,7 +300,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
         await closeActions(group, t("action.done"));
         return;
       }
-      audit("approval.decided-via-channel", approvalId, { channel: adapter.kind, senderId: sender.senderId, approve: verdict === "approve" });
+      audit(actor.channel(adapter.kind, sender.senderId), "approval.decided-via-channel", approvalId, { approve: verdict === "approve", status: decided.status });
       const note = decided.status === "pending" ? t("action.done") : approvalNote(t, decided);
       await action.ack(note);
       await closeActions(group, note);
@@ -277,7 +312,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     enqueue(adapter, { ...env, message: { ...env.message, text: row.label } }, sender);
   }
 
-  function enqueue(adapter: GatewayAdapter, env: InboundEnvelope, sender: ChannelSender): void {
+  function enqueue(adapter: GatewayAdapter, env: InboundEnvelope, sender: StoredSender): void {
     const key = `${adapter.kind}:${sender.senderId}`;
     const next = (queues.get(key) ?? Promise.resolve()).then(() => route(adapter, env, sender));
     const tail = next.catch(() => undefined).finally(() => {
@@ -288,7 +323,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
   async function handleInbound(adapter: GatewayAdapter, env: InboundEnvelope): Promise<void> {
     const { channel, senderId } = env.message;
-    if (channel !== adapter.kind) return;
+    if (channel !== adapter.kind || adapterOf(channel) !== adapter) return;
     if (env.unauthenticated) {
       log.info(`${channel}: ignored message whose sender could not be verified`);
       return;
@@ -311,7 +346,8 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
           return reply(adapter, env.replyTo, t("pair.failed"));
         }
         const s = store.addSender({ channel, senderId, replyTo: env.replyTo, ...(env.displayName ? { displayName: env.displayName } : {}), role: ok.role });
-        audit("sender.paired", `${channel}:${senderId}`, { role: s.role });
+        audit(actor.channel(channel, senderId), "sender.paired", key, { role: s.role });
+        pairingChanged("channel-sender", key, s.displayName ?? senderId, "paired");
         return reply(adapter, env.replyTo, t("pair.ok"));
       }
       if (adapter.repliesToUnknown && unknownHints.hit(key) && allHints.hit(channel)) await reply(adapter, env.replyTo, t("unknown.hint"));
@@ -343,11 +379,9 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     delivered.add(m.id);
     if (delivered.size > 5000) delivered.clear();
     for (const s of targets) {
-      const adapter = adapters.get(s.channel);
-      if (!adapter || !running.has(s.channel)) continue;
-      await deliver(adapter, s.replyTo, m.text).catch((err: unknown) =>
-        log.warn(`${s.channel}: sending agent reply failed`, { error: err instanceof Error ? err.message : String(err) }),
-      );
+      const adapter = adapterOf(s.channel);
+      if (!adapter || !running.has(adapter)) continue;
+      await deliver(adapter, s.replyTo, m.text).catch((err: unknown) => log.warn(`${s.channel}: sending agent reply failed`, { error: errText(err) }));
     }
   }
 
@@ -356,25 +390,141 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     const key = `thread:${m.threadId}`;
     const next = (outQueues.get(key) ?? Promise.resolve()).then(() => forward(m));
     const tail = next
-      .catch((err: unknown) => log.warn("forwarding agent reply failed", { error: err instanceof Error ? err.message : String(err) }))
+      .catch((err: unknown) => log.warn("forwarding agent reply failed", { error: errText(err) }))
       .finally(() => {
         if (outQueues.get(key) === tail) outQueues.delete(key);
       });
     outQueues.set(key, tail);
   }
 
+  async function startAdapter(a: GatewayAdapter): Promise<void> {
+    if (running.has(a)) return;
+    try {
+      await a.start((env) => handleInbound(a, env).catch((err: unknown) => log.error(`${a.kind}: inbound handling failed`, { error: errText(err) })));
+      running.add(a);
+      startErrors.delete(a);
+    } catch (err) {
+      const error = errText(err);
+      startErrors.set(a, error);
+      log.warn(`${a.kind}: could not start`, { error });
+      deps.bus?.publish({ type: "system", data: { level: "warn", message: t("system.channelStartFailed", { channel: a.kind, error }) } });
+    }
+  }
+
+  async function retire(a: GatewayAdapter): Promise<void> {
+    running.delete(a);
+    startErrors.delete(a);
+    await a.stop().catch((err: unknown) => log.warn(`${a.kind}: stopping failed`, { error: errText(err) }));
+  }
+
+  function wanted(kind: ManagedKind, s: ChannelSettings): Wanted | { error: string } | undefined {
+    const vault = deps.vault;
+    if (kind === "telegram") {
+      const c = s.telegram;
+      if (!c?.enabled) return undefined;
+      if (!c.loginId) return { error: t("channel.noLogin") };
+      if (!vault) return { error: t("channel.noVault") };
+      const { fetch: fetchFn, ...extra } = deps.channelOptions?.telegram ?? {};
+      const config: TelegramConfig = { ...extra, loginId: c.loginId, takesNotifications: c.takesNotifications };
+      return {
+        identity: config,
+        loginIds: [c.loginId],
+        create: () => createTelegramAdapter({ vault, db, config, mediaDir, t, now, log, ...(fetchFn ? { fetch: fetchFn } : {}) }),
+      };
+    }
+    const c = s.email;
+    if (!c?.enabled) return undefined;
+    if (!vault) return { error: t("channel.noVault") };
+    const { transport, openMailbox, pollSeconds, ...extra } = deps.channelOptions?.email ?? {};
+    const config: EmailConfig = {
+      ...extra,
+      address: c.address,
+      smtp: c.smtp,
+      ...(c.imap ? { imap: { ...c.imap, ...(pollSeconds ? { pollSeconds } : {}) } } : {}),
+      takesNotifications: c.takesNotifications,
+    };
+    return {
+      identity: config,
+      loginIds: [c.smtp.loginId, ...(c.imap ? [c.imap.loginId] : [])],
+      create: () =>
+        createEmailAdapter({ vault, db, config, mediaDir, t, now, log, ...(transport ? { transport } : {}), ...(openMailbox ? { openMailbox } : {}) }),
+    };
+  }
+
+  /** Brings one settings-managed channel in line with the settings: start, stop or restart its adapter. */
+  async function apply(kind: ManagedKind, s: ChannelSettings): Promise<void> {
+    if (statics.has(kind)) return;
+    const slot = managed.get(kind);
+    const want = wanted(kind, s);
+    if (!want || "error" in want) {
+      if (slot?.adapter) await retire(slot.adapter);
+      if (want) managed.set(kind, { error: want.error });
+      else managed.delete(kind);
+      return;
+    }
+    let fingerprint: string;
+    try {
+      const secrets = await Promise.all(want.loginIds.map((id) => deps.vault!.getSecret(id)));
+      fingerprint = sha256(JSON.stringify([want.identity, secrets]));
+    } catch (err) {
+      if (slot?.adapter) await retire(slot.adapter);
+      managed.set(kind, { error: errText(err) });
+      return;
+    }
+    const current = slot?.adapter;
+    const healthy = current && slot?.fingerprint === fingerprint && !startErrors.has(current) && current.status?.().state !== "error";
+    if (current && healthy) {
+      if (started) await startAdapter(current);
+      return;
+    }
+    if (current) await retire(current);
+    const adapter = want.create();
+    managed.set(kind, { adapter, fingerprint });
+    if (started) await startAdapter(adapter);
+  }
+
+  async function applyAll(channels: ChannelSettings): Promise<void> {
+    const parsed = ChannelSettings.safeParse(channels ?? {});
+    if (!parsed.success) throw new GatewayError("invalid-settings", parsed.error.issues.map((i) => `channels.${i.path.join(".")}: ${i.message}`).join("; "));
+    settings = parsed.data;
+    configured = true;
+    for (const kind of MANAGED) await apply(kind, settings);
+  }
+
+  function adapterStatus(a: GatewayAdapter): ChannelStatus {
+    const startError = startErrors.get(a);
+    if (startError) return { kind: a.kind, state: "error", error: startError };
+    if (!running.has(a)) return { kind: a.kind, state: "stopped" };
+    const s = a.status?.();
+    return s ? { kind: a.kind, ...s } : { kind: a.kind, state: "running" };
+  }
+
+  function status(): ChannelStatus[] {
+    const out = new Map<ChannelKind, ChannelStatus>();
+    for (const kind of MANAGED) if (settings?.[kind]) out.set(kind, { kind, state: "stopped" });
+    for (const [kind, slot] of managed) out.set(kind, slot.adapter ? adapterStatus(slot.adapter) : { kind, state: "error", ...(slot.error ? { error: slot.error } : {}) });
+    for (const a of statics.values()) out.set(a.kind, adapterStatus(a));
+    return [...out.values()];
+  }
+
   const baseUrl = () => (typeof deps.pairingBaseUrl === "function" ? deps.pairingBaseUrl() : deps.pairingBaseUrl);
 
   const gateway: TeamBotGateway = {
-    adapters: () => [...adapters.keys()],
+    adapters: () => allAdapters().map((a) => a.kind),
 
     async send(input) {
       const m = OutboundMessage.parse(input);
-      const adapter = adapters.get(m.channel);
-      if (!adapter || !running.has(m.channel)) throw new GatewayError("unknown-channel", `channel ${m.channel} is not running`);
-      if (!store.activeRecipient(m.channel, m.to)) throw new GatewayError("not-paired", `recipient on ${m.channel} has not paired`);
-      await deliver(adapter, m.to, m.text, { actions: m.actions, priority: m.priority });
+      const adapter = adapterOf(m.channel);
+      if (!adapter || !isLive(adapter)) throw new GatewayError("unknown-channel", `channel ${m.channel} is not running`);
+      const recipient = store.activeRecipient(m.channel, m.to);
+      if (!recipient) throw new GatewayError("not-paired", `recipient on ${m.channel} has not paired`);
+      const actions = recipient.role === "owner" ? m.actions : m.actions.filter((a) => !APPROVAL_ACTION.test(a.id));
+      await deliver(adapter, m.to, m.text, { actions, priority: m.priority });
     },
+
+    configure: (channels) => serial(async () => (await applyAll(channels), status())),
+
+    status,
 
     createPairingCode(purpose, opts) {
       const { code, expiresAt } = store.createCode(purpose, opts?.role ?? "owner");
@@ -383,29 +533,37 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
         const base = baseUrl();
         qrPayload = `teambot://pair?code=${code}${base ? `&host=${encodeURIComponent(base)}` : ""}`;
       } else {
-        qrPayload = adapters.get("telegram")?.pairingLink?.(code) ?? `teambot://pair-channel?code=${code}`;
+        const telegram = adapterOf("telegram");
+        qrPayload = (telegram && isLive(telegram) ? telegram.pairingLink?.(code) : undefined) ?? `teambot://pair-channel?code=${code}`;
       }
-      audit("pairing.code-created", purpose, { expiresAt });
+      audit(actor.user, "pairing.code-created", purpose, { expiresAt, ...(purpose === "channel-sender" ? { role: opts?.role ?? "owner" } : {}) });
       return { code, expiresAt, qrPayload };
     },
 
-    redeemPairingCode(code, input) {
-      if (deviceCodeFails.blocked("device")) return undefined;
-      const platform = Device.shape.platform.parse(input.platform);
-      const pushToken = input.pushToken ? normalizePushToken(platform, input.pushToken, deps.pushHosts) : undefined;
+    redeemPairingCode(code, input, opts) {
+      const client = opts?.clientKey?.trim() || "unknown";
+      if (deviceFails.blocked(client) || deviceFailsAll.blocked("all")) throw new GatewayError("rate-limited", "too many wrong pairing codes; try again later");
+      const platform = Device.shape.platform.safeParse(input.platform);
+      if (!platform.success) throw new GatewayError("invalid-platform", `unknown platform ${String(input.platform)}`);
+      const pushToken = input.pushToken ? normalizePushToken(platform.data, input.pushToken, deps.pushHosts) : undefined;
       if (!store.consume(code, "device")) {
-        deviceCodeFails.hit("device");
+        deviceFails.hit(client);
+        deviceFailsAll.hit("all");
         return undefined;
       }
-      const out = store.addDevice({ name: String(input.name ?? ""), platform, ...(pushToken ? { pushToken } : {}) });
-      audit("device.paired", out.device.id, { name: out.device.name, platform });
+      const out = store.addDevice({ name: String(input.name ?? ""), platform: platform.data, ...(pushToken ? { pushToken } : {}) });
+      audit(actor.device(out.device.id), "device.paired", out.device.id, { name: out.device.name, platform: platform.data, ...(opts?.clientKey ? { client: opts.clientKey } : {}) });
+      pairingChanged("device", out.device.id, out.device.name, "paired");
       return out;
     },
 
-    devices: () => store.devices(false),
+    devices: () => store.devices(),
 
     revokeDevice(id) {
-      if (store.revokeDevice(id)) audit("device.revoked", id);
+      const device = store.revokeDevice(id);
+      if (!device) return;
+      audit(actor.user, "device.revoked", id);
+      pairingChanged("device", id, device.name, "revoked");
     },
 
     verifyDeviceToken: (token) => store.verifyToken(token),
@@ -418,32 +576,25 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
     pushTargets: () => store.pushTargets(),
 
-    senders: () => store.senders(),
+    senders: () => store.senders().map(senderView),
 
     revokeSender(channel, senderId) {
-      if (store.revokeSender(channel, senderId)) audit("sender.revoked", `${channel}:${senderId}`);
-    },
-
-    status(): AdapterStatus[] {
-      return [...adapters.values()].map((a) => {
-        const s = a.status?.();
-        const startError = startErrors.get(a.kind);
-        if (startError) return { kind: a.kind, state: "error", error: startError };
-        if (s) return { kind: a.kind, ...s };
-        return { kind: a.kind, state: running.has(a.kind) ? "running" : "stopped" };
-      });
+      const s = store.revokeSender(channel, senderId);
+      if (!s) return;
+      audit(actor.user, "sender.revoked", `${channel}:${senderId}`);
+      pairingChanged("channel-sender", `${channel}:${senderId}`, s.displayName ?? senderId, "revoked");
     },
 
     async sendToOwners(m) {
       let count = 0;
       for (const owner of store.owners()) {
-        const adapter = adapters.get(owner.channel);
-        if (!adapter || !adapter.takesNotifications || !running.has(owner.channel)) continue;
+        const adapter = adapterOf(owner.channel);
+        if (!adapter || !adapter.takesNotifications || !running.has(adapter)) continue;
         try {
           await deliver(adapter, owner.replyTo, m.text, { ...(m.actions ? { actions: m.actions } : {}), ...(m.group ? { group: m.group } : {}), priority: m.priority ?? "normal" });
           count++;
         } catch (err) {
-          log.warn(`${owner.channel}: notification failed`, { error: err instanceof Error ? err.message : String(err) });
+          log.warn(`${owner.channel}: notification failed`, { error: errText(err) });
         }
       }
       return count;
@@ -451,42 +602,32 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
     closeActions,
 
-    async start() {
-      db.run("DELETE FROM gateway_actions WHERE created_at < ?", [new Date(clock() - 30 * 86_400_000).toISOString()]);
-      if (deps.bus && !unsubscribe) {
-        unsubscribe = deps.bus.subscribe(
-          (e) => {
-            if (e.type === "message.created" && e.data.role === "agent" && e.data.text.trim()) forwardInOrder(e.data);
-          },
-          (e) => e.type === "message.created",
-        );
-      }
-      for (const adapter of adapters.values()) {
-        if (running.has(adapter.kind)) continue;
-        try {
-          await adapter.start((env) =>
-            handleInbound(adapter, env).catch((err: unknown) =>
-              log.error(`${adapter.kind}: inbound handling failed`, { error: err instanceof Error ? err.message : String(err) }),
-            ),
+    start: () =>
+      serial(async () => {
+        housekeeping(db, clock());
+        if (!configured && deps.channels) await applyAll(deps.channels);
+        started = true;
+        if (deps.bus && !unsubscribe) {
+          unsubscribe = deps.bus.subscribe(
+            (e) => {
+              if (e.type === "message.created" && e.data.role === "agent" && e.data.text.trim()) forwardInOrder(e.data);
+            },
+            (e) => e.type === "message.created",
           );
-          running.add(adapter.kind);
-          startErrors.delete(adapter.kind);
-        } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          startErrors.set(adapter.kind, error);
-          log.warn(`${adapter.kind}: could not start`, { error });
-          deps.bus?.publish({ type: "system", data: { level: "warn", message: `Channel ${adapter.kind} could not start: ${error}` } });
         }
-      }
-    },
+        for (const a of allAdapters()) await startAdapter(a);
+      }),
 
-    async stop() {
-      unsubscribe?.();
-      unsubscribe = undefined;
-      await Promise.all([...adapters.values()].filter((a) => running.has(a.kind)).map((a) => a.stop().catch(() => undefined)));
-      running.clear();
-      await Promise.race([Promise.all([...queues.values(), ...outQueues.values()]), new Promise((r) => setTimeout(r, 5000).unref())]);
-    },
+    stop: () =>
+      serial(async () => {
+        started = false;
+        unsubscribe?.();
+        unsubscribe = undefined;
+        await Promise.all(allAdapters().filter((a) => running.has(a)).map((a) => a.stop().catch(() => undefined)));
+        running.clear();
+        startErrors.clear();
+        await Promise.race([Promise.all([...queues.values(), ...outQueues.values()]), new Promise((r) => setTimeout(r, 5000).unref())]);
+      }),
   };
   return gateway;
 }

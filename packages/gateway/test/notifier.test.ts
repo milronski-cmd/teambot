@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval, Device } from "@teambot/contracts";
+import type { Approval, Device, Presence } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
-import { createNotifier, inQuietHours, parseQuietHours, quietEnd, type NotifierSettings, type PushMessage, type PushResult, type PushSender } from "../src/index.ts";
+import { createNotifier, createSummaryJob, inQuietHours, parseQuietHours, quietEnd, type NotifierDeps, type NotifierSettings, type PushMessage, type PushResult, type PushSender } from "../src/index.ts";
 import { approval, quietLog } from "./helpers.ts";
+
+const at = (idleSeconds: number, locked: boolean): Presence => ({ idleSeconds, locked, shell: "desktop" });
 
 const iphone = (): Device => ({ id: "dev_phone", name: "iPhone", platform: "ios", pushToken: "ab".repeat(32), pairedAt: "2026-12-01T00:00:00Z", revoked: false });
 
-function setup(opts: { settings?: Partial<NotifierSettings>; pending?: Approval[]; result?: PushResult; db?: Db; maxChange?: number; throws?: boolean } = {}) {
+function setup(
+  opts: { settings?: Partial<NotifierSettings>; pending?: Approval[]; result?: PushResult; db?: Db; maxChange?: number; throws?: boolean; agentLimits?: NotifierDeps["agentLimits"] } = {},
+) {
   const db = opts.db ?? Db.memory();
   const bus = new EventLog(db);
   const devices = [iphone()];
@@ -31,13 +35,14 @@ function setup(opts: { settings?: Partial<NotifierSettings>; pending?: Approval[
     settings: () => opts.settings ?? {},
     ...(pending ? { approvals: { pending: () => pending } } : {}),
     ...(opts.maxChange ? { maxChangePushesPerHour: opts.maxChange } : {}),
+    ...(opts.agentLimits ? { agentLimits: opts.agentLimits } : {}),
     gateway: {
       pushTargets: () => devices.filter((d) => d.pushToken),
       setPushToken: (id, token) => {
         const d = devices.find((x) => x.id === id)!;
         if (token) d.pushToken = token;
         else delete d.pushToken;
-        return d;
+        return { id: d.id, name: d.name, platform: d.platform, pairedAt: d.pairedAt, revoked: d.revoked, hasPush: !!d.pushToken };
       },
       sendToOwners: async (m) => (owners.push(m), 1),
       closeActions: async (group, note) => void closed.push({ group, note }),
@@ -98,13 +103,13 @@ describe("Notifier: quiet unless useful", () => {
 
   it("at the PC only the desktop event; a held needs-you goes to the phone when the user walks away", async () => {
     const s = setup();
-    expect(s.notifier.reportPresence({ idleSeconds: 5, locked: false })).toBe("pc");
+    expect(s.notifier.reportPresence(at(5, false))).toBe("pc");
     s.notifier.notify(needsYou);
     s.notifier.notify({ title: "Positie gestegen", body: "/pricing staat op 3.", priority: "normal", reason: "important-change" });
     await s.notifier.idle();
     expect(s.events()).toHaveLength(2);
     expect(s.pushed).toEqual([]);
-    expect(s.notifier.reportPresence({ idleSeconds: 0, locked: true })).toBe("away");
+    expect(s.notifier.reportPresence(at(0, true))).toBe("away");
     await s.notifier.idle();
     expect(s.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
   });
@@ -112,9 +117,9 @@ describe("Notifier: quiet unless useful", () => {
   it("does not push a held approval that was decided in the meantime", async () => {
     const a = approval();
     const s = setup({ pending: [] });
-    s.notifier.reportPresence({ idleSeconds: 0, locked: false });
+    s.notifier.reportPresence(at(0, false));
     s.bus.publish({ type: "approval.requested", data: a });
-    s.notifier.reportPresence({ idleSeconds: 600, locked: false });
+    s.notifier.reportPresence(at(600, false));
     await s.notifier.idle();
     expect(s.pushed).toEqual([]);
   });
@@ -192,12 +197,12 @@ describe("Notifier: quiet unless useful", () => {
 
   it("a held needs-you still reaches the phone when the desktop app stops reporting (PC asleep)", async () => {
     const s = setup();
-    s.notifier.reportPresence({ idleSeconds: 0, locked: false });
+    s.notifier.reportPresence(at(0, false));
     s.notifier.notify(needsYou);
     await vi.advanceTimersByTimeAsync(30_000);
     await s.notifier.idle();
     expect(s.pushed).toEqual([]);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     await s.notifier.idle();
     expect(s.notifier.where()).toBe("unknown");
     expect(s.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
@@ -209,11 +214,11 @@ describe("Notifier: quiet unless useful", () => {
     const s = setup({ settings: { phone: true, quietHours: "22:00-07:00" } });
     s.notifier.notify(needsYou);
     await vi.advanceTimersByTimeAsync(8 * 3_600_000 - 20_000);
-    s.notifier.reportPresence({ idleSeconds: 0, locked: false });
+    s.notifier.reportPresence(at(0, false));
     await vi.advanceTimersByTimeAsync(25_000);
     await s.notifier.idle();
     expect(s.pushed).toEqual([]);
-    s.notifier.reportPresence({ idleSeconds: 0, locked: true });
+    s.notifier.reportPresence(at(0, true));
     await s.notifier.idle();
     expect(s.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
     s.notifier.close();
@@ -240,6 +245,104 @@ describe("Notifier: quiet unless useful", () => {
     await s.notifier.idle();
     expect(s.pushed).toEqual([]);
     expect(s.owners).toHaveLength(1);
+  });
+
+  it("a held needs-you survives a restart and reaches the phone once nobody reports being at the PC", async () => {
+    const db = Db.memory();
+    const first = setup({ db });
+    first.notifier.reportPresence(at(0, false));
+    first.notifier.notify(needsYou);
+    await first.notifier.idle();
+    expect(first.pushed).toEqual([]);
+    first.notifier.close();
+    const second = setup({ db });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await second.notifier.idle();
+    expect(second.pushed.map((p) => p.title)).toEqual(["Budget bijna op"]);
+    second.notifier.close();
+  });
+
+  it("a held approval that was decided is gone, also after a restart", async () => {
+    const db = Db.memory();
+    const a = approval();
+    const first = setup({ db });
+    first.notifier.reportPresence(at(0, false));
+    first.bus.publish({ type: "approval.requested", data: a });
+    first.bus.publish({ type: "approval.resolved", data: { ...a, status: "approved", decidedVia: "dashboard" } });
+    first.notifier.close();
+    const second = setup({ db });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await second.notifier.idle();
+    expect(second.pushed).toEqual([]);
+    second.notifier.close();
+  });
+
+  it("does not repeat a notification after a restart within 15 minutes", async () => {
+    const db = Db.memory();
+    const first = setup({ db });
+    first.notifier.notify(needsYou);
+    await first.notifier.idle();
+    first.notifier.close();
+    const second = setup({ db });
+    second.notifier.notify(needsYou);
+    await second.notifier.idle();
+    expect(first.pushed).toHaveLength(1);
+    expect(second.pushed).toEqual([]);
+  });
+
+  it("the daily summary job prunes old button rows and expired limiter hits, and says nothing when empty", async () => {
+    const s = setup();
+    const insert = "INSERT INTO gateway_actions (token, action_id, label, channel, chat_id, text, created_at) VALUES (?, 'x', 'x', 'telegram', '1', 't', ?)";
+    s.db.run(insert, ["old", "2026-10-01T00:00:00.000Z"]);
+    s.db.run(insert, ["new", "2026-12-08T00:00:00.000Z"]);
+    s.db.run("INSERT INTO gateway_hits (key, at, until) VALUES ('test:old', 1, 2)");
+    const job = createSummaryJob(s.notifier);
+    const run = () => job({} as never, {} as never);
+    expect(await run()).toEqual({ nothing: true, important: false, needsYou: false });
+    expect(s.db.all("SELECT token FROM gateway_actions")).toEqual([{ token: "new" }]);
+    expect(s.db.all("SELECT key FROM gateway_hits WHERE key = 'test:old'")).toEqual([]);
+    expect(s.events()).toEqual([]);
+    s.notifier.notify({ title: "Routine klaar", body: "", priority: "low", reason: "info" });
+    expect(await run()).toEqual({ nothing: false, important: false, needsYou: false, summary: "Daily summary sent (1)." });
+    expect(s.events().map((e) => e.data.reason)).toEqual(["summary"]);
+  });
+});
+
+describe("Notifier: agent notices", () => {
+  const seo = { id: "agt_seo", name: "SEO" };
+
+  it("info waits for the summary; an important change goes out with the agent's name and a link to the run", async () => {
+    const s = setup();
+    expect(s.notifier.notifyFromAgent(seo, { title: "Sitemap bijgewerkt", reason: "info" }, { runId: "run_1" })).toBe("summary");
+    expect(s.notifier.notifyFromAgent(seo, { title: "/pricing staat op 3", body: "Was 9.", reason: "important-change" }, { runId: "run_2", taskId: "tsk_1" })).toBe("alert");
+    await s.notifier.idle();
+    expect(s.pushed).toHaveLength(1);
+    expect(s.pushed[0]).toMatchObject({ title: "SEO: /pricing staat op 3", body: "Was 9.", link: "/runs?task=tsk_1&run=run_2", kind: "important-change" });
+    expect(s.events().map((e) => e.data)).toEqual([{ title: "SEO: /pricing staat op 3", body: "Was 9.", priority: "normal", reason: "important-change", link: "/runs?task=tsk_1&run=run_2" }]);
+    expect(s.notifier.pendingSummary().map((i) => i.title)).toEqual(["SEO: Sitemap bijgewerkt"]);
+  });
+
+  it("caps important changes per agent and day, also across a restart; the rest goes to the summary", async () => {
+    const db = Db.memory();
+    const first = setup({ db, agentLimits: { changesPerDay: 2 } });
+    for (const n of [1, 2]) expect(first.notifier.notifyFromAgent(seo, { title: `Wijziging ${n}`, reason: "important-change" })).toBe("alert");
+    first.notifier.close();
+    const second = setup({ db, agentLimits: { changesPerDay: 2 } });
+    expect(second.notifier.notifyFromAgent(seo, { title: "Wijziging 3", reason: "important-change" })).toBe("summary");
+    expect(second.notifier.notifyFromAgent({ id: "agt_ads", name: "Ads" }, { title: "Wijziging 4", reason: "important-change" })).toBe("alert");
+    vi.setSystemTime(new Date("2026-12-09T12:00:01Z"));
+    expect(second.notifier.notifyFromAgent(seo, { title: "Wijziging 5", reason: "important-change" })).toBe("alert");
+    await second.notifier.idle();
+    expect(second.notifier.pendingSummary().map((i) => i.title)).toEqual(["SEO: Wijziging 3"]);
+    second.notifier.close();
+  });
+
+  it("refuses info notices over the daily limit and drops repeats", () => {
+    const s = setup({ agentLimits: { infoPerDay: 2 } });
+    expect(s.notifier.notifyFromAgent(seo, { title: "Een", reason: "info" })).toBe("summary");
+    expect(s.notifier.notifyFromAgent(seo, { title: "Een", reason: "info" })).toBe("duplicate");
+    expect(s.notifier.notifyFromAgent(seo, { title: "Twee", reason: "info" })).toBe("rate-limited");
+    expect(s.notifier.pendingSummary().map((i) => i.title)).toEqual(["SEO: Een"]);
   });
 });
 

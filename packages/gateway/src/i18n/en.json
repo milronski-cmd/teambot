@@ -24,5 +24,15 @@
   "summary.intro": "{count} notifications since the last summary:",
   "summary.more": "… and {count} more",
   "email.decideElsewhere": "You can decide in the app or the dashboard.",
-  "email.subject": "Message from TeamBot"
+  "email.subject": "Message from TeamBot",
+  "system.channelStartFailed": "Channel {channel} could not start: {error}",
+  "channel.noVault": "Channel credentials need the vault, which is not available.",
+  "channel.noLogin": "No login with the credentials is set for this channel.",
+  "telegram.noToken": "No bot token in vault login {loginId}.",
+  "telegram.error": "Telegram: {error}",
+  "telegram.unreachable": "Telegram not reachable; retrying",
+  "email.noCredentials": "No user name and password in vault login {loginId}.",
+  "email.imapError": "IMAP: {error}",
+  "notify.agentTitle": "{agent}: {title}",
+  "summary.sent": "Daily summary sent ({count})."
 }

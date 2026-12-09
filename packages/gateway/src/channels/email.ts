@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { simpleParser } from "mailparser";
-import { newId, type Vault } from "@teambot/contracts";
+import { newId, systemClock, type Clock, type Vault } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { deleteState, getState, migrate, setState } from "../db.ts";
 import type { Translate } from "../i18n.ts";
@@ -56,6 +56,7 @@ export interface EmailAdapterDeps {
   /** Test seams; default nodemailer SMTP and imapflow IMAP with credentials from the vault. */
   transport?: MailTransport;
   openMailbox?: () => Promise<Mailbox>;
+  now?: Clock;
   log?: Logger;
 }
 
@@ -63,17 +64,17 @@ const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_PER_POLL = 20;
 
-async function credentials(vault: Pick<Vault, "getSecret">, loginId: string): Promise<{ user: string; pass: string }> {
+async function credentials(vault: Pick<Vault, "getSecret">, loginId: string, t: Translate): Promise<{ user: string; pass: string }> {
   const s = await vault.getSecret(loginId);
   const user = s?.user ?? s?.username ?? "";
   const pass = s?.pass ?? s?.password ?? "";
-  if (!user || !pass) throw new Error(`No user/pass in vault login ${loginId}`);
+  if (!user || !pass) throw new Error(t("email.noCredentials", { loginId }));
   return { user, pass };
 }
 
-async function nodemailerTransport(vault: Pick<Vault, "getSecret">, smtp: EmailConfig["smtp"]): Promise<MailTransport> {
+export async function nodemailerTransport(vault: Pick<Vault, "getSecret">, smtp: EmailConfig["smtp"], t: Translate): Promise<MailTransport> {
   const { createTransport } = await import("nodemailer");
-  const auth = await credentials(vault, smtp.loginId);
+  const auth = await credentials(vault, smtp.loginId, t);
   const tx = createTransport({ host: smtp.host, port: smtp.port, secure: smtp.secure ?? smtp.port === 465, auth });
   return {
     async sendMail(mail) {
@@ -84,9 +85,9 @@ async function nodemailerTransport(vault: Pick<Vault, "getSecret">, smtp: EmailC
   };
 }
 
-async function imapflowMailbox(vault: Pick<Vault, "getSecret">, imap: NonNullable<EmailConfig["imap"]>): Promise<Mailbox> {
+export async function imapflowMailbox(vault: Pick<Vault, "getSecret">, imap: NonNullable<EmailConfig["imap"]>, t: Translate): Promise<Mailbox> {
   const { ImapFlow } = await import("imapflow");
-  const auth = await credentials(vault, imap.loginId);
+  const auth = await credentials(vault, imap.loginId, t);
   const client = new ImapFlow({ host: imap.host, port: imap.port, secure: imap.secure ?? imap.port === 993, auth, logger: false });
   await client.connect();
   const mailbox = imap.mailbox ?? "INBOX";
@@ -201,6 +202,7 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
  */
 export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
   const log = deps.log ?? consoleLogger;
+  const now = deps.now ?? systemClock;
   migrate(deps.db);
   const cfg = deps.config;
   const own = cfg.address.toLowerCase();
@@ -232,7 +234,7 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
   }
 
   async function pollOnce(onInbound: (env: InboundEnvelope) => Promise<void>): Promise<void> {
-    const open = deps.openMailbox ?? (() => imapflowMailbox(deps.vault, cfg.imap!));
+    const open = deps.openMailbox ?? (() => imapflowMailbox(deps.vault, cfg.imap!, deps.t));
     const box = await open();
     try {
       const items = await box.fetchUnseen(MAX_PER_POLL);
@@ -252,7 +254,7 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
             paired: false,
             text: mail.text || mail.subject,
             attachments: [],
-            at: new Date().toISOString(),
+            at: now().toISOString(),
           },
           replyTo: mail.from,
           ...(mail.attachments.length ? { loadAttachments: () => saveAttachments(mail.attachments) } : {}),
@@ -278,7 +280,7 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
 
     async start(onInbound) {
       if (state === "running") return;
-      transport ??= await nodemailerTransport(deps.vault, cfg.smtp);
+      transport ??= await nodemailerTransport(deps.vault, cfg.smtp, deps.t);
       abort = new AbortController();
       state = "running";
       lastError = undefined;
@@ -291,7 +293,7 @@ export function createEmailAdapter(deps: EmailAdapterDeps): GatewayAdapter {
             await pollOnce(onInbound);
             lastError = undefined;
           } catch (err) {
-            lastError = `IMAP: ${err instanceof Error ? err.message : String(err)}`;
+            lastError = deps.t("email.imapError", { error: err instanceof Error ? err.message : String(err) });
             log.warn("email: poll failed", { error: lastError });
           }
           await sleep(every, signal);

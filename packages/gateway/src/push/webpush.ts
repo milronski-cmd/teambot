@@ -1,6 +1,6 @@
 // Adapted from TeamBot 4 server/modules/mobile/webpush.ts (Apache-2.0, Copyright TeamBot contributors).
 import crypto from "node:crypto";
-import { nowIso, type Device, type Vault } from "@teambot/contracts";
+import { nowIso, systemClock, type Clock, type Device, type Vault } from "@teambot/contracts";
 import type { PushMessage, PushResult, PushSender } from "../types.ts";
 import { fitPayload } from "./fit.ts";
 
@@ -156,6 +156,7 @@ export interface WebPushSenderDeps {
   config: WebPushConfig;
   /** Test seam for the push service. */
   fetch?: typeof fetch;
+  now?: Clock;
 }
 
 export interface WebPushSender extends PushSender {
@@ -167,6 +168,7 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
   const loginId = deps.config.loginId ?? "gateway-webpush-vapid";
   const extra = deps.config.extraHosts ?? [];
   const fetchFn = deps.fetch ?? fetch;
+  const now = deps.now ?? systemClock;
   let keys: Promise<VapidKeys> | undefined;
 
   /** One load at a time: two first pushes at once must not create two key pairs (the PWA subscribes with one). */
@@ -191,7 +193,7 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
       allowedAgentIds: [],
       concurrency: "parallel",
       status: "ok",
-      createdAt: nowIso(),
+      createdAt: nowIso(now),
     });
     await deps.vault.setSecret(loginId, { publicKey: fresh.publicKey, privateKey: fresh.privateKey });
     return fresh;
@@ -223,7 +225,7 @@ export function createWebPushSender(deps: WebPushSenderDeps): WebPushSender {
             "content-type": "application/octet-stream",
             ttl: String(4 * 3600),
             urgency: msg.urgent || msg.kind !== "important-change" ? "high" : "normal",
-            authorization: vapidAuthorization(sub.endpoint, k, deps.config.subject),
+            authorization: vapidAuthorization(sub.endpoint, k, deps.config.subject, undefined, Math.floor(now().getTime() / 1000)),
           },
           body: new Uint8Array(encryptPayload(payload, sub.keys.p256dh, sub.keys.auth)),
           redirect: "manual",

@@ -1,4 +1,17 @@
-import type { ChannelGateway, ChannelKind, Device, InboundMessage, Notifier, OutboundMessage } from "@teambot/contracts";
+import {
+  ServiceError,
+  type ChannelGateway,
+  type ChannelKind,
+  type ChannelStatus,
+  type Device,
+  type DeviceView,
+  type InboundMessage,
+  type NotificationInput,
+  type Notifier,
+  type OutboundMessage,
+  type SenderRole,
+  type Where,
+} from "@teambot/contracts";
 
 export interface Logger {
   info(msg: string, data?: Record<string, unknown>): void;
@@ -57,10 +70,13 @@ export interface GatewayAdapter {
   /** Replace a sent message's text and remove its buttons. */
   closeActions?(to: string, ref: string, text: string): Promise<void>;
   /** Live state; an adapter whose credentials were rejected reports "error" instead of retrying forever. */
-  status?(): { state: AdapterStatus["state"]; error?: string };
+  status?(): { state: ChannelStatus["state"]; error?: string };
 }
 
-export interface ChannelSender {
+export type PairingPurpose = "device" | "channel-sender";
+
+/** A paired chat sender as the gateway stores it: the contract's ChannelSender plus where answers go. */
+export interface StoredSender {
   channel: ChannelKind;
   senderId: string;
   replyTo: string;
@@ -71,68 +87,62 @@ export interface ChannelSender {
   threadId?: string;
 }
 
-// CONTRACT-PROPOSAL: channel senders (people paired on Telegram/e-mail) need a list/revoke API next to devices,
-// and createPairingCode needs an optional role. Kept local until contracts move.
-export type SenderRole = "owner" | "member";
-
-export type PairingPurpose = "device" | "channel-sender";
-
-export interface AdapterStatus {
-  kind: ChannelKind;
-  state: "stopped" | "running" | "error";
-  error?: string;
-}
-
-/**
- * ChannelGateway plus what the Notifier and the HTTP API need from it.
- * CONTRACT-PROPOSAL: setPushToken (APNs tokens rotate; PWA subscriptions renew), senders/revokeSender, status.
- */
+/** ChannelGateway plus what only the Notifier and the composition root use. */
 export interface TeamBotGateway extends ChannelGateway {
-  createPairingCode(purpose: PairingPurpose, opts?: { role?: SenderRole }): { code: string; expiresAt: string; qrPayload: string };
-  setPushToken(deviceId: string, pushToken: string | undefined): Device | undefined;
-  /** Active devices with their push token. devices() never returns push tokens (they go to the API as-is). */
+  /**
+   * `clientKey` (the HTTP layer passes the caller's address) gives every client its own failure limit, so one
+   * client guessing codes cannot lock out pairing for everyone; a global limit stays as the backstop.
+   * Throws GatewayError "rate-limited" (429) while the client or everyone is blocked.
+   */
+  redeemPairingCode(
+    code: string,
+    device: Omit<Device, "id" | "pairedAt" | "revoked">,
+    opts?: { clientKey?: string },
+  ): { device: DeviceView; token: string } | undefined;
+  /** Active devices with their push token (for the Notifier only; never to the API). */
   pushTargets(): Device[];
-  senders(): ChannelSender[];
-  revokeSender(channel: ChannelKind, senderId: string): void;
-  status(): AdapterStatus[];
   /** Delivers to every paired owner on channels that take notifications. Returns how many got it. */
   sendToOwners(m: { text: string; actions?: { id: string; label: string }[]; group?: string; priority?: OutboundMessage["priority"] }): Promise<number>;
   /** Removes the buttons of every message sent for `group` and shows `note`. Idempotent. */
   closeActions(group: string, note: string): Promise<void>;
 }
 
-export interface PresenceReport {
-  idleSeconds: number;
-  locked: boolean;
-}
-
-export type Where = "pc" | "away" | "unknown";
-
 export interface SummaryItem {
   id: string;
   at: string;
   title: string;
   body: string;
-  priority: "low" | "normal" | "high" | "urgent";
-  reason: "needs-you" | "important-change" | "summary" | "info";
+  priority: NotificationInput["priority"];
+  reason: NotificationInput["reason"];
   link?: string;
 }
 
-export type NotificationInput = Parameters<Notifier["notify"]>[0];
+/** What an agent may tell the person through the `notify` tool (questions use ask_user, approvals the gate). */
+export interface AgentNotice {
+  title: string;
+  body?: string;
+  reason: "info" | "important-change";
+  priority?: "low" | "normal" | "high";
+}
 
 /**
- * Notifier plus presence reporting and the daily summary.
- * CONTRACT-PROPOSAL: reportPresence (desktop app -> engine), flushSummary (daily routine), approvalId on notify.
+ * alert: goes out as a notification (pushed or held per presence and quiet hours); summary: waits for the daily
+ * summary; duplicate: the same text was sent in the last 15 minutes; rate-limited: refused.
  */
+export type AgentNoticeStatus = "alert" | "summary" | "duplicate" | "rate-limited";
+
+/** Notifier plus what the composition root, the notify tool and tests use. */
 export interface TeamBotNotifier extends Notifier {
-  reportPresence(r: PresenceReport): Where;
   where(): Where;
+  /** An agent's notice, rate-limited per agent (see createGatewayTools). */
+  notifyFromAgent(agent: { id: string; name: string }, n: AgentNotice, ctx?: { runId?: string; taskId?: string }): AgentNoticeStatus;
   /** Undelivered summary items, oldest first. */
   pendingSummary(): SummaryItem[];
-  /** Builds and delivers the daily summary. Says nothing when there is nothing to say. */
+  /**
+   * Builds and delivers the daily summary (system job notifier.summary) and prunes the package's old rows.
+   * Says nothing when there is nothing to say.
+   */
   flushSummary(): Promise<{ count: number; text?: string }>;
-  /** VAPID public key the PWA subscribes with; undefined when Web Push is not configured. */
-  webPushPublicKey(): Promise<string | undefined>;
   /** Resolves when deliveries started so far are done (tests, shutdown). */
   idle(): Promise<void>;
   close(): void;
@@ -157,11 +167,20 @@ export interface PushSender {
   send(device: Device, msg: PushMessage): Promise<PushResult>;
 }
 
-export class GatewayError extends Error {
-  readonly code: "invalid-push-token" | "invalid-device" | "unknown-channel" | "not-paired" | "rate-limited";
-  constructor(code: GatewayError["code"], message: string) {
-    super(message);
+const STATUS = {
+  "invalid-push-token": 400,
+  "invalid-platform": 400,
+  "invalid-settings": 400,
+  "not-paired": 403,
+  "unknown-channel": 409,
+  "rate-limited": 429,
+} as const;
+
+/** Expected gateway failures; `status` is the HTTP status apps/server answers with (errorStatus). */
+export class GatewayError extends ServiceError {
+  declare readonly code: keyof typeof STATUS;
+  constructor(code: keyof typeof STATUS, message: string) {
+    super(code, STATUS[code], message);
     this.name = "GatewayError";
-    this.code = code;
   }
 }
