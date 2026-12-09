@@ -112,7 +112,8 @@ function privateAllowed(host: string, policy: NetworkPolicy): boolean {
 async function checkedAddresses(hostname: string, policy: NetworkPolicy): Promise<ResolvedAddress[]> {
   const host = bareHost(hostname);
   const family = isIP(host);
-  const addresses = family ? [{ address: host, family }] : await (policy.lookup ?? systemLookup)(host);
+  const loopbackName = host === "localhost" || host.endsWith(".localhost");
+  const addresses = family ? [{ address: host, family }] : loopbackName ? [{ address: "127.0.0.1", family: 4 }] : await (policy.lookup ?? systemLookup)(host);
   if (addresses.length === 0) throw new Error(`No address found for ${host}`);
   if (!privateAllowed(host, policy)) {
     const bad = addresses.find((a) => isNonPublicAddress(a.address));

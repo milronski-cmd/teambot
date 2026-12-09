@@ -1,6 +1,7 @@
 import type { Watcher } from "@teambot/contracts";
 import { parseFeed } from "./feed.ts";
 import { HttpError } from "./http.ts";
+import { parseSelector, selectHtml } from "./selector.ts";
 import { clip, markdownToText, htmlToText, normalizeForHash, pageToText, sha256, toIso } from "./text.ts";
 import type { RawEntry, SourceContext } from "./types.ts";
 
@@ -355,9 +356,20 @@ export function paragraphDiff(oldText: string, newText: string): { added: string
   };
 }
 
+/** The compared text: the selected part of the page when the watcher has a selector (Watcher.query), else the main text. */
+function watchedText(html: string, w: Watcher): { title: string; text: string } {
+  const page = pageToText(html);
+  const query = w.query?.trim();
+  if (!query) return page;
+  const parts = selectHtml(html, parseSelector(query));
+  const text = htmlToText(parts.join("\n<p>"));
+  if (!text) throw new Error(`Selector "${query}" matches nothing on ${w.target}; the page layout may have changed`);
+  return { title: page.title, text };
+}
+
 async function webPageSource(w: Watcher, ctx: SourceContext): Promise<SourceResult> {
   const res = await ctx.http.getText(w.target, { headers: { accept: "text/html, */*;q=0.5" }, ...signalOpt(ctx) });
-  const { title, text } = pageToText(res.text);
+  const { title, text } = watchedText(res.text, w);
   const hash = sha256(normalizeForHash(text));
   const prev = ctx.snapshot.get(w.id);
   const commit = () => ctx.snapshot.put(w.id, { hash, text, at: ctx.now().toISOString() });

@@ -20,6 +20,7 @@ import { runWatcherPipeline } from "./pipeline.ts";
 import { expireOldProposals, reflectOnRun } from "./reflect.ts";
 import { searchHits } from "./search.ts";
 import { isGithubTrending, parseRepo, redditUrls } from "./sources.ts";
+import { parseSelector } from "./selector.ts";
 import { applyConfirmation } from "./trust.ts";
 import type { KnowledgeDeps } from "./types.ts";
 
@@ -59,8 +60,17 @@ export function validateWatcher(w: Watcher): void {
     case "rss":
     case "forum":
     case "newsletter":
+      if (!isHttpUrl(target)) throw invalid(`Watcher ${w.id}: target must be an http(s) URL`);
+      return;
     case "web-page":
       if (!isHttpUrl(target)) throw invalid(`Watcher ${w.id}: target must be an http(s) URL`);
+      if (w.query?.trim()) {
+        try {
+          parseSelector(w.query);
+        } catch (err) {
+          throw invalid(`Watcher ${w.id}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       return;
     case "reddit":
       try {
@@ -151,7 +161,7 @@ export function createKnowledgeService(deps: KnowledgeDeps): KnowledgeServiceImp
       validateWatcher(parsed);
       const previous = store.watcher(parsed.id);
       const w = previous?.lastRunAt && !parsed.lastRunAt ? { ...parsed, lastRunAt: previous.lastRunAt } : parsed;
-      if (previous && (previous.kind !== w.kind || previous.target !== w.target)) store.clearSnapshot(w.id);
+      if (previous && (previous.kind !== w.kind || previous.target !== w.target || (previous.query ?? "") !== (w.query ?? ""))) store.clearSnapshot(w.id);
       const saved = store.putWatcher(w);
       if (deps.scheduler) syncRoutine(ctx, deps.scheduler, saved);
       return saved;
