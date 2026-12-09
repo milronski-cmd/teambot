@@ -516,10 +516,13 @@ export function seed(now: Date) {
     Message.parse({ id: "msg_w1", threadId: "thr_week", role: "user", text: "Wat staat er deze week op de planning?", at: at(95) }),
     Message.parse({
       id: "msg_w2", threadId: "thr_week", role: "agent", agentId: "agt_mila", runId: "run_week", at: at(90),
-      text: "Deze week drie dingen die ertoe doen:\n\n1. **SEO-audit warmtepomp-wijzer.nl** (Sven) — loopt, vandaag klaar.\n2. **Herschreven pagina /warmtepomp-kopen** — wacht op jouw akkoord.\n3. **Leads opvolgen** — 7 van 7 gedaan.\n\nVerder is er niets nodig: de andere sites staan stabiel.",
-      cards: [{ type: "table", data: { title: "Voortgang doelen", columns: ["Doel", "Nu", "Streef"], rows: [["Sites in top-10", "6", "10"], ["Leads per maand", "31", "50"], ["Inbox leeg", "4 dagen", "5 dagen"]] } }],
+      text: "Deze week drie dingen die ertoe doen:\n\n1. **SEO-audit warmtepomp-wijzer.nl** (Sven) — loopt, vandaag klaar.\n2. **Herschreven pagina /warmtepomp-kopen** — wacht op jouw akkoord.\n3. **Leads opvolgen** — 7 van 7 gedaan.\n\n| Doel | Nu | Streef |\n|---|---:|---:|\n| Sites in top-10 | 6 | 10 |\n| Leads per maand | 31 | 50 |\n| Inbox leeg | 4 dagen | 5 dagen |\n\nVerder is er niets nodig: de andere sites staan stabiel.",
     }),
-    Message.parse({ id: "msg_q1", threadId: "thr_rik", role: "agent", agentId: "agt_rik", text: "Voor de concurrentieanalyse: tellen alleen Nederlandse aanbieders mee, of ook Belgische?", at: at(50) }),
+    Message.parse({
+      id: "msg_q1", threadId: "thr_rik", role: "agent", agentId: "agt_rik", at: at(50),
+      text: "Tellen alleen Nederlandse aanbieders mee, of ook Belgische?\n- Alleen Nederlandse\n- Ook Belgische",
+      cards: [{ type: "task-question", data: { taskId: "tsk_compet", options: ["Alleen Nederlandse", "Ook Belgische"] } }],
+    }),
   ];
 
   const templates = [
@@ -538,10 +541,29 @@ export function seed(now: Date) {
   ];
 
   const steps = [
-    TaskStepRecord.parse({ taskId: "tsk_audit", step: "understand", runId: "run_audit", output: { question: "Welke tien problemen kosten de meeste klikken?" }, at: at(41) }),
-    TaskStepRecord.parse({ taskId: "tsk_audit", step: "research", runId: "run_audit", output: { sources: ["Search Console 28 d", "Crawl 186 pagina's", "Zoekvolumes"] }, at: at(21) }),
-    TaskStepRecord.parse({ taskId: "tsk_audit", step: "plan", runId: "run_audit", output: { plan: ["Top-10 problemen rangschikken op verwacht effect", "Herschrijven /warmtepomp-kopen delegeren aan Noor"] }, at: at(16) }),
-    TaskStepRecord.parse({ taskId: "tsk_audit", step: "delegate", runId: "run_audit", output: { subtasks: ["tsk_rewrite"] }, at: at(15) }),
+    TaskStepRecord.parse({
+      taskId: "tsk_audit", step: "understand", at: at(41),
+      output: { title: "SEO-audit warmtepomp-wijzer.nl", type: "seo-audit", doneWhen: ["Top-10 problemen met bewijs", "Per probleem de verwachte impact"], requiredEvidence: ["Search Console 28 dagen", "Crawl van de hele site"], workAlone: false, resources: [] },
+    }),
+    TaskStepRecord.parse({
+      taskId: "tsk_audit", step: "research", runId: "run_audit", at: at(21),
+      output: {
+        findings: ["Welke tien problemen kosten de meeste klikken? /warmtepomp-kopen staat bovenaan: veel vertoningen, bijna geen klikken.", "4 kapotte interne links; productsjabloon is traag (LCP 3,9 s)."],
+        evidence: [
+          { claim: "Vertoningen zonder klik /warmtepomp-kopen (28 d)", value: "14.200", source: gsc(30), trust: "official" },
+          { claim: "Gecrawlde pagina's", value: "186", source: { kind: "tool", ref: "crawler.crawl", at: at(25) }, trust: "own-result" },
+        ],
+      },
+    }),
+    TaskStepRecord.parse({
+      taskId: "tsk_audit", step: "plan", runId: "run_audit", at: at(16),
+      output: {
+        outcome: "delegate", summary: "Eerst de pagina met het meeste verlies; de rest volgt in de rapportage.",
+        plan: ["Top-10 problemen rangschikken op verwacht effect", "Herschrijven /warmtepomp-kopen delegeren aan Noor"],
+        subtasks: [{ agent: "noor", title: "Herschrijf /warmtepomp-kopen", goal: "Pagina beantwoordt de vijf meest gezochte vragen" }],
+      },
+    }),
+    TaskStepRecord.parse({ taskId: "tsk_audit", step: "delegate", output: { subtasks: ["tsk_rewrite"] }, at: at(15) }),
   ];
 
   const job = (j: Record<string, unknown>) => Job.parse({ queue: "routines", kind: "routine.run", attempts: 1, createdAt: at(10), updatedAt: at(5), ...j });

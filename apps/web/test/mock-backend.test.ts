@@ -39,7 +39,8 @@ describe("mock backend", () => {
     const saved = events.find((e) => e.type === "message.created" && e.data.role === "agent");
     expect(deltas.length).toBeGreaterThan(1);
     expect(saved?.type === "message.created" && saved.data.text).toBe(deltas.join(""));
-    expect(saved?.type === "message.created" && saved.data.cards[0]?.type).toBe("table");
+    expect(saved?.type === "message.created" && saved.data.cards).toEqual([]);
+    expect(saved?.type === "message.created" && saved.data.text).toMatch(/\| Agent \| Kosten \|/);
     expect(events.at(-1)).toMatchObject({ type: "agent.status", data: { state: "idle" } });
     const messages = await mock.api.call("messages", { params: { id: threadId } });
     expect(messages.map((m) => m.role)).toEqual(["user", "agent"]);

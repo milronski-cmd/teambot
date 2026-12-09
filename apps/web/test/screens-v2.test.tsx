@@ -246,7 +246,8 @@ describe("Chat cards from the engine", () => {
     const at = new Date().toISOString();
     mock.bus.publish({ type: "message.created", data: { id: "msg_result", threadId: "thr_rik", role: "agent", agentId: "agt_rik", text: "Klaar: titel gepubliceerd.", cards: [{ type: "task-result", data: { taskId: "tsk_compet", outcome: "succeeded" } }], at } });
     mock.bus.publish({ type: "message.created", data: { id: "msg_question", threadId: "thr_rik", role: "agent", agentId: "agt_rik", text: "Welke markt?", cards: [{ type: "task-question", data: { taskId: "tsk_compet", options: ["Alleen Nederland", "Ook België"] } }], at } });
-    expect(await within(log).findAllByRole("link", { name: "Bekijk de taak" })).toHaveLength(2);
+    // The seeded thread already holds one engine question (msg_q1), so three task links in all.
+    await waitFor(() => expect(within(log).getAllByRole("link", { name: "Bekijk de taak" })).toHaveLength(3));
     expect(within(log).getByText("Gelukt")).toBeInTheDocument();
     expect(within(log).queryByText("taskId")).not.toBeInTheDocument();
     await user.click(await within(log).findByRole("button", { name: "Ook België" }));
