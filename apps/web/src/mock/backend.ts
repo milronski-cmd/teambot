@@ -225,6 +225,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
 
   const undoEntry = (key: ApiKey, j: MemoryJournalEntry) => {
     if (j.undone) throw fail(key, 409, "already-undone");
+    if (j.op === "forget") throw fail(key, 409, "cannot-undo", "Forgotten memory is deleted for real and cannot be restored.");
     s.memory = s.memory.filter((x) => x.id !== j.itemId);
     if (j.before) s.memory.push(j.before);
     j.undone = true;
@@ -582,7 +583,9 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       const m = s.memory.find((x) => x.id === param(req, "id"));
       if (!m) throw notFound(req.key, "memory item");
       s.memory = s.memory.filter((x) => x.id !== m.id);
-      s.journal.unshift({ id: newId("jrn"), op: "forget", itemId: m.id, before: m, actor: "user", at: iso(), undone: false });
+      // Like the engine: forgetting is a real delete, so the journal keeps no copy of the text.
+      s.journal = s.journal.map((j) => (j.itemId === m.id ? { id: j.id, op: j.op, itemId: j.itemId, actor: j.actor, at: j.at, undone: j.undone, ...(j.batchId ? { batchId: j.batchId } : {}) } : j));
+      s.journal.unshift({ id: newId("jrn"), op: "forget", itemId: m.id, actor: "user", at: iso(), undone: false });
       bus.publish({ type: "memory.written", data: { itemId: m.id, op: "forget", kind: m.kind } });
       return { ok: true };
     },

@@ -68,7 +68,7 @@ describe("Beslissingen", () => {
 });
 
 describe("Geheugen", () => {
-  it("shows the source of a fact, forgets it after confirmation and restores it with undo", async () => {
+  it("shows the source of a fact and forgets it for good after confirmation (no undo, as in the engine)", async () => {
     const { user } = renderApp("/memory");
     const card = await screen.findByRole("article", { name: /Zoekvolume 'warmtepomp kopen': 2\.400/ });
     expect(within(card).getByText(/DataForSEO/)).toBeInTheDocument();
@@ -78,11 +78,18 @@ describe("Geheugen", () => {
     await waitFor(() => expect(screen.queryByRole("article", { name: /Zoekvolume 'warmtepomp kopen': 2\.400/ })).not.toBeInTheDocument());
 
     await user.click(screen.getByRole("tab", { name: "Wijzigingen" }));
+    const row = (await screen.findByText("Gewist op jouw verzoek; de tekst is niet bewaard.")).closest("li")!;
+    expect(within(row).queryByRole("button", { name: "Ongedaan maken" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Zoekvolume 'warmtepomp kopen': 2\.400/)).not.toBeInTheDocument();
+  });
+
+  it("undoes an edit from the journal", async () => {
+    const { user } = renderApp("/memory");
+    await screen.findByRole("article", { name: /Zoekvolume 'warmtepomp kopen': 2\.400/ });
+    await user.click(screen.getByRole("tab", { name: "Wijzigingen" }));
     const undo = (await screen.findAllByRole("button", { name: "Ongedaan maken" }))[0]!;
     await user.click(undo);
     expect(await screen.findByText("Ongedaan gemaakt")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Doorzoeken" }));
-    expect(await screen.findByRole("article", { name: /Zoekvolume 'warmtepomp kopen': 2\.400/ })).toBeInTheDocument();
   });
 });
 

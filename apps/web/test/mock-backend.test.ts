@@ -55,7 +55,7 @@ describe("mock backend", () => {
     await expect(api.call("decide", { params: { id: "apr_domain" }, body: { approve: true } })).rejects.toMatchObject({ status: 409 });
   });
 
-  it("forgets a memory item and brings it back with undo", async () => {
+  it("forgets a memory item for good: no copy in the journal and no undo (as in the engine)", async () => {
     const { api } = createMockBackend({ now });
     const search = () => api.call("memorySearch", { body: { query: "per maand", limit: 20 } });
     expect((await search()).map((h) => h.item.id)).toEqual(["mem_vol"]);
@@ -63,8 +63,9 @@ describe("mock backend", () => {
     expect(await search()).toEqual([]);
     const journal = await api.call("memoryJournal");
     expect(journal[0]).toMatchObject({ op: "forget", itemId: "mem_vol", undone: false });
-    await api.call("memoryUndo", { params: { id: journal[0]!.id } });
-    expect((await search()).map((h) => h.item.id)).toEqual(["mem_vol"]);
+    expect(journal.filter((j) => j.itemId === "mem_vol").every((j) => !j.before && !j.after)).toBe(true);
+    await expect(api.call("memoryUndo", { params: { id: journal[0]!.id } })).rejects.toMatchObject({ status: 409 });
+    expect(await search()).toEqual([]);
   });
 
   it("blocks a skill whose source looks like it leaks secrets", async () => {

@@ -343,13 +343,15 @@ function JournalRow({ entry }: { entry: MemoryJournalEntry }) {
             <br />
             <ins className="text-ink no-underline">{entry.after.content}</ins>
           </p>
+        ) : entry.op === "forget" ? (
+          <p className="mt-1 text-[13px] text-ink-3">{t("memory.forgottenEntry")}</p>
         ) : (
           <p className="mt-1 text-[13px] text-ink-2">{(entry.after ?? entry.before)?.content}</p>
         )}
       </div>
       {entry.undone ? (
         <Badge tone="neutral">{t("memory.undoneBadge")}</Badge>
-      ) : (
+      ) : entry.op === "forget" ? null : (
         <Button size="sm" variant="ghost" onClick={() => undo.mutate({ params: { id: entry.id } })} disabled={undo.isPending}>
           <Undo2 aria-hidden="true" />
           {t("memory.undo")}
