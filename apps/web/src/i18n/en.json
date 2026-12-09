@@ -114,7 +114,8 @@
   "notice": {
     "budget": "Budget reached: {scope}",
     "budgetBody": "{spent} of {limit} used. Work is paused until you raise the budget.",
-    "tokens": "{n} tokens"
+    "tokens": "{n} tokens",
+    "turns": "{n} CLI turns"
   },
   "approval": {
     "approved": "Approved",
@@ -286,6 +287,7 @@
     "greetingAfternoon": "Good afternoon",
     "greetingEvening": "Good evening",
     "askChief": "Ask the chief of staff",
+    "summaryUsage": "{tokens} tokens ({subscription} on a subscription), {turns} CLI turns",
     "waiting": "Waiting for you",
     "nothingWaiting": "Nothing is waiting for you",
     "nothingWaitingBody": "Your team has everything under control.",
@@ -378,12 +380,16 @@
     "fallback": "Fallback",
     "critic": "Critic",
     "spentToday": "Spent today",
+    "usageToday": "{tokens} tokens, {turns} CLI turns",
     "policy": "What may this agent do?",
     "pc": "Access to your PC",
     "logins": "Logins",
     "enabled": "Active",
     "autonomy": "Autonomy",
     "budgetPerDay": "Budget per day ($)",
+    "tokensPerDay": "Tokens per day",
+    "turnsPerDay": "CLI turns per day",
+    "cliBudgetHelp": "An agent that works through a subscription (Claude Code, Codex) costs $0. Limit it with tokens or CLI turns per day instead. Empty = no limit.",
     "noSkills": "This agent has no skills yet.",
     "skillMissing": "not found",
     "unknownAgent": "This agent does not exist (anymore).",

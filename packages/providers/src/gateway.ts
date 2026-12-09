@@ -10,6 +10,7 @@ import {
   type EmbedKind,
   type Embeddings,
   type EventBus,
+  type ChatMessage,
   type ExternalAgentDriver,
   type GenerateChunk,
   type GenerateRequest,
@@ -21,6 +22,7 @@ import {
   type ProviderStatus,
   type RoutingPolicy,
   type Usage,
+  type UsageMeta,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { createTransformersEmbedder, MODEL_HUB_HOST, prefixFor, type LocalEmbedder } from "./embeddings.ts";
@@ -52,7 +54,7 @@ import {
   type ProviderSettingsMap,
 } from "./model-ref.ts";
 import { costUsd, estimateInputTokens, priced, priceFor, tokensForChars, type ModelPrice, type PriceList } from "./pricing.ts";
-import { embeddingPlan, planFor, planForRole, type Plan } from "./routing.ts";
+import { embeddingPlan, planFor, planForRole, withCliSideRoles, type Plan } from "./routing.ts";
 import { compileResponseSchema, parseJsonText } from "./structured.ts";
 
 export interface ModelGatewayDeps {
@@ -134,6 +136,23 @@ const KEY_OK_TTL_MS = 6 * 60 * 60_000;
 
 const isWeaker = (primary: ParsedModelRef, candidate: ParsedModelRef): boolean => baseModelOf(primary) !== baseModelOf(candidate);
 
+/** A request's messages as one prompt for an agent CLI's one-shot mode: a lone user message as is, else labelled turns. */
+export function driverPrompt(messages: readonly ChatMessage[]): string {
+  const textOf = (m: ChatMessage): string =>
+    m.parts
+      .map((p) => {
+        if (p.type === "text") return p.text;
+        if (p.type === "tool-call") return `[tool call ${p.toolId}] ${JSON.stringify(p.input)}`;
+        if (p.type === "tool-result") return `[tool result] ${typeof p.output === "string" ? p.output : JSON.stringify(p.output)}`;
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  const turns = messages.filter((m) => m.role !== "system");
+  if (turns.length === 1 && turns[0]!.role === "user") return textOf(turns[0]!);
+  return turns.map((m) => `### ${m.role}\n${textOf(m)}`).join("\n\n");
+}
+
 function finishReason(r: string): Extract<GenerateChunk, { type: "finish" }>["reason"] {
   if (r === "tool-calls" || r === "length" || r === "stop") return r;
   if (r === "error" || r === "content-filter" || r === "interrupted") return "error";
@@ -209,6 +228,13 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
   const providersNow = async (): Promise<ProviderSettingsMap> => (deps.getProviders ? await deps.getProviders() : {});
   const driversNow = (): readonly ExternalAgentDriver[] | undefined => (typeof deps.drivers === "function" ? deps.drivers() : deps.drivers);
   const imageDirsNow = (): readonly string[] => (typeof deps.imageDirs === "function" ? deps.imageDirs() : (deps.imageDirs ?? []));
+  const driverOf = (id: string): ExternalAgentDriver | undefined => driversNow()?.find((d) => d.id === id);
+  /** The routing policy plus the side roles a subscription-only setup borrows from its CLI (withCliSideRoles). */
+  const routing = async () =>
+    withCliSideRoles(await deps.getRouting(), (id) => {
+      const d = driverOf(id);
+      return d?.generate ? d.smallModel : undefined;
+    });
 
   /** Salted per process: identifies "the same key" without keeping anything derived from it beyond this process. */
   const hashKey = (key: string | undefined): string => createHash("sha256").update(keySalt).update(key ?? "").digest("hex").slice(0, 24);
@@ -234,10 +260,10 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
     }
   }
 
-  function book(req: GenerateRequest, usage: Usage): void {
+  function book(req: GenerateRequest, usage: Usage, meta?: UsageMeta): void {
     if (!deps.budget || !req.agentId) return;
     try {
-      deps.budget.record(req.agentId, usage, req.runId);
+      deps.budget.record(req.agentId, usage, req.runId, meta);
     } catch (err) {
       notify("error", `Could not book model usage for agent ${req.agentId}: ${messageOf(err)}`, req);
     }
@@ -407,7 +433,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
   }
 
   async function* stream(req: GenerateRequest): AsyncGenerator<GenerateChunk> {
-    const plan = planFor(req, await deps.getRouting());
+    const plan = planFor(req, await routing());
     const providers = await providersNow();
     const primary = parseModelRef(plan.primary, providers);
     const prompt = await preparePrompt(req, { imageDirs: imageDirsNow() });
@@ -433,7 +459,29 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
           failures.push(down);
           continue;
         }
-        throw new RequiresDriverError(ref, plan.role);
+        const driver = driverOf(p.provider);
+        if (!driver?.generate || req.tools?.length) throw new RequiresDriverError(ref, plan.role);
+        const res = await driver.generate({
+          ...(req.system ? { system: req.system } : {}),
+          prompt: driverPrompt(req.messages),
+          ...(p.model ? { model: p.model } : {}),
+          ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
+          ...(req.signal ? { signal: req.signal } : {}),
+        });
+        if (res.finish === "stopped") throw req.signal?.aborted ? req.signal.reason : new Error(`${ref} was stopped`);
+        const cli: UsageMeta = { billing: driver.billing ?? "subscription", turns: 1 };
+        if (res.finish === "stop") {
+          book(req, res.usage, cli);
+          const text = res.json !== undefined ? JSON.stringify(res.json) : res.text;
+          if (text) yield { type: "text", delta: text };
+          yield { type: "finish", reason: "stop", usage: res.usage, model: ref };
+          return;
+        }
+        book(req, res.usage, cli);
+        failures.push({ model: ref, kind: res.finish === "limit" ? "rate-limit" : "server", message: res.error ?? `${driver.label} failed` });
+        const next = plan.candidates[i + 1];
+        notify("warn", `${ref} failed (${res.finish === "limit" ? "usage limit" : (res.error ?? "error")})${next ? `; trying ${next}` : "; no fallback left"}`, req);
+        continue;
       }
       if (p.kind === "embedder") throw new InvalidModelRefError(ref, "an embedding model cannot generate text");
       const avail = await availability(p, providers);
@@ -545,7 +593,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
   }
 
   async function resolve(role: ModelRole): Promise<ModelRef> {
-    const plan = planForRole(role, await deps.getRouting());
+    const plan = planForRole(role, await routing());
     const providers = await providersNow();
     const primary = parseModelRef(plan.primary, providers);
     const failures: CandidateFailure[] = [...plan.unresolved];
@@ -695,7 +743,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
 
   async function status(): Promise<ProviderStatus[]> {
     const providers = await providersNow();
-    const policy = await deps.getRouting();
+    const policy = await routing();
     const executable = new Map<string, ExecutableModelRef>();
     const broken = new Map<string, string>();
     const embedders = new Set<string>();

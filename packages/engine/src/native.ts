@@ -1,9 +1,9 @@
-import { modelErrorCode, newId, type ChatPart, type GenerateChunk, type ModelChoice, type Usage } from "@teambot/contracts";
+import { actor, modelErrorCode, newId, type ChatPart, type GenerateChunk, type ModelChoice, type Usage } from "@teambot/contracts";
 import { compactMessages } from "./compaction.ts";
 import type { PreparedPrompt } from "./prepare.ts";
 import { systemPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
-import { engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
+import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
 import { buildToolOffer, executeToolCalls, type ModelToolCall, type ToolOffer } from "./tools.ts";
 import { addUsage, capText, errorMessage, normalizeUsage } from "./util.ts";
 
@@ -75,7 +75,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
       if (st.task && !st.run.report) {
         if (!nudged) {
           nudged = true;
-          st.transcript.push({ role: "user", parts: [{ type: "text", text: prompts.render("report-missing") }] });
+          st.transcript.push({ role: "user", parts: [{ type: "text", text: prompts.render("report-missing") }], author: ENGINE_NOTE });
           continue;
         }
         noReport(st);
@@ -151,7 +151,7 @@ async function modelStep(ctx: EngineCtx, st: ActiveRun, system: string, offer: T
 function drainSteers(st: ActiveRun): void {
   while (st.steers.length) {
     const text = st.steers.shift();
-    if (text) st.transcript.push({ role: "user", parts: [{ type: "text", text }] });
+    if (text) st.transcript.push({ role: "user", parts: [{ type: "text", text }], author: actor.user });
   }
 }
 

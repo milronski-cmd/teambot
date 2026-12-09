@@ -15,6 +15,7 @@ export const PROMPT_FILES = [
   "memory",
   "context",
   "history",
+  "thread-news",
   "tools",
   "tool-listing",
   "loop-warning",

@@ -9,6 +9,24 @@ export const isTerminal = (t: Task): boolean => TERMINAL.has(t.status);
 export const LADDER = ["retry", "other-approach", "ask-colleague", "ask-user"] as const;
 export type LadderRung = (typeof LADDER)[number];
 
+/** What one earlier turn did, shown to the next turn (every turn on a CLI starts a fresh session). */
+export interface TurnNote {
+  turn: number;
+  /** The report's outcome, or "error" / "no-report". */
+  result: string;
+  summary: string;
+  findings: string[];
+  /** Tools the turn called, without repeats. */
+  tools: string[];
+}
+
+/** A tool call refused for good in this task: the policy, the person or a missing login (ToolResult.blockedBy). */
+export interface Refusal {
+  toolId: string;
+  by: "policy" | "person" | "login";
+  error: string;
+}
+
 /** The final result of a turn, kept between the verify and report steps. */
 export interface TurnOutput {
   outcome: TaskOutcome;
@@ -37,9 +55,17 @@ export interface TaskState {
   understanding?: Understanding;
   /** Turns run so far (all kinds). */
   attempts: number;
-  /** Number of stuck-ladder rungs climbed since the last progress. */
+  /** Next stuck-ladder rung (index into LADDER); not reset by the person's answer, so the ladder never starts over. */
   ladder: number;
+  /** Stuck or failed turns in this task (never reset); limits.maxStuck ends the task as blocked. */
+  stuck: number;
+  /** The person was asked about a lasting refusal; being blocked again after their answer ends the task. */
+  blockAsked: boolean;
   lastFailure?: string;
+  /** The last few turns, for the context of the next one. */
+  turns: TurnNote[];
+  /** Lasting refusals so far, one per tool. */
+  refused: Refusal[];
   reworkDone: boolean;
   delegationRounds: number;
   /** Lines for the next turn: verification gaps, subtask results, advice, the user's answer. */
@@ -80,6 +106,10 @@ export const newState = (taskId: string): TaskState => ({
   gen: 0,
   attempts: 0,
   ladder: 0,
+  stuck: 0,
+  blockAsked: false,
+  turns: [],
+  refused: [],
   reworkDone: false,
   delegationRounds: 0,
   feedback: [],

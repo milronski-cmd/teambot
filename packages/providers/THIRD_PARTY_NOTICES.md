@@ -2,7 +2,7 @@
 
 ## OpenMausBot (Apache-2.0)
 Copyright 2026 Milind Soni and OpenMausBot contributors. Licensed under the Apache License, Version 2.0
-(https://www.apache.org/licenses/LICENSE-2.0). Source: `C:\Users\ronni\dev\teambot-ref\openmausbot` at commit 8d0fccd.
+(https://www.apache.org/licenses/LICENSE-2.0). Source: https://github.com/milind-soni/OpenMausBot at commit 8d0fccd.
 
 | Our file | Adapted from | Changes |
 |---|---|---|
@@ -13,7 +13,7 @@ No code from OpenMausBot's `enterprise/` directory is used. The manifest schema 
 T3 Code (MIT) is not included here.
 
 ## Hermes Agent (MIT)
-MIT License, Copyright (c) 2025 Nous Research. Source: `C:\Users\ronni\dev\teambot-ref\hermes-agent`.
+MIT License, Copyright (c) 2025 Nous Research. Source: https://github.com/NousResearch/hermes-agent.
 
 | Our file | Design ported from | Changes |
 |---|---|---|

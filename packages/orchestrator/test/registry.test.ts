@@ -107,11 +107,15 @@ describe("AgentRegistry", () => {
     registry.useStatusSources({
       runtime: { list: (f) => runs.filter((r) => r.agentId === f?.agentId && (!f?.status || f.status.includes(r.status))) },
       tasks: { listTasks: (f) => tasks.filter((t) => t.ownerAgentId === f?.agentId && (!f?.status || f.status.includes(t.status))) },
-      budget: { spent: (q) => (q.agentId === chief.id ? 0.42 : 0), allow: () => allow },
+      budget: {
+        spent: (q) => (q.agentId === chief.id ? 0.42 : 0),
+        allow: () => allow,
+        usage: (q) => ({ usd: 0, tokens: q.agentId === chief.id ? 120_000 : 0, subscriptionTokens: 120_000, turns: q.agentId === chief.id ? 3 : 0 }),
+      },
     });
     const run: Run = { id: "run_1", agentId: chief.id, taskId: "tsk_1", model: "x:y", status: "running", skillsLoaded: [], usage, startedAt: "2026-01-01T00:00:00.000Z" };
     runs = [run];
-    expect(registry.status(chief.id)).toMatchObject({ state: "working", currentRunId: "run_1", currentTaskId: "tsk_1", spentTodayUsd: 0.42 });
+    expect(registry.status(chief.id)).toMatchObject({ state: "working", currentRunId: "run_1", currentTaskId: "tsk_1", spentTodayUsd: 0.42, tokensToday: 120_000, turnsToday: 3 });
     runs = [{ ...run, status: "waiting-approval" }];
     expect(registry.status(chief.id).state).toBe("waiting-approval");
     runs = [{ ...run, status: "failed", error: "boom" }];

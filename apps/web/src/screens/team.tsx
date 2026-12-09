@@ -188,6 +188,8 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
   const navigate = useNavigate();
   const [autonomy, setAutonomy] = useState(String(agent.autonomy));
   const [budget, setBudget] = useState(agent.budget.usdPerDay?.toString() ?? "");
+  const [tokens, setTokens] = useState(agent.budget.tokensPerDay?.toString() ?? "");
+  const [turns, setTurns] = useState(agent.budget.turnsPerDay?.toString() ?? "");
   const save = useApiMutation("saveAgent", {
     invalidate: ["listAgents", "today"],
     onSuccess: () => toast({ title: t("team.saved"), tone: "success" }),
@@ -197,7 +199,11 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
   const logins = useApiQuery("logins");
   const usable = logins.data?.filter((l) => loginUsableBy(l, agent)) ?? [];
   const managers = all.filter((a) => a.id !== agent.id && canReportTo(all, agent.id, a.id));
-  const dirty = autonomy !== String(agent.autonomy) || budget !== (agent.budget.usdPerDay?.toString() ?? "");
+  const dirty =
+    autonomy !== String(agent.autonomy) ||
+    budget !== (agent.budget.usdPerDay?.toString() ?? "") ||
+    tokens !== (agent.budget.tokensPerDay?.toString() ?? "") ||
+    turns !== (agent.budget.turnsPerDay?.toString() ?? "");
   return (
     <div className="space-y-6">
       <p className="text-base leading-relaxed text-ink-2">{agent.description || t("team.noDescription")}</p>
@@ -246,7 +252,10 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
           ) : null}
         </Field>
         {agent.criticModel ? <Field label={t("team.critic")}><ModelName refId={agent.criticModel} /></Field> : null}
-        <Field label={t("team.spentToday")}>{fmt.money(status.spentTodayUsd)}</Field>
+        <Field label={t("team.spentToday")}>
+          {fmt.money(status.spentTodayUsd)}
+          {status.tokensToday ? <span className="block text-xs text-ink-3">{t("team.usageToday", { tokens: fmt.number(status.tokensToday), turns: fmt.number(status.turnsToday ?? 0) })}</span> : null}
+        </Field>
         <Field label={t("team.policy")}>
           <ul className="space-y-0.5">
             {Object.entries(agent.access.policy).map(([action, decision]) => (
@@ -280,7 +289,16 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
             <Label htmlFor="agent-budget">{t("team.budgetPerDay")}</Label>
             <Input id="agent-budget" type="number" min={0} step={0.5} value={budget} onChange={(e) => setBudget(e.target.value)} />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="agent-tokens">{t("team.tokensPerDay")}</Label>
+            <Input id="agent-tokens" type="number" min={0} step={10000} value={tokens} onChange={(e) => setTokens(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="agent-turns">{t("team.turnsPerDay")}</Label>
+            <Input id="agent-turns" type="number" min={0} step={1} value={turns} onChange={(e) => setTurns(e.target.value)} />
+          </div>
         </div>
+        <p className="text-xs text-ink-3">{t("team.cliBudgetHelp")}</p>
         <p className="text-xs text-ink-3">{t(`autonomyHelp.${Number(autonomy) as 0 | 1 | 2 | 3}`)}</p>
         <Button
           size="sm"
@@ -290,6 +308,10 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
             const b = { ...agent.budget };
             if (budget === "") delete b.usdPerDay;
             else b.usdPerDay = Number(budget);
+            if (tokens === "") delete b.tokensPerDay;
+            else b.tokensPerDay = Math.round(Number(tokens));
+            if (turns === "") delete b.turnsPerDay;
+            else b.turnsPerDay = Math.round(Number(turns));
             commit({ autonomy: Number(autonomy) as AgentDefinition["autonomy"], budget: b });
           }}
         >

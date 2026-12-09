@@ -1,7 +1,7 @@
 # Integration v2: one guide per package
 
 Contracts v2 is on branch `v5` (see `docs/CONTRACT-DECISIONS.md` for every decision and its reason). Each package
-gets its own branch `int/<package>` with a worktree at `C:\Users\ronni\dev\tb5-int\<package>`. In that branch:
+gets its own branch `int/<package>` with its own worktree (`tb5-int/<package>` next to the repository). In that branch:
 
 1. Make the package compile and pass its tests against contracts v2 (`pnpm --filter @teambot/<package> typecheck`,
    `pnpm vitest run packages/<package>`). Apps: `--filter ./apps/<app>`, evals: `--filter ./evals`.

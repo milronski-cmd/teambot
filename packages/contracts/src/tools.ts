@@ -73,6 +73,11 @@ export const ToolResult = z.object({
   gate: z.enum(["allowed", "denied", "pending-approval", "over-budget", "cooldown", "missing-evidence"]).default("allowed"),
   /** Always set with gate "pending-approval": the approval to wait for. The gate never blocks on approvals itself. */
   approvalId: Id.optional(),
+  /**
+   * Set on a denial that repeats until the person acts: the agent's policy or access ("policy"), the person's own
+   * refusal ("person") or a login that is missing ("login"). Retrying the same call in the same task is pointless.
+   */
+  blockedBy: z.enum(["policy", "person", "login"]).optional(),
   durationMs: z.number().int().nonnegative().default(0),
   costUsd: z.number().nonnegative().default(0),
 });
@@ -255,6 +260,27 @@ export type PlatformToolId = keyof typeof PLATFORM_TOOLS;
 
 export const ENGINE_BRIDGE_TOOLS = ["tool_search", "tool_describe", "tool_call"] as const;
 
+/** Platform tools that belong to task work (a change, a deliberation, a claim, a report) and are not offered in a chat. */
+export const TASK_ONLY_TOOLS = ["change_propose", "change_evaluate", "council_deliberate", "resource_claim", "task_report"] as const;
+
+const CHANGING_CAPABILITIES: ReadonlySet<Capability> = new Set(["external-change", "costs-money", "messages-people", "system-change"]);
+
+/**
+ * Chat scope. A run without a task (a chat turn) answers, asks, looks things up and creates or steers tasks. Work that
+ * changes anything outside TeamBot goes through a task (task_create), so it has exactly one owner, verification and
+ * evidence. In a chat only tools that read or touch TeamBot's own state are available: the engine and TeamBot's MCP
+ * server offer nothing else there, and the ToolGate refuses anything else for a call with ToolCallContext.chat.
+ */
+export function allowedInChat(tool: Pick<ToolDescriptor, "id" | "action" | "capabilities" | "requiresChangeProposal">): boolean {
+  if (tool.requiresChangeProposal) return false;
+  if (tool.action !== "read" && tool.action !== "internal") return false;
+  if (tool.capabilities.some((c) => CHANGING_CAPABILITIES.has(c))) return false;
+  return !(TASK_ONLY_TOOLS as readonly string[]).includes(tool.id);
+}
+
+/** The gate's refusal for a chat call of a tool that is only for tasks (the model reads it). */
+export const CHAT_SCOPE_ERROR = "not available in a chat: this changes something outside TeamBot, so it is task work. Create a task with task_create (one owner, verification, evidence) and let it do this.";
+
 /** Tool-input field the engine adds to requiresChangeProposal tools; it moves to ToolCall.changeProposalId. */
 export const CHANGE_PROPOSAL_FIELD = "changeProposalId";
 
@@ -273,7 +299,16 @@ export async function callWithApproval(
   if (first.gate !== "pending-approval" || !first.approvalId) return first;
   const decided = await approvals.waitFor(first.approvalId, ctx.signal);
   if (decided.status !== "approved") {
-    return { callId: call.id, ok: false, error: `not approved (${decided.status})`, gate: "denied", approvalId: decided.id, durationMs: first.durationMs, costUsd: 0 };
+    return {
+      callId: call.id,
+      ok: false,
+      error: `not approved (${decided.status})`,
+      gate: "denied",
+      ...(decided.status === "denied" ? { blockedBy: "person" as const } : {}),
+      approvalId: decided.id,
+      durationMs: first.durationMs,
+      costUsd: 0,
+    };
   }
   return gate.call({ ...call, approvalId: decided.id }, ctx);
 }

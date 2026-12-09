@@ -5,6 +5,7 @@ import { bootEngine, collectEvents, setupE2e, teardownE2e, waitFor, type E2eCont
 
 const CHECK_TEXT = "Controleer of de titel van de pagina /prijzen aangepast moet worden.";
 const AUDIT_TEXT = "Doe een SEO-audit van example.nl.";
+const CHECK_SITE_TEXT = "Doe een SEO-check van example.nl.";
 const REMEMBER_TEXT = "Onthoud: onze nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.";
 const RECALL_TEXT = "Wanneer gaat de nieuwsbrief de deur uit?";
 const EXPIRED_TEXT = "Onthoud tot vorig jaar: de actie loopt nog.";
@@ -55,13 +56,18 @@ function checkPage(req: ModelRequest): Reply {
 const brain: Brain = (req) => {
   if (req.schema) {
     const keys = schemaKeys(req);
-    if (keys.includes("workAlone")) return { json: { title: req.userText.slice(0, 60), type: "general", doneWhen: [], requiredEvidence: [], workAlone: false, resources: [] } };
+    if (keys.includes("workAlone")) {
+      // Like a real classifier: it picks a listed type when the schema offers one, else it names its own.
+      const offered = (req.schema.properties as Record<string, { enum?: string[] }>).type?.enum ?? [];
+      const type = req.userText !== CHECK_SITE_TEXT ? "general" : offered.includes("seo-audit") ? "seo-audit" : "seo-check";
+      return { json: { title: req.userText.slice(0, 60), type, doneWhen: [], requiredEvidence: [], workAlone: false, resources: [] } };
+    }
     if (keys.includes("verdict")) return { json: { verdict: "pass", missing: [], reason: "ok" } };
     if (keys.includes("necessity")) return { json: { necessity: "needed", reason: "x" } };
     return undefined;
   }
   if (req.agent === "SEO-specialist" && req.userText === CHECK_TEXT) return checkPage(req);
-  if (req.agent === "SEO-specialist" && req.userText === AUDIT_TEXT) {
+  if (req.agent === "SEO-specialist" && (req.userText === AUDIT_TEXT || req.userText === CHECK_SITE_TEXT)) {
     const loaded = req.system.includes("# SEO audit");
     return report({ outcome: "succeeded", summary: loaded ? "Audit gedaan volgens de skill seo-audit." : "Audit gedaan zonder skill.", evidence: [{ claim: "Audit", source: "https://example.nl/" }] });
   }
@@ -200,6 +206,14 @@ describe("anti-busy rules, enforced by the real engine and change ledger", () =>
     const call = events.find((e) => e.type === "run.tool.call" && e.data.toolId === "memory_save");
     const result = events.find((e) => e.type === "run.tool.result" && e.data.callId === (call?.data as { id: string } | undefined)?.id);
     expect(result?.data).toMatchObject({ ok: false, gate: "allowed", error: "validUntil must be a date in the future (ISO 8601).", output: { code: "invalid" } });
+  }, 60_000);
+
+  test("an SEO check without a type is classified into the skill's task type, so the engine loads seo-audit", async () => {
+    const task = await engine.api<Task>("/tasks", { json: { text: CHECK_SITE_TEXT, toAgentId: seo.id } });
+    expect(task.type).toBe("seo-audit");
+    const { task: done, runs } = await finished(task.id);
+    expect(done.result?.summary).toBe("Audit gedaan volgens de skill seo-audit.");
+    expect(runs.at(-1)!.skillsLoaded.map((s) => s.skillId)).toContain("seo-audit");
   }, 60_000);
 
   test("memory written in a chat is found again by search and recalled in a later run", async () => {

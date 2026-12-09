@@ -1,6 +1,6 @@
 export { createModelGateway } from "./gateway.ts";
 export type { LocalEmbeddingControl, ModelGatewayDeps, ProvidersModelGateway } from "./gateway.ts";
-export { choiceForRole, planFor, planForRole, roleOfRef, ROLE_INHERITANCE } from "./routing.ts";
+export { choiceForRole, planFor, planForRole, roleOfRef, ROLE_INHERITANCE, withCliSideRoles } from "./routing.ts";
 export type { Plan } from "./routing.ts";
 export {
   PausedForModel,

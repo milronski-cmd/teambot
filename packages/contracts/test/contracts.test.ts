@@ -62,7 +62,7 @@ test("approval phrases: callValue, callFields and describeWith", () => {
   expect(C.callFields({ extra: 1, title: "T", url: "/p", nested: { a: 1 }, more: "m" })).toBe("url: /p, title: T, extra: 1");
   expect(C.callFields({ changeProposalId: "chg_1", page: "/" }, 3, ["changeProposalId"])).toBe("page: /");
   expect(C.callFields({})).toBeUndefined();
-  expect(C.callFields({ username: "ronni", password: "hunter22", api_key: "sk-1", accessToken: "t" })).toBe("username: ronni");
+  expect(C.callFields({ username: "sam", password: "hunter22", api_key: "sk-1", accessToken: "t" })).toBe("username: sam");
   const d = C.describeWith({ nl: "{path} schrijven", en: "write {path}" }, { nl: "iets schrijven", en: "write something" });
   expect(d({ path: "a.md" }, "en")).toBe("write a.md");
   expect(d({ path: "" }, "nl")).toBe("iets schrijven");

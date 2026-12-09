@@ -55,7 +55,7 @@ evals/               scenario suite: contradiction, skill use, doing-nothing, de
   security invariants). No narrating comments, no commented-out code.
 
 ## Reusing code from other projects (licences checked 8 Dec 2026)
-Reference clones live in `C:\Users\ronni\dev\teambot-ref\` (read-only, never edit them):
+Reference clones live in a local `teambot-ref/` folder next to this repository (read-only, never edit them):
 - `openmausbot/` — **Apache-2.0**: you may copy and adapt code. Never copy from `enterprise/` (separate licence).
   Same stack as ours (TypeScript, Node, node:sqlite, React 19, Electron). Put
   `// Adapted from OpenMausBot <path> (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)` at the top of
@@ -65,7 +65,7 @@ Reference clones live in `C:\Users\ronni\dev\teambot-ref\` (read-only, never edi
 - `bloks/` — **FSL-1.1 (non-compete)**: ideas only, **never copy code**.
 - OpenBot (nightly-labs) — non-commercial licence: ideas only, no code (not cloned).
 Copy deliberately: take the proven part, leave out what we do not need (their cloud services, Composio, Boat,
-billing, telemetry), and do not copy their known bugs (see `C:\Users\ronni\dev\teambot-plan\research\*.md`,
+billing, telemetry), and do not copy their known bugs (see the research notes in the local `teambot-plan/research/*.md`,
 section "Known weaknesses").
 
 ## Definition of done for a package

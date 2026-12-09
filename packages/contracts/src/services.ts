@@ -52,6 +52,12 @@ export type ChatPart =
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   parts: ChatPart[];
+  /**
+   * Who wrote a "user" message: a person actor (isPersonActor), "agent:<id>" for a task brief another agent wrote, or
+   * "system:<name>" for text TeamBot wrote (its own reminders, a routine's assignment). Missing means the person. Model
+   * calls ignore it; memory capture keeps facts about the user and corrections to what the person wrote.
+   */
+  author?: string;
 }
 
 export interface ToolSpec {
@@ -166,6 +172,7 @@ export interface DriverRunRequest {
   mcpServers: McpServerConfig[];
   /** Resume the CLI's own session (prompt cache, history). One run per session at a time (else ServiceError 409). */
   resumeSessionId?: string;
+  /** The CLI's model name or alias (the model part of "cli:<name>/<model>"). */
   model?: string;
   signal?: AbortSignal;
   onEvent: (e: DriverEvent) => void;
@@ -174,12 +181,46 @@ export interface DriverRunRequest {
   onPermission: (req: { toolId: string; input: Record<string, unknown>; description: string }) => Promise<boolean>;
 }
 
+/** One-shot completion through an agent CLI: no tools, no session kept. Side roles (classify, verify, capture) on a subscription. */
+export interface DriverGenerateRequest {
+  system?: string;
+  /** The whole conversation as one prompt (the gateway renders multi-message requests). */
+  prompt: string;
+  /** The CLI's model name or alias (the model part of "cli:<name>/<model>"); default the CLI's own default. */
+  model?: string;
+  /** Answer with JSON matching this JSON Schema; the driver returns it parsed as `json` when it can. */
+  responseSchema?: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+export interface DriverGenerateResult {
+  text: string;
+  json?: unknown;
+  usage: Usage;
+  finish: "stop" | "error" | "stopped" | "limit";
+  error?: string;
+}
+
 export interface ExternalAgentDriver {
   /** "cli:claude-code", "cli:codex", "acp:<command>" */
   id: string;
   label: string;
   available(): Promise<{ ok: boolean; detail?: string; loggedIn?: boolean }>;
   run(req: DriverRunRequest): Promise<{ sessionId?: string; usage: Usage; finish: "stop" | "error" | "stopped" | "limit"; error?: string }>;
+  /** One-shot completion without tools; with it the ModelGateway can route plain generate calls to this CLI. */
+  generate?(req: DriverGenerateRequest): Promise<DriverGenerateResult>;
+  /**
+   * A small, cheap model of this CLI (e.g. "haiku"). With generate, the "cheap" role borrows "<id>/<smallModel>" when
+   * act or plan run on this CLI and cheap has no model of its own, so a subscription-only setup runs every side role.
+   */
+  smallModel?: string;
+  /** How its usage is paid: "api" when it bills an API key (costUsd is real), else "subscription" (the default). */
+  billing?: "api" | "subscription";
+  /**
+   * TeamBot will not resume this session again (its task turn ended): the CLI's own stored copy of it may go. Only that
+   * session's files in the CLI's folder for `cwd` are removed, nothing else.
+   */
+  forgetSession?(sessionId: string, cwd: string): Promise<void>;
   steer?(sessionId: string, text: string): Promise<void>;
   /** Subscription usage windows (5-hour, weekly…) when the CLI exposes them. */
   usageWindows?(): Promise<ProviderStatus["usageWindows"]>;
@@ -385,6 +426,8 @@ export interface ToolCallContext {
   agent: AgentDefinition;
   runId: string;
   taskId?: string;
+  /** The call comes from a chat run (no task): only allowedInChat tools may run (tools.ts, chat scope). */
+  chat?: boolean;
   signal?: AbortSignal;
 }
 
@@ -460,12 +503,30 @@ export interface AuditLog {
  * Spend is persisted (survives restarts). Who records: the ModelGateway for every model call with agentId, the
  * engine for CLI driver usage (drivers bypass the gateway), the gate for ToolContext.reportCost. Nobody else.
  */
+/** How recorded usage was paid, and the CLI turns it stands for. */
+export interface UsageMeta {
+  /** "subscription": an agent CLI on the user's own login (costUsd is 0, the tokens count); default "api". */
+  billing?: "api" | "subscription";
+  /** Turns of an agent CLI this record closes (Budget.turnsPerDay). */
+  turns?: number;
+}
+
+/** Usage in a budget scope and period. tokens = input + output; subscriptionTokens is the part with billing "subscription". */
+export interface BudgetUsage {
+  usd: number;
+  tokens: number;
+  subscriptionTokens: number;
+  turns: number;
+}
+
 export interface BudgetService {
-  record(agentId: string, usage: Usage, runId?: string): void;
+  record(agentId: string, usage: Usage, runId?: string, meta?: UsageMeta): void;
   /** Returns false when a limit is reached; callers pause instead of continuing silently. */
   allow(agentId: string, estimateUsd?: number): boolean;
   /** No agentId/teamId = everything (Today's costTodayUsd). Days and months are local time. */
   spent(scope: { agentId?: string; teamId?: string; period: "day" | "month" }): number;
+  /** USD, tokens and CLI turns in the scope (Today and AgentStatus show them next to the dollars). */
+  usage(scope: { agentId?: string; teamId?: string; period: "day" | "month" }): BudgetUsage;
 }
 
 // ── Computer & browser (packages/computer) ────────────────────────────────────────────────

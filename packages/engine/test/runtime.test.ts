@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { Run, systemClock, type BudgetService, type GenerateRequest, type KnowledgeService, type MemoryService } from "@teambot/contracts";
+import { Run, systemClock, type BudgetService, type ChatMessage, type GenerateRequest, type KnowledgeService, type MemoryService } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { RunStore } from "../src/run-store.ts";
+import { inputAuthor } from "../src/state.ts";
 import { callTool, deferred, FakeGate, FakeSkills, harness, lastToolResult, makeAgent, makeTask, modelError, say, ScriptedModel, textOf, tool, usage } from "./fakes.ts";
 
 describe("native turn loop", () => {
@@ -29,7 +30,7 @@ describe("native turn loop", () => {
     expect(req.system).toContain("You look after the websites' search rankings.");
     expect(req.system).toContain("Dutch");
     expect(req.system).toMatch(/Today is \d{4}-\d{2}-\d{2}\./);
-    expect(req.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "Hoi" }] }]);
+    expect(req.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "Hoi" }], author: "user" }]);
   });
 
   it("start() returns the persisted run at once and done after run.finished", async () => {
@@ -105,7 +106,7 @@ describe("native turn loop", () => {
     const gate = new FakeGate();
     gate.register(tool("secret_tool"), async () => "x");
     const h = harness([say("ok")], { tools: gate });
-    await h.runtime.run({ agent: makeAgent({ access: { tools: [] } }), input: "x" });
+    await h.runtime.run({ agent: makeAgent({ access: { tools: [] } }), input: "x", task: makeTask() });
     expect((h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id).sort()).toEqual(["ask_user", "task_report"]);
   });
 
@@ -302,7 +303,7 @@ describe("loop detection and limits", () => {
   });
 
   it("pauses before a model call when the budget says no", async () => {
-    const budget: BudgetService = { record: () => {}, allow: () => false, spent: () => 0 };
+    const budget: BudgetService = { record: () => {}, allow: () => false, spent: () => 0, usage: () => ({ usd: 0, tokens: 0, subscriptionTokens: 0, turns: 0 }) };
     const h = harness([say("never")], { budget });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
     expect(run.status).toBe("paused");
@@ -341,7 +342,7 @@ describe("steer and stop", () => {
     const run = await done;
     expect(run.status).toBe("succeeded");
     const last = (h.model.requests[1] as GenerateRequest).messages.at(-1);
-    expect(last).toEqual({ role: "user", parts: [{ type: "text", text: "Do the blog first" }] });
+    expect(last).toEqual({ role: "user", parts: [{ type: "text", text: "Do the blog first" }], author: "user" });
     await expect(h.runtime.steer(started.id, "too late")).rejects.toMatchObject({ code: "run-not-running", status: 409 });
   });
 
@@ -511,6 +512,22 @@ describe("context, continuation and after-run work", () => {
     expect(skills.outcomes).toEqual([{ runId: run.id, outcome: "failed" }]);
   });
 
+  it("marks who wrote each user message: the person in a chat, the task's creator for its brief, the engine for its notes", async () => {
+    const transcripts: ChatMessage[][] = [];
+    const memory = {
+      contextFor: async () => [],
+      captureFromTurn: async (_a: unknown, transcript: ChatMessage[]) => (transcripts.push(transcript), []),
+    } as unknown as MemoryService;
+    const h = harness([say("Done, no report."), say("Still no report."), say("Hoi!")], { memory });
+    await h.runtime.run({ agent: makeAgent(), input: "Check the ISDE page", task: makeTask({ createdBy: "agt_chief" }) });
+    await h.runtime.run({ agent: makeAgent(), input: "Hoi", threadId: "thr_1" });
+    const authors = (t: ChatMessage[]) => t.filter((m) => m.role === "user").map((m) => m.author);
+    expect(authors(transcripts[0]!)).toEqual(["agent:agt_chief", "system:engine"]);
+    expect(authors(transcripts[1]!)).toEqual(["user"]);
+    expect(inputAuthor(makeTask({ createdBy: "user" }))).toBe("user");
+    expect(inputAuthor(makeTask({ createdBy: "rtn_weekly" }))).toBe("system:rtn_weekly");
+  });
+
   it("skips reflection for chat turns, records the skill outcome as stopped without a report, and reports after-run failures as warnings", async () => {
     let reflections = 0;
     const memory = { contextFor: async () => [], captureFromTurn: async () => { throw new Error("db locked"); } } as unknown as MemoryService;
@@ -555,15 +572,15 @@ describe("context, continuation and after-run work", () => {
     const messages = (h.model.requests[2] as GenerateRequest).messages;
     expect(textOf(messages)).toContain("Check the site");
     expect(messages.some((m) => m.parts.some((p) => p.type === "tool-call" && p.toolId === "ask_user"))).toBe(true);
-    expect(messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }] });
-    expect(h.runtime.transcript(second.id)[0]).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }] });
+    expect(messages.at(-1)).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }], author: "user" });
+    expect(h.runtime.transcript(second.id)[0]).toEqual({ role: "user", parts: [{ type: "text", text: "Use b.nl" }], author: "user" });
   });
 
   it("starts fresh after a run that ended stuck", async () => {
     const h = harness([say("thinking"), say("still thinking"), say("new start")]);
     await h.runtime.run({ agent: makeAgent(), input: "first", task: makeTask() });
     await h.runtime.run({ agent: makeAgent(), input: "second", task: makeTask() });
-    expect((h.model.requests[2] as GenerateRequest).messages).toEqual([{ role: "user", parts: [{ type: "text", text: "second" }] }]);
+    expect((h.model.requests[2] as GenerateRequest).messages).toEqual([{ role: "user", parts: [{ type: "text", text: "second" }], author: "user" }]);
   });
 
   it("compacts old tool outputs when the conversation outgrows the context budget; the transcript keeps them", async () => {

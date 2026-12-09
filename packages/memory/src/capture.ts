@@ -1,5 +1,6 @@
 import {
   actor,
+  isPersonActor,
   CapturedFact,
   CapturedFacts,
   CaptureVerdicts,
@@ -15,7 +16,7 @@ import { isCoreKind, type MemoryCore } from "./core.ts";
 import { MemoryError } from "./errors.ts";
 import type { Filter, StoredItem } from "./repo.ts";
 import { nearest } from "./search.ts";
-import { contentHash, ftsQuery, jaccard, keywords, numberSignature } from "./text.ts";
+import { contentHash, ftsQuery, jaccard, keywords, numberSignature, stemOverlap } from "./text.ts";
 import { scanThreats } from "./threats.ts";
 
 /** JSON Schema for a model's structured output, without the meta-schema key some providers refuse. */
@@ -72,11 +73,49 @@ export function messageText(m: ChatMessage): string {
     .join("\n");
 }
 
+/** A "user" message the person wrote (ChatMessage.author missing or a person actor), not a brief or a TeamBot note. */
+export const fromPerson = (m: ChatMessage): boolean => m.role === "user" && (m.author === undefined || isPersonActor(m.author));
+
+/** Label of a message in the capture transcript; prompts/memory/capture.md explains them. */
+function speaker(m: ChatMessage): string {
+  if (m.role !== "user") return m.role.toUpperCase();
+  if (fromPerson(m)) return "USER";
+  return m.author?.startsWith("agent:") ? "TASK BRIEF (from another agent)" : "TEAMBOT (automatic)";
+}
+
 function renderTranscript(transcript: ChatMessage[], maxChars: number): string {
-  const lines = transcript.filter((m) => m.role !== "system").map((m) => `${m.role.toUpperCase()}: ${messageText(m)}`);
+  const lines = transcript.filter((m) => m.role !== "system").map((m) => `${speaker(m)}: ${messageText(m)}`);
   let text = lines.join("\n\n");
   if (text.length > maxChars) text = text.slice(text.length - maxChars);
   return text;
+}
+
+const toolKey = (s: string): string => s.toLowerCase().replace(/[_\-:.]+/g, " ").trim();
+
+/**
+ * Tools whose behaviour this turn cannot vouch for: a call failed or was refused, or the tool was called only once.
+ * One call (often with a wrong argument) proves nothing about what a tool can do.
+ */
+export function unreliableTools(transcript: ChatMessage[]): string[] {
+  const calls = new Map<string, number>();
+  const failed = new Set<string>();
+  for (const m of transcript) {
+    for (const p of m.parts) {
+      if (p.type === "tool-call") calls.set(p.toolId, (calls.get(p.toolId) ?? 0) + 1);
+      else if (p.type === "tool-result" && p.isError) failed.add(p.toolId);
+    }
+  }
+  return [...calls].filter(([id, n]) => n === 1 || failed.has(id)).map(([id]) => id);
+}
+
+/** An agent's claim about one of those tools ("site_read only returns metadata"); the person's own word stays. */
+function claimsAboutTools(c: CapturedFact, tools: string[]): boolean {
+  if (c.fromUser || tools.length === 0) return false;
+  const text = ` ${toolKey(`${c.title ?? ""} ${c.content}`)} `;
+  return tools.some((id) => {
+    const key = toolKey(id.split(":").pop() ?? id);
+    return key.length > 2 && text.includes(` ${key} `);
+  });
 }
 
 export function parseJson(res: { text: string; json?: unknown }): unknown {
@@ -101,7 +140,8 @@ export function parseJson(res: { text: string; json?: unknown }): unknown {
 export async function captureFromTurn(core: MemoryCore, agent: AgentDefinition, transcript: ChatMessage[], runId: string): Promise<MemoryItem[]> {
   const userTexts = transcript.filter((m) => m.role === "user").map(messageText).map((t) => t.trim()).filter(Boolean);
   if (userTexts.join(" ").length < 8) return [];
-  const lastUser = userTexts[userTexts.length - 1] ?? "";
+  const personTexts = transcript.filter(fromPerson).map(messageText).map((t) => t.trim()).filter(Boolean);
+  const lastUser = personTexts[personTexts.length - 1] ?? "";
 
   let candidates: CapturedFact[] | undefined;
   if (core.models) {
@@ -133,6 +173,7 @@ export async function captureFromTurn(core: MemoryCore, agent: AgentDefinition, 
       ? [CapturedFact.parse({ kind: "lesson", content: lastUser.slice(0, MAX_CONTENT), confidence: 0.8, fromUser: true, correction: true })]
       : [];
   }
+  candidates = checkedAuthorship(candidates, personTexts.length > 0, unreliableTools(transcript), core);
   if (candidates.length === 0) return [];
 
   const list = candidates.slice(0, MAX_CANDIDATES);
@@ -151,6 +192,22 @@ export async function captureFromTurn(core: MemoryCore, agent: AgentDefinition, 
     }
     return stored;
   });
+}
+
+/**
+ * What the model may not decide on its own. Without a message from the person (a task turn whose input is another
+ * agent's brief) nothing is "from the user": no profile facts, no corrections. Claims about tools this turn cannot
+ * vouch for are dropped.
+ */
+function checkedAuthorship(candidates: CapturedFact[], personSpoke: boolean, tools: string[], core: MemoryCore): CapturedFact[] {
+  const out = candidates.flatMap((c) => {
+    if (personSpoke) return [c];
+    if (c.kind === "profile") return [];
+    return [{ ...c, fromUser: false, correction: false }];
+  });
+  const kept = out.filter((c) => !claimsAboutTools(c, tools));
+  if (kept.length < candidates.length) core.log("info", "capture: dropped candidates the turn cannot vouch for", { dropped: candidates.length - kept.length });
+  return kept;
 }
 
 /** Draft without entities: those are created only when the candidate is actually stored. */
@@ -269,7 +326,11 @@ async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: Captu
   const sig = numberSignature(c.content);
   if (near.some((n) => n.sim >= dupAt && numberSignature(n.stored.item.content) === sig)) return undefined;
 
-  const related = draft.kind === "episode" ? [] : near.filter((n) => n.sim >= relAt && n.stored.item.kind !== "episode").slice(0, 3);
+  // Paraphrases ("verzin geen bedragen" / "geen bedragen verzinnen") share word forms even when vectors or exact
+  // keywords miss them; the model then decides whether they say the same thing.
+  const words = keywords(c.content);
+  const close = (n: Neighbour) => n.sim >= relAt || stemOverlap(words, keywords(n.stored.item.content)) >= 0.6;
+  const related = draft.kind === "episode" ? [] : near.filter((n) => close(n) && n.stored.item.kind !== "episode").slice(0, 3);
   if (related.length > 0 && core.models) {
     const rel = await relations(core, c.content, related.map((n) => n.stored.item), agent.id, runId);
     if (rel.includes("duplicate")) return undefined;

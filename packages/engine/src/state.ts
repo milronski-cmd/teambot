@@ -1,4 +1,6 @@
 import {
+  actor,
+  isPersonActor,
   RunReport,
   ServiceError,
   type AgentDefinition,
@@ -18,6 +20,17 @@ import type { EngineDeps, EngineLimits } from "./types.ts";
 import { errorMessage } from "./util.ts";
 
 export type EngineReason = NonNullable<RunReport["reason"]>;
+
+/** Author of the engine's own notes to the agent (ChatMessage.author), such as the reminder to report. */
+export const ENGINE_NOTE = actor.system("engine");
+
+/** Who wrote a run's input (ChatMessage.author): the person in a chat; in a task whoever created the task. */
+export function inputAuthor(task: Task | undefined): string {
+  if (!task) return actor.user;
+  const by = task.createdBy;
+  if (isPersonActor(by)) return by;
+  return by.startsWith("agt_") ? actor.agent(by) : actor.system(by);
+}
 
 /** A report the engine writes itself (escalations, pauses, interruptions). */
 export function engineReport(outcome: RunReport["outcome"], summary: string, extra: { reason?: EngineReason; retryAt?: string } = {}): RunReport {
@@ -48,6 +61,8 @@ export class ActiveRun {
   /** Approvals this run is blocked on right now (its own waits and gate approvals announced with its runId). */
   readonly approvalWaits = new Set<string>();
   external: { driver: ExternalAgentDriver; sessionId?: string } | undefined;
+  /** A CLI's own tool calls the policy or the person refused, matched to their tool results (consumed there). */
+  readonly refusals: { toolId: string; by: "policy" | "person" }[] = [];
 
   constructor(run: Run, agent: AgentDefinition, task: Task | undefined, threadId: string | undefined, input: string, limits: EngineLimits) {
     this.run = run;

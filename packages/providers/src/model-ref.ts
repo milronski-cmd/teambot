@@ -1,4 +1,4 @@
-import type { ModelRef, ProviderSettings } from "@teambot/contracts";
+import { driverRefParts, type ModelRef, type ProviderSettings } from "@teambot/contracts";
 import { InvalidModelRefError } from "./errors.ts";
 
 /** How a provider is reached. "openai-compatible" covers OpenRouter, Groq, Mistral, DeepSeek, local servers and custom endpoints. */
@@ -30,9 +30,11 @@ export interface DriverModelRef {
   ref: ModelRef;
   kind: "driver";
   via: "cli" | "acp";
-  /** The driver id (ExternalAgentDriver.id), equal to the ref. */
+  /** The driver id (ExternalAgentDriver.id): the ref without its model part. */
   provider: string;
   command: string;
+  /** The CLI model of "cli:<name>/<model>". */
+  model?: string;
 }
 
 export type ParsedModelRef = ExecutableModelRef | EmbedderModelRef | DriverModelRef;
@@ -114,11 +116,14 @@ export function isLocalUrl(url: string): boolean {
 
 const trimSlash = (u: string): string => u.replace(/\/+$/, "");
 
+/** A CLI model name or alias ("haiku", "claude-haiku-4-5", "sonnet[1m]"). */
+const CLI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._[\]-]*$/;
+
 /**
  * Parses the ModelRef forms from contracts/src/provider.ts:
  *  anthropic:/openai:/google:/xai:<model>, openrouter:<vendor>/<model>, groq:/mistral:/deepseek:<model>,
  *  ollama:/lmstudio:/llamacpp:<model>, openai-compatible:<baseUrl>#<model>, transformers:<hf-model> (local
- *  embeddings), cli:<name>, acp:<command>, and <custom-id>:<model> for providers in Settings.providers with
+ *  embeddings), cli:<name>[/<model>], acp:<command>, and <custom-id>:<model> for providers in Settings.providers with
  *  compatible "openai" and a baseUrl. "role:<role>" refs are resolved through routing before they get here.
  */
 export function parseModelRef(ref: ModelRef, providers: ProviderSettingsMap = {}): ParsedModelRef {
@@ -128,7 +133,11 @@ export function parseModelRef(ref: ModelRef, providers: ProviderSettingsMap = {}
   const rest = ref.slice(colon + 1);
 
   if (prefix === "role") throw new InvalidModelRefError(ref, "role refs are resolved through the routing policy");
-  if (prefix === "cli" || prefix === "acp") return { ref, kind: "driver", via: prefix, provider: ref, command: rest };
+  if (prefix === "cli" || prefix === "acp") {
+    const { driver, model } = driverRefParts(ref);
+    if (model !== undefined && !CLI_MODEL.test(model)) throw new InvalidModelRefError(ref, "expected cli:<name>/<model> (letters, digits, . _ - [ ])");
+    return { ref, kind: "driver", via: prefix, provider: driver, command: driver.slice(colon + 1), ...(model ? { model } : {}) };
+  }
   if (prefix === "transformers") {
     if (!HF_MODEL_ID.test(rest)) throw new InvalidModelRefError(ref, "expected transformers:<org>/<model> (letters, digits, . _ -)");
     return { ref, kind: "embedder", provider: "transformers", modelId: rest };
@@ -179,7 +188,7 @@ export function providerLabel(id: string, settings?: Partial<ProviderSettings>):
  * "anthropic:claude-sonnet-4-5" share one base model.
  */
 export function baseModelOf(p: ParsedModelRef): string {
-  const id = "modelId" in p ? p.modelId : p.command;
+  const id = "modelId" in p ? p.modelId : (p.model ?? p.command);
   const slash = id.lastIndexOf("/");
   return (slash >= 0 ? id.slice(slash + 1) : id).toLowerCase().replace(/\[1m\]$/, "").replace(/[._]/g, "-");
 }

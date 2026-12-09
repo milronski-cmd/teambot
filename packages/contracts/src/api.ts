@@ -102,6 +102,8 @@ export const TodaySummary = z.object({
   agents: z.array(z.object({ agent: AgentDefinition, status: AgentStatus })),
   /** BudgetService.spent({ period: "day" }) (all agents). */
   costTodayUsd: z.number(),
+  /** BudgetService.usage({ period: "day" }): tokens, the part on a subscription (USD 0) and agent CLI turns. */
+  usageToday: z.object({ tokens: z.number(), subscriptionTokens: z.number(), turns: z.number() }).optional(),
   recentResults: z.array(Task),
   /** One line per quiet routine: "nothing to do". */
   quietLines: z.array(z.string()),

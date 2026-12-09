@@ -47,6 +47,13 @@ describe("today", () => {
     expect(today.quietLines).toEqual(["404-check: tsk_a: niets"]);
   });
 
+  it("shows today's tokens, the part on a subscription and the CLI turns next to the cost", () => {
+    fakes = createDevFakes({ simulate: false });
+    const budget = { ...fakes.services.budget, usage: () => ({ usd: 0, tokens: 1_700_000, subscriptionTokens: 1_650_000, turns: 9 }) };
+    const today = buildToday({ bus: fakes.services.bus, budget }, new Date("2026-12-09T12:00:00Z"));
+    expect(today.usageToday).toEqual({ tokens: 1_700_000, subscriptionTokens: 1_650_000, turns: 9 });
+  });
+
   it("folds a routine that found nothing every hour into one quiet line, and lists no results", () => {
     fakes = createDevFakes({ simulate: false });
     const now = new Date("2026-12-09T12:00:00Z");

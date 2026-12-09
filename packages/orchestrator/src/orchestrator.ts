@@ -29,6 +29,7 @@ import {
   type Run,
   type RunReport,
   type Scheduler,
+  type SkillService,
   type SubtaskSpec,
   type TaskStepRecord,
   type ThreadStore,
@@ -44,7 +45,7 @@ import { hashOf, parseStructured } from "./output.ts";
 import { createPrompts, type Prompts } from "./prompts.ts";
 import type { AgentStatusSources } from "./registry.ts";
 import { jsonSchemaOf, Understanding, Verification } from "./schemas.ts";
-import { createTaskStore, isTerminal, LADDER, newState, type PendingDelegation, type StepName, type TaskState, type TurnOutput } from "./task-store.ts";
+import { createTaskStore, isTerminal, LADDER, newState, type PendingDelegation, type Refusal, type StepName, type TaskState, type TurnNote, type TurnOutput } from "./task-store.ts";
 import { createThreadStore } from "./threads.ts";
 import { createAgentTools, type ClaimResult } from "./tools.ts";
 
@@ -77,6 +78,8 @@ export interface OrchestratorLimits {
   maxFollowUps: number;
   /** Lost jobs the watchdog replaces per task before the task fails. */
   maxRestarts: number;
+  /** Stuck or failed turns per task; one more ends the task as blocked instead of climbing the ladder again. */
+  maxStuck: number;
   verifyRole: ModelRole;
   classifyRole: ModelRole;
 }
@@ -94,6 +97,7 @@ const DEFAULT_LIMITS: OrchestratorLimits = {
   maxFollowUpDepth: 3,
   maxFollowUps: 3,
   maxRestarts: 5,
+  maxStuck: 4,
   verifyRole: "cheap",
   classifyRole: "cheap",
 };
@@ -110,6 +114,8 @@ export interface OrchestratorDeps {
   goals?: GoalServiceImpl;
   /** Recall for classifying new assignments (resource keys need to know the user's sites). Turn recall is the engine's. */
   memory?: Pick<MemoryService, "contextFor">;
+  /** Known task types: those the active skills are required for. Without it, the classifier names types freely. */
+  skills?: Pick<SkillService, "list">;
   notifier?: Pick<Notifier, "notify">;
   /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
   budget?: Pick<BudgetService, "allow" | "spent">;
@@ -167,6 +173,8 @@ const answerKey = (taskId: string, seq: number) => `orch:answer:${taskId}:${seq}
 const claimKey = (resource: string) => `orch:claim:${resource}`;
 
 const FEEDBACK_LINES = 12;
+const TURN_NOTES = 5;
+const MAX_REFUSALS = 10;
 const ALIVE: ReadonlySet<Job["status"]> = new Set(["queued", "running", "waiting"]);
 const ANSWER_STOPS: ReadonlySet<Task["status"]> = new Set(["paused", "blocked", "done", "failed", "cancelled"]);
 const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
@@ -184,6 +192,17 @@ const firstLine = (text: string, max = 80) => {
 };
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const clip = (s: string, max: number) => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+};
+
+const ASK_USER = LADDER.indexOf("ask-user");
+const GENERAL = "general";
+
+/** Lasting refusals in this turn, and whether one of them was refused before (the block did not change). */
+type Block = { refused: Refusal[]; repeated: boolean };
 
 /** Word stems of 4+ letters (first 5 characters), so "screenshots" and "screenshot" match. */
 const stems = (s: string) =>
@@ -447,6 +466,38 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return !a.access.tools.some((x) => x.startsWith("!") && match(x.slice(1))) && a.access.tools.some((x) => !x.startsWith("!") && match(x));
   };
 
+  /** Task types the active skills are required for (their skill is loaded for such a task); undefined without skills. */
+  function knownTypes(): { type: string; about: string }[] | undefined {
+    if (!deps.skills) return undefined;
+    const known = new Map<string, string>();
+    for (const s of deps.skills.list()) {
+      if (s.status !== "active") continue;
+      for (const type of s.requiredForTaskTypes) if (type !== GENERAL && !known.has(type)) known.set(type, firstLine(s.description, 160));
+    }
+    return [...known].map(([type, about]) => ({ type, about }));
+  }
+
+  /** A task type a model chose, in kebab-case; with known types, an unknown one becomes "general". */
+  function taskType(raw: string | undefined, known = knownTypes()): string {
+    const type = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!type) return GENERAL;
+    return !known || known.some((k) => k.type === type) ? type : GENERAL;
+  }
+
+  /**
+   * Deliverables are checked on the result itself (doneWhen, judged by the verify model), not as tool evidence: a
+   * requiredEvidence item that is also a deliverable is dropped there.
+   */
+  function withDeliverables(u: Understanding): Understanding {
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const extra = u.deliverables.filter((d) => d.trim() && !u.doneWhen.some((x) => same(x, d)));
+    return {
+      ...u,
+      doneWhen: [...u.doneWhen, ...extra].slice(0, 8),
+      requiredEvidence: u.requiredEvidence.filter((e) => !u.deliverables.some((d) => same(d, e))),
+    };
+  }
+
   function asksToWorkAlone(text: string): boolean {
     return (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.workAlonePattern"), "iu").test(text));
   }
@@ -470,17 +521,21 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         }
       }
       try {
+        const known = knownTypes();
+        const schema = jsonSchemaOf(Understanding);
+        if (known) (schema.properties as Record<string, unknown>).type = { type: "string", enum: [...known.map((k) => k.type), GENERAL] };
+        const types = known?.map((k) => `- \`${k.type}\`: ${k.about}`).join("\n");
         const res = await deps.models.generate({
           role: limits.classifyRole,
-          system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-" }),
+          system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-", types: types || "-" }),
           messages: [{ role: "user", parts: [{ type: "text", text: a.text }] }],
-          responseSchema: jsonSchemaOf(Understanding),
+          responseSchema: schema,
           temperature: 0,
           agentId: owner.id,
         });
         usage = res.usage;
         const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
-        if (parsed.success) u = parsed.data;
+        if (parsed.success) u = withDeliverables({ ...parsed.data, type: taskType(parsed.data.type, known) });
       } catch (err) {
         events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
       }
@@ -630,9 +685,11 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         workAlone: st.understanding?.workAlone ? "yes" : "no",
         language: owner.language,
       }),
-      p().render("turn-report", { delegation: delegate ? "yes" : "no" }),
+      p().render("turn-report", { delegation: delegate ? "yes" : "no", types: [...(knownTypes()?.map((k) => k.type) ?? []), GENERAL].map((k) => `\`${k}\``).join(", ") }),
     ];
     if (goalReview) ctx.push(p().render("goal-review-context", { review: JSON.stringify(goalReview, null, 2) }));
+    if (st.turns.length) ctx.push(p().render("earlier-turns", { count: st.turns.at(-1)?.turn ?? st.turns.length, turns: st.turns.map(renderTurn).join("\n") }));
+    if (st.refused.length) ctx.push(p().render("refused-tools", { tools: st.refused.map((r) => `- ${r.toolId}: ${r.error || r.by}`).join("\n") }));
     ctx.push(...st.feedback);
     return ctx;
   }
@@ -697,7 +754,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           from: task.ownerAgentId,
           u: Understanding.parse({
             title: spec.title.slice(0, 120),
-            type: spec.type ?? "general",
+            type: taskType(spec.type),
             doneWhen: spec.doneWhen.slice(0, 8),
             requiredEvidence: spec.requiredEvidence.slice(0, 8),
             workAlone: !isLead(agent),
@@ -800,12 +857,30 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return wait(answerKey(task.id, seq));
   }
 
-  /** Stuck ladder: retry -> other approach -> ask a colleague -> ask the user -> fail. */
-  function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string): Step {
+  const refusedText = (loc: Locale, refused: Refusal[]) =>
+    refused.length ? t(loc, "task.refusedTools", { tools: refused.map((r) => `${r.toolId} (${t(loc, `refusedBy.${r.by}`)})`).join(", ") }) : "";
+
+  /** Ends a task that cannot get further on its own, with the reason and what was refused. */
+  function endBlocked(task: Task, st: TaskState, reason: string): Step {
+    const loc = personLocale();
+    const summary = [t(loc, "task.blocked", { turns: st.attempts, reason }), refusedText(loc, st.refused)].filter(Boolean).join("\n\n");
+    return finish(task, st, "failed", summary);
+  }
+
+  /**
+   * Stuck ladder: retry -> other approach -> ask a colleague -> ask the user -> blocked. A lasting refusal (policy, the
+   * person, a missing login) goes straight to the person: another try or a colleague cannot lift it. The ladder never
+   * starts over; the same refusal after the person's answer, or more than limits.maxStuck stuck turns, ends the task
+   * as blocked with the reason.
+   */
+  function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string, block?: Block): Step {
     guard(task.id, st.gen);
     const loc = personLocale();
-    let rung = LADDER[st.ladder];
-    let next: TaskState = { ...st, ladder: st.ladder + 1, lastFailure: reason };
+    const stuck = st.stuck + 1;
+    if (stuck > limits.maxStuck || (block?.repeated && st.blockAsked)) return endBlocked(task, { ...st, stuck, lastFailure: reason }, reason);
+    const at = block ? Math.max(st.ladder, ASK_USER) : st.ladder;
+    let rung = LADDER[at];
+    let next: TaskState = { ...st, stuck, ladder: at + 1, lastFailure: reason };
     const lightweight = task.type === "consult";
     if (rung === "ask-colleague") {
       const colleague = lightweight || st.attempts >= limits.maxTurns ? undefined : pickColleague(owner);
@@ -833,16 +908,57 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       next = { ...next, ladder: next.ladder + 1 };
     }
     if (rung === "ask-user" && lightweight) rung = undefined;
-    if (rung) store.recordStep(task.id, `ladder:${rung}`, { reason });
+    if (rung) store.recordStep(task.id, `ladder:${rung}`, { reason, ...(block ? { refused: block.refused.map((r) => r.toolId) } : {}) });
     if (rung === "retry" || rung === "other-approach") {
       store.saveState({ ...next, feedback: [...next.feedback, p().render(rung === "retry" ? "ladder-retry" : "ladder-other-approach", { reason })].slice(-FEEDBACK_LINES) });
       return CONTINUE;
     }
     if (rung === "ask-user") {
+      if (block) next = { ...next, blockAsked: true };
       store.saveState(next);
-      return askUser(task, next, { text: question ?? reason, options: [] });
+      const text = [question ?? reason, block ? refusedText(loc, block.refused) : ""].filter(Boolean).join("\n\n");
+      return askUser(task, next, { text, options: [] });
     }
-    return finish(task, next, "failed", t(loc, "task.ladderExhausted", { reason }));
+    return endBlocked(task, next, reason);
+  }
+
+  const renderTurn = (n: TurnNote) =>
+    [
+      `- Turn ${n.turn} (${n.result}): ${n.summary || "-"}`,
+      ...(n.findings.length ? [`  Found: ${n.findings.join("; ")}`] : []),
+      ...(n.tools.length ? [`  Tools called: ${n.tools.join(", ")}`] : []),
+    ].join("\n");
+
+  /** Records what a finished turn did (TaskState.turns and .refused) and returns its lasting refusals. */
+  function noteTurn(taskId: string, run: Run | undefined, failure: string | undefined): Block | undefined {
+    const st = store.state(taskId);
+    const toolOf = new Map<string, string>();
+    const tools: string[] = [];
+    const refused: Refusal[] = [];
+    for (const e of run ? events.forRun(run.id) : []) {
+      if (e.type === "run.tool.call") {
+        toolOf.set(e.data.id, e.data.toolId);
+        if (!tools.includes(e.data.toolId)) tools.push(e.data.toolId);
+      } else if (e.type === "run.tool.result" && e.data.blockedBy) {
+        const toolId = toolOf.get(e.data.callId);
+        if (toolId && !refused.some((r) => r.toolId === toolId)) refused.push({ toolId, by: e.data.blockedBy, error: clip(e.data.error ?? "", 200) });
+      } else if (e.type === "approval.resolved" && e.data.status === "denied" && e.data.kind === "tool-call") {
+        // A refusal through callWithApproval is not traced as a tool result; the decided approval is.
+        const toolId = e.data.payload.toolId;
+        if (typeof toolId === "string" && !refused.some((r) => r.toolId === toolId)) refused.push({ toolId, by: "person", error: "the person denied this call" });
+      }
+    }
+    const report = run?.report;
+    const note: TurnNote = {
+      turn: st.attempts,
+      result: report?.outcome ?? (run?.status === "succeeded" ? "no-report" : "error"),
+      summary: clip(report?.summary || run?.error || failure || run?.output || "", 400),
+      findings: (report?.findings ?? []).slice(0, 6).map((f) => clip(f, 200)),
+      tools: tools.slice(0, 20),
+    };
+    const known = new Set(st.refused.map((r) => r.toolId));
+    store.saveState({ ...st, turns: [...st.turns, note].slice(-TURN_NOTES), refused: [...st.refused, ...refused.filter((r) => !known.has(r.toolId))].slice(-MAX_REFUSALS) });
+    return refused.length ? { refused, repeated: refused.some((r) => known.has(r.toolId)) } : undefined;
   }
 
   function pauseTask(task: Task, st: TaskState, n: NotificationInput | undefined, resumeAt?: string): Step {
@@ -890,8 +1006,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (task.status === "waiting-user") {
       if (st.answer === undefined) return wait(answerKey(task.id, st.questionSeq));
       const fb = p().render("ladder-user-answer", { question: st.question?.text ?? "", answer: st.answer || "-" });
-      // The person's answer always gets at least one more turn, even when the question came on the last one.
-      const next: TaskState = { ...st, ladder: 0, attempts: Math.min(st.attempts, limits.maxTurns - 1), feedback: [...st.feedback, fb].slice(-FEEDBACK_LINES) };
+      // The person's answer always gets at least one more turn, even when the question came on the last one. The ladder
+      // does not start over: when the agent is stuck again, the next rung is the person again (or the end).
+      const next: TaskState = { ...st, ladder: Math.min(st.ladder, ASK_USER), attempts: Math.min(st.attempts, limits.maxTurns - 1), feedback: [...st.feedback, fb].slice(-FEEDBACK_LINES) };
       delete next.answer;
       delete next.question;
       store.saveState(next);
@@ -943,7 +1060,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       goalReview = r.review;
     }
 
-    if (st.attempts >= limits.maxTurns) return finish(task, st, "failed", t(loc, "task.ladderExhausted", { reason: st.lastFailure ?? `${st.attempts} turns` }));
+    if (st.attempts >= limits.maxTurns) return endBlocked(task, st, st.lastFailure ?? t(loc, "task.turnLimit"));
 
     task = updateTask(task, { status: "running", step: task.step === "plan" ? "plan" : "research" });
     const context = buildContext(task, owner, st, goalReview);
@@ -975,19 +1092,20 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (ctl.signal.aborted) throw ctl.signal.reason ?? new Error("job aborted");
     guard(task.id, st.gen);
     task = store.get(task.id) ?? task;
+    const block = noteTurn(task.id, run, failure);
     st = store.state(task.id);
     if (!run) return climb(task, owner, st, failure ?? "run failed");
-    return afterTurn(task, owner, st, run);
+    return afterTurn(task, owner, st, run, block);
   }
 
-  function afterTurn(task: Task, owner: AgentDefinition, st: TaskState, run: Run): Step {
+  function afterTurn(task: Task, owner: AgentDefinition, st: TaskState, run: Run, block: Block | undefined): Step {
     const end = turnEnd(run);
     switch (end.kind) {
       case "interrupted":
         store.recordStep(task.id, "research", { interrupted: true }, run.id);
         return CONTINUE;
       case "error":
-        return climb(task, owner, st, end.reason);
+        return climb(task, owner, st, end.reason, undefined, block);
       case "stopped":
         // Stopped by the person (not through pause or cancel): the task waits for them instead of re-planning.
         store.recordStep(task.id, "research", { stopped: true }, run.id);
@@ -1000,11 +1118,11 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         return CONTINUE;
       }
       case "report":
-        return afterReport(task, owner, st, run, end.report);
+        return afterReport(task, owner, st, run, end.report, block);
     }
   }
 
-  function afterReport(task: Task, owner: AgentDefinition, st: TaskState, run: Run, report: RunReport): Step {
+  function afterReport(task: Task, owner: AgentDefinition, st: TaskState, run: Run, report: RunReport, block: Block | undefined): Step {
     const loc = personLocale();
     const fingerprint = hashOf(JSON.stringify([report.outcome, report.summary, report.subtasks.map((s) => [s.agent, s.goal]), report.question?.text ?? ""]));
     // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
@@ -1015,7 +1133,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
     switch (report.outcome) {
       case "stuck":
-        return climb(task, owner, st, report.summary || "stuck", report.question?.text);
+        return climb(task, owner, st, report.summary || "stuck", report.question?.text, block);
       case "ask-user":
         return askUser(task, store.saveState({ ...st, feedback: [] }), report.question ?? { text: report.summary, options: [] });
       case "paused": {

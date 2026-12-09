@@ -4,6 +4,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  allowedInChat,
   callWithApproval,
   CHANGE_PROPOSAL_FIELD,
   MCP_TOOL_NAME_MAX,
@@ -171,13 +172,17 @@ export class TeamBotToolServer {
     const texts = this.deps.texts();
     const server = new Server({ name: TEAMBOT_MCP.serverId, version: "5.0.0" }, { capabilities: { tools: {} }, instructions: texts.instructions });
     const currentAgent = (): AgentDefinition | undefined => this.deps.agents.get(grant.agentId);
+    // A run without a task is a chat turn: only chat-scope tools are listed (contracts allowedInChat). A call of another
+    // tool still goes to the gate, which refuses it on record with a hint to create a task.
+    const chat = !grant.taskId;
+    const listed = (named: Map<string, ToolDescriptor>): [string, ToolDescriptor][] => [...named].filter(([, t]) => !chat || allowedInChat(t));
 
     server.setRequestHandler(ListToolsRequestSchema, async () => {
       const agent = currentAgent();
       if (!agent) return { tools: [] };
       const tools: Tool[] = [];
       let deferred = 0;
-      for (const [name, t] of nameTools(gate.toolsFor(agent))) {
+      for (const [name, t] of listed(nameTools(gate.toolsFor(agent)))) {
         if (t.deferred) deferred++;
         else tools.push(toMcpTool(name, t, texts));
       }
@@ -199,7 +204,7 @@ export class TeamBotToolServer {
       if (name === TEAMBOT_MCP.searchTool) {
         const query = typeof args.query === "string" ? args.query : "";
         const limit = typeof args.limit === "number" ? Math.min(25, Math.max(1, Math.floor(args.limit))) : SEARCH_LIMIT;
-        const nameOf = new Map([...named].map(([n, t]) => [t.id, n]));
+        const nameOf = new Map(listed(named).map(([n, t]) => [t.id, n]));
         const hits = gate.search(agent, query, limit).flatMap((t) => {
           const n = nameOf.get(t.id);
           return n ? [toMcpTool(n, t, texts)] : [];
@@ -233,7 +238,7 @@ export class TeamBotToolServer {
       };
       let result: ToolResult;
       try {
-        result = await callWithApproval(gate, this.deps.approvals, call, { agent, runId: grant.runId, ...(grant.taskId ? { taskId: grant.taskId } : {}), ...(signal ? { signal } : {}) });
+        result = await callWithApproval(gate, this.deps.approvals, call, { agent, runId: grant.runId, ...(grant.taskId ? { taskId: grant.taskId } : { chat: true }), ...(signal ? { signal } : {}) });
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err));
       }
