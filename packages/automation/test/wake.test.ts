@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WAKE_TASK_NAME } from "@teambot/contracts";
 import { clearTaskScript, createWindowsWakeTimer, wakeTaskScript } from "../src/index.ts";
 
 describe("Windows wake timer (never touches the real Task Scheduler in tests)", () => {
@@ -25,5 +26,15 @@ describe("Windows wake timer (never touches the real Task Scheduler in tests)", 
 
     const failing = createWindowsWakeTimer({ run: async () => ({ code: 1, stderr: "Access is denied." }) });
     await expect(failing.set(new Date())).rejects.toThrow(/Access is denied/);
+  });
+
+  it("uses the contract's task name (WAKE_TASK_NAME) by default", async () => {
+    const scripts: string[] = [];
+    const timer = createWindowsWakeTimer({ run: async (s) => (scripts.push(s), { code: 0, stderr: "" }) });
+    await timer.set(new Date("2026-12-10T04:28:00.000Z"));
+    await timer.clear();
+    expect(WAKE_TASK_NAME).toBe("\\TeamBot\\Wake");
+    expect(scripts[0]).toContain("Register-ScheduledTask -TaskPath '\\TeamBot\\' -TaskName 'Wake'");
+    expect(scripts[1]).toContain("Unregister-ScheduledTask -TaskPath '\\TeamBot\\' -TaskName 'Wake'");
   });
 });

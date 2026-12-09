@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { TeamBotEvent } from "@teambot/contracts";
-import { createDryRunWakeTimer, ROUTINE_JOB_KIND } from "../src/index.ts";
+import { Routine, systemRoutineId, type TeamBotEvent } from "@teambot/contracts";
+import { createDryRunWakeTimer, ROUTINE_JOB_KIND, SYSTEM_QUEUE } from "../src/index.ts";
 import { makeEnv, routine } from "./helpers.ts";
 
 describe("routines: time triggers", () => {
@@ -361,5 +361,130 @@ describe("routines: a broken routine is isolated", () => {
   it("rejects a cron routine with an unknown timezone", () => {
     const { scheduler } = makeEnv();
     expect(() => scheduler.upsertRoutine(routine({ trigger: { kind: "cron", expr: "0 8 * * *", tz: "Mars/Olympus" } }))).toThrow();
+  });
+});
+
+describe("routines that run a system job (Routine.job)", () => {
+  it("enqueue job.kind with job.payload + routineId in the system queue, no agent, and stay quiet", async () => {
+    const { scheduler, clock, bus, notifications } = makeEnv();
+    const fired: TeamBotEvent[] = [];
+    bus.subscribe((e) => fired.push(e), (e) => e.type === "routine.fired");
+    const seen: Record<string, unknown>[] = [];
+    scheduler.registerHandler("knowledge.watch", async (job) => {
+      seen.push(job.payload);
+      return { watcherId: job.payload.watcherId, newItems: 0 };
+    });
+    const r = scheduler.upsertRoutine(
+      Routine.parse({
+        id: systemRoutineId("knowledge.watch"),
+        name: "Watch the SEO blogs",
+        trigger: { kind: "cron", expr: "0 8 * * *", tz: "Europe/Amsterdam" },
+        instruction: "",
+        job: { kind: "knowledge.watch", payload: { watcherId: "wat_seo" } },
+        createdAt: "2026-12-01T00:00:00.000Z",
+      }),
+    );
+    clock.set("2026-12-08T07:00:00.000Z");
+    await scheduler.tick();
+    await scheduler.tick();
+    const [job] = scheduler.jobs({ routineId: r.id });
+    expect(job).toMatchObject({ queue: SYSTEM_QUEUE, kind: "knowledge.watch", status: "succeeded", routineId: r.id });
+    expect(job!.agentId).toBeUndefined();
+    expect(seen[0]).toMatchObject({ watcherId: "wat_seo", routineId: r.id, scheduledFor: "2026-12-08T07:00:00.000Z" });
+    expect(fired).toHaveLength(1);
+    expect(fired[0]!.agentId).toBeUndefined();
+    expect(notifications).toHaveLength(0);
+    expect(scheduler.summary("2026-12-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z").map((l) => l.kind)).toEqual(["nothing"]);
+  });
+
+  it("a system job that reports something notifies like any routine", async () => {
+    const { scheduler, notifications } = makeEnv();
+    scheduler.registerHandler("computer.check-logins", async () => ({ summary: "The Search Console login expired.", needsYou: true }));
+    scheduler.upsertRoutine(
+      Routine.parse({
+        id: systemRoutineId("computer.check-logins"),
+        name: "Check logins",
+        trigger: { kind: "interval", everyMinutes: 1440 },
+        instruction: "",
+        job: { kind: "computer.check-logins" },
+        createdAt: "2026-12-01T00:00:00.000Z",
+      }),
+    );
+    scheduler.runRoutineNow(systemRoutineId("computer.check-logins"));
+    await scheduler.tick();
+    expect(notifications).toEqual([expect.objectContaining({ body: "The Search Console login expired.", reason: "needs-you" })]);
+  });
+
+  it("refuses a routine without a job and without an agent, and invalid routines, as 400", () => {
+    const { scheduler } = makeEnv();
+    const noAgent = Routine.parse({ id: "rtn_x", name: "x", trigger: { kind: "interval", everyMinutes: 5 }, instruction: "x", createdAt: "2026-12-01T00:00:00.000Z" });
+    expect(() => scheduler.upsertRoutine(noAgent)).toThrow(expect.objectContaining({ code: "invalid-routine", status: 400 }));
+    expect(() => scheduler.upsertRoutine({ id: "rtn_y" } as never)).toThrow(expect.objectContaining({ status: 400 }));
+    expect(() => scheduler.runRoutineNow("rtn_missing")).toThrow(expect.objectContaining({ code: "not-found", status: 404 }));
+    expect(() => scheduler.enqueue("system", "w", {}, { runAt: "not a date" })).toThrow(expect.objectContaining({ status: 400 }));
+  });
+});
+
+describe("goal-check routines", () => {
+  const goal = (status: string) => ({ reviewCron: "0 9 * * 2", status }) as never;
+
+  it("run only while the goal exists and is active; otherwise skip silently", async () => {
+    const goals = new Map<string, unknown>([["gol_traffic", goal("active")]]);
+    const { scheduler, clock, notifications } = makeEnv({ deps: { goals: { get: (id: string) => goals.get(id) as never } } });
+    const r = scheduler.upsertRoutine(routine({ id: "rtn_goal", trigger: { kind: "goal-check", goalId: "gol_traffic" } }));
+    expect(r.nextRunAt).toBe("2026-12-08T08:00:00.000Z");
+    expect(scheduler.calendar("2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z")).toHaveLength(2);
+
+    goals.set("gol_traffic", goal("paused"));
+    expect(scheduler.calendar("2026-12-08T00:00:00.000Z", "2026-12-16T00:00:00.000Z")).toHaveLength(0);
+    expect(() => scheduler.runRoutineNow("rtn_goal")).toThrow(expect.objectContaining({ code: "goal-inactive", status: 409 }));
+    clock.set("2026-12-08T08:00:00.000Z");
+    await scheduler.tick();
+    expect(scheduler.jobs({ routineId: "rtn_goal" })).toHaveLength(0);
+    expect(scheduler.routines()[0]!.nextRunAt).toBe("2026-12-15T08:00:00.000Z");
+
+    goals.set("gol_traffic", goal("active"));
+    clock.set("2026-12-15T08:00:00.000Z");
+    await scheduler.tick();
+    expect(scheduler.jobs({ routineId: "rtn_goal" })).toHaveLength(1);
+    expect(scheduler.summary("2026-12-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z")).toEqual([]);
+
+    goals.delete("gol_traffic");
+    clock.set("2026-12-22T08:00:00.000Z");
+    await scheduler.tick();
+    expect(scheduler.jobs({ routineId: "rtn_goal" })).toHaveLength(1);
+    expect(notifications).toHaveLength(0);
+  });
+
+  it("does not keep a wake timer for a routine whose goal is not active", async () => {
+    const wake = createDryRunWakeTimer();
+    const { scheduler } = makeEnv({ deps: { wakeTimer: wake, goals: { get: () => goal("dropped") } } });
+    scheduler.upsertRoutine(routine({ id: "rtn_goal", wakePc: true, trigger: { kind: "goal-check", goalId: "gol_gone" } }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(wake.current).toBeUndefined();
+  });
+});
+
+describe("daily summary folding", () => {
+  it("a routine that finds nothing many times a day is one summary line per day", async () => {
+    const { scheduler, clock } = makeEnv();
+    scheduler.upsertRoutine(routine({ id: "rtn_hourly", trigger: { kind: "webhook", path: "ping" } }));
+    let n = 0;
+    scheduler.registerHandler(ROUTINE_JOB_KIND, async () => ({ nothing: true, summary: `check ${++n}` }));
+    for (let i = 0; i < 3; i++) {
+      scheduler.runRoutineNow("rtn_hourly");
+      await scheduler.tick();
+      clock.advance(60 * 60_000);
+    }
+    let lines = scheduler.summary("2026-12-08T00:00:00.000Z", "2026-12-09T00:00:00.000Z");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: "nothing", data: { count: 3, summary: "check 3", firstAt: "2026-12-08T06:00:00.000Z" } });
+
+    clock.set("2026-12-09T07:00:00.000Z");
+    scheduler.runRoutineNow("rtn_hourly");
+    await scheduler.tick();
+    lines = scheduler.summary("2026-12-08T00:00:00.000Z", "2026-12-10T00:00:00.000Z");
+    expect(lines.map((l) => l.kind)).toEqual(["nothing", "nothing"]);
+    expect(lines[1]!.data.count).toBeUndefined();
   });
 });
