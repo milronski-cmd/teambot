@@ -1,7 +1,10 @@
-export { createKnowledgeService, routineIdFor, validateWatcher, WATCH_JOB_KIND, type KnowledgeServiceImpl } from "./service.ts";
+export { createKnowledgeService, validateWatcher, type KnowledgeServiceImpl } from "./service.ts";
+export { createKnowledgeTools, KNOWLEDGE_SEARCH } from "./tools.ts";
 export { DEFAULT_LIMITS, type KnowledgeDeps, type KnowledgeLimits, type RawEntry } from "./types.ts";
 export { parseFeed, type Feed, type FeedEntry } from "./feed.ts";
-export { createHttpClient, HttpError, USER_AGENT, type FetchFn, type HttpClient } from "./http.ts";
+export { createHttpClient, HttpError, USER_AGENT, type HttpClient, type HttpClientOptions, type HttpErrorReason } from "./http.ts";
+export { assertPublicHost, BlockedAddressError, createGuardedFetch, isNonPublicAddress, systemLookup, type FetchFn, type LookupFn, type NetworkPolicy } from "./net.ts";
+export { decodeBody } from "./charset.ts";
 export { GOOGLE_UPDATE_FEEDS } from "./sources.ts";
-export { applyConfirmation, initialTrust, trustWeight, TRUST_RANK } from "./trust.ts";
+export { applyConfirmation, applyContradiction, initialTrust, trustWeight, TRUST_RANK } from "./trust.ts";
 export { reflectionGate, transcriptStats } from "./reflect.ts";

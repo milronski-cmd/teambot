@@ -2,15 +2,17 @@ import { describe, expect, it } from "vitest";
 import { createHttpClient, HttpError, USER_AGENT } from "../src/http.ts";
 import { adapters, GOOGLE_UPDATE_FEEDS, hackerNewsUrl, paragraphDiff, redditUrls, youtubeFeedUrl } from "../src/sources.ts";
 import type { Snapshot, SourceContext } from "../src/types.ts";
-import { fakeFetch, fixture, watcher, type Route } from "./helpers.ts";
+import { REDDIT_TOKEN_URL } from "../src/credentials.ts";
+import { fakeEvents, fakeFetch, fakeLookup, fakeVault, fixture, login, setup, watcher, type Route } from "./helpers.ts";
 
-function ctxFor(routes: Record<string, Route | (() => Route)>, token?: string) {
+function ctxFor(routes: Record<string, Route | (() => Route)>, token?: string, redditToken?: () => Promise<string | undefined>) {
   const ff = fakeFetch(routes);
   const snaps = new Map<string, Snapshot>();
   const ctx: SourceContext = {
-    http: createHttpClient(ff.fn),
+    http: createHttpClient({ fetch: ff.fn, network: { lookup: fakeLookup() } }),
     now: () => new Date("2026-12-08T18:00:00Z"),
     githubToken: async () => token,
+    redditToken: redditToken ?? (async () => undefined),
     snapshot: { get: (id) => snaps.get(id), put: (id, s) => void snaps.set(id, s) },
   };
   return { ctx, calls: ff.calls, snaps };
@@ -29,7 +31,7 @@ describe("http client", () => {
   it("times out", async () => {
     const slow = (_url: string, init?: RequestInit) =>
       new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
-    const http = createHttpClient(slow, { timeoutMs: 20 });
+    const http = createHttpClient({ fetch: slow, timeoutMs: 20, network: { lookup: fakeLookup() } });
     await expect(http.getText("https://ex.org/slow")).rejects.toThrow(/aborted/);
   });
 
@@ -48,6 +50,7 @@ describe("reddit", () => {
     expect(redditUrls(w).json).toBe("https://www.reddit.com/r/SEO/new.json?limit=50&raw_json=1");
     expect(redditUrls({ ...w, query: "core update" }).json).toBe("https://www.reddit.com/r/SEO/search.json?q=core%20update&sort=new&limit=50&restrict_sr=1&raw_json=1");
     expect(redditUrls({ ...w, target: "", query: "core update" }).rss).toBe("https://www.reddit.com/search.rss?q=core%20update&sort=new&limit=50&raw_json=1");
+    expect(redditUrls(w).oauth).toBe("https://oauth.reddit.com/r/SEO/new?limit=50&raw_json=1");
     expect(() => redditUrls({ ...w, target: "" })).toThrow();
   });
 
@@ -75,6 +78,54 @@ describe("reddit", () => {
   });
 });
 
+describe("reddit app-only OAuth", () => {
+  const w = watcher({ id: "w_reddit", kind: "reddit", target: "r/SEO" });
+  const urls = redditUrls(w);
+  const vault = fakeVault({ lgn_reddit: { clientId: "cid", clientSecret: "csecret" } }, [login("lgn_reddit", "reddit")]);
+
+  it("signs in with the vault credentials, reads the OAuth API and reuses the token until it expires", async () => {
+    let tokens = 0;
+    const routes = {
+      [REDDIT_TOKEN_URL]: () => (tokens++, { body: JSON.stringify({ access_token: `tok_${tokens}`, token_type: "bearer", expires_in: 3600 }), contentType: "application/json" }),
+      [urls.oauth]: { body: fixture("reddit-new.json"), contentType: "application/json" },
+    };
+    const { svc, http, clock } = setup({ routes, vault });
+    svc.upsertWatcher(w);
+    expect(await svc.runWatcher("w_reddit")).toHaveLength(3);
+    const tokenCall = http.calls.find((c) => c.url === REDDIT_TOKEN_URL)!;
+    expect(tokenCall.method).toBe("POST");
+    expect(tokenCall.body).toBe("grant_type=client_credentials");
+    expect(tokenCall.headers.authorization).toBe(`Basic ${Buffer.from("cid:csecret").toString("base64")}`);
+    expect(http.calls.find((c) => c.url === urls.oauth)!.headers.authorization).toBe("Bearer tok_1");
+    expect(http.calls.some((c) => c.url === urls.json)).toBe(false);
+
+    await svc.runWatcher("w_reddit");
+    expect(tokens).toBe(1);
+    clock.advance(3600_000);
+    await svc.runWatcher("w_reddit");
+    expect(tokens).toBe(2);
+    expect(http.calls.filter((c) => c.url === urls.oauth).at(-1)!.headers.authorization).toBe("Bearer tok_2");
+  });
+
+  it("falls back to the public endpoints with a warning when Reddit refuses the credentials", async () => {
+    const events = fakeEvents();
+    const routes = {
+      [REDDIT_TOKEN_URL]: { status: 401, body: "{}" },
+      [urls.json]: { body: fixture("reddit-new.json"), contentType: "application/json" },
+    };
+    const { svc } = setup({ routes, vault, events: events.bus });
+    svc.upsertWatcher(w);
+    expect(await svc.runWatcher("w_reddit")).toHaveLength(3);
+    expect(events.of("system")).toEqual([{ type: "system", data: { level: "warn", message: expect.stringContaining("Reddit sign-in") } }]);
+  });
+
+  it("without credentials it never calls the token endpoint", async () => {
+    const { ctx, calls } = ctxFor({ [urls.json]: { body: fixture("reddit-new.json") } });
+    expect((await adapters.reddit(w, ctx)).entries).toHaveLength(3);
+    expect(calls.map((c) => c.url)).toEqual([urls.json]);
+  });
+});
+
 describe("github", () => {
   it("reads releases as official first-party notes and sends the vault token", async () => {
     const w = watcher({ id: "w_gh", kind: "github", target: "https://github.com/nodejs/node" });
@@ -93,6 +144,18 @@ describe("github", () => {
     const { entries } = await adapters.github(w, ctx);
     expect(entries.map((e) => e.title)).toContain("usedevanity/skills");
     expect(entries.every((e) => e.trust === undefined)).toBe(true);
+  });
+});
+
+describe("github trending", () => {
+  it("asks the search API for repositories created in the last week, most stars first", async () => {
+    const w = watcher({ id: "w_trend", kind: "github", target: "trending", query: "language:typescript seo" });
+    const url = `https://api.github.com/search/repositories?q=${encodeURIComponent("created:>=2026-12-01 language:typescript seo")}&sort=stars&order=desc&per_page=30`;
+    const { ctx } = ctxFor({ [url]: { body: fixture("github-search-repos.json") } });
+    const { entries } = await adapters.github(w, ctx);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries[0]!.key).toMatch(/^github-repo:/);
+    expect(entries.every((e) => e.sourceKind === "github" && e.trust === undefined)).toBe(true);
   });
 });
 

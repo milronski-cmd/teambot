@@ -39,7 +39,8 @@ describe("evaluateForwarded", () => {
     const res = await svc.evaluateForwarded(articleUrl, "agt_seo");
     expect(res.verdict).toBe("useful");
     expect(res.proposals.map((p) => p.title)).toEqual(["Link from strong pages to pages ranking 8-15"]);
-    expect(res.proposals[0]!.runId).toMatch(/^fwd_/);
+    expect(res.proposals[0]!.runId).toBeUndefined();
+    expect(res.proposals[0]).toMatchObject({ source: "forwarded", target: "private:agt_seo" });
 
     const call = model.calls[0]!;
     expect(call.req.system).toContain("Dutch");

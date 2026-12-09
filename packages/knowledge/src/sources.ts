@@ -8,6 +8,8 @@ export interface SourceResult {
   entries: RawEntry[];
   /** Persist source state (page snapshot) once the entries have been processed. */
   commit?: () => void;
+  /** Partial failures (one of several feeds, a fallback was used); the run still processes what it got. */
+  warnings?: string[];
 }
 
 export type SourceAdapter = (w: Watcher, ctx: SourceContext) => Promise<SourceResult>;
@@ -28,19 +30,33 @@ export const adapters: Record<Watcher["kind"], SourceAdapter> = {
   "web-page": webPageSource,
 };
 
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Each feed is fetched on its own: one failing feed does not drop the entries of the others (they are retried next run). */
 async function feedSource(urls: string[], kind: Watcher["kind"], ctx: SourceContext, trust?: RawEntry["trust"]): Promise<SourceResult> {
   const entries: RawEntry[] = [];
+  const failures: { url: string; err: unknown }[] = [];
   for (const url of urls) {
-    const res = await ctx.http.getText(url, { headers: { accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5" }, ...signalOpt(ctx) });
-    const feed = parseFeed(res.text);
-    for (const e of feed.entries) {
+    let text: string;
+    try {
+      text = (await ctx.http.getText(url, { headers: { accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5" }, ...signalOpt(ctx) })).text;
+    } catch (err) {
+      if (ctx.signal?.aborted) throw err;
+      failures.push({ url, err });
+      continue;
+    }
+    for (const e of parseFeed(text).entries) {
       const entry: RawEntry = { key: `${kind}:${e.id}`, url: e.url || url, title: e.title, content: clip(e.text, MAX_CONTENT), sourceKind: kind };
       if (e.publishedAt) entry.publishedAt = e.publishedAt;
       if (trust) entry.trust = trust;
       entries.push(entry);
     }
   }
-  return { entries };
+  if (failures.length > 0 && failures.length === urls.length) {
+    if (failures.length === 1) throw failures[0]!.err;
+    throw new Error(`All feeds failed: ${failures.map((f) => errorText(f.err)).join("; ")}`, { cause: failures[0]!.err });
+  }
+  return failures.length === 0 ? { entries } : { entries, warnings: failures.map((f) => `feed ${f.url} failed (${errorText(f.err)}); the other feeds were processed`) };
 }
 
 function googleFeeds(target: string): string[] {
@@ -62,7 +78,8 @@ function signalOpt(ctx: SourceContext): { signal?: AbortSignal } {
 
 // ── Reddit ────────────────────────────────────────────────────────────────────────────────
 
-export function redditUrls(w: Watcher): { json: string; rss: string } {
+/** Anonymous JSON and RSS endpoints, and the app-only OAuth endpoint (oauth.reddit.com) used with vault credentials. */
+export function redditUrls(w: Watcher): { json: string; rss: string; oauth: string } {
   const sub = w.target
     .trim()
     .replace(/^https?:\/\/(?:www\.|old\.)?reddit\.com/i, "")
@@ -71,12 +88,12 @@ export function redditUrls(w: Watcher): { json: string; rss: string } {
   const q = w.query?.trim();
   const global = sub === "" || /^(search|all)$/i.test(sub);
   if (global && !q) throw new Error(`Reddit watcher ${w.id} needs a subreddit or a query`);
-  const base = global ? "https://www.reddit.com" : `https://www.reddit.com/r/${encodeURIComponent(sub)}`;
-  const build = (ext: string) =>
+  const path = global ? "" : `/r/${encodeURIComponent(sub)}`;
+  const build = (base: string, ext: string) =>
     q
-      ? `${base}/search${ext}?q=${encodeURIComponent(q)}&sort=new&limit=50${global ? "" : "&restrict_sr=1"}&raw_json=1`
-      : `${base}/new${ext}?limit=50&raw_json=1`;
-  return { json: build(".json"), rss: build(".rss") };
+      ? `${base}${path}/search${ext}?q=${encodeURIComponent(q)}&sort=new&limit=50${global ? "" : "&restrict_sr=1"}&raw_json=1`
+      : `${base}${path}/new${ext}?limit=50&raw_json=1`;
+  return { json: build("https://www.reddit.com", ".json"), rss: build("https://www.reddit.com", ".rss"), oauth: build("https://oauth.reddit.com", "") };
 }
 
 interface RedditPost {
@@ -94,37 +111,64 @@ interface RedditPost {
   over_18?: boolean;
 }
 
+type RedditListing = { data?: { children?: { kind?: string; data?: RedditPost }[] } };
+
+function redditListingEntries(listing: RedditListing): RawEntry[] {
+  const entries: RawEntry[] = [];
+  for (const child of listing.data?.children ?? []) {
+    const d = child.data;
+    if (!d || child.kind !== "t3" || d.over_18 || !d.title || !d.permalink) continue;
+    const lines = [
+      d.selftext ? clip(d.selftext, MAX_CONTENT) : "",
+      !d.is_self && d.url ? `Link: ${d.url}` : "",
+      `r/${d.subreddit ?? "?"} · ${d.score ?? 0} points · ${d.num_comments ?? 0} comments`,
+    ].filter(Boolean);
+    const entry: RawEntry = { key: `reddit:${d.name ?? d.id}`, url: `https://www.reddit.com${d.permalink}`, title: d.title, content: lines.join("\n"), sourceKind: "reddit" };
+    const at = toIso(d.created_utc);
+    if (at) entry.publishedAt = at;
+    entries.push(entry);
+  }
+  return entries;
+}
+
+/**
+ * With Reddit app credentials in the vault: the OAuth API (Reddit blocks most anonymous requests). Without them, or
+ * when OAuth fails: the anonymous JSON listing, then the RSS endpoint when Reddit answers 403/429.
+ */
 async function redditSource(w: Watcher, ctx: SourceContext): Promise<SourceResult> {
   const urls = redditUrls(w);
+  const warnings: string[] = [];
+  let token: string | undefined;
   try {
-    const listing = await ctx.http.getJson<{ data?: { children?: { kind?: string; data?: RedditPost }[] } }>(urls.json, signalOpt(ctx));
-    const entries: RawEntry[] = [];
-    for (const child of listing.data?.children ?? []) {
-      const d = child.data;
-      if (!d || child.kind !== "t3" || d.over_18 || !d.title || !d.permalink) continue;
-      const lines = [
-        d.selftext ? clip(d.selftext, MAX_CONTENT) : "",
-        !d.is_self && d.url ? `Link: ${d.url}` : "",
-        `r/${d.subreddit ?? "?"} · ${d.score ?? 0} points · ${d.num_comments ?? 0} comments`,
-      ].filter(Boolean);
-      const entry: RawEntry = { key: `reddit:${d.name ?? d.id}`, url: `https://www.reddit.com${d.permalink}`, title: d.title, content: lines.join("\n"), sourceKind: "reddit" };
-      const at = toIso(d.created_utc);
-      if (at) entry.publishedAt = at;
-      entries.push(entry);
+    token = await ctx.redditToken();
+  } catch (err) {
+    if (ctx.signal?.aborted) throw err;
+    warnings.push(`Reddit sign-in with the stored app credentials failed (${errorText(err)}); used the public endpoints`);
+  }
+  if (token) {
+    try {
+      const listing = await ctx.http.getJson<RedditListing>(urls.oauth, { headers: { authorization: `Bearer ${token}` }, ...signalOpt(ctx) });
+      return { entries: redditListingEntries(listing) };
+    } catch (err) {
+      if (ctx.signal?.aborted || !(err instanceof HttpError) || err.reason !== "status") throw err;
+      warnings.push(`Reddit API answered ${err.status}; used the public endpoints`);
     }
-    return { entries };
+  }
+  const withWarnings = (r: SourceResult): SourceResult => (warnings.length ? { ...r, warnings } : r);
+  try {
+    return withWarnings({ entries: redditListingEntries(await ctx.http.getJson<RedditListing>(urls.json, signalOpt(ctx))) });
   } catch (err) {
     // Reddit often refuses anonymous JSON (403/429); the RSS endpoint usually still answers.
-    if (!(err instanceof HttpError) || (err.status !== 403 && err.status !== 429 && err.status !== 200)) throw err;
+    if (!(err instanceof HttpError) || (err.status !== 403 && err.status !== 429 && err.reason !== "invalid-json")) throw err;
     const rss = await ctx.http.getText(urls.rss, { headers: { accept: "application/atom+xml, application/rss+xml, */*;q=0.5" }, ...signalOpt(ctx) });
     const feed = parseFeed(rss.text);
-    return {
+    return withWarnings({
       entries: feed.entries.map((e) => {
         const entry: RawEntry = { key: `reddit:${e.id}`, url: e.url, title: e.title, content: clip(e.text, MAX_CONTENT), sourceKind: "reddit" };
         if (e.publishedAt) entry.publishedAt = e.publishedAt;
         return entry;
       }),
-    };
+    });
   }
 }
 
@@ -200,6 +244,13 @@ async function githubSource(w: Watcher, ctx: SourceContext): Promise<SourceResul
     };
   }
 
+  if (isGithubTrending(w.target)) {
+    const since = new Date(ctx.now().getTime() - TRENDING_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const query = `created:>=${since}${q ? ` ${q}` : ""}`;
+    const res = await ctx.http.getJson<{ items?: GhRepo[] }>(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=30`, opts);
+    return { entries: (res.items ?? []).map(repoEntry) };
+  }
+
   if (!q) throw new Error(`GitHub watcher ${w.id} needs "owner/repo" or a query`);
   if (repo || /^issues$/i.test(w.target.trim())) {
     const query = repo ? `repo:${repo.owner}/${repo.repo} ${q}` : q;
@@ -221,22 +272,26 @@ async function githubSource(w: Watcher, ctx: SourceContext): Promise<SourceResul
   }
 
   const res = await ctx.http.getJson<{ items?: GhRepo[] }>(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=updated&order=desc&per_page=30`, opts);
-  return {
-    entries: (res.items ?? []).map((r) => {
-      const entry: RawEntry = {
-        key: `github-repo:${r.id}`,
-        url: r.html_url,
-        title: r.full_name,
-        content: [r.description ?? "", r.topics?.length ? `Topics: ${r.topics.join(", ")}` : "", `${r.stargazers_count ?? 0} stars${r.language ? ` · ${r.language}` : ""}`]
-          .filter(Boolean)
-          .join("\n"),
-        sourceKind: "github",
-      };
-      const at = toIso(r.created_at);
-      if (at) entry.publishedAt = at;
-      return entry;
-    }),
+  return { entries: (res.items ?? []).map(repoEntry) };
+}
+
+/** GitHub has no trending API: "trending" = repositories created in the last week, most stars first (optionally narrowed by the query, e.g. "language:typescript seo"). */
+const TRENDING_DAYS = 7;
+export const isGithubTrending = (target: string) => /^trending$/i.test(target.trim());
+
+function repoEntry(r: GhRepo): RawEntry {
+  const entry: RawEntry = {
+    key: `github-repo:${r.id}`,
+    url: r.html_url,
+    title: r.full_name,
+    content: [r.description ?? "", r.topics?.length ? `Topics: ${r.topics.join(", ")}` : "", `${r.stargazers_count ?? 0} stars${r.language ? ` · ${r.language}` : ""}`]
+      .filter(Boolean)
+      .join("\n"),
+    sourceKind: "github",
   };
+  const at = toIso(r.created_at);
+  if (at) entry.publishedAt = at;
+  return entry;
 }
 
 // ── Hacker News (Algolia) ─────────────────────────────────────────────────────────────────

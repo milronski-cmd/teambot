@@ -1,4 +1,6 @@
 {
   "forwarded.fetchFailed": "Ik kon {url} niet lezen ({error}), dus ik kan niet beoordelen of het iets toevoegt.",
-  "forwarded.empty": "{url} bevat (bijna) geen leesbare tekst, dus ik kan niet beoordelen of het iets toevoegt."
+  "forwarded.empty": "{url} bevat (bijna) geen leesbare tekst, dus ik kan niet beoordelen of het iets toevoegt.",
+  "forwarded.blocked": "{url} wijst naar deze computer of het lokale netwerk. Zulke links open ik niet, dus ik kan het niet beoordelen.",
+  "watch.summary": "{count} nieuw(e) kennisitem(s) uit {source}."
 }

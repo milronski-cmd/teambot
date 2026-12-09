@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KnowledgeItem } from "@teambot/contracts";
 import { createStore } from "../src/store.ts";
-import { applyConfirmation, initialTrust, trustWeight } from "../src/trust.ts";
+import { applyConfirmation, applyContradiction, initialTrust, sourceTrust, trustWeight } from "../src/trust.ts";
 import { bowEmbed, setup } from "./helpers.ts";
 
 const base = (over: Partial<KnowledgeItem> & Pick<KnowledgeItem, "id" | "url" | "title">): KnowledgeItem => ({
@@ -39,6 +39,26 @@ describe("trust rules", () => {
     expect(applyConfirmation(unverified, { url: "https://www.reddit.com/r/x", trust: "community", at: "t" })!.trust).toBe("community");
   });
 
+  it("contradictions lower trust only when the source is at least as trusted; own results are never lowered", () => {
+    const c = base({ id: "kno_c", url: "https://www.reddit.com/r/SEO/a", title: "C", sourceKind: "reddit", trust: "community" });
+    expect(applyContradiction(c, { url: "https://forum.example/t", trust: "community" })!.trust).toBe("unverified");
+    expect(applyContradiction(c, { url: "https://blog.example/x", trust: "unverified" })).toBeUndefined();
+    expect(applyContradiction(c, { url: "https://old.reddit.com/r/SEO/b", trust: "official" })).toBeUndefined();
+    const o = base({ id: "kno_o", url: "https://developers.google.com/x", title: "O", trust: "official" });
+    expect(applyContradiction(o, { url: "https://www.reddit.com/r/x", trust: "community" })).toBeUndefined();
+    expect(applyContradiction(o, { url: "https://status.search.google.com/y", trust: "official" })).toBeUndefined();
+    expect(applyContradiction(o, { url: "https://www.bing.com/webmasters/y", trust: "official" })!.trust).toBe("community");
+    expect(applyContradiction({ ...c, trust: "own-result" }, { url: "https://developers.google.com/z", trust: "official" })).toBeUndefined();
+    expect(trustWeight(c, 2)).toBeLessThan(trustWeight(c));
+  });
+
+  it("an item lends its stored source trust, never own-result", () => {
+    const raised = base({ id: "kno_r", url: "https://github.com/a/b/releases/v1", title: "R", sourceKind: "github", trust: "own-result", sourceTrust: "official", confirmations: [{ url: "chg_1", at: "t" }] });
+    expect(sourceTrust(raised, [])).toBe("official");
+    expect(sourceTrust({ ...raised, sourceTrust: undefined }, [])).toBe("community");
+    expect(initialTrust("reddit", "https://www.reddit.com/r/x", [], undefined, "official")).toBe("official");
+  });
+
   it("community weighs the same as official in search; confirmations and own results add weight", () => {
     const c = base({ id: "kno_c", url: "https://reddit.com/x", title: "C", trust: "community" });
     const o = base({ id: "kno_o", url: "https://google.com/x", title: "O", trust: "official" });
@@ -50,15 +70,15 @@ describe("trust rules", () => {
 });
 
 describe("search", () => {
-  function seeded(embed = false) {
-    const ctx = setup({ embed });
-    const store = createStore(ctx.db);
-    const put = (it: KnowledgeItem) => store.insertItem(it, undefined, embed ? bowEmbed(`${it.title}\n${it.summary}`) : undefined);
+  function seeded(embed = false, over: Parameters<typeof setup>[0] = {}) {
+    const ctx = setup({ embed, ...over });
+    const store = createStore(ctx.db, ctx.clock.now);
+    const put = (it: KnowledgeItem, model = "fake:embed") => store.insertItem(it, undefined, embed ? { vector: bowEmbed(`${it.title}\n${it.summary}`), model } : undefined);
     put(base({ id: "kno_off", url: "https://developers.google.com/a", title: "Spam update rolling out", summary: "Google announces the December spam update.", trust: "official", relevance: { agt_seo: 0.6 }, fetchedAt: "2026-12-08T09:00:00.000Z" }));
     put(base({ id: "kno_red", url: "https://www.reddit.com/r/SEO/b", title: "Spam update hit our AI pages", summary: "A Reddit user reports AI pages lost impressions after the spam update.", sourceKind: "reddit", trust: "community", relevance: { agt_seo: 0.95 }, fetchedAt: "2026-12-08T10:00:00.000Z" }));
     put(base({ id: "kno_cal", url: "https://calendar.example/c", title: "Calendar sync fixed", summary: "Calendar sync bug fixed.", relevance: { agt_cal: 0.9 }, fetchedAt: "2026-12-08T11:00:00.000Z" }));
     put(base({ id: "kno_all", url: "https://news.example/d", title: "General spam news", summary: "Spam is everywhere.", fetchedAt: "2026-12-08T08:00:00.000Z" }));
-    return ctx;
+    return { ...ctx, store, put };
   }
 
   it("ranks a more relevant community item above a less relevant official one", async () => {
@@ -80,6 +100,30 @@ describe("search", () => {
     const { svc } = seeded(true);
     expect((await svc.search('"spam" OR update* AND (', "agt_seo")).length).toBeGreaterThan(0);
     expect((await svc.search("AI pages impressions")).map((h) => h.id)[0]).toBe("kno_red");
+  });
+
+  it("compares only vectors of the model that embedded the query", async () => {
+    const { svc, store, model } = seeded(true);
+    const query = "zebra migration patterns";
+    store.insertItem(base({ id: "kno_old", url: "https://old.example/x", title: "Unrelated title", summary: "Nothing shared." }), undefined, { vector: bowEmbed(query), model: "old:model" });
+    store.insertItem(base({ id: "kno_cur", url: "https://cur.example/x", title: "Another title", summary: "Also nothing." }), undefined, { vector: bowEmbed(query), model: "fake:embed" });
+    expect((await svc.search(query)).map((h) => h.id)).toEqual(["kno_cur"]);
+    expect(model.embeds.at(-1)).toEqual({ texts: [query], kind: "query" });
+  });
+
+  it("caps the vector candidates (newest first) and still finds full-text matches outside the cap", async () => {
+    const semanticOnly = (fetchedAt: string) => base({ id: "kno_sem", url: "https://sem.example/x", title: "Unrelated title", summary: "Nothing shared.", fetchedAt });
+    for (const [cap, expected] of [
+      [undefined, true],
+      [1, false],
+    ] as const) {
+      const { svc, store } = seeded(true, cap ? { limits: { searchVectorCandidates: cap } } : {});
+      store.insertItem(base({ id: "kno_new", url: "https://n.example/x", title: "Newest note", summary: "Weather.", fetchedAt: "2026-12-08T17:00:00.000Z" }), undefined, { vector: bowEmbed("weather"), model: "fake:embed" });
+      store.insertItem(semanticOnly("2026-12-01T00:00:00.000Z"), undefined, { vector: bowEmbed("spam update"), model: "fake:embed" });
+      const hits = (await svc.search("spam update", "agt_seo")).map((h) => h.id);
+      expect(hits).toEqual(expect.arrayContaining(["kno_red", "kno_off"]));
+      expect(hits.includes("kno_sem")).toBe(expected);
+    }
   });
 
   it("own results confirm knowledge and raise it to own-result", async () => {

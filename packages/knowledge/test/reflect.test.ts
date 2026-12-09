@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatMessage, Run } from "@teambot/contracts";
 import { reflectionGate, transcriptStats } from "../src/reflect.ts";
-import { agent, fakeAgents, setup, type ModelHandler } from "./helpers.ts";
+import { agent, fakeAgents, fakeEvents, fakeSkills, setup, type ModelHandler } from "./helpers.ts";
 
 const run = (over: Partial<Run> = {}): Run => ({
   id: "run_1",
@@ -63,7 +63,7 @@ describe("reflect", () => {
     const { svc, model } = setup({ handler: () => ({ proposals: [lesson] }), agents: fakeAgents([agent("agt_seo", "SEO specialist")]) });
     const out = await svc.reflect(run(), corrected);
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ kind: "lesson", runId: "run_1", agentId: "agt_seo", status: "proposed", testResult: "not-run" });
+    expect(out[0]).toMatchObject({ kind: "lesson", runId: "run_1", source: "run", target: "private:agt_seo", agentId: "agt_seo", status: "proposed", testResult: "not-run" });
     expect(out[0]!.rationale).toContain('Evidence: "Always check the cooldown');
     expect(svc.proposals("proposed").map((p) => p.id)).toEqual([out[0]!.id]);
     expect(model.calls[0]!.req.role).toBe("cheap");
@@ -84,10 +84,30 @@ describe("reflect", () => {
     const out = await svc.reflect(run(), corrected);
     expect(out.map((p) => p.title)).toEqual([lesson.title, "Page /kopen was changed recently", "Meta title workflow"]);
 
-    const { svc: svc2 } = setup({ handler: () => ({ proposals: [drafts[1]] }) });
-    const withSkill = await svc2.reflect(run({ skillsLoaded: [{ skillId: "seo-meta", version: "3", at: "2026-12-08T17:00:10.000Z" }] }), corrected);
+    const skillBody = "# SEO meta\n\n1. Read the page.\n2. Write the new title.\n";
+    const patch = { ...drafts[1], edits: [{ find: "2. Write the new title.", replace: "2. Check the change-ledger cooldown.\n3. Write the new title." }] };
+    const events = fakeEvents();
+    const sk = fakeSkills(events.bus, { "seo-meta": skillBody });
+    const { svc: svc2, model } = setup({ handler: () => ({ proposals: [patch, { ...patch, title: "Same patch for an unknown skill", skillId: "other" }] }), skills: sk.skills, events: events.bus });
+    const withSkill = await svc2.reflect(run({ skillsLoaded: [{ skillId: "seo-meta", version: "1", at: "2026-12-08T17:00:10.000Z" }] }), corrected);
+    expect(model.calls[0]!.input.skills).toEqual([{ id: "seo-meta", body: skillBody }]);
     expect(withSkill).toHaveLength(1);
-    expect(withSkill[0]!.diff.startsWith("--- skill:seo-meta")).toBe(true);
+    expect(withSkill[0]).toMatchObject({ kind: "skill-patch", target: "seo-meta", status: "shadow" });
+    expect(withSkill[0]!.diff).toBe("--- skill:seo-meta\n+++ skill:seo-meta\n@@ edit 1 @@\n-2. Write the new title.\n+2. Check the change-ledger cooldown.\n+3. Write the new title.");
+  });
+
+  it("drops a skill patch whose edits do not match the skill text exactly", async () => {
+    const events = fakeEvents();
+    const sk = fakeSkills(events.bus, { "seo-meta": "# SEO meta\n1. Read the page.\n" });
+    const draft = { ...lesson, kind: "skill-patch", skillId: "seo-meta", edits: [{ find: "2. Write the title.", replace: "x" }] };
+    const { svc } = setup({ handler: () => ({ proposals: [draft] }), skills: sk.skills, events: events.bus });
+    expect(await svc.reflect(run({ skillsLoaded: [{ skillId: "seo-meta", version: "1", at: "2026-12-08T17:00:10.000Z" }] }), corrected)).toEqual([]);
+  });
+
+  it("a paused run is not reflected on; its task goes on in a new run", async () => {
+    const { svc, model } = setup({ handler: () => ({ proposals: [lesson] }) });
+    expect(await svc.reflect(run({ status: "paused" }), corrected)).toEqual([]);
+    expect(model.calls).toHaveLength(0);
   });
 
   it("is idempotent per run and does not duplicate an open proposal from another run", async () => {
@@ -117,12 +137,32 @@ describe("reflect", () => {
     expect(await svc.reflect(run({ id: "run_d" }), corrected)).toHaveLength(1);
   });
 
-  it("lets the user act on a proposal", async () => {
+  it("lets the person reject a proposal; unknown ids are 404 and wrong states 409", async () => {
     const { svc } = setup({ handler: () => ({ proposals: [lesson] }) });
     const [p] = await svc.reflect(run(), corrected);
-    expect(svc.setProposalStatus(p!.id, "active")?.status).toBe("active");
-    expect(svc.proposals("active")).toHaveLength(1);
-    expect(svc.setProposalStatus("lrn_missing", "active")).toBeUndefined();
+    expect((await svc.act(p!.id, "reject")).status).toBe("rejected");
+    expect(svc.proposals("rejected")).toHaveLength(1);
+    await expect(svc.act(p!.id, "reject")).rejects.toMatchObject({ status: 409 });
+    await expect(svc.act(p!.id, "rollback")).rejects.toMatchObject({ status: 409 });
+    await expect(svc.act("lrn_missing", "approve")).rejects.toMatchObject({ status: 404, code: "not-found" });
+    await expect(svc.act(p!.id, "approve")).rejects.toMatchObject({ status: 409, code: "not-wired" });
+  });
+
+  it("a rejected lesson is not proposed again by a later run", async () => {
+    const { svc, model } = setup({ handler: () => ({ proposals: [lesson] }) });
+    const [p] = await svc.reflect(run(), corrected);
+    await svc.act(p!.id, "reject");
+    expect(await svc.reflect(run({ id: "run_2" }), corrected)).toEqual([]);
+    expect(model.calls).toHaveLength(2);
+  });
+
+  it("forgets old rejected proposals and reflection records after the history window", async () => {
+    const { svc, clock, db } = setup({ handler: () => ({ proposals: [lesson] }), limits: { historyDays: 10, proposalTtlDays: 30 } });
+    const [p] = await svc.reflect(run(), corrected);
+    await svc.act(p!.id, "reject");
+    clock.advance(11 * 86_400_000);
+    expect(svc.proposals()).toEqual([]);
+    expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM knowledge_reflections")!.n).toBe(0);
   });
 
   it("gate details: failed runs and user follow-ups are worth a look", () => {
