@@ -125,7 +125,8 @@
     "deny": "Deny",
     "scope": "Applies to",
     "decidedVia": "via {via}, {when}",
-    "input": "What exactly happens"
+    "input": "What exactly happens",
+    "critic": "Critic: {verdict}"
   },
   "approvalKind": {
     "tool-call": "Action",

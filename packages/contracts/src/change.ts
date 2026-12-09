@@ -98,6 +98,8 @@ export const ChangeRecord = ChangeProposal.extend({
   rejectionCode: ChangeRejection.optional(),
   /** The critic's view of whether the change is needed at all. */
   necessity: z.enum(["needed", "questionable", "not-needed"]).optional(),
+  /** The critic's reason for `necessity`, in its own words (shown with the approval of the change). */
+  necessityReason: z.string().optional(),
   result: z.number().optional(),
   verdict: z.enum(["improved", "no-effect", "worse", "inconclusive"]).optional(),
   appliedAt: Timestamp.optional(),

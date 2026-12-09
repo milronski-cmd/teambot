@@ -125,7 +125,8 @@
     "deny": "Afwijzen",
     "scope": "Geldt voor",
     "decidedVia": "via {via}, {when}",
-    "input": "Wat er precies gebeurt"
+    "input": "Wat er precies gebeurt",
+    "critic": "Criticus: {verdict}"
   },
   "approvalKind": {
     "tool-call": "Actie",

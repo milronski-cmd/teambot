@@ -117,6 +117,7 @@ describe("DecisionCouncil.deliberate", () => {
     expect(approvals.requests[0]?.kind).toBe("decision");
     expect(approvals.requests[0]?.title).toContain("wijkt af van jouw idee");
     expect(approvals.requests[0]?.payload).toEqual({ decisionId: decision.id });
+    expect(approvals.requests[0]?.critic).toEqual({ necessity: critique.necessity, reason: critique.strongestCounterArgument });
     expect(decision.approvalId).toBe(approvals.requests[0]?.id);
 
     expect(events.since(0).map((e) => e.type)).toEqual(["decision.proposed", "decision.critiqued", "decision.decided"]);

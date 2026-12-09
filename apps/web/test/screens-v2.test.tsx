@@ -283,4 +283,33 @@ describe("Approval details", () => {
     expect(within(details).getByText("title")).toBeInTheDocument();
     expect(within(details).getByText("Zonnepanelen vergelijken | example.nl")).toBeInTheDocument();
   });
+
+  it("shows the critic's verdict on the card, with its reason, in the inbox and on Today (compact)", async () => {
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const { ServicesContext } = await import("../src/api/hooks.ts");
+    const { I18nProvider } = await import("../src/i18n/i18n.tsx");
+    const { LiveReplies } = await import("../src/live/live-replies.ts");
+    const { ApprovalItem } = await import("../src/components/approval.tsx");
+    const { createMockBackend } = await import("../src/mock/backend.ts");
+    const mock = createMockBackend();
+    const reason = "Het effect is onzeker; meet over 28 dagen.";
+    const approval = {
+      id: "apr_critic", agentId: "agt_mila", kind: "tool-call" as const, title: "Mila wil de titel of beschrijving van example.nl/kosten wijzigen",
+      explanation: `Mila wil de tool "site_update_page" uitvoeren (publiceren). Let op: de criticus twijfelt of deze wijziging nodig is. ${reason}`,
+      status: "pending" as const, createdAt: new Date().toISOString(), payload: {}, critic: { necessity: "questionable" as const, reason },
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ServicesContext.Provider value={{ api: mock.api, events: mock.events, replies: new LiveReplies(), demo: true, liveUrl: () => undefined }}>
+          <I18nProvider locale="nl">
+            <ApprovalItem approval={approval} />
+            <ApprovalItem approval={{ ...approval, id: "apr_critic_compact" }} compact />
+          </I18nProvider>
+        </ServicesContext.Provider>
+      </QueryClientProvider>,
+    );
+    const badges = screen.getAllByText("Criticus: twijfelachtig");
+    expect(badges).toHaveLength(2);
+    expect(badges[0]).toHaveAttribute("title", reason);
+  });
 });

@@ -473,9 +473,15 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       ...(state.reasons.some((r) => r.includes("policy")) ? ["why.policy"] : []),
       ...(ruleOfTwo ? ["why.ruleOfTwo"] : []),
     ];
+    const critic = q.record?.necessity ? { necessity: q.record.necessity, ...(q.record.necessityReason ? { reason: q.record.necessityReason } : {}) } : undefined;
+    // The critic's doubt comes first, so a shortened card still shows it; its agreement comes last.
+    const criticLine = critic ? t(lang, `why.critic.${critic.necessity}`, { reason: critic.reason ?? "" }).trim() : undefined;
+    const doubts = critic !== undefined && critic.necessity !== "needed";
     const why = [
+      ...(doubts && criticLine ? [criticLine] : []),
       ...whyKeys.map((k) => t(lang, k)),
       ...(q.record ? [t(lang, "why.change", { problem: q.record.problem, effect: q.record.expectedEffect })] : []),
+      ...(!doubts && criticLine ? [criticLine] : []),
     ].join(" ");
     const a = approvals.request({
       agentId: agent.id,
@@ -505,6 +511,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
         ...(q.proposalId ? { changeProposalId: q.proposalId } : {}),
         fingerprint,
       },
+      ...(critic ? { critic } : {}),
     });
     db.run(
       "INSERT INTO security_gate_asks (approval_id, fingerprint, agent_id, tool_id, scope_key, rule_of_two, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",

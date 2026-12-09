@@ -421,8 +421,8 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
       if (typeof fields.resource === "string") fields.resource = normalizeResourceKey(fields.resource);
       const sent = ChangeRecord.safeParse({ ...fields, ...base, status: "rejected" });
       if (!sent.success) throw new ServiceError("invalid-change-proposal", 400, `invalid change proposal: ${issuesOf(sent.error)}`);
-      const reject = (rejectionCode: ChangeRejection, rejectionReason: string, necessity?: Necessity): ChangeRecord =>
-        insert({ ...sent.data, status: "rejected", rejectionCode, rejectionReason, ...(necessity ? { necessity } : {}) });
+      const reject = (rejectionCode: ChangeRejection, rejectionReason: string, critic?: { necessity: Necessity; reason: string }): ChangeRecord =>
+        insert({ ...sent.data, status: "rejected", rejectionCode, rejectionReason, ...(critic ? { necessity: critic.necessity, necessityReason: critic.reason } : {}) });
 
       if (sent.data.evidence.length === 0) return reject("missing-evidence", t(locale, "change.noEvidence"));
       const parsed = ChangeProposal.safeParse(fields);
@@ -452,21 +452,21 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
         }
       }
 
-      let necessity: Necessity | undefined;
+      let critic: { necessity: Necessity; reason: string } | undefined;
       try {
         const verdict = await necessityCheck({ agentId, proposal, history: history(proposal.resource) });
-        necessity = verdict.necessity;
+        critic = { necessity: verdict.necessity, reason: verdict.reason.trim() };
         if (verdict.warning) warn(agentId, taskId, verdict.warning);
         if (verdict.necessity === "not-needed") {
           const reason = [t(locale, "change.notNeeded", { reason: verdict.reason }), verdict.warning].filter(Boolean).join(" ");
-          return reject("not-needed", reason, necessity);
+          return reject("not-needed", reason, critic);
         }
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         warn(agentId, taskId, t(locale, "change.necessityFailed", { resource: proposal.resource, error }));
       }
 
-      return insert({ ...proposal, ...base, status: "proposed", ...(necessity ? { necessity } : {}) });
+      return insert({ ...proposal, ...base, status: "proposed", ...(critic ? { necessity: critic.necessity, ...(critic.reason ? { necessityReason: critic.reason } : {}) } : {}) });
     },
 
     get,

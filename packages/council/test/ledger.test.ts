@@ -182,6 +182,14 @@ describe("ChangeLedger.propose", () => {
     expect((await ledger.propose("agt_seo", titleChange())).rejectionCode).toBe("cooldown");
   });
 
+  it("keeps the critic's verdict and reason with the proposal", async () => {
+    const reason = "Het effect is onzeker; meet over 28 dagen.";
+    const { ledger } = setup({ necessityCheck: async () => ({ necessity: "questionable", reason }) });
+    const r = await ledger.propose("agt_seo", titleChange());
+    expect(r).toMatchObject({ status: "proposed", necessity: "questionable", necessityReason: reason });
+    expect(ledger.get(r.id)?.necessityReason).toBe(reason);
+  });
+
   it("only lets tool data lift the cooldown: not the agent's claim, not other kinds, not future dates", async () => {
     const { ledger, clock } = setup();
     const first = await ledger.propose("agt_seo", titleChange());
