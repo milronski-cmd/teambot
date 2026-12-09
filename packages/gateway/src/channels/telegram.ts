@@ -2,9 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { Api, GrammyError } from "grammy";
 import type { Message, Update } from "grammy/types";
-import { newId, type Vault } from "@teambot/contracts";
+import { newId, systemClock, type Clock, type Vault } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { getState, migrate, setState } from "../db.ts";
+import { translator, type Translate } from "../i18n.ts";
 import { consoleLogger, type AdapterOutbound, type Attachment, type GatewayAdapter, type InboundEnvelope, type Logger } from "../types.ts";
 import { chunkText } from "./chunk.ts";
 
@@ -37,6 +38,9 @@ export interface TelegramAdapterDeps {
   mediaDir: string;
   /** Test seam: a fake Bot API. Also used for file downloads. */
   fetch?: typeof fetch;
+  /** Status texts the dashboard shows; default English. */
+  t?: Translate;
+  now?: Clock;
   log?: Logger;
 }
 
@@ -78,6 +82,8 @@ const safeExt = (name: string): string => {
  */
 export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter {
   const log = deps.log ?? consoleLogger;
+  const t = deps.t ?? translator(() => "en");
+  const now = deps.now ?? systemClock;
   migrate(deps.db);
   const apiRoot = deps.config.apiRoot ?? "https://api.telegram.org";
   const fetchFn = deps.fetch ?? fetch;
@@ -156,7 +162,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
         return undefined;
       }
       return {
-        message: { id: newId("inb"), channel: "telegram", senderId: String(cq.from.id), paired: false, text: "", attachments: [], at: new Date().toISOString() },
+        message: { id: newId("inb"), channel: "telegram", senderId: String(cq.from.id), paired: false, text: "", attachments: [], at: now().toISOString() },
         replyTo: String(chat?.id ?? cq.from.id),
         action: { token: cq.data.slice(2), ack },
       };
@@ -178,7 +184,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
         if (signal.aborted) break;
         if (err instanceof GrammyError && (err.error_code === 401 || err.error_code === 404)) {
           state = "error";
-          lastError = "Telegram rejected the bot token";
+          lastError = t("telegram.error", { error: err.description });
           log.error("telegram: bot token rejected; adapter stopped");
           return;
         }
@@ -217,7 +223,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       token = secret?.[deps.config.tokenField ?? "token"] ?? "";
       if (!token) {
         state = "error";
-        lastError = `No bot token in vault login ${deps.config.loginId}`;
+        lastError = t("telegram.noToken", { loginId: deps.config.loginId });
         throw new Error(lastError);
       }
       api = new Api(token, { apiRoot, fetch: fetchFn as never });
@@ -238,10 +244,10 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
       } catch (err) {
         state = "error";
         if (rejected(err)) {
-          lastError = `Telegram: ${(err as GrammyError).description}`;
+          lastError = t("telegram.error", { error: (err as GrammyError).description });
           throw new Error(lastError);
         }
-        lastError = "Telegram not reachable; retrying";
+        lastError = t("telegram.unreachable");
         log.warn("telegram: not reachable at start; retrying in the background");
         loop = (async () => {
           let backoff = deps.config.retryBaseMs ?? 2000;
@@ -252,7 +258,7 @@ export function createTelegramAdapter(deps: TelegramAdapterDeps): GatewayAdapter
               return await poll(await init(), onInbound);
             } catch (e) {
               if (rejected(e)) {
-                lastError = `Telegram: ${(e as GrammyError).description}`;
+                lastError = t("telegram.error", { error: (e as GrammyError).description });
                 return;
               }
               backoff = Math.min(backoff * 2, 60_000);

@@ -31,11 +31,14 @@ async function setup(
     },
   };
   const mediaDir = tempDir();
+  const actors: string[] = [];
+  const audit = { append: (who: string, action: string) => (actors.push(who), { seq: 0, at: "", actor: who, action, data: {}, prevHash: "", hash: "" }) };
   const adapter = createTelegramAdapter({ vault, db, config: { loginId: "tg-login", pollTimeoutSec: 0 }, mediaDir, fetch: tg.fetch, log: quietLog });
   const gw: TeamBotGateway = createChannelGateway({
     db,
     bus,
     approvals,
+    audit,
     adapters: [adapter],
     log: quietLog,
     locale: () => "nl",
@@ -53,7 +56,7 @@ async function setup(
   const notifier: TeamBotNotifier = createNotifier({ db, bus, gateway: gw, log: quietLog, locale: () => "nl", pushSenders: [] });
   await gw.start();
   stops.push(() => gw.stop(), () => notifier.close());
-  return { db, bus, tg, gw, notifier, inbound, decided, mediaDir };
+  return { db, bus, tg, gw, notifier, inbound, decided, mediaDir, actors };
 }
 
 async function pair(s: Awaited<ReturnType<typeof setup>>, who = ME) {
@@ -149,8 +152,8 @@ describe("Telegram channel", () => {
     expect(readFileSync(att.path, "utf8")).toBe("OggS-fake-audio");
   });
 
-  it("lists attachments for the orchestrator through the prompt file and keeps the person's text as written", async () => {
-    const chats: { text: string; threadId?: string }[] = [];
+  it("passes attachments to the orchestrator as attachments and keeps the person's text as written", async () => {
+    const chats: Parameters<Orchestrator["chat"]>[0][] = [];
     const s = await setup({ orchestrator: { chat: async (input) => (chats.push(input), { run: {} as never, threadId: "thr_orc" }) } });
     await pair(s);
     s.tg.addFile("doc-1", "documents/file_1.pdf", Buffer.from("%PDF"));
@@ -160,8 +163,14 @@ describe("Telegram channel", () => {
       document: { file_id: "doc-1", file_unique_id: "d1", file_name: "offerte.pdf", mime_type: "application/pdf", file_size: 4 },
     });
     await until(() => chats.length === 1);
-    expect(chats[0]!.text.startsWith("Kosten: $& en {{list}}\n")).toBe(true);
-    expect(chats[0]!.text).toMatch(/^- offerte\.pdf \(application\/pdf\): .+\.pdf$/m);
+    expect(chats[0]).toMatchObject({ text: "Kosten: $& en {{list}}", channel: "telegram" });
+    expect(chats[0]!.threadId).toBeUndefined();
+    expect(chats[0]!.attachments).toEqual([{ name: "offerte.pdf", mime: "application/pdf", path: expect.stringMatching(/\.pdf$/) }]);
+    expect(readFileSync(chats[0]!.attachments![0]!.path, "utf8")).toBe("%PDF");
+    await until(() => s.gw.senders()[0]?.threadId === "thr_orc");
+    s.tg.text(ME, "En nu?");
+    await until(() => chats.length === 2);
+    expect(chats[1]).toEqual({ text: "En nu?", threadId: "thr_orc", channel: "telegram" });
   });
 
   it("does not download media from unknown senders", async () => {
@@ -188,6 +197,7 @@ describe("Telegram channel", () => {
     s.tg.press(ME, keyboard[0]![0]!.callback_data);
     await until(() => s.decided.length === 1);
     expect(s.decided[0]).toEqual({ id: a.id, approve: true, scope: "once", via: "channel" });
+    expect(s.actors.at(-1)).toBe(`channel:telegram:${ME}`);
     await until(() => s.tg.calls.some((c) => c.method === "editMessageText"));
     const edit = s.tg.calls.find((c) => c.method === "editMessageText")!.body;
     expect(String(edit.text)).toContain("Goedgekeurd via de chat");
@@ -240,6 +250,11 @@ describe("Telegram channel", () => {
     s.tg.press(STRANGER, data);
     await until(() => s.tg.calls.some((c) => c.method === "answerCallbackQuery"));
     expect(s.decided).toEqual([]);
+
+    const actions = [{ id: `approval:${a.id}:approve`, label: "Ja" }, { id: "choice:later", label: "Later" }];
+    await s.gw.send({ channel: "telegram", to: String(STRANGER), text: "Keuze", actions, priority: "normal" });
+    const toMember = s.tg.sent().at(-1)!.reply_markup as { inline_keyboard: { text: string }[][] };
+    expect(toMember.inline_keyboard.map((row) => row[0]!.text)).toEqual(["Later"]);
   });
 
   it("never messages someone who has not paired", async () => {
@@ -253,6 +268,7 @@ describe("Telegram channel", () => {
   it("revoking a sender stops routing; /new starts a new thread", async () => {
     const s = await setup();
     await pair(s);
+    expect(s.actors.slice(-1)).toEqual([`channel:telegram:${ME}`]);
     s.tg.text(ME, "eerste");
     await until(() => s.gw.senders()[0]?.threadId === "thr_one");
     s.tg.text(ME, "/new");
@@ -262,6 +278,11 @@ describe("Telegram channel", () => {
     s.tg.text(ME, "na intrekken");
     await until(() => s.tg.sent().some((m) => String(m.text).includes("/pair")));
     expect(s.inbound.map((m) => m.text)).toEqual(["eerste"]);
+    expect(s.gw.senders()).toEqual([{ channel: "telegram", senderId: String(ME), displayName: "Ronnie", role: "owner", pairedAt: expect.any(String), revoked: true }]);
+    expect(s.bus.since(0).flatMap((e) => (e.type === "pairing.changed" ? [e.data] : []))).toEqual([
+      { purpose: "channel-sender", id: `telegram:${ME}`, label: "Ronnie", state: "paired" },
+      { purpose: "channel-sender", id: `telegram:${ME}`, label: "Ronnie", state: "revoked" },
+    ]);
   });
 
   it("persists the update offset: a restart does not handle a message twice", async () => {
@@ -282,11 +303,11 @@ describe("Telegram channel", () => {
     const { db, bus } = memoryBus();
     const tg = fakeTelegram();
     const adapter = createTelegramAdapter({ vault: fakeVault({ l: { token: "wrong" } }), db, config: { loginId: "l" }, mediaDir: tempDir(), fetch: tg.fetch, log: quietLog });
-    const gw = createChannelGateway({ db, bus, adapters: [adapter], log: quietLog });
+    const gw = createChannelGateway({ db, bus, adapters: [adapter], log: quietLog, locale: () => "nl" });
     await gw.start();
     stops.push(() => gw.stop());
     expect(gw.status()).toEqual([{ kind: "telegram", state: "error", error: "Telegram: Unauthorized" }]);
-    expect(bus.since(0).some((e) => e.type === "system" && e.data.level === "warn")).toBe(true);
+    expect(bus.since(0).flatMap((e) => (e.type === "system" ? [e.data] : []))).toEqual([{ level: "warn", message: "Kanaal telegram kon niet starten: Telegram: Unauthorized" }]);
   });
 
   it("routes an ordinary 8-letter word from a paired sender instead of treating it as a code", async () => {

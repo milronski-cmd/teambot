@@ -1,35 +1,43 @@
-import { createHash } from "node:crypto";
-import { newId, type Approval, type ApprovalService, type EventBus, type Locale, type Vault } from "@teambot/contracts";
+import {
+  newId,
+  systemClock,
+  type Approval,
+  type ApprovalService,
+  type Clock,
+  type EventBus,
+  type Locale,
+  type NotificationInput,
+  type Settings,
+  type Vault,
+  type Where,
+} from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import { migrate } from "./db.ts";
+import { sha256 } from "./codes.ts";
+import { HOLD_MS, housekeeping, migrate } from "./db.ts";
 import { approvalActions, approvalNote } from "./gateway.ts";
 import { translator } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
-import { Presence } from "./presence.ts";
+import { PresenceTracker } from "./presence.ts";
 import { createApnsSender, type ApnsConfig, type ApnsSender } from "./push/apns.ts";
 import { createWebPushSender, type WebPushConfig, type WebPushSender } from "./push/webpush.ts";
 import { inQuietHours, parseQuietHours, quietEnd } from "./quiet-hours.ts";
 import {
   consoleLogger,
+  type AgentNoticeStatus,
   type Logger,
-  type NotificationInput,
   type PushMessage,
   type PushResult,
   type PushSender,
   type SummaryItem,
   type TeamBotGateway,
   type TeamBotNotifier,
-  type Where,
 } from "./types.ts";
 
-/** Settings.notifications plus `alwaysPhone` (push to the phone even while the user sits at the PC). */
-export interface NotifierSettings {
-  phone: boolean;
-  quietHours?: string;
-  alwaysPhone?: boolean;
-  /** Also send the daily summary to paired channel owners (Telegram). Default false: dashboard only. */
-  summaryToChannels?: boolean;
-}
+/**
+ * Settings.notifications plus two package options: `alwaysPhone` (push to the phone even while the user sits at the
+ * PC) and `summaryToChannels` (the daily summary also goes to paired channel owners; default dashboard only).
+ */
+export type NotifierSettings = Settings["notifications"] & { alwaysPhone?: boolean; summaryToChannels?: boolean };
 
 export interface NotifierDeps {
   db: Db;
@@ -52,7 +60,9 @@ export interface NotifierDeps {
   approvalAlerts?: boolean;
   /** Pushes for important-change per hour; the rest goes to the summary. needs-you is never capped. Default 10. */
   maxChangePushesPerHour?: number;
-  now?: () => Date;
+  /** Per agent and day (notify tool): important-change alerts (the rest goes to the summary) and info notices. */
+  agentLimits?: { changesPerDay?: number; infoPerDay?: number };
+  now?: Clock;
   log?: Logger;
 }
 
@@ -65,25 +75,28 @@ interface Alert {
   approvalId?: string;
 }
 
-const HOLD_MS = 30 * 60_000;
 const DEDUPE_MS = 15 * 60_000;
 const SUMMARY_LINES = 30;
 const HELD_CHECK_MS = 30_000;
-const SUMMARY_KEEP_MS = 30 * 86_400_000;
+const HELD_MAX = 50;
+const DAY_MS = 86_400_000;
 
 export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   const { db } = deps;
   migrate(db);
-  const now = deps.now ?? (() => new Date());
+  const now = deps.now ?? systemClock;
   const clock = () => now().getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
   const log = deps.log ?? consoleLogger;
   const t = translator(deps.locale ?? (() => "en"));
-  const settings = (): NotifierSettings => ({ phone: true, ...deps.settings?.() });
-  const presence = new Presence(clock);
-  const changePushes = new Limiter(deps.maxChangePushesPerHour ?? 10, 3_600_000, clock);
-  const recent = new Map<string, number>();
+  const settings = (): Partial<NotifierSettings> => ({ phone: true, ...deps.settings?.() });
+  const presence = new PresenceTracker(clock);
+  const limiter = (name: string, max: number, windowMs: number) => new Limiter(db, name, max, windowMs, clock);
+  const changePushes = limiter("change-push", deps.maxChangePushesPerHour ?? 10, 3_600_000);
+  const recent = limiter("dedupe", 1, DEDUPE_MS);
+  const agentChanges = limiter("agent-change", deps.agentLimits?.changesPerDay ?? 3, DAY_MS);
+  const agentInfos = limiter("agent-info", deps.agentLimits?.infoPerDay ?? 20, DAY_MS);
   const pending = new Set<Promise<void>>();
-  let held: (Alert & { at: number })[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let heldTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -93,7 +106,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   const senders: PushSender[] = deps.pushSenders ?? [];
   if (!deps.pushSenders && deps.vault) {
     if (deps.push?.apns) senders.push((apns = createApnsSender({ vault: deps.vault, config: deps.push.apns, now: clock })));
-    if (deps.push?.webPush) senders.push((webPush = createWebPushSender({ vault: deps.vault, config: deps.push.webPush })));
+    if (deps.push?.webPush) senders.push((webPush = createWebPushSender({ vault: deps.vault, config: deps.push.webPush, now })));
   }
 
   function track(p: Promise<void>): void {
@@ -108,7 +121,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   }
 
   function queueSummary(n: NotificationInput): void {
-    db.run("DELETE FROM gateway_summary WHERE at < ?", [new Date(clock() - SUMMARY_KEEP_MS).toISOString()]);
+    db.run("DELETE FROM gateway_summary WHERE at < ?", [iso(clock() - 30 * DAY_MS)]);
     db.run("INSERT INTO gateway_summary (id, at, title, body, priority, reason, link) VALUES (?, ?, ?, ?, ?, ?, ?)", [
       newId("ntf"),
       now().toISOString(),
@@ -126,7 +139,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
       title: a.title,
       body: a.body,
       ...(a.link ? { link: a.link } : {}),
-      tag: a.approvalId ? `apr-${a.approvalId}` : `n-${createHash("sha256").update(`${a.title}|${a.link ?? ""}`).digest("hex").slice(0, 16)}`,
+      tag: a.approvalId ? `apr-${a.approvalId}` : `n-${sha256(`${a.title}|${a.link ?? ""}`).slice(0, 16)}`,
       kind: a.approvalId ? "approval" : a.reason,
       ...(a.approvalId ? { approvalId: a.approvalId } : {}),
       urgent: a.priority === "urgent",
@@ -166,13 +179,26 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     for (const row of due) route(JSON.parse(row.json) as Alert);
   }
 
-  /** The desktop app stops reporting when the PC sleeps or the app closes: a held alert must not wait forever. */
+  /** Held alerts are stored: a restart while the user sits at the PC must not lose a needs-you. */
+  function hold(a: Alert): void {
+    db.tx(() => {
+      db.run("INSERT INTO gateway_held (id, at, approval_id, json) VALUES (?, ?, ?, ?)", [newId("ntf"), now().toISOString(), a.approvalId ?? null, JSON.stringify(a)]);
+      db.run("DELETE FROM gateway_held WHERE id NOT IN (SELECT id FROM gateway_held ORDER BY at DESC, rowid DESC LIMIT ?)", [HELD_MAX]);
+    });
+    watchHeld();
+  }
+
+  function heldCount(): number {
+    db.run("DELETE FROM gateway_held WHERE at < ?", [iso(clock() - HOLD_MS)]);
+    return db.get<{ n: number }>("SELECT COUNT(*) AS n FROM gateway_held")?.n ?? 0;
+  }
+
+  /** The desktop shell stops reporting when the PC sleeps or the app closes: a held alert must not wait forever. */
   function watchHeld(): void {
     if (heldTimer || closed) return;
     heldTimer = setTimeout(() => {
       heldTimer = undefined;
-      held = held.filter((h) => clock() - h.at < HOLD_MS);
-      if (!held.length) return;
+      if (!heldCount()) return;
       if (presence.where() === "pc") watchHeld();
       else releaseHeld();
     }, HELD_CHECK_MS);
@@ -182,9 +208,12 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   function releaseHeld(): void {
     if (heldTimer) clearTimeout(heldTimer);
     heldTimer = undefined;
-    const list = held.filter((h) => clock() - h.at < HOLD_MS);
-    held = [];
-    for (const { at: _at, ...a } of list) route(a);
+    const rows = db.tx(() => {
+      const list = db.all<{ json: string }>("SELECT json FROM gateway_held WHERE at >= ? ORDER BY at, rowid", [iso(clock() - HOLD_MS)]);
+      db.run("DELETE FROM gateway_held");
+      return list;
+    });
+    for (const r of rows) route(JSON.parse(r.json) as Alert);
   }
 
   function defer(a: Alert, until: Date): void {
@@ -196,10 +225,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   function route(a: Alert): void {
     const s = settings();
     if (presence.where() === "pc" && !s.alwaysPhone) {
-      if (a.reason === "needs-you") {
-        held = [...held.filter((h) => clock() - h.at < HOLD_MS).slice(-49), { ...a, at: clock() }];
-        watchHeld();
-      }
+      if (a.reason === "needs-you") hold(a);
       return;
     }
     const quiet = parseQuietHours(s.quietHours);
@@ -207,16 +233,17 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     track(pushOut(a));
   }
 
-  function alert(a: Alert): void {
+  function alert(a: Alert): "alert" | "summary" {
     deps.bus?.publish({
       type: "notification",
       data: { title: a.title, body: a.body, priority: a.priority, reason: a.reason, ...(a.link ? { link: a.link } : {}) },
     });
     if (a.reason === "important-change" && a.priority !== "urgent" && !changePushes.hit("push")) {
       queueSummary(a);
-      return;
+      return "summary";
     }
     route(a);
+    return "alert";
   }
 
   presence.onAway(releaseHeld);
@@ -228,7 +255,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
         alert({ title: a.title, body: a.explanation, priority: "high", reason: "needs-you", approvalId: a.id });
       } else if (e.type === "approval.resolved") {
         const a: Approval = e.data;
-        held = held.filter((h) => h.approvalId !== a.id);
+        db.run("DELETE FROM gateway_held WHERE approval_id = ?", [a.id]);
         for (const row of db.all<{ id: string; json: string }>("SELECT id, json FROM gateway_deferred")) {
           if ((JSON.parse(row.json) as Alert).approvalId === a.id) db.run("DELETE FROM gateway_deferred WHERE id = ?", [row.id]);
         }
@@ -239,14 +266,26 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
   );
 
   schedule();
+  if (heldCount()) watchHeld();
 
-  function isDuplicate(n: NotificationInput): boolean {
-    const key = `${n.reason}|${n.title}|${n.body}|${n.link ?? ""}`;
-    const at = clock();
-    for (const [k, v] of recent) if (at - v > DEDUPE_MS) recent.delete(k);
-    if (recent.has(key)) return true;
-    recent.set(key, at);
-    return false;
+  function clean(input: NotificationInput): NotificationInput {
+    return {
+      title: String(input.title ?? "").slice(0, 200),
+      body: String(input.body ?? "").slice(0, 4000),
+      priority: input.priority,
+      reason: input.reason,
+      ...(input.link ? { link: String(input.link).slice(0, 500) } : {}),
+    };
+  }
+
+  function submit(n: NotificationInput, dedupeKey: string): AgentNoticeStatus | "ignored" {
+    if (!n.title && !n.body) return "ignored";
+    if (!recent.hit(sha256(dedupeKey))) return "duplicate";
+    if (n.reason === "summary" || n.reason === "info") {
+      queueSummary(n);
+      return "summary";
+    }
+    return alert({ ...n, reason: n.reason });
   }
 
   const pendingSummary = (): SummaryItem[] =>
@@ -266,25 +305,33 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
 
   return {
     notify(input) {
-      const n: NotificationInput = {
-        title: String(input.title ?? "").slice(0, 200),
-        body: String(input.body ?? "").slice(0, 4000),
-        priority: input.priority,
-        reason: input.reason,
-        ...(input.link ? { link: String(input.link).slice(0, 500) } : {}),
-      };
-      if (!n.title && !n.body) return;
-      if (isDuplicate(n)) return;
-      if (n.reason === "summary" || n.reason === "info") return queueSummary(n);
-      alert({ ...n, reason: n.reason });
+      const n = clean(input);
+      submit(n, `${n.reason}|${n.title}|${n.body}|${n.link ?? ""}`);
     },
 
-    reportPresence: (r) => presence.report(r),
+    notifyFromAgent(agent, notice, ctx) {
+      let reason = notice.reason;
+      if (reason === "important-change" && !agentChanges.hit(agent.id)) reason = "info";
+      if (reason === "info" && !agentInfos.hit(agent.id)) return "rate-limited";
+      const link = ctx?.runId ? `/runs?${new URLSearchParams({ ...(ctx.taskId ? { task: ctx.taskId } : {}), run: ctx.runId })}` : undefined;
+      const n = clean({
+        title: t("notify.agentTitle", { agent: agent.name || agent.id, title: notice.title.trim() }),
+        body: notice.body?.trim() ?? "",
+        priority: notice.priority ?? "normal",
+        reason,
+        ...(link ? { link } : {}),
+      });
+      const status = submit(n, `agent|${agent.id}|${n.title}|${n.body}`);
+      return status === "ignored" ? "duplicate" : status;
+    },
+
+    reportPresence: (p) => presence.report(p),
     where: (): Where => presence.where(),
 
     pendingSummary,
 
     async flushSummary() {
+      housekeeping(db, clock());
       const items = pendingSummary();
       if (!items.length) return { count: 0 };
       const lines = items.slice(0, SUMMARY_LINES).map((i) => {
@@ -296,7 +343,6 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
       const at = now().toISOString();
       db.tx(() => {
         for (const i of items) db.run("UPDATE gateway_summary SET delivered_at = ? WHERE id = ?", [at, i.id]);
-        db.run("DELETE FROM gateway_summary WHERE delivered_at IS NOT NULL AND delivered_at < ?", [new Date(clock() - SUMMARY_KEEP_MS).toISOString()]);
       });
       deps.bus?.publish({ type: "notification", data: { title: t("summary.title"), body: text, priority: "low", reason: "summary" } });
       if (settings().summaryToChannels && deps.gateway) await deps.gateway.sendToOwners({ text: `${t("summary.title")}\n\n${text}`, priority: "low" });

@@ -24,5 +24,15 @@
   "summary.intro": "{count} meldingen sinds de vorige samenvatting:",
   "summary.more": "… en nog {count}",
   "email.decideElsewhere": "Beslissen kan in de app of het dashboard.",
-  "email.subject": "Bericht van TeamBot"
+  "email.subject": "Bericht van TeamBot",
+  "system.channelStartFailed": "Kanaal {channel} kon niet starten: {error}",
+  "channel.noVault": "Voor de inloggegevens van kanalen is de kluis nodig, maar die is er niet.",
+  "channel.noLogin": "Voor dit kanaal is geen login met inloggegevens ingesteld.",
+  "telegram.noToken": "Geen bottoken in kluislogin {loginId}.",
+  "telegram.error": "Telegram: {error}",
+  "telegram.unreachable": "Telegram niet bereikbaar; nieuwe poging volgt",
+  "email.noCredentials": "Geen gebruikersnaam en wachtwoord in kluislogin {loginId}.",
+  "email.imapError": "IMAP: {error}",
+  "notify.agentTitle": "{agent}: {title}",
+  "summary.sent": "Dagsamenvatting verstuurd ({count})."
 }
