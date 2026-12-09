@@ -1,13 +1,15 @@
 export { createComputerService } from "./service.ts";
 export type { ComputerConfig, ComputerDeps, ComputerServiceExt, LoginCheckResult } from "./types.ts";
-export type { Frame } from "./browser/slot.ts";
 export type { BrowserLauncher, LaunchedBrowser, LaunchOptions } from "./browser/launcher.ts";
 export { createPlaywrightLauncher } from "./browser/launcher.ts";
 export { findBrowser, type FoundBrowser } from "./browser/detect.ts";
 export { buildIdentity, buildUserAgent, type BrowserIdentity } from "./browser/identity.ts";
-export type { HostControlState } from "./host/control.ts";
+export { freeProfile, systemProcessControl, type ProcessControl, type ProcessInfo } from "./browser/orphans.ts";
 export type { HostDriver, HostDriverFactory } from "./host/driver.ts";
 export { cuaHostDriverFactory } from "./host/driver.ts";
 export { findCuaDriver } from "./host/cua.ts";
+export { windowsIdleProbe, type IdleProbe } from "./host/idle.ts";
+export { PRESENCE_MAX_AGE_MS } from "./host/presence.ts";
+export { computerLiveUrl, stationLiveUrl } from "./config.ts";
 export { detectContainerRuntime, type ContainerConfig, type ContainerRuntime } from "./container/runtime.ts";
 export { installChromiumCommand } from "./browser/install.ts";

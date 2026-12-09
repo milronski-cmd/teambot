@@ -82,16 +82,19 @@ describe("stored sessions", () => {
 });
 
 describe("login permissions and leases", () => {
-  it("requires both the vault entry and the agent's own list", () => {
+  it("follows loginUsableBy: the login lists the agent OR the agent lists the login; browser sessions with sites only", () => {
     const logins = [
       login("lg_a", { allowedAgentIds: ["agt_1"] }),
       login("lg_b", { allowedAgentIds: ["agt_2"] }),
       login("lg_c", { allowedAgentIds: ["agt_1"], kind: "oauth" }),
       login("lg_d", { allowedAgentIds: [] }),
+      login("lg_e", { allowedAgentIds: ["agt_1"], sites: [] }),
     ];
-    expect(permittedLogins(logins, "agt_1", agent("agt_1", { logins: ["lg_a", "lg_b", "lg_c", "lg_d"] })).map((l) => l.id)).toEqual(["lg_a"]);
-    expect(permittedLogins(logins, "agt_1", agent("agt_1", { logins: [] }))).toEqual([]);
-    expect(permittedLogins(logins, "agt_2", agent("agt_2", { logins: ["lg_d"] }))).toEqual([]);
+    expect(permittedLogins(logins, "agt_1", agent("agt_1", { logins: ["lg_b"] })).map((l) => l.id)).toEqual(["lg_a", "lg_b"]);
+    expect(permittedLogins(logins, "agt_1", agent("agt_1", { logins: [] })).map((l) => l.id)).toEqual(["lg_a"]);
+    expect(permittedLogins(logins, "agt_2", agent("agt_2", { logins: ["lg_d"] })).map((l) => l.id)).toEqual(["lg_b", "lg_d"]);
+    expect(permittedLogins(logins, "agt_3", agent("agt_3"))).toEqual([]);
+    expect(permittedLogins(logins, "agt_1").map((l) => l.id)).toEqual(["lg_a"]);
   });
 
   it("lends exclusive and limited logins one agent at a time", () => {
@@ -148,7 +151,7 @@ describe("browser detection and identity", () => {
     ...over,
   });
 
-  it("prefers the override, then Chrome, then Edge, then downloaded Chromium", () => {
+  it("prefers the configured path, then Chrome, then Edge, then downloaded Chromium", () => {
     const chrome = join("C:\\PF", "Google", "Chrome", "Application", "chrome.exe");
     const edge = join("C:\\PF86", "Microsoft", "Edge", "Application", "msedge.exe");
     const pw = join("C:\\LAD", "ms-playwright", "chromium-1200", "chrome-win64", "chrome.exe");
@@ -156,7 +159,9 @@ describe("browser detection and identity", () => {
     expect(findBrowser(env([edge]))).toMatchObject({ product: "msedge", source: "installed" });
     expect(findBrowser(env([pw]))).toMatchObject({ product: "chromium", source: "downloaded", executablePath: pw });
     expect(findBrowser(env([]))).toBeUndefined();
-    expect(findBrowser(env(["D:\\b\\chrome.exe", chrome], { env: { TEAMBOT_BROWSER_PATH: "D:\\b\\chrome.exe" } }))?.source).toBe("env");
+    expect(findBrowser(env(["D:\\b\\chrome.exe", chrome], { override: "D:\\b\\chrome.exe" }))?.source).toBe("configured");
+    expect(findBrowser(env([chrome], { override: "D:\\missing\\chrome.exe" }))?.executablePath).toBe(chrome);
+    expect(findBrowser(env([chrome, "D:\\b\\chrome.exe"], { env: { ProgramFiles: "C:\\PF", TEAMBOT_BROWSER_PATH: "D:\\b\\chrome.exe" } }))?.source).toBe("installed");
   });
 
   it("builds a headed-Chrome identity shared by agents and the station", () => {

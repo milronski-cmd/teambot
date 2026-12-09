@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { secretlessEnv } from "../util/env.ts";
 
 export interface McpTool {
   name: string;
@@ -27,7 +28,7 @@ export class StdioMcpClient {
 
   async start(command: string, args: string[], env: Record<string, string>, timeoutMs = 20_000): Promise<void> {
     const child = spawn(command, args, {
-      env: { ...process.env, ...env },
+      env: secretlessEnv(env),
       shell: false,
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],

@@ -63,6 +63,15 @@ export class FakeLocator {
   async count() {
     return this.selector.includes("password") ? (this.page.hasPassword ? 1 : 0) : 1;
   }
+  first() {
+    return this;
+  }
+  async waitFor() {
+    if (this.page.visible.includes(this.selector)) return;
+    const err = new Error(`waiting for ${this.selector} timed out`);
+    err.name = this.selector.startsWith("!") ? "Error" : "TimeoutError";
+    throw err;
+  }
 }
 
 export class FakePage extends Emitter {
@@ -72,6 +81,8 @@ export class FakePage extends Emitter {
   bodyText = "Hello page";
   snapshot = '- button "Go" [ref=e2]';
   hasPassword = false;
+  /** Selectors that are visible on this page (for loggedInSelector checks). */
+  visible: string[] = [];
   localStorageWrites: { origin: string; items: { name: string; value: string }[] }[] = [];
   routed = false;
   ctx: FakeContext;
@@ -187,6 +198,9 @@ export class FakeContext extends Emitter {
   async route() {
     this.routes++;
   }
+  async unroute() {
+    this.routes--;
+  }
   async close() {
     if (this.closed) return;
     this.closed = true;
@@ -203,6 +217,8 @@ export class FakeLauncher implements BrowserLauncher {
   contexts: FakeContext[] = [];
   failNext = 0;
   delayMs = 0;
+  /** Called for every new browser before it is handed out (set up pages per test). */
+  onContext: ((ctx: FakeContext, opts: LaunchOptions) => void) | undefined;
   version = async () => "143.0.7499.40";
   async launch(opts: LaunchOptions) {
     this.launches.push(opts);
@@ -212,6 +228,7 @@ export class FakeLauncher implements BrowserLauncher {
       throw new Error("profile in use");
     }
     const ctx = new FakeContext(opts);
+    this.onContext?.(ctx, opts);
     this.contexts.push(ctx);
     const closed = new Promise<void>((resolve) => ctx.once("close", () => resolve()));
     return {
@@ -251,22 +268,38 @@ export class FakeVault implements Vault {
 }
 
 export class FakeApprovals implements ApprovalService {
-  decision: { status: "approved" | "denied"; scope: "once" | "task" | "always-for-agent" } = { status: "approved", scope: "once" };
+  /** How waitFor answers; "hold" waits until decide() or the caller's signal aborts. */
+  decision: { status: "approved" | "denied"; scope: "once" | "task" | "always-for-agent" } | "hold" = { status: "approved", scope: "once" };
   requested: Approval[] = [];
-  request(a: Omit<Approval, "id" | "status" | "createdAt">): Approval {
-    const full = { ...a, id: `apr_${this.requested.length + 1}`, status: "pending" as const, createdAt: nowIso() };
+  private waiters = new Map<string, (a: Approval) => void>();
+  request(a: Omit<Approval, "id" | "status" | "createdAt" | "expiresAt">): Approval {
+    const full: Approval = { ...a, id: `apr_${this.requested.length + 1}`, status: "pending", createdAt: nowIso() };
     this.requested.push(full);
     return full;
   }
-  decide(): Approval {
-    throw new Error("unused");
+  get(id: string): Approval | undefined {
+    return this.requested.find((r) => r.id === id);
+  }
+  decide(id: string, approve: boolean, scope: Approval["scope"]): Approval {
+    const i = this.requested.findIndex((r) => r.id === id);
+    const decided: Approval = { ...this.requested[i]!, status: approve ? "approved" : "denied", ...(scope ? { scope } : {}) };
+    this.requested[i] = decided;
+    this.waiters.get(id)?.(decided);
+    this.waiters.delete(id);
+    return decided;
   }
   pending() {
-    return [];
+    return this.requested.filter((r) => r.status === "pending");
   }
-  async waitFor(id: string) {
-    const a = this.requested.find((r) => r.id === id)!;
-    return { ...a, status: this.decision.status, scope: this.decision.scope };
+  async waitFor(id: string, signal?: AbortSignal): Promise<Approval> {
+    const current = this.get(id)!;
+    if (current.status !== "pending") return current;
+    const d = this.decision;
+    if (d !== "hold") return this.decide(id, d.status === "approved", d.scope);
+    return new Promise<Approval>((resolve, reject) => {
+      this.waiters.set(id, resolve);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
   }
 }
 
@@ -308,7 +341,7 @@ export function agent(id: string, over: { logins?: string[]; pc?: "none" | "view
 }
 
 export function ctxFor(a: AgentDefinition, extra: Partial<ToolContext> = {}): ToolContext {
-  return { agent: a, runId: "run_test", ...extra };
+  return { agent: a, runId: "run_test", reportCost: () => {}, lookupCall: () => undefined, ...extra };
 }
 
 export function tempHome(): { dir: string; cleanup: () => void } {

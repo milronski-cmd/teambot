@@ -1,5 +1,6 @@
 import type { BrowserContext } from "playwright-core";
-import { cookieDomainMatches, originMatches } from "../util/sites.ts";
+import type { Login } from "@teambot/contracts";
+import { cookieDomainMatches, hostMatches, originMatches, siteUrl } from "../util/sites.ts";
 
 export interface StoredCookie {
   name: string;
@@ -65,6 +66,27 @@ export function latestExpiry(state: StorageState, sites: string[], nowSec: numbe
   for (const c of filterState(state, sites).cookies) max = Math.max(max, c.expires > 0 ? c.expires : nowSec);
   return max;
 }
+
+/**
+ * Where a live session check looks and what proves "still logged in": the login's checkUrl when it is an http(s)
+ * page of one of its sites (else its first site), and its loggedInSelector when set. Undefined without sites.
+ */
+export function liveCheckTarget(login: Pick<Login, "sites" | "checkUrl" | "loggedInSelector">): { url: string; selector?: string } | undefined {
+  const first = login.sites[0];
+  if (!first) return undefined;
+  let url = siteUrl(first);
+  if (login.checkUrl) {
+    try {
+      const u = new URL(login.checkUrl);
+      if ((u.protocol === "https:" || u.protocol === "http:") && login.sites.some((s) => hostMatches(u.hostname, s))) url = u.href;
+    } catch {}
+  }
+  const selector = login.loggedInSelector?.trim();
+  return selector ? { url, selector } : { url };
+}
+
+/** The person configured a reliable check (a selector only present when logged in). */
+export const hasExplicitCheck = (login: Pick<Login, "loggedInSelector">): boolean => Boolean(login.loggedInSelector?.trim());
 
 const LOGIN_PATH = /(^|[/._-])(log-?in|sign-?in|signin|auth|sso|session\/new|account\/login|wp-login\.php)([/._?-]|$)/i;
 

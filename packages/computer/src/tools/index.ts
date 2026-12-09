@@ -1,40 +1,51 @@
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, relative } from "node:path";
 import type { Page } from "playwright-core";
 import { z } from "zod";
-import type {
-  ActionKind,
-  AgentAccess,
-  ApprovalService,
-  AuditLog,
-  Capability,
-  ToolContext,
-  ToolDescriptor,
-  ToolHandler,
+import {
+  actor,
+  type ActionKind,
+  type AgentAccess,
+  type Approval,
+  type ApprovalService,
+  type AuditLog,
+  type Capability,
+  type Clock,
+  type ToolContext,
+  type ToolDescriptor,
+  type ToolHandler,
 } from "@teambot/contracts";
 import type { ContainerBackend } from "../container/runtime.ts";
-import type { HostControl } from "../host/control.ts";
+import { accessibilityArgs, auditArgs, clickArgs, driverCall, keyArgs, screenshotArgs, typeArgs } from "../host/args.ts";
+import type { HostController } from "../host/control.ts";
 import type { HostDriver } from "../host/driver.ts";
 import type { McpToolResult } from "../host/mcp-client.ts";
 import { t } from "../i18n.ts";
 import { loadToolPrompt } from "../prompts.ts";
 import type { ComputerConfig } from "../types.ts";
+import { secretlessOverrides } from "../util/env.ts";
 import type { AgentDirs } from "../util/paths.ts";
 import { resolveInside } from "../util/paths.ts";
 import type { CommandRunner } from "../util/process.ts";
+import { pruneScreenshots, screenshotPath } from "../util/screenshots.ts";
 import { checkSite } from "../util/sites.ts";
 
 export interface Toolkit {
   cfg: ComputerConfig;
+  clock: Clock;
   run: CommandRunner;
   containers: ContainerBackend;
-  host: HostControl;
+  host: HostController;
   hostDriver: () => Promise<HostDriver>;
   hostAvailable: () => boolean;
+  /** Why host input is impossible right now (no desktop presence, locked PC). */
+  hostInputBlocked: () => string | undefined;
   hostApprovals: Map<string, { scope: "task" | "always-for-agent"; taskId?: string }>;
-  approvals: ApprovalService | undefined;
-  audit: AuditLog | undefined;
+  /** Approval asked for an identical host call that is still open, by call key. */
+  pendingHostApprovals: Map<string, string>;
+  approvals: Pick<ApprovalService, "request" | "waitFor" | "get"> | undefined;
+  audit: Pick<AuditLog, "append"> | undefined;
   log: (msg: string) => void;
   workspace: (agentId: string) => string;
   dirs: (agentId: string) => AgentDirs;
@@ -50,6 +61,9 @@ export interface ToolEntry {
 
 const REF = z.string().regex(/^[a-z]?\d*[a-z]\d+$/i, "a ref like e12 from browser_snapshot");
 const ACTION_TIMEOUT_MS = 15_000;
+const MAX_SHELL_MS = 30 * 60_000;
+/** Room on top of a tool's own waits before the gate's per-call limit ends it. */
+const MARGIN_MS = 60_000;
 
 /**
  * After a click or Enter: if the page starts navigating within a moment (form submits are
@@ -79,7 +93,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   const def = <S extends z.ZodType>(
     id: string,
     schema: S,
-    meta: { action: ActionKind; capabilities: Capability[]; deferred?: boolean },
+    meta: { action: ActionKind; capabilities: Capability[]; deferred?: boolean; timeoutMs?: number },
     fn: (input: z.infer<S>, ctx: ToolContext) => Promise<unknown>,
   ) => {
     const inputSchema = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
@@ -95,6 +109,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
         source: "core",
         requiresChangeProposal: false,
         deferred: meta.deferred ?? false,
+        ...(meta.timeoutMs ? { timeoutMs: meta.timeoutMs } : {}),
       },
       handler: async (input, ctx) => {
         const parsed = schema.safeParse(input);
@@ -112,7 +127,16 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
     const verdict = checkSite(target, k.access(ctx));
     if (!verdict.ok) throw new Error(verdict.reason);
     return k.withPage(ctx, async (page) => {
-      const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45_000 });
+      let response;
+      try {
+        response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 45_000 });
+      } catch (err) {
+        // Chrome commits its error page just after a failed load; left pending, it would cut off the next navigation.
+        if (err instanceof Error && err.message.includes("net::ERR_")) {
+          await page.waitForURL((u) => u.protocol === "chrome-error:", { waitUntil: "commit", timeout: 3000 }).catch(() => {});
+        }
+        throw err;
+      }
       const info = await pageInfo(page);
       k.afterNavigation(ctx, info.url, page);
       return { ...info, status: response?.status() ?? null };
@@ -149,9 +173,9 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   def("browser_screenshot", z.object({ fullPage: z.boolean().optional() }), { action: "read", capabilities: ["reads-untrusted"] }, async ({ fullPage }, ctx) =>
     k.withPage(ctx, async (page) => {
       const ws = k.workspace(ctx.agent.id);
-      const file = join(ws, "screenshots", `${new Date().toISOString().replace(/[:.]/g, "-")}.png`);
-      mkdirSync(dirname(file), { recursive: true });
+      const file = screenshotPath(ws, k.clock(), "", "png");
       await page.screenshot({ path: file, fullPage: fullPage ?? false, timeout: 30_000 });
+      pruneScreenshots(ws, k.cfg.files.keepScreenshots);
       return { ...(await pageInfo(page)), path: file, mime: "image/png" };
     }));
 
@@ -190,8 +214,10 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   const inContainer = k.cfg.container.enabled;
   def(
     "shell",
-    z.object({ command: z.string().min(1), timeoutMs: z.number().int().positive().max(30 * 60_000).optional() }),
-    inContainer ? { action: "write", capabilities: [] } : { action: "system-change", capabilities: ["system-change"] },
+    z.object({ command: z.string().min(1), timeoutMs: z.number().int().positive().max(MAX_SHELL_MS).optional() }),
+    inContainer
+      ? { action: "write", capabilities: [], timeoutMs: MAX_SHELL_MS + MARGIN_MS }
+      : { action: "system-change", capabilities: ["system-change"], timeoutMs: MAX_SHELL_MS + MARGIN_MS },
     async ({ command, timeoutMs }, ctx) => {
       const timeout = timeoutMs ?? k.cfg.shell.timeoutMs;
       let r;
@@ -216,48 +242,52 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   );
 
   // ── The user's own PC (host control through cua-driver) ───────────────────────────────────
-  const hostTool = (id: string, driverTool: string | ((input: Record<string, unknown>) => string), input: boolean, schema: z.ZodType<Record<string, unknown>>) =>
+  const hostWaitMs = k.cfg.host.maxWaitMs + MARGIN_MS;
+  const hostTool = (id: string, input: boolean, schema: z.ZodType<Record<string, unknown>>) =>
     def(
       id,
       schema,
-      input ? { action: "system-change", capabilities: ["system-change", "sensitive-data"], deferred: true } : { action: "read", capabilities: ["sensitive-data"], deferred: true },
+      input
+        ? { action: "system-change", capabilities: ["system-change", "sensitive-data"], deferred: true, timeoutMs: hostWaitMs + k.cfg.host.approvalWaitMs }
+        : { action: "read", capabilities: ["sensitive-data"], deferred: true, timeoutMs: hostWaitMs },
       async (args, ctx) => {
         const pc = ctx.agent.access.pc;
         if (pc === "none") throw new Error("this agent has no access to the user's PC");
         if (input && pc === "view") throw new Error("this agent may only look at the user's PC (pc access: view)");
         if (!k.hostAvailable()) throw new Error("host control is not available: cua-driver is not installed");
-        if (input && pc === "operate-with-approval") await hostApproval(k, id, args, ctx);
+        if (input) {
+          const why = k.hostInputBlocked();
+          if (why) throw new Error(why);
+        }
+        const approvalId = ctx.approvalId ?? (input && pc === "operate-with-approval" ? await hostApproval(k, id, args, ctx) : undefined);
         const signal = await k.host.acquire(ctx.agent.id, { input, ...(ctx.signal ? { signal: ctx.signal } : {}) });
         try {
           const driver = await k.hostDriver();
-          const name = typeof driverTool === "string" ? driverTool : driverTool(args);
-          const result = await driver.callTool(name, args, signal);
-          k.audit?.append(ctx.agent.id, `host.${name}`, undefined, { toolId: id, runId: ctx.runId, ...(input ? { args } : {}) });
-          return hostResult(result, k.workspace(ctx.agent.id));
+          const call = driverCall(id, args);
+          const result = await driver.callTool(call.name, call.args, signal);
+          k.audit?.append(actor.agent(ctx.agent.id), `host.${call.name}`, id, {
+            runId: ctx.runId,
+            ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+            ...(approvalId ? { approvalId } : {}),
+            ...(input ? { args: auditArgs(call.name, call.args) } : {}),
+          });
+          return hostResult(k, result, k.workspace(ctx.agent.id));
         } finally {
           k.host.done(ctx.agent.id, input);
         }
       },
     );
-  const loose = z.record(z.string(), z.unknown());
-  hostTool("computer_screenshot", "screenshot", false, loose);
-  hostTool("computer_accessibility_tree", (a) => (a["pid"] !== undefined && a["window_id"] !== undefined ? "get_window_state" : "get_accessibility_tree"), false, loose);
-  hostTool("computer_click", "click", true, loose);
-  hostTool("computer_type", "type_text", true, z.object({ text: z.string() }).catchall(z.unknown()));
-  hostTool("computer_key", (a) => (Array.isArray(a["keys"]) ? "hotkey" : "press_key"), true,
-    z.object({ key: z.string().optional(), keys: z.array(z.string()).optional() }).catchall(z.unknown()));
+  hostTool("computer_screenshot", false, screenshotArgs);
+  hostTool("computer_accessibility_tree", false, accessibilityArgs);
+  hostTool("computer_click", true, clickArgs);
+  hostTool("computer_type", true, typeArgs);
+  hostTool("computer_key", true, keyArgs);
 
   return tools;
 }
 
-const SECRET_ENV = /(^TEAMBOT_|API_?KEY|_KEY$|TOKEN|SECRET|PASSW|CREDENTIAL)/i;
-
 /** Security invariant: the engine's own secrets (provider keys, tokens) never reach an agent's shell. */
-export function shellEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {};
-  for (const name of Object.keys(env)) if (SECRET_ENV.test(name)) out[name] = undefined;
-  return out;
-}
+export const shellEnv = secretlessOverrides;
 
 export function hostShell(command: string, platform: NodeJS.Platform = process.platform): [string, string[]] {
   return platform === "win32"
@@ -265,41 +295,69 @@ export function hostShell(command: string, platform: NodeJS.Platform = process.p
     : ["/bin/sh", ["-c", command]];
 }
 
-async function hostApproval(k: Toolkit, toolId: string, args: Record<string, unknown>, ctx: ToolContext): Promise<void> {
+const canonical = (v: unknown): string =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? `{${Object.keys(v).sort().map((key) => `${JSON.stringify(key)}:${canonical((v as Record<string, unknown>)[key])}`).join(",")}}`
+    : JSON.stringify(v) ?? "null";
+
+/**
+ * Host input at "operate-with-approval" when the gate did not already ask (no ToolContext.approvalId): asks the
+ * person once per identical call, remembers task / always-for-agent answers, and waits at most approvalWaitMs.
+ */
+async function hostApproval(k: Toolkit, toolId: string, args: Record<string, unknown>, ctx: ToolContext): Promise<string | undefined> {
   const granted = k.hostApprovals.get(ctx.agent.id);
-  if (granted && (granted.scope === "always-for-agent" || (granted.taskId !== undefined && granted.taskId === ctx.taskId))) return;
+  if (granted && (granted.scope === "always-for-agent" || (granted.taskId !== undefined && granted.taskId === ctx.taskId))) return undefined;
   if (!k.approvals) throw new Error("operating the user's PC needs approval, but no approval service is connected");
-  const lang = ctx.agent.language;
-  const vars = { agent: ctx.agent.name, tool: toolId, input: JSON.stringify(args).slice(0, 300) };
-  const req = k.approvals.request({
-    agentId: ctx.agent.id,
-    runId: ctx.runId,
-    ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
-    kind: "tool-call",
-    title: t(lang, "hostApproval.title", vars),
-    explanation: t(lang, "hostApproval.explanation", vars),
-    payload: { toolId, input: args },
-  });
-  const decided = await k.approvals.waitFor(req.id, ctx.signal);
+  const key = `${ctx.agent.id}\n${toolId}\n${canonical(args)}`;
+  const openId = k.pendingHostApprovals.get(key);
+  let approval: Approval | undefined = openId ? k.approvals.get(openId) : undefined;
+  if (!approval || (approval.status !== "pending" && approval.status !== "approved")) {
+    const lang = ctx.agent.language;
+    const vars = { agent: ctx.agent.name, tool: toolId, input: JSON.stringify(args).slice(0, 300) };
+    approval = k.approvals.request({
+      agentId: ctx.agent.id,
+      runId: ctx.runId,
+      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+      kind: "tool-call",
+      title: t(lang, "hostApproval.title", vars),
+      explanation: t(lang, "hostApproval.explanation", vars),
+      payload: { toolId, input: args },
+    });
+    k.pendingHostApprovals.set(key, approval.id);
+  }
+  let decided = approval;
+  if (decided.status === "pending") {
+    const timeout = AbortSignal.timeout(k.cfg.host.approvalWaitMs);
+    try {
+      decided = await k.approvals.waitFor(approval.id, ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout);
+    } catch (err) {
+      if (timeout.aborted && !ctx.signal?.aborted) {
+        throw new Error("the user has not answered the approval to operate their PC yet; it stays open: call this tool again later with the same input");
+      }
+      throw err;
+    }
+  }
+  k.pendingHostApprovals.delete(key);
   if (decided.status !== "approved") throw new Error("the user did not approve operating their PC");
   if (decided.scope === "always-for-agent") k.hostApprovals.set(ctx.agent.id, { scope: "always-for-agent" });
   else if (decided.scope === "task" && ctx.taskId) k.hostApprovals.set(ctx.agent.id, { scope: "task", taskId: ctx.taskId });
+  return decided.id;
 }
 
 /** Driver results: text parts joined, images saved in the workspace (models get a path, not base64). */
-async function hostResult(r: McpToolResult, workspace: string): Promise<unknown> {
+function hostResult(k: Toolkit, r: McpToolResult, workspace: string): unknown {
   const texts: string[] = [];
   const images: { path: string; mime: string }[] = [];
   for (const part of r.content ?? []) {
     if (part.type === "text" && typeof part["text"] === "string") texts.push(part["text"] as string);
     if (part.type === "image" && typeof part["data"] === "string") {
       const mime = typeof part["mimeType"] === "string" ? (part["mimeType"] as string) : "image/png";
-      const file = join(workspace, "screenshots", `host-${new Date().toISOString().replace(/[:.]/g, "-")}.${mime.includes("jpeg") ? "jpg" : "png"}`);
-      mkdirSync(dirname(file), { recursive: true });
-      await writeFile(file, Buffer.from(part["data"] as string, "base64"));
+      const file = screenshotPath(workspace, k.clock(), "host-", mime.includes("jpeg") ? "jpg" : "png");
+      writeFileSync(file, Buffer.from(part["data"] as string, "base64"));
       images.push({ path: file, mime });
     }
   }
+  if (images.length > 0) pruneScreenshots(workspace, k.cfg.files.keepScreenshots);
   if (r.isError) throw new Error(texts.join("\n") || "the desktop driver refused the action");
   return { text: texts.join("\n"), images, ...(r.structuredContent ? { data: r.structuredContent } : {}) };
 }

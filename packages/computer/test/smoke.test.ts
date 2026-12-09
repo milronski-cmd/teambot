@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findBrowser } from "../src/browser/detect.ts";
+import { createPlaywrightLauncher } from "../src/browser/launcher.ts";
 import { createComputerService } from "../src/service.ts";
 import type { ComputerServiceExt } from "../src/types.ts";
 import { agent, cookie, ctxFor, eventBus, FakeVault, login, tempHome } from "./fakes.ts";
@@ -9,7 +10,9 @@ import { agent, cookie, ctxFor, eventBus, FakeVault, login, tempHome } from "./f
 /**
  * The one test that starts a real browser (installed Chrome/Edge/Chromium, headless), against a
  * page served on loopback. Skips when no browser is installed or TEAMBOT_SKIP_BROWSER_SMOKE is set.
+ * All non-loopback traffic goes to a dead proxy, so nothing (also not Chrome's own services) reaches the network.
  */
+const OFFLINE = ["--proxy-server=http://127.0.0.1:9"];
 const browser = process.env["TEAMBOT_SKIP_BROWSER_SMOKE"] ? undefined : findBrowser();
 
 describe.skipIf(!browser)("real browser smoke test", () => {
@@ -19,10 +22,12 @@ describe.skipIf(!browser)("real browser smoke test", () => {
   let svc: ComputerServiceExt;
   const vault = new FakeVault();
   const userAgents: string[] = [];
+  const brands: string[] = [];
 
   beforeAll(async () => {
     server = createServer((req, res) => {
       userAgents.push(req.headers["user-agent"] ?? "");
+      if (req.headers["sec-ch-ua"]) brands.push(String(req.headers["sec-ch-ua"]));
       res.setHeader("content-type", "text/html");
       if (req.url?.startsWith("/done")) return res.end(`<title>Done</title><p>cookie=${req.headers.cookie ?? ""}</p>`);
       res.end(`<title>Form</title><form action="/done"><input aria-label="Name" name="n"><button>Send</button></form>`);
@@ -32,7 +37,15 @@ describe.skipIf(!browser)("real browser smoke test", () => {
     home = tempHome();
     vault.list = [login("lg_local", { allowedAgentIds: ["agt_smoke"], status: "ok", sites: ["127.0.0.1"] })];
     await vault.setSecret("lg_local", { storageState: JSON.stringify({ cookies: [cookie("sid", "127.0.0.1", Math.floor(Date.now() / 1000) + 3600, "abc")].map((c) => ({ ...c, secure: false })), origins: [] }) });
-    svc = createComputerService({ events: eventBus().bus, vault, hostDriver: null, log: () => {}, config: { home: home.dir, idleMs: 0 } });
+    svc = createComputerService({
+      events: eventBus().bus,
+      vault,
+      launcher: createPlaywrightLauncher({ extraArgs: OFFLINE }),
+      hostDriver: null,
+      idleProbe: null,
+      log: () => {},
+      config: { home: home.dir, idleMs: 0 },
+    });
   });
 
   afterAll(async () => {
@@ -58,10 +71,17 @@ describe.skipIf(!browser)("real browser smoke test", () => {
     expect(text.url).toContain("/done?n=TeamBot");
     expect(text.text).toContain("sid=abc");
     expect(userAgents.every((ua) => ua.includes("Chrome/") && !ua.includes("Headless"))).toBe(true);
-    const frames = svc.screencast("agt_smoke")[Symbol.asyncIterator]();
+    expect(brands.length).toBeGreaterThan(0);
+    expect(brands.every((b) => /Chrom|Edge/.test(b) && !b.includes("Headless"))).toBe(true);
+    await expect(tool("browser_navigate").handler({ url: "https://teambot-smoke.example/" }, ctxFor(a))).rejects.toThrow(/ERR_PROXY_CONNECTION_FAILED/);
+    await tool("browser_navigate").handler({ url: base }, ctxFor(a));
+    const ac = new AbortController();
+    const frames = svc.screencast("agt_smoke", ac.signal)[Symbol.asyncIterator]();
     const frame = await Promise.race([frames.next(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 10_000))]);
     expect(frame?.value?.data.length).toBeGreaterThan(100);
-    await frames.return?.();
+    expect(frame?.value?.mime).toBe("image/jpeg");
+    ac.abort();
+    expect((await frames.next()).done).toBe(true);
     await svc.release("agt_smoke");
     expect(svc.sessions()).toEqual([]);
   }, 90_000);

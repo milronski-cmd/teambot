@@ -52,36 +52,37 @@ export function chromeArgs(opts: Pick<LaunchOptions, "exposeCdp" | "identity">):
   return args;
 }
 
-export function createPlaywrightLauncher(): BrowserLauncher {
+/** extraArgs: more Chrome switches for every launch (e.g. a proxy that keeps a test off the network). */
+export function createPlaywrightLauncher(opts: { extraArgs?: string[] } = {}): BrowserLauncher {
   return {
     async version(executablePath) {
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ executablePath, headless: true });
+      const browser = await chromium.launch({ executablePath, headless: true, args: opts.extraArgs ?? [] });
       try {
         return browser.version();
       } finally {
         await browser.close();
       }
     },
-    async launch(opts) {
+    async launch(o) {
       const { chromium } = await import("playwright-core");
-      mkdirSync(opts.userDataDir, { recursive: true });
-      rmSync(join(opts.userDataDir, "DevToolsActivePort"), { force: true });
-      const context = await chromium.launchPersistentContext(opts.userDataDir, {
-        executablePath: opts.executablePath,
-        headless: opts.headless,
-        args: chromeArgs(opts),
+      mkdirSync(o.userDataDir, { recursive: true });
+      rmSync(join(o.userDataDir, "DevToolsActivePort"), { force: true });
+      const context = await chromium.launchPersistentContext(o.userDataDir, {
+        executablePath: o.executablePath,
+        headless: o.headless,
+        args: [...chromeArgs(o), ...(opts.extraArgs ?? [])],
         ignoreDefaultArgs: ["--enable-automation"],
-        userAgent: opts.identity.userAgent,
-        locale: opts.identity.locale,
-        timezoneId: opts.identity.timezoneId,
-        viewport: opts.identity.viewport,
+        userAgent: o.identity.userAgent,
+        locale: o.identity.locale,
+        timezoneId: o.identity.timezoneId,
+        viewport: o.identity.viewport,
         handleSIGINT: false,
         handleSIGTERM: false,
         handleSIGHUP: false,
       });
       const closed = new Promise<void>((resolve) => context.once("close", () => resolve()));
-      const cdpUrl = opts.exposeCdp ? await readDevToolsPort(opts.userDataDir) : undefined;
+      const cdpUrl = o.exposeCdp ? await readDevToolsPort(o.userDataDir) : undefined;
       return {
         context,
         ...(cdpUrl ? { cdpUrl } : {}),

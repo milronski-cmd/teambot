@@ -1,17 +1,11 @@
+import type { HostControl } from "@teambot/contracts";
 import { KeyedMutex, sleep } from "../util/sync.ts";
 
-export interface HostControlState {
-  agentId?: string;
-  state: "free" | "in-use" | "waiting-for-idle";
-  since?: string;
-  queue: string[];
-  /** Set after an emergency stop: host input stays blocked until then (or until the user allows it). */
-  stoppedUntil?: string;
-}
-
-export interface HostControlOptions {
+export interface HostControllerOptions {
   /** Milliseconds since the user's last input; undefined = unknown (treated as not idle). */
   userIdleMs: () => Promise<number | undefined>;
+  /** Why mouse and keyboard may not be taken at all right now (no desktop presence, locked PC); undefined = may. */
+  inputBlocked?: () => string | undefined;
   /** The user must have been idle this long before an agent takes mouse and keyboard. */
   requiredIdleMs: number;
   pollMs: number;
@@ -23,7 +17,8 @@ export interface HostControlOptions {
   ownInputGraceMs?: number;
   stopMs?: number;
   now?: () => number;
-  onChange?: (s: HostControlState) => void;
+  /** Called with the new state on every change (holder, phase, queue, stop); never twice for the same state. */
+  onChange?: (s: HostControl) => void;
 }
 
 const HOST = "host";
@@ -32,8 +27,8 @@ const HOST = "host";
  * The user's own screen: one agent at a time at mouse and keyboard (the rest queue), and only
  * while the user is away or has said "go ahead". Reading the screen needs the hold but no idle user.
  */
-export class HostControl {
-  private o: HostControlOptions;
+export class HostController {
+  private o: HostControllerOptions;
   private mutex = new KeyedMutex();
   private phase: "in-use" | "waiting-for-idle" = "in-use";
   private since: number | undefined;
@@ -41,11 +36,13 @@ export class HostControl {
   private allowUntil = 0;
   private stoppedUntil = 0;
   private holdTimer: ReturnType<typeof setTimeout> | undefined;
+  private stopTimer: ReturnType<typeof setTimeout> | undefined;
   /** Host actions of the holder still running; the hold only starts to lapse when none are. */
   private running = 0;
   private aborts = new Map<string, AbortController>();
+  private published = "";
 
-  constructor(o: HostControlOptions) {
+  constructor(o: HostControllerOptions) {
     this.o = o;
   }
 
@@ -53,9 +50,9 @@ export class HostControl {
     return this.o.now?.() ?? Date.now();
   }
 
-  state(): HostControlState {
+  state(): HostControl {
     const holder = this.mutex.holder(HOST);
-    const s: HostControlState = holder
+    const s: HostControl = holder
       ? { agentId: holder, state: this.phase, queue: this.mutex.waiting(HOST) }
       : { state: "free", queue: this.mutex.waiting(HOST) };
     if (holder && this.since !== undefined) s.since = new Date(this.since).toISOString();
@@ -64,14 +61,20 @@ export class HostControl {
   }
 
   private changed(): void {
-    this.o.onChange?.(this.state());
+    const s = this.state();
+    const key = JSON.stringify(s);
+    if (key === this.published) return;
+    this.published = key;
+    this.o.onChange?.(s);
   }
 
   /** The user said "take over now" (or lifted an emergency stop) for this long. */
-  allowNow(ms = 10 * 60_000): void {
+  allowNow(ms = 10 * 60_000): HostControl {
     this.allowUntil = this.now() + ms;
     this.stoppedUntil = 0;
+    this.clearStopTimer();
     this.changed();
+    return this.state();
   }
 
   private async userIsAway(): Promise<boolean> {
@@ -85,18 +88,34 @@ export class HostControl {
     return idle >= this.o.requiredIdleMs;
   }
 
+  private stopped(): Error | undefined {
+    return this.stoppedUntil > this.now() ? new Error("host control was stopped by the user") : undefined;
+  }
+
   /**
    * Waits for (and takes) the host for `agentId`. With `input`, also waits until the user is away.
-   * Throws when stopped, aborted, or the user stays active longer than maxWaitMs.
+   * Throws when stopped, aborted, input is blocked, or the user stays active longer than maxWaitMs.
    */
   async acquire(agentId: string, opts: { input: boolean; signal?: AbortSignal }): Promise<AbortSignal> {
-    if (this.stoppedUntil > this.now()) throw new Error("host control was stopped by the user");
+    const halted = this.stopped();
+    if (halted) throw halted;
+    if (opts.input) {
+      const why = this.o.inputBlocked?.();
+      if (why) throw new Error(why);
+    }
     const ac = this.aborts.get(agentId) ?? new AbortController();
     this.aborts.set(agentId, ac);
     const signal = opts.signal ? AbortSignal.any([opts.signal, ac.signal]) : ac.signal;
     if (this.mutex.holder(HOST) !== agentId) {
-      this.changed();
-      await this.mutex.lock(HOST, agentId, signal);
+      const locked = this.mutex.lock(HOST, agentId, signal);
+      if (this.mutex.holder(HOST) !== agentId) this.changed();
+      try {
+        await locked;
+      } catch (err) {
+        if (this.mutex.holder(HOST) !== agentId) this.aborts.delete(agentId);
+        this.changed();
+        throw err;
+      }
       this.since = this.now();
       this.lastAgentInputAt = 0;
       this.phase = "in-use";
@@ -107,8 +126,12 @@ export class HostControl {
     if (opts.input) {
       const until = this.now() + this.o.maxWaitMs;
       try {
-        while (!(await this.userIsAway())) {
-          if (this.stoppedUntil > this.now()) throw new Error("host control was stopped by the user");
+        for (;;) {
+          const halt = this.stopped();
+          if (halt) throw halt;
+          const why = this.o.inputBlocked?.();
+          if (why) throw new Error(why);
+          if (await this.userIsAway()) break;
           if (this.phase !== "waiting-for-idle") {
             this.phase = "waiting-for-idle";
             this.changed();
@@ -121,7 +144,7 @@ export class HostControl {
         throw err;
       }
     }
-    if (this.phase !== "in-use") this.phase = "in-use";
+    this.phase = "in-use";
     this.changed();
     return signal;
   }
@@ -142,9 +165,17 @@ export class HostControl {
     this.holdTimer = undefined;
   }
 
+  private clearStopTimer(): void {
+    if (this.stopTimer) clearTimeout(this.stopTimer);
+    this.stopTimer = undefined;
+  }
+
   release(agentId: string): void {
+    if (this.mutex.holder(HOST) !== agentId) {
+      this.aborts.delete(agentId);
+      return;
+    }
     this.aborts.delete(agentId);
-    if (this.mutex.holder(HOST) !== agentId) return;
     this.clearHold();
     this.mutex.unlock(HOST, agentId);
     this.running = 0;
@@ -156,14 +187,36 @@ export class HostControl {
   }
 
   /** Emergency stop: aborts every agent's host work and blocks host input for a while. */
-  stop(): void {
-    this.stoppedUntil = this.now() + (this.o.stopMs ?? 30 * 60_000);
+  stop(): HostControl {
+    const ms = this.o.stopMs ?? 30 * 60_000;
+    this.stoppedUntil = this.now() + ms;
     this.allowUntil = 0;
     for (const [, ac] of this.aborts) ac.abort(new Error("host control was stopped by the user"));
     this.aborts.clear();
     const holder = this.mutex.holder(HOST);
     if (holder) this.mutex.unlock(HOST, holder);
     this.clearHold();
+    this.running = 0;
+    this.since = undefined;
+    this.clearStopTimer();
+    // The block lapses by itself; tell watchers when it does.
+    this.stopTimer = setTimeout(() => {
+      this.stopTimer = undefined;
+      this.changed();
+    }, ms + 10);
+    this.stopTimer.unref?.();
+    this.changed();
+    return this.state();
+  }
+
+  /** Shutdown: ends every agent's host work and frees the PC, without the emergency-stop block. */
+  dispose(): void {
+    for (const [, ac] of this.aborts) ac.abort(new Error("TeamBot is shutting down"));
+    this.aborts.clear();
+    const holder = this.mutex.holder(HOST);
+    if (holder) this.mutex.unlock(HOST, holder);
+    this.clearHold();
+    this.clearStopTimer();
     this.running = 0;
     this.since = undefined;
     this.changed();

@@ -1,15 +1,8 @@
 import type { BrowserContext, Page } from "playwright-core";
+import type { Frame } from "@teambot/contracts";
 import { LatestQueue } from "../util/sync.ts";
 import type { BrowserLauncher, LaunchedBrowser } from "./launcher.ts";
 import type { BrowserIdentity } from "./identity.ts";
-
-export interface Frame {
-  data: Buffer;
-  mime: "image/jpeg";
-  width: number;
-  height: number;
-  at: number;
-}
 
 export type SlotState = "starting" | "ready" | "busy" | "sleeping" | "stopped" | "error";
 
@@ -23,6 +16,8 @@ export interface SlotOptions {
   launcher: BrowserLauncher;
   browser: () => Promise<{ executablePath: string; identity: BrowserIdentity }>;
   now?: () => number;
+  /** Runs before every launch (ends browsers a crashed engine left on the profile). */
+  beforeLaunch?: () => Promise<void>;
   /** Runs after every (re)launch, before the browser is handed out (logins, site policy). */
   onLaunched?: (context: BrowserContext) => Promise<void>;
   /** Runs before an idle or release close while the browser is still there (session write-back). */
@@ -118,6 +113,7 @@ export class BrowserSlot {
     this.setState("starting");
     this.launching = (async () => {
       const { executablePath, identity } = await this.o.browser();
+      await this.o.beforeLaunch?.();
       const launched = await this.o.launcher.launch({
         userDataDir: this.profileDir,
         executablePath,
@@ -257,15 +253,22 @@ export class BrowserSlot {
     }
   }
 
-  /** Live view: JPEG frames of the active tab. Watching never starts a sleeping computer. */
-  screencast(): AsyncIterable<Frame> {
+  /** Live view: JPEG frames of the active tab until `signal` aborts. Watching never starts a sleeping computer. */
+  screencast(signal?: AbortSignal): AsyncIterable<Frame> {
+    const onAbort = () => queue.close();
     const queue: LatestQueue<Frame> = new LatestQueue<Frame>(2, () => {
+      signal?.removeEventListener("abort", onAbort);
       this.viewers.delete(queue);
       if (this.viewers.size === 0) {
         void this.stopCast();
         this.armIdle();
       }
     });
+    if (signal?.aborted) {
+      queue.close();
+      return queue;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
     this.viewers.add(queue);
     if (this.browser && this.viewers.size === 1) void this.restartCast();
     return queue;

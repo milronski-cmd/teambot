@@ -7,7 +7,7 @@ export type BrowserProduct = "chrome" | "msedge" | "chromium";
 export interface FoundBrowser {
   product: BrowserProduct;
   executablePath: string;
-  source: "env" | "installed" | "downloaded";
+  source: "configured" | "installed" | "downloaded";
 }
 
 export interface DetectEnv {
@@ -16,9 +16,11 @@ export interface DetectEnv {
   home: string;
   exists: (p: string) => boolean;
   list: (dir: string) => string[];
+  /** Browser executable chosen in the configuration (ComputerConfig.browserPath); wins when it exists. */
+  override?: string;
 }
 
-const defaultEnv = (): DetectEnv => ({
+export const defaultDetectEnv = (): DetectEnv => ({
   platform: process.platform,
   env: process.env,
   home: homedir(),
@@ -70,13 +72,13 @@ function downloadedCandidates(d: DetectEnv): string[] {
 }
 
 /**
- * Finds the browser for agent computers: TEAMBOT_BROWSER_PATH, then installed Chrome, then Edge,
+ * Finds the browser for agent computers: the configured path, then installed Chrome, then Edge,
  * then a Chromium downloaded by playwright. Always the same executable for agents and the login
  * station, so their identity matches.
  */
-export function findBrowser(d: DetectEnv = defaultEnv()): FoundBrowser | undefined {
-  const override = d.env["TEAMBOT_BROWSER_PATH"];
-  if (override && d.exists(override)) return { product: productOf(override), executablePath: override, source: "env" };
+export function findBrowser(d: DetectEnv = defaultDetectEnv()): FoundBrowser | undefined {
+  const override = d.override;
+  if (override && d.exists(override)) return { product: productOf(override), executablePath: override, source: "configured" };
   for (const p of installedCandidates(d)) if (d.exists(p)) return { product: productOf(p), executablePath: p, source: "installed" };
   for (const p of downloadedCandidates(d)) if (d.exists(p)) return { product: "chromium", executablePath: p, source: "downloaded" };
   return undefined;
