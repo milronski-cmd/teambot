@@ -92,6 +92,10 @@ describe("labels", () => {
     expect(modelName("anthropic:claude-sonnet-5-5", {})).toMatchObject({ provider: "Anthropic", model: "claude-sonnet-5-5" });
     expect(modelName("cli:claude-code", { providers: [{ id: "cli:claude-code", label: "Claude Code (abonnement)" }] as never })).toEqual({ provider: "Claude Code (abonnement)", ref: "cli:claude-code" });
     expect(modelName("cli:codex", {})).toEqual({ provider: "Codex", ref: "cli:codex" });
+    const cli = [{ id: "cli:claude-code", label: "Claude Code" }] as never;
+    expect(modelName("cli:claude-code/haiku", { providers: cli })).toEqual({ provider: "Claude Code", model: "Haiku", ref: "cli:claude-code/haiku" });
+    expect(modelName("cli:claude-code/claude-sonnet-4-5", {})).toEqual({ provider: "Claude Code", model: "claude-sonnet-4-5", ref: "cli:claude-code/claude-sonnet-4-5" });
+    expect(modelName("role:act", { routing: { act: { primary: "cli:claude-code/haiku", fallback: [], pauseInsteadOfWeakerFallback: false } } })).toMatchObject({ provider: "Claude Code", model: "Haiku", role: "act" });
     expect(modelName("openai-compatible:nas#qwen3", { providerLabels: { "openai-compatible": "llama.cpp op de NAS" } })).toMatchObject({ provider: "llama.cpp op de NAS", model: "qwen3" });
   });
 });

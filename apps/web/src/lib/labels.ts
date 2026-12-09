@@ -54,6 +54,9 @@ export function serviceLabel(service: string, loginLabel?: string): string | und
 /** Subscription CLIs run through a driver ("cli:claude-code"): the driver is the model people know. */
 const KNOWN_DRIVERS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 
+/** The CLI's own model after the driver ("cli:claude-code/haiku"): an alias reads as a name ("Haiku"), a full id stays. */
+const cliModelLabel = (sub: string) => (/^[a-z]+$/.test(sub) ? sub.charAt(0).toUpperCase() + sub.slice(1) : sub);
+
 export interface ModelName {
   /** Provider label ("Anthropic", the name of the person's own endpoint). */
   provider?: string;
@@ -81,8 +84,11 @@ export function modelName(ref: string, ctx: { routing?: Partial<Record<ModelRole
   let model = target.slice(i + 1);
   if (providerId === "openai-compatible" && model.includes("#")) model = model.slice(model.indexOf("#") + 1);
   if (providerId === "cli" || providerId === "acp") {
-    const driver = ctx.providers?.find((p) => p.id === target)?.label ?? KNOWN_DRIVERS[model] ?? humanize(model);
-    return { provider: driver, ref, ...(role ? { role } : {}) };
+    const slash = model.indexOf("/");
+    const driverId = slash < 0 ? model : model.slice(0, slash);
+    const sub = slash < 0 ? "" : model.slice(slash + 1).trim();
+    const driver = ctx.providers?.find((p) => p.id === `${providerId}:${driverId}`)?.label ?? KNOWN_DRIVERS[driverId] ?? humanize(driverId);
+    return { provider: driver, ...(sub ? { model: cliModelLabel(sub) } : {}), ref, ...(role ? { role } : {}) };
   }
   const status = ctx.providers?.find((p) => p.id === providerId);
   const provider = ctx.providerLabels?.[providerId] ?? status?.label ?? KNOWN_PROVIDERS[providerId] ?? humanize(providerId);
