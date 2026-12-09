@@ -122,7 +122,7 @@ function resetToIso(v: string | undefined, now: number): string | undefined {
   return undefined;
 }
 
-type Window = ProviderStatus["usageWindows"][number];
+export type Window = ProviderStatus["usageWindows"][number];
 
 /** Rate-limit windows from Anthropic (anthropic-ratelimit-*), OpenAI/xAI/OpenRouter (x-ratelimit-*) headers. */
 export function windowsFromHeaders(headers: Record<string, string | undefined>, now = Date.now()): Window[] {
@@ -145,9 +145,18 @@ export function windowsFromHeaders(headers: Record<string, string | undefined>, 
   return out;
 }
 
-interface Bench {
+export interface Bench {
   until: number;
   kind: FailureKind;
+  /** Set on model benches: the provider the model belongs to. */
+  provider?: string;
+}
+
+/** The last verdict on a provider key: a successful call or probe (ok) or a 401/403 (rejected). */
+export interface KeyVerdict {
+  keyHash: string;
+  ok: boolean;
+  at: number;
 }
 
 const DEFAULT_BENCH_MS: Partial<Record<FailureKind, number>> = {
@@ -156,51 +165,122 @@ const DEFAULT_BENCH_MS: Partial<Record<FailureKind, number>> = {
   timeout: 30_000,
   network: 15_000,
   "not-found": 10 * 60_000,
-  auth: 5 * 60_000,
 };
 
 /**
- * In-memory circuit breaker per model ref (rate limits, 5xx, timeouts, rejected keys) and per provider (network).
- * Benched candidates are skipped until their wait passes, so a limited model is not hammered.
+ * A rejected key is retried after this long even when it did not change (a transient 401/403 heals); a changed key
+ * is tried at once.
+ */
+export const AUTH_RETRY_MS = 60 * 60_000;
+
+/** What survives a restart (no key verdicts: they hold key hashes and must not outlive the process). */
+export interface HealthSnapshot {
+  models: [string, Bench][];
+  providers: [string, Bench][];
+  windows: [string, Window[]][];
+}
+
+export interface HealthStore {
+  load(): HealthSnapshot | undefined;
+  save(snapshot: HealthSnapshot): void;
+}
+
+const isBench = (v: unknown): v is Bench =>
+  typeof v === "object" && v !== null && typeof (v as Bench).until === "number" && typeof (v as Bench).kind === "string";
+const isWindow = (v: unknown): v is Window =>
+  typeof v === "object" && v !== null && typeof (v as Window).name === "string" && typeof (v as Window).usedFraction === "number";
+
+function entries<T>(v: unknown, ok: (x: unknown) => x is T): [string, T][] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((e): e is [string, T] => Array.isArray(e) && typeof e[0] === "string" && ok(e[1]));
+}
+
+/**
+ * Circuit breaker per model ref (rate limits, 5xx, timeouts, unknown models) and per provider (network, rejected
+ * key). Benched candidates are skipped until their wait passes, so a limited model is not hammered. A rejected key
+ * benches its provider until the key changes (compared by hash) or AUTH_RETRY_MS has passed.
  */
 export class HealthBook {
   private models = new Map<string, Bench>();
   private providers = new Map<string, Bench>();
-  private windows = new Map<string, { at: number; windows: Window[] }>();
-  private lastError = new Map<string, { kind: FailureKind; at: number }>();
+  private windows = new Map<string, Window[]>();
+  private keys = new Map<string, KeyVerdict>();
   private now: () => number;
+  private store: HealthStore | undefined;
 
-  constructor(now: () => number) {
+  constructor(now: () => number, store?: HealthStore) {
     this.now = now;
+    this.store = store;
+    const snap = store?.load();
+    if (!snap) return;
+    const t = now();
+    for (const [k, b] of entries(snap.models, isBench)) if (b.until > t) this.models.set(k, b);
+    for (const [k, b] of entries(snap.providers, isBench)) if (b.until > t) this.providers.set(k, b);
+    for (const [k, w] of entries(snap.windows, (x): x is Window[] => Array.isArray(x) && x.every(isWindow))) this.windows.set(k, w);
+  }
+
+  private persist(): void {
+    if (!this.store) return;
+    const t = this.now();
+    const live = (m: Map<string, Bench>) => [...m].filter(([, b]) => b.until > t);
+    this.store.save({ models: live(this.models), providers: live(this.providers), windows: [...this.windows].filter(([k]) => this.usageWindows(k).length > 0) });
   }
 
   /** Returns the bench end (ms) or undefined when the failure does not bench. */
-  recordFailure(model: string, provider: string, c: Classified): number | undefined {
+  recordFailure(model: string, provider: string, c: Classified, keyHash: string): number | undefined {
     const t = this.now();
-    this.lastError.set(provider, { kind: c.kind, at: t });
     if (c.headers) this.recordHeaders(provider, c.headers);
+    if (c.kind === "auth") {
+      this.keys.set(provider, { keyHash, ok: false, at: t });
+      this.persist();
+      return t + AUTH_RETRY_MS;
+    }
     const wait = c.retryAfterMs ?? DEFAULT_BENCH_MS[c.kind];
-    if (wait === undefined) return undefined;
+    if (wait === undefined) {
+      this.persist();
+      return undefined;
+    }
     const bench = { until: t + wait, kind: c.kind };
     if (c.kind === "network") this.providers.set(provider, bench);
-    else this.models.set(model, bench);
+    else this.models.set(model, { ...bench, provider });
+    this.persist();
     return bench.until;
   }
 
-  recordSuccess(model: string, provider: string, headers?: Record<string, string>): void {
+  recordSuccess(model: string, provider: string, keyHash: string, headers?: Record<string, string>): void {
     this.models.delete(model);
     this.providers.delete(provider);
-    this.lastError.delete(provider);
+    this.keys.set(provider, { keyHash, ok: true, at: this.now() });
     if (headers) this.recordHeaders(provider, headers);
+    this.persist();
+  }
+
+  /** A probe (status) reached the provider: a 2xx or a 401/403 says whether the key works. */
+  recordKeyCheck(provider: string, keyHash: string, ok: boolean): void {
+    this.keys.set(provider, { keyHash, ok, at: this.now() });
+    if (ok) this.providers.delete(provider);
+  }
+
+  /** The verdict on this key; a verdict on another key (the key changed) is dropped, which lifts its bench. */
+  keyVerdict(provider: string, keyHash: string): KeyVerdict | undefined {
+    const v = this.keys.get(provider);
+    if (v && v.keyHash !== keyHash) {
+      this.keys.delete(provider);
+      return undefined;
+    }
+    return v;
   }
 
   private recordHeaders(provider: string, headers: Record<string, string>): void {
     const w = windowsFromHeaders(headers, this.now());
-    if (w.length > 0) this.windows.set(provider, { at: this.now(), windows: w });
+    if (w.length > 0) this.windows.set(provider, w);
   }
 
-  benched(model: string, provider: string): Bench | undefined {
+  /** Why this candidate must be skipped right now, if it must. */
+  benched(model: string, provider: string, keyHash: string): Bench | undefined {
     const t = this.now();
+    const v = this.keyVerdict(provider, keyHash);
+    if (v && !v.ok && v.at + AUTH_RETRY_MS > t) return { kind: "auth", until: v.at + AUTH_RETRY_MS };
     for (const [map, key] of [[this.providers, provider], [this.models, model]] as const) {
       const b = map.get(key);
       if (b && b.until > t) return b;
@@ -209,12 +289,14 @@ export class HealthBook {
     return undefined;
   }
 
-  providerBench(provider: string): Bench | undefined {
+  /** The longest running bench of the provider or any of its models (network, rate limit, outage). */
+  providerBench(provider: string): (Bench & { model?: string }) | undefined {
+    const t = this.now();
     const b = this.providers.get(provider);
-    if (b && b.until > this.now()) return b;
-    let latest: Bench | undefined;
+    if (b && b.until > t) return b;
+    let latest: (Bench & { model?: string }) | undefined;
     for (const [model, mb] of this.models) {
-      if (model.startsWith(`${provider}:`) && mb.until > this.now() && (!latest || mb.until > latest.until)) latest = mb;
+      if (mb.provider === provider && mb.until > t && (!latest || mb.until > latest.until)) latest = { until: mb.until, kind: mb.kind, model };
     }
     return latest;
   }
@@ -222,10 +304,6 @@ export class HealthBook {
   /** Windows whose reset time has passed are dropped: their used fraction no longer holds. */
   usageWindows(provider: string): Window[] {
     const t = this.now();
-    return (this.windows.get(provider)?.windows ?? []).filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > t);
-  }
-
-  lastFailure(provider: string): FailureKind | undefined {
-    return this.lastError.get(provider)?.kind;
+    return (this.windows.get(provider) ?? []).filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > t);
   }
 }

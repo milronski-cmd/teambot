@@ -10,7 +10,8 @@ import {
   isPausedForModel,
   toolNameFor,
 } from "../src/index.ts";
-import { apiError, collect, fakeBudget, gatewayWith, memoryBus, scripted, textParts, user } from "./helpers.ts";
+import { modelErrorCode } from "@teambot/contracts";
+import { apiError, collect, fakeBudget, gatewayWith, manualClock, memoryBus, scripted, textParts, user } from "./helpers.ts";
 
 const SONNET = "anthropic:claude-sonnet-5";
 const GPT = "openai:gpt-5.4";
@@ -99,8 +100,8 @@ describe("fallback chain", () => {
     const { bus, events } = memoryBus();
     const sonnet = scripted(SONNET, [apiError(429, { "retry-after": "30" })]);
     const gpt = scripted(GPT, [textParts("fallback antwoord")]);
-    let t = 1_000_000;
-    const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }), { events: bus, now: () => t });
+    const clock = manualClock();
+    const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }), { events: bus, now: clock.now });
     const out = await gw.generate({ messages: [user("x")], agentId: "agt_test1", runId: "run_test1" });
     expect(out).toMatchObject({ text: "fallback antwoord", model: GPT });
     const notice = events.find((e) => e.type === "system");
@@ -110,7 +111,7 @@ describe("fallback chain", () => {
     expect(sonnet.calls).toBe(1);
     expect(await gw.resolve("act")).toBe(GPT);
 
-    t += 31_000;
+    clock.advance(31_000);
     expect(await gw.resolve("act")).toBe(SONNET);
   });
 
@@ -136,12 +137,15 @@ describe("fallback chain", () => {
     expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
   });
 
-  test("an unrecognised provider error object is thrown as an Error with the provider's message", async () => {
+  test("an unrecognised provider error object does not fall back and keeps the provider's message", async () => {
     const sonnet = scripted(SONNET, [[{ type: "stream-start", warnings: [] }, { type: "error", error: { message: "something odd", type: "mystery" } }]]);
-    const { gw } = gatewayWith({ [SONNET]: sonnet }, routing({ act: choice(SONNET) }));
+    const gpt = scripted(GPT, [textParts("ok")]);
+    const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }));
     const err = await gw.generate({ messages: [user("x")] }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toBe("something odd");
+    expect(modelErrorCode(err)).toBe("model-unavailable");
+    expect((err as ModelUnavailableError).failures).toEqual([{ model: SONNET, kind: "unknown", message: "something odd" }]);
+    expect(((err as Error).cause as Error).message).toBe("something odd");
+    expect(gpt.calls).toBe(0);
   });
 
   test("a timeout before the first chunk falls back", async () => {
@@ -159,15 +163,16 @@ describe("fallback chain", () => {
     const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }), { events: bus });
     for (let i = 0; i < 3; i++) expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
     expect(sonnet.calls).toBe(1);
-    expect(events.filter((e) => e.type === "system" && e.data.message.includes("(auth)")).length).toBe(1);
-    expect((await gw.status()).find((s) => s.id === "anthropic")).toMatchObject({ available: false, detail: "auth-failed" });
+    expect(events.filter((e) => e.type === "system" && e.data.message.includes("key was rejected")).length).toBe(1);
+    expect((await gw.status()).find((s) => s.id === "anthropic")).toMatchObject({ available: false, state: "auth-failed" });
   });
 
   test("a bad request does not fall back (it would fail or cost money elsewhere too)", async () => {
     const sonnet = scripted(SONNET, [apiError(400)]);
     const gpt = scripted(GPT, [textParts("ok")]);
     const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }));
-    await expect(gw.generate({ messages: [user("x")] })).rejects.toMatchObject({ statusCode: 400 });
+    const err = await gw.generate({ messages: [user("x")] }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "invalid-request", status: 400, model: SONNET, cause: { statusCode: 400 } });
     expect(gpt.calls).toBe(0);
   });
 
@@ -193,7 +198,7 @@ describe("fallback chain", () => {
       for await (const c of gw.stream({ messages: [user("x")] })) if (c.type === "text") seen.push(c.delta);
     })().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ModelStreamError);
-    expect(err).toMatchObject({ kind: "server" });
+    expect(err).toMatchObject({ code: "model-stream-error", kind: "server", model: SONNET });
     expect(seen).toEqual(["half an ans"]);
     expect(gpt.calls).toBe(0);
   });
@@ -227,6 +232,7 @@ describe("important work pauses instead of a weaker fallback", () => {
     const err = await gw.generate({ role: "plan", messages: [user("strategie")] }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PausedForModel);
     expect(isPausedForModel(err)).toBe(true);
+    expect(modelErrorCode(err)).toBe("paused-for-model");
     expect(err).toMatchObject({ model: SONNET, role: "plan", reason: "rate-limit" });
     expect((err as PausedForModel).retryAt).toBeDefined();
     expect(haiku.calls).toBe(0);
@@ -293,7 +299,9 @@ describe("drivers, budget, keys", () => {
     const sonnet = scripted(SONNET, [textParts("ok", { input: 100, output: 50 })]);
     const blocked = fakeBudget(false);
     const { gw: g1 } = gatewayWith({ [SONNET]: sonnet }, routing({ act: choice(SONNET) }), { budget: blocked });
-    await expect(g1.generate({ messages: [user("x")], agentId: "agt_test1" })).rejects.toBeInstanceOf(BudgetExceededError);
+    const refused = await g1.generate({ messages: [user("x")], agentId: "agt_test1" }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(BudgetExceededError);
+    expect(refused).toMatchObject({ code: "budget-exceeded", status: 429, model: SONNET, role: "act" });
     expect(sonnet.calls).toBe(0);
 
     const open = fakeBudget(true);

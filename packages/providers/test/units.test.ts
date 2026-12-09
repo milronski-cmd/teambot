@@ -55,7 +55,7 @@ describe("parseModelRef", () => {
 describe("pricing", () => {
   test("bundled list prices, cached input and dated price changes", () => {
     const p = priceFor(parseModelRef("anthropic:claude-opus-5"));
-    expect(p).toEqual({ inputPerMillion: 5, cachedInputPerMillion: 0.5, outputPerMillion: 25 });
+    expect(p).toEqual({ inputPerMillion: 5, cachedInputPerMillion: 0.5, cacheWritePerMillion: 6.25, outputPerMillion: 25 });
     expect(costUsd(p!, { inputTokens: 2_000_000, cachedInputTokens: 1_000_000, outputTokens: 1_000_000 })).toBeCloseTo(5 + 0.5 + 25);
     const argon = parseModelRef("google:gemini-4-argon");
     expect(priceFor(argon, {}, new Date("2026-11-15"))?.inputPerMillion).toBe(2);
@@ -122,7 +122,7 @@ describe("error classification and rate-limit headers", () => {
   test("a usage window is dropped once its reset time has passed", () => {
     let t = Date.parse("2026-12-08T12:00:00Z");
     const book = new HealthBook(() => t);
-    book.recordSuccess("openai:gpt-5.4", "openai", { "x-ratelimit-limit-requests": "10", "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "30s" });
+    book.recordSuccess("openai:gpt-5.4", "openai", "k", { "x-ratelimit-limit-requests": "10", "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "30s" });
     expect(book.usageWindows("openai")).toEqual([{ name: "requests", usedFraction: 1, resetsAt: "2026-12-08T12:00:30.000Z" }]);
     t += 31_000;
     expect(book.usageWindows("openai")).toEqual([]);
@@ -150,9 +150,9 @@ describe("prompt conversion", () => {
         { role: "assistant", parts: [{ type: "tool-call", callId: "c2", toolId: "web_fetch", input: {} }] },
         { role: "tool", parts: [{ type: "tool-result", callId: "c2", toolId: "web_fetch", output: "403 Forbidden", isError: true }] },
       ],
-    });
+    }, { imageDirs: [dir] });
     expect(p.instructions).toBeUndefined();
-    expect(p.messages[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "kijk" }, { type: "image", mediaType: "image/png" }] });
+    expect(p.messages[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "kijk" }, { type: "file", mediaType: "image/png" }] });
     expect(p.messages[1]).toMatchObject({ role: "assistant", content: [{ type: "text" }, { type: "tool-call", toolCallId: "c1", toolName: toolNameFor("mcp:gsc:query"), input: { q: "a" } }] });
     expect(p.messages[2]).toEqual({ role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: toolNameFor("mcp:gsc:query"), output: { type: "json", value: { rows: 3 } } }] });
     expect(p.messages[4]).toMatchObject({ role: "tool", content: [{ output: { type: "error-text", value: "403 Forbidden" } }] });
@@ -193,12 +193,12 @@ describe("default model factories", () => {
     });
     const gw = createModelGateway({
       getRouting: () => ({ roles: { act: { primary: "anthropic:claude-sonnet-5", fallback: ["openai:gpt-5.4"], pauseInsteadOfWeakerFallback: false } } }),
-      getSecret: async (id) => ({ apiKey: `${id}-vault-key` }),
+      getSecret: async (loginId) => ({ apiKey: `${loginId}-vault-key` }),
       localEmbedder: fakeEmbedder(),
       maxRetries: 0,
     });
     await expect(gw.generate({ messages: [user("x")] })).rejects.toBeInstanceOf(ModelUnavailableError);
     expect(sent.map((s) => new URL(s.url).origin)).toEqual(["https://api.anthropic.com", "https://api.openai.com"]);
-    expect(sent[0]!.headers.get("x-api-key")).toBe("anthropic-vault-key");
+    expect(sent[0]!.headers.get("x-api-key")).toBe("provider-anthropic-vault-key");
   });
 });

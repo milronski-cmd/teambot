@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import type { ChatPart, GenerateRequest, ToolSpec } from "@teambot/contracts";
 import { InvalidRequestError } from "./errors.ts";
@@ -37,8 +38,37 @@ function toolOutput(output: unknown, isError: boolean | undefined) {
   return isError ? ({ type: "error-json", value } as const) : ({ type: "json", value } as const);
 }
 
-async function imagePart(p: Extract<ChatPart, { type: "image" }>) {
-  return { type: "image" as const, image: new Uint8Array(await readFile(p.path)), mediaType: p.mime };
+/** Larger files are refused: every provider rejects them anyway, after the upload. */
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+const inside = (dir: string, file: string): boolean => {
+  const rel = relative(dir, file);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+};
+
+async function realOrUndefined(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Security invariant: an image is read only when its real path (symlinks and junctions resolved) lies inside one
+ * of the directories the composition root allows (attachments, agent workspaces). Without allowed directories no
+ * image is read, so a model or a message can never make the gateway upload an arbitrary local file.
+ */
+async function imagePart(p: Extract<ChatPart, { type: "image" }>, imageDirs: readonly string[]) {
+  if (!p.mime.toLowerCase().startsWith("image/")) throw new InvalidRequestError(`image part has mime type ${p.mime}, expected image/*`);
+  const file = isAbsolute(p.path) ? await realOrUndefined(p.path) : undefined;
+  if (!file) throw new InvalidRequestError(`image ${p.path} does not exist or is not an absolute path`);
+  const dirs = (await Promise.all(imageDirs.map(realOrUndefined))).filter((d): d is string => !!d);
+  if (!dirs.some((d) => inside(d, file))) throw new InvalidRequestError(`image ${p.path} is outside the directories images may be read from`);
+  const info = await stat(file);
+  if (!info.isFile()) throw new InvalidRequestError(`image ${p.path} is not a file`);
+  if (info.size > MAX_IMAGE_BYTES) throw new InvalidRequestError(`image ${p.path} is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
+  return { type: "file" as const, data: new Uint8Array(await readFile(file)), mediaType: p.mime };
 }
 
 function toolResultPart(p: Extract<ChatPart, { type: "tool-result" }>, toolIds: Map<string, string>) {
@@ -48,7 +78,7 @@ function toolResultPart(p: Extract<ChatPart, { type: "tool-result" }>, toolIds: 
 }
 
 /** Converts the contract's ChatMessage list into AI SDK model messages, tools and instructions. */
-export async function preparePrompt(req: Pick<GenerateRequest, "system" | "messages" | "tools">): Promise<PreparedPrompt> {
+export async function preparePrompt(req: Pick<GenerateRequest, "system" | "messages" | "tools">, opts: { imageDirs?: readonly string[] } = {}): Promise<PreparedPrompt> {
   const toolIds = new Map<string, string>();
   const system: string[] = req.system?.trim() ? [req.system] : [];
   const messages: ModelMessage[] = [];
@@ -68,7 +98,7 @@ export async function preparePrompt(req: Pick<GenerateRequest, "system" | "messa
         const content = [];
         for (const p of rest) {
           if (p.type === "text") content.push({ type: "text" as const, text: p.text });
-          else if (p.type === "image") content.push(await imagePart(p));
+          else if (p.type === "image") content.push(await imagePart(p, opts.imageDirs ?? []));
           else throw new InvalidRequestError(`user messages may not contain ${p.type} parts`);
         }
         if (results.length > 0) messages.push({ role: "tool", content: results });
@@ -117,4 +147,3 @@ function objectSchema(spec: ToolSpec): Record<string, unknown> {
   const s = spec.inputSchema;
   return s && typeof s === "object" && Object.keys(s).length > 0 ? s : { type: "object", properties: {} };
 }
-

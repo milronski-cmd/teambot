@@ -1,11 +1,10 @@
 import { join } from "node:path";
+import type { Clock, EmbedKind } from "@teambot/contracts";
 import { teambotHome } from "@teambot/store";
-
-export type EmbedKind = "query" | "passage";
 
 /** Local embedding backend. The default runs ONNX models in-process through transformers.js. */
 export interface LocalEmbedder {
-  embed(modelId: string, texts: string[], kind: EmbedKind): Promise<number[][]>;
+  embed(modelId: string, texts: string[], kind: EmbedKind, signal?: AbortSignal): Promise<number[][]>;
   /** "loaded", "not-loaded" or "load-failed: <reason>", for status(). */
   state(modelId: string): string;
 }
@@ -14,7 +13,7 @@ export interface LocalEmbedder {
 export type Extractor = (texts: string[], opts: { pooling: "mean"; normalize: boolean }) => Promise<{ tolist(): unknown }>;
 
 export interface TransformersEmbedderOptions {
-  /** Model cache; default <TEAMBOT_HOME>/models. */
+  /** Model cache; default <TEAMBOT_HOME>/models (the composition root passes it). */
   cacheDir?: string;
   /** Download from the Hugging Face hub on first use (one-time). Default true; false = cache only. */
   allowDownload?: boolean;
@@ -23,6 +22,7 @@ export interface TransformersEmbedderOptions {
   batchSize?: number;
   /** After a failed load, calls fail fast with the same error for this long before loading again. Default 60 s. */
   retryLoadAfterMs?: number;
+  now?: Clock;
   /** Test seam: replaces the transformers.js pipeline loader. */
   load?: (modelId: string) => Promise<Extractor>;
 }
@@ -53,12 +53,13 @@ export function createTransformersEmbedder(opts: TransformersEmbedderOptions = {
   const load = opts.load ?? ((id: string) => loadWithTransformers(id, opts));
   const batchSize = opts.batchSize ?? 32;
   const retryAfter = opts.retryLoadAfterMs ?? 60_000;
+  const now = () => (opts.now ?? (() => new Date()))().getTime();
 
   const get = (modelId: string): Promise<Extractor> => {
     let p = pipelines.get(modelId);
     if (!p) {
       const failed = failures.get(modelId);
-      if (failed && Date.now() - failed.at < retryAfter) return Promise.reject(failed.error);
+      if (failed && now() - failed.at < retryAfter) return Promise.reject(failed.error);
       p = load(modelId).then(
         (x) => {
           failures.delete(modelId);
@@ -67,7 +68,7 @@ export function createTransformersEmbedder(opts: TransformersEmbedderOptions = {
         },
         (err: unknown) => {
           pipelines.delete(modelId);
-          failures.set(modelId, { at: Date.now(), error: err });
+          failures.set(modelId, { at: now(), error: err });
           states.set(modelId, `load-failed: ${err instanceof Error ? err.message : String(err)}`);
           throw err;
         },
@@ -78,11 +79,13 @@ export function createTransformersEmbedder(opts: TransformersEmbedderOptions = {
   };
 
   return {
-    async embed(modelId, texts, kind) {
+    async embed(modelId, texts, kind, signal) {
+      signal?.throwIfAborted();
       const extractor = await get(modelId);
       const prefix = prefixFor(modelId, kind);
       const out: number[][] = [];
       for (let i = 0; i < texts.length; i += batchSize) {
+        signal?.throwIfAborted();
         const batch = texts.slice(i, i + batchSize).map((t) => prefix + t);
         const tensor = await extractor(batch, { pooling: "mean", normalize: true });
         const rows = tensor.tolist();
