@@ -56,8 +56,8 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
       open={open}
       onOpenChange={(v) => (v ? onOpenChange(true) : close())}
       label={t("command.label")}
-      overlayClassName="fixed inset-0 z-40 bg-black/30 dark:bg-black/50"
-      contentClassName="fixed start-1/2 top-[14vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-float rtl:translate-x-1/2"
+      overlayClassName="fixed inset-0 z-40 bg-overlay"
+      contentClassName="fixed start-1/2 top-[12vh] z-50 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-2xl border border-line bg-surface shadow-float rtl:translate-x-1/2"
     >
       <Command.Input
         value={text}

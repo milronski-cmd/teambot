@@ -16,7 +16,7 @@ const ROUTES: [path: string, heading: string, expectText: string | RegExp][] = [
   ["/computers", "Computers", "Jouw PC"],
   ["/decisions", "Beslissingen", "Spreekt je tegen"],
   ["/decisions?tab=changes", "Beslissingen", /Afgewezen door de drukte-rem|Wijzigingen/],
-  ["/runs", "Runs", "Alle runs"],
+  ["/runs", "Taken", "Alle runs"],
   ["/memory", "Geheugen", "Onthouden"],
   ["/settings?tab=devices", "Instellingen", "Koppelcode maken"],
   ["/settings?tab=channels", "Instellingen", "Telegram aan"],

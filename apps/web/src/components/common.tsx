@@ -18,7 +18,7 @@ function hueFor(agent: Pick<AgentDefinition, "id" | "color">): number {
   return h;
 }
 
-export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<AgentDefinition, "id" | "name" | "color">; size?: "sm" | "md" | "lg"; className?: string }) {
+export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<AgentDefinition, "id" | "name" | "color">; size?: "xs" | "sm" | "md" | "lg"; className?: string }) {
   const style = { "--h": hueFor(agent) } as CSSProperties;
   const initials = agent.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   return (
@@ -28,7 +28,7 @@ export function AgentAvatar({ agent, size = "md", className }: { agent: Pick<Age
       className={cn(
         "inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold",
         "bg-[oklch(0.93_0.045_var(--h))] text-[oklch(0.4_0.1_var(--h))] dark:bg-[oklch(0.34_0.06_var(--h))] dark:text-[oklch(0.9_0.05_var(--h))]",
-        size === "sm" ? "size-6 text-2xs" : size === "lg" ? "size-11 text-base" : "size-8 text-xs",
+        size === "xs" ? "size-4 text-[8px]" : size === "sm" ? "size-6 text-2xs" : size === "lg" ? "size-11 text-base" : "size-8 text-xs",
         className,
       )}
     >
