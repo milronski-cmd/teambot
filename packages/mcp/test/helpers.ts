@@ -2,7 +2,25 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import { AgentDefinition, nowIso, type Login, type ToolCall, type ToolContext, type ToolDescriptor, type ToolGate, type ToolHandler, type ToolResult, type Vault } from "@teambot/contracts";
+import {
+  AgentDefinition,
+  nowIso,
+  type AgentRegistry,
+  type Approval,
+  type ApprovalService,
+  type Login,
+  type NotificationInput,
+  type Notifier,
+  type ToolCall,
+  type ToolCallContext,
+  type ToolDescriptor,
+  type ToolGate,
+  type ToolHandler,
+  type ToolResult,
+  type Vault,
+} from "@teambot/contracts";
+import type { Db } from "@teambot/store";
+import { createMcpHub, type McpHubDeps, type TeamBotMcpHub } from "../src/index.ts";
 
 export interface FakeTool {
   name: string;
@@ -46,9 +64,12 @@ export function inMemory(makeFor: (id: string) => Server | "fail" | "hang" | und
   };
 }
 
+/** Gate double: access by prefix, optional approval requirement per tool (pending-approval, then approvalId). */
 export class FakeGate implements ToolGate {
   tools = new Map<string, { descriptor: ToolDescriptor; handler: ToolHandler }>();
-  calls: { call: ToolCall; ctx: Omit<ToolContext, "credentials"> }[] = [];
+  calls: { call: ToolCall; ctx: ToolCallContext }[] = [];
+  searches: string[] = [];
+  needsApproval = new Set<string>();
   register(descriptor: ToolDescriptor, handler: ToolHandler): void {
     if (this.tools.has(descriptor.id)) throw new Error(`duplicate tool ${descriptor.id}`);
     this.tools.set(descriptor.id, { descriptor, handler });
@@ -60,16 +81,30 @@ export class FakeGate implements ToolGate {
     const allowed = agent.access.tools;
     return [...this.tools.values()].map((t) => t.descriptor).filter((d) => allowed.includes("*") || allowed.some((a) => d.id === a || d.id.startsWith(`${a}:`)));
   }
-  async call(call: ToolCall, ctx: Omit<ToolContext, "credentials">): Promise<ToolResult> {
+  search(agent: AgentDefinition, query: string, limit = 10): ToolDescriptor[] {
+    this.searches.push(query);
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return this.toolsFor(agent).filter((d) => d.deferred && terms.some((w) => `${d.id} ${d.description}`.toLowerCase().includes(w))).slice(0, limit);
+  }
+  async call(call: ToolCall, ctx: ToolCallContext): Promise<ToolResult> {
     this.calls.push({ call, ctx });
     const base = { callId: call.id, durationMs: 0, costUsd: 0 };
     const tool = this.tools.get(call.toolId);
     if (!tool || !this.toolsFor(ctx.agent).some((d) => d.id === call.toolId)) return { ...base, ok: false, error: "not allowed", gate: "denied" };
+    if (this.needsApproval.has(call.toolId) && !call.approvalId) return { ...base, ok: false, error: "waiting for approval", gate: "pending-approval", approvalId: "apr_fake" };
     try {
-      return { ...base, ok: true, output: await tool.handler(call.input, ctx), gate: "allowed" };
+      const output = await tool.handler(call.input, { ...ctx, ...(call.approvalId ? { approvalId: call.approvalId } : {}), reportCost: () => {}, lookupCall: () => undefined });
+      return { ...base, ok: true, output, gate: "allowed" };
     } catch (err) {
       return { ...base, ok: false, error: err instanceof Error ? err.message : String(err), gate: "allowed" };
     }
+  }
+  stopAll(): { aborted: number } {
+    return { aborted: 0 };
+  }
+  resumeAll(): void {}
+  halted(): boolean {
+    return false;
   }
   /** Calls a registered tool the way the engine would. */
   invoke(toolId: string, input: Record<string, unknown> = {}, agent = makeAgent()): Promise<ToolResult> {
@@ -100,8 +135,54 @@ export class FakeVault implements Vault {
   }
 }
 
+export class FakeRegistry implements Pick<AgentRegistry, "get"> {
+  agents = new Map<string, AgentDefinition>();
+  constructor(...agents: AgentDefinition[]) {
+    for (const a of agents) this.agents.set(a.id, a);
+  }
+  get(id: string): AgentDefinition | undefined {
+    return this.agents.get(id);
+  }
+  set(a: AgentDefinition): void {
+    this.agents.set(a.id, a);
+  }
+}
+
+/** Approvals double: waitFor resolves once the test decides (or immediately with `auto`). */
+export class FakeApprovals implements Pick<ApprovalService, "waitFor"> {
+  auto: Approval["status"] | undefined;
+  waits: string[] = [];
+  private pending = new Map<string, (status: Approval["status"]) => void>();
+  async waitFor(id: string, signal?: AbortSignal): Promise<Approval> {
+    this.waits.push(id);
+    const status = this.auto ?? (await new Promise<Approval["status"]>((resolve, reject) => {
+      this.pending.set(id, resolve);
+      signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    return { id, agentId: "agt_test", kind: "tool-call", title: "t", explanation: "e", payload: {}, status, createdAt: nowIso() };
+  }
+  decide(id: string, status: Approval["status"]): void {
+    this.pending.get(id)?.(status);
+    this.pending.delete(id);
+  }
+}
+
+export class FakeNotifier implements Pick<Notifier, "notify"> {
+  sent: NotificationInput[] = [];
+  notify(n: NotificationInput): void {
+    this.sent.push(n);
+  }
+}
+
 export function makeAgent(tools: string[] = ["*"], id = "agt_test"): AgentDefinition {
   return AgentDefinition.parse({ id, slug: "tester", name: "Tester", role: "test", model: { primary: "local:test" }, access: { tools }, createdAt: nowIso(), updatedAt: nowIso() });
+}
+
+/** A hub with a fresh vault and, by default, a registry with the default test agent and auto-approving approvals. */
+export function makeHub(db: Db, extra: Partial<McpHubDeps> = {}): TeamBotMcpHub & { vault: FakeVault } {
+  const vault = (extra.vault as FakeVault | undefined) ?? new FakeVault();
+  const hub = createMcpHub({ db, vault, agents: new FakeRegistry(makeAgent()), approvals: new FakeApprovals(), ...extra });
+  return Object.assign(hub, { vault });
 }
 
 export async function waitFor(check: () => boolean, timeoutMs = 5_000, label = "condition"): Promise<void> {

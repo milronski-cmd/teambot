@@ -4,6 +4,7 @@
   "oauth.unknown": "Deze inloglink is niet (meer) geldig. Start het inloggen opnieuw vanuit TeamBot.",
   "notify.needsAuth.title": "{label} wil dat je inlogt",
   "notify.needsAuth.body": "TeamBot kan de tools van {label} pas gebruiken als je inlogt. Open de MCP-instellingen in de app om in te loggen.",
-  "event.serverFailed": "MCP-server {label} is niet bereikbaar: {error}. TeamBot probeert het op de achtergrond opnieuw.",
-  "event.serverRecovered": "MCP-server {label} is weer bereikbaar."
+  "notify.toolsHeld.title": "{label} heeft zijn tools gewijzigd",
+  "notify.toolsHeld.body": "{label} beschrijft deze tools nu anders: {tools}. TeamBot houdt ze tegen tot je de server hebt bekeken; sla hem op in de MCP-instellingen om de nieuwe versies te accepteren, of zet de tools daar uit.",
+  "status.toolsHeld": "{count} tool(s) zijn gewijzigd en worden tegengehouden tot je ze bekijkt: {tools}. Sla de server op om de nieuwe versies te accepteren."
 }

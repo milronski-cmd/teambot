@@ -4,6 +4,7 @@
   "oauth.unknown": "This sign-in link is not valid (anymore). Start the sign-in again from TeamBot.",
   "notify.needsAuth.title": "{label} needs you to sign in",
   "notify.needsAuth.body": "TeamBot cannot use the tools of {label} until you sign in. Open the app's MCP settings to sign in.",
-  "event.serverFailed": "MCP server {label} is not reachable: {error}. TeamBot keeps retrying in the background.",
-  "event.serverRecovered": "MCP server {label} is reachable again."
+  "notify.toolsHeld.title": "{label} changed its tools",
+  "notify.toolsHeld.body": "{label} now describes these tools differently: {tools}. TeamBot holds them until you check the server; save it in the MCP settings to accept the new definitions, or switch the tools off there.",
+  "status.toolsHeld": "{count} tool(s) changed their definition and are held until you review them: {tools}. Save the server to accept the new definitions."
 }

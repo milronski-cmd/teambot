@@ -2,7 +2,9 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { IMPORT_SOURCES, McpServerSettings, type ImportCandidate, type ImportOptions, type McpImportSource } from "./types.ts";
+import { McpServerConfig, TEAMBOT_MCP } from "@teambot/contracts";
+import { fingerprint } from "./config-store.ts";
+import { IMPORT_SOURCES, type ImportCandidate, type ImportOptions, type McpImportSource } from "./types.ts";
 
 /** ~/.claude.json also holds every project's history, so it can be large; only its mcpServers member is used. */
 const MAX_CONFIG_BYTES = 64 * 1024 * 1024;
@@ -23,11 +25,11 @@ export function importPaths(opts: ImportOptions = {}): Record<McpImportSource, s
 }
 
 /** Reads the MCP server definitions of other AI tools on this PC. Everything found is offered switched off. */
-export function detectImports(existing: McpServerSettings[], opts: ImportOptions = {}): ImportCandidate[] {
+export function detectImports(existing: McpServerConfig[], opts: ImportOptions = {}): ImportCandidate[] {
   const paths = importPaths(opts);
   const out: ImportCandidate[] = [];
   const known = new Map(existing.map((s) => [fingerprint(s), s.id]));
-  const ids = new Set(existing.map((s) => s.id));
+  const ids = new Set<string>([TEAMBOT_MCP.serverId, ...existing.map((s) => s.id)]);
   for (const source of opts.sources ?? IMPORT_SOURCES) {
     const path = paths[source];
     const servers = readServers(path);
@@ -67,7 +69,7 @@ function readServers(path: string): Record<string, unknown> | undefined {
   }
 }
 
-function toSettings(source: McpImportSource, name: string, raw: unknown): McpServerSettings | { reason: string } {
+function toSettings(source: McpImportSource, name: string, raw: unknown): McpServerConfig | { reason: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { reason: "not an object" };
   const r = raw as Record<string, unknown>;
   const type = typeof r.type === "string" ? r.type.toLowerCase() : typeof r.transport === "string" ? r.transport.toLowerCase() : undefined;
@@ -93,8 +95,19 @@ function toSettings(source: McpImportSource, name: string, raw: unknown): McpSer
     const httpTransport = type === "sse" ? "sse" : type === "http" || type === "streamable-http" || type === "streamable_http" ? "streamable" : "auto";
     candidate = { ...base, transport: { kind: "http", url, ...(headers ? { headers } : {}) }, httpTransport };
   }
-  const parsed = McpServerSettings.safeParse(candidate);
-  return parsed.success ? parsed.data : { reason: parsed.error.issues[0]?.message ?? "invalid definition" };
+  const parsed = McpServerConfig.safeParse(candidate);
+  if (!parsed.success) return { reason: parsed.error.issues[0]?.message ?? "invalid definition" };
+  if (parsed.data.transport.kind === "http" && !isHttpUrl(parsed.data.transport.url)) return { reason: "not an http(s) URL" };
+  return parsed.data;
+}
+
+function isHttpUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url.replace(/\$\{[^}]*\}/g, "x"));
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 export function slug(name: string): string {
@@ -105,11 +118,6 @@ export function slug(name: string): string {
     .replace(/^[-_]+|[-_]+$/g, "")
     .slice(0, 40);
   return s || "server";
-}
-
-/** Same command+args or same URL is the same server, whatever its name. */
-function fingerprint(s: McpServerSettings): string {
-  return s.transport.kind === "stdio" ? `stdio ${s.transport.command} ${JSON.stringify(s.transport.args ?? [])}` : `http ${s.transport.url.replace(/\/+$/, "")}`;
 }
 
 /** JSON with // and /* comments and trailing commas (Cursor and Claude Desktop files are sometimes hand-edited). */

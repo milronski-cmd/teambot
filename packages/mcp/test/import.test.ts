@@ -70,9 +70,9 @@ describe("import from other AI tools", () => {
     const servers = hub.servers();
     expect(servers.every((s) => !s.enabled)).toBe(true);
     const gh = servers.find((s) => s.id === "github-tools")!;
-    expect(gh).toMatchObject({ label: "GitHub Tools", source: "claude-code", transport: { kind: "stdio", command: "npx", env: { GITHUB_PERSONAL_ACCESS_TOKEN: "vault:env.GITHUB_PERSONAL_ACCESS_TOKEN" } } });
+    expect(gh).toMatchObject({ label: "GitHub Tools", source: "claude-code", transport: { kind: "stdio", command: "npx", env: { GITHUB_PERSONAL_ACCESS_TOKEN: "vault:mcp_github-tools#env.GITHUB_PERSONAL_ACCESS_TOKEN" } } });
     expect(vault.secrets.get("mcp_github-tools")).toEqual({ "env.GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_abcdefghijklmnop" });
-    expect(servers.find((s) => s.id === "context7")).toMatchObject({ httpTransport: "streamable", transport: { headers: { "X-Api-Key": "vault:header.X-Api-Key" } } });
+    expect(servers.find((s) => s.id === "context7")).toMatchObject({ httpTransport: "streamable", transport: { headers: { "X-Api-Key": "vault:mcp_context7#header.X-Api-Key" } } });
     expect(servers.find((s) => s.id === "linear")).toMatchObject({ source: "cursor", httpTransport: "auto" });
     expect(JSON.stringify(db.all("SELECT * FROM mcp_servers"))).not.toMatch(/ghp_abc|c7-secret/);
 
@@ -88,11 +88,36 @@ describe("import from other AI tools", () => {
   it("finds nothing (and changes nothing) when the tools are not installed", async () => {
     const empty = mkdtempSync(join(tmpdir(), "tb-mcp-empty-"));
     dirs.push(empty);
-    const hub = createMcpHub({ db: Db.memory() });
+    const hub = createMcpHub({ db: Db.memory(), vault: new FakeVault() });
     hubs.push(hub);
     expect(hub.detectImports({ home: empty, appData: join(empty, "AppData"), platform: "win32" })).toEqual([]);
     expect(await hub.importServers({ home: empty, appData: join(empty, "AppData"), platform: "win32" })).toEqual({ imported: [], skipped: [] });
     expect(hub.servers()).toEqual([]);
+  });
+
+  it("keeps the reserved id free, refuses non-http URLs and recognises a server whose secret arguments moved to the vault", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tb-mcp-import-"));
+    dirs.push(home);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      mcpServers: {
+        teambot: { command: "teambot-mcp" },
+        ftp: { url: "ftp://files.example.com/mcp" },
+        brave: { command: "npx", args: ["-y", "brave-search", "--api-key", "BSA-secret-0123456789"] },
+      },
+    }));
+    const vault = new FakeVault();
+    const hub = createMcpHub({ db: Db.memory(), vault });
+    hubs.push(hub);
+    const opts = { home, appData: join(home, "AppData"), platform: "win32" as const, sources: ["claude-code" as const] };
+    const report = await hub.importServers(opts);
+    expect(report.imported.sort()).toEqual(["brave", "teambot-2"]);
+    expect(report.skipped).toEqual([expect.objectContaining({ name: "ftp", status: "invalid" })]);
+    expect(hub.servers().find((s) => s.id === "brave")!.transport).toMatchObject({ args: ["-y", "brave-search", "--api-key", "${vault:mcp_brave#arg.api-key}"] });
+    expect(vault.secrets.get("mcp_brave")).toEqual({ "arg.api-key": "BSA-secret-0123456789" });
+
+    const again = hub.detectImports(opts);
+    expect(again.find((c) => c.name === "brave")).toMatchObject({ status: "exists", reason: 'same server as "brave"' });
+    expect((await hub.importServers(opts)).imported).toEqual([]);
   });
 
   it("parses JSON with comments and trailing commas without touching strings", () => {

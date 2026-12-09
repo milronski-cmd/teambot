@@ -1,4 +1,4 @@
-// Minimal stdio MCP server for tests: echo, env (reports whether FIXTURE_TOKEN arrived), crash (exits the process).
+// Minimal stdio MCP server for tests: echo, env (what arrived in the environment and argv), crash (exits the process).
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -14,7 +14,17 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const name = req.params.name;
   if (name === "echo") return { content: [{ type: "text", text: String(req.params.arguments?.text ?? "") }] };
-  if (name === "env") return { content: [{ type: "text", text: JSON.stringify({ token: process.env.FIXTURE_TOKEN ?? null, mode: process.env.FIXTURE_MODE ?? null, leak: process.env.TEAMBOT_TEST_ENGINE_SECRET ?? null, hasPath: Boolean(process.env.PATH ?? process.env.Path) }) }] };
+  if (name === "env") {
+    const report = {
+      token: process.env.FIXTURE_TOKEN ?? null,
+      mode: process.env.FIXTURE_MODE ?? null,
+      leak: process.env.TEAMBOT_TEST_ENGINE_SECRET ?? null,
+      expanded: process.env.FIXTURE_EXPANDED ?? null,
+      hasPath: Boolean(process.env.PATH ?? process.env.Path),
+      argv: process.argv.slice(2),
+    };
+    return { content: [{ type: "text", text: JSON.stringify(report) }] };
+  }
   if (name === "crash") {
     setTimeout(() => process.exit(1), 5);
     return { content: [{ type: "text", text: "bye" }] };
