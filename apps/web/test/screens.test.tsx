@@ -166,6 +166,16 @@ describe("Taal", () => {
     expect(await screen.findByRole("button", { name: "Schakel naar Nederlands" })).toBeInTheDocument();
   });
 
+  it("follows Settings.theme and saves a theme switch from the sidebar, so the desktop window opens in it", async () => {
+    const mock = createMockBackend();
+    await mock.api.call("saveSettings", { body: { ...(await mock.api.call("settings")), theme: "dark" } });
+    const { user } = renderEngine("/", mock);
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(true));
+    await user.click(await screen.findByRole("button", { name: "Licht thema" }));
+    await waitFor(() => expect(document.documentElement.classList.contains("dark")).toBe(false));
+    await waitFor(async () => expect((await mock.api.call("settings")).theme).toBe("light"));
+  });
+
   it("saves a language switch from the sidebar as Settings.locale", async () => {
     const mock = createMockBackend();
     const { user } = renderEngine("/", mock);

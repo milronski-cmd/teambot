@@ -9,6 +9,7 @@ import { KeyHint } from "../components/common.tsx";
 import { Toaster } from "../components/toaster.tsx";
 import { HaltedBanner, KillSwitch } from "./kill-switch.tsx";
 import { useSwitchLocale } from "./locale-sync.tsx";
+import { useSwitchTheme } from "./theme-sync.tsx";
 import { NAV, NAV_GROUPS, type NavItem } from "./nav.ts";
 
 const CommandBar = lazy(() => import("./command-bar.tsx").then((m) => ({ default: m.CommandBar })));
@@ -107,7 +108,8 @@ function usePendingApprovals(): number {
 function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: () => void }) {
   const { t, locale } = useI18n();
   const switchLocale = useSwitchLocale();
-  const { resolved, setPref } = useTheme();
+  const { resolved } = useTheme();
+  const switchTheme = useSwitchTheme();
   const waiting = usePendingApprovals();
   return (
     <div className="flex h-full flex-col px-3 pb-3 pt-4">
@@ -141,7 +143,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: 
           </div>
           <button
             type="button"
-            onClick={() => setPref(resolved === "dark" ? "light" : "dark")}
+            onClick={() => switchTheme(resolved === "dark" ? "light" : "dark")}
             className="rounded-md p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
             aria-label={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")}
             title={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")}
