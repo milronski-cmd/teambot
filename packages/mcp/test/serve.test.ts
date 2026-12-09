@@ -75,6 +75,23 @@ describe("serveTeamBotTools", () => {
     expect(gate.calls.find((c) => c.call.toolId === "memory_search")!.call).toMatchObject({ runId: "run_42", agentId: "agt_seo" });
   });
 
+  it("lists only chat-scope tools for a run without a task and marks its calls as chat, so the gate refuses task work", async () => {
+    const agent = makeAgent(["memory_search", "mcp:github"], "agt_seo");
+    const { hub } = serveHub(new FakeRegistry(agent));
+    const gate = gateWithTools();
+    const { httpUrl } = await hub.serveTeamBotTools(gate);
+    const chat = await connect(httpUrl, (await hub.issueRunAccess({ agent, runId: "run_chat" })).token);
+    expect((await chat.listTools()).tools.map((t) => t.name)).toEqual(["memory_search"]);
+    await chat.callTool({ name: "memory_search", arguments: { q: "x" } });
+    expect(gate.calls.at(-1)!.ctx).toMatchObject({ runId: "run_chat", chat: true });
+    await chat.callTool({ name: "mcp__github__create_issue", arguments: { q: "x", [CHANGE_PROPOSAL_FIELD]: "chg_1" } });
+    expect(gate.calls.at(-1)!.call.toolId).toBe("mcp:github:create_issue");
+    expect(gate.calls.at(-1)!.ctx).toMatchObject({ chat: true });
+
+    const task = await connect(httpUrl, (await hub.issueRunAccess({ agent, runId: "run_task", taskId: "tsk_1" })).token);
+    expect((await task.listTools()).tools.map((t) => t.name).sort()).toEqual(["mcp__github__create_issue", "memory_search"]);
+  });
+
   it("ends each result with the gate's call id so CLI agents can cite tool evidence", async () => {
     const { hub } = serveHub();
     const gate = gateWithTools();
@@ -146,7 +163,7 @@ describe("serveTeamBotTools", () => {
     const { hub } = serveHub(agents);
     const gate = gateWithTools();
     const { httpUrl } = await hub.serveTeamBotTools(gate);
-    const access = await hub.issueRunAccess({ agent: makeAgent(["*"]), runId: "run_1" });
+    const access = await hub.issueRunAccess({ agent: makeAgent(["*"]), runId: "run_1", taskId: "tsk_1" });
     const client = await connect(httpUrl, access.token);
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["memory_search"]);
 

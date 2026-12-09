@@ -385,6 +385,8 @@ export interface ToolCallContext {
   agent: AgentDefinition;
   runId: string;
   taskId?: string;
+  /** The call comes from a chat run (no task): only allowedInChat tools may run (tools.ts, chat scope). */
+  chat?: boolean;
   signal?: AbortSignal;
 }
 

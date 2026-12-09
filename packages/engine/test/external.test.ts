@@ -59,6 +59,7 @@ function fakeMcp(): McpHub & { issued: { runId: string; taskId?: string; agentId
 }
 
 const cliAgent = (over: Record<string, unknown> = {}) => makeAgent({ model: { primary: "cli:fake" }, ...over });
+const isNudge = (req: DriverRunRequest): boolean => req.input.includes("task_report");
 
 let tmp: string | undefined;
 afterEach(() => {
@@ -223,12 +224,13 @@ describe("external agent CLIs", () => {
       waitFor: async (id: string) => ({ id, status: "approved" }) as Approval,
     } as unknown as ApprovalService;
     const driver = new FakeDriver(async (req) => {
+      if (isNudge(req)) return { finish: "stop" };
       for (const t of ["Read", "Edit", "Bash", "mcp:teambot:memory_search"]) answers[t] = await req.onPermission({ toolId: t, input: {}, description: `use ${t}` });
       return { finish: "stop" };
     });
     const agent = cliAgent({ autonomy: 2, access: { tools: ["*"], policy: { read: "always", write: "never", "system-change": "ask" } } });
     const h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
-    await h.runtime.run({ agent, input: "x" });
+    await h.runtime.run({ agent, input: "x", task: makeTask() });
     expect(answers).toEqual({ Read: true, Edit: false, Bash: true, "mcp:teambot:memory_search": true });
     expect(requested).toHaveLength(1);
     expect(requested[0]).toMatchObject({ kind: "tool-call", agentId: "agt_seo", payload: { toolId: "Bash", action: "system-change" } });
@@ -242,19 +244,37 @@ describe("external agent CLIs", () => {
       waitFor: async (id: string) => ({ id, status: "denied" }) as Approval,
     } as unknown as ApprovalService;
     const driver = new FakeDriver(async (req) => {
+      if (isNudge(req)) return { finish: "stop" };
       answers.push(await req.onPermission({ toolId: "Write", input: {}, description: "" }));
       answers.push(await req.onPermission({ toolId: "Grep", input: {}, description: "" }));
       return { finish: "stop" };
     });
     const h0 = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
-    await h0.runtime.run({ agent: cliAgent({ autonomy: 0, access: { tools: ["*"], policy: { write: "always" } } }), input: "x" });
+    await h0.runtime.run({ agent: cliAgent({ autonomy: 0, access: { tools: ["*"], policy: { write: "always" } } }), input: "x", task: makeTask() });
     expect(answers).toEqual([false, true]);
     expect(requested).toBe(0);
     answers.length = 0;
     const h1 = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
-    await h1.runtime.run({ agent: cliAgent({ autonomy: 1, access: { tools: ["*"], policy: { write: "always" } } }), input: "x" });
+    await h1.runtime.run({ agent: cliAgent({ autonomy: 1, access: { tools: ["*"], policy: { write: "always" } } }), input: "x", task: makeTask() });
     expect(answers).toEqual([false, true]);
     expect(requested).toBe(1);
+  });
+
+  it("lets a chat run (no task) use the CLI's reading tools only; writing and shell are refused without an approval card", async () => {
+    const answers: Record<string, boolean> = {};
+    let requested = 0;
+    const approvals = {
+      request: (a: Record<string, unknown>) => (requested++, { ...a, id: newId("apr") }) as unknown as Approval,
+      waitFor: async (id: string) => ({ id, status: "approved" }) as Approval,
+    } as unknown as ApprovalService;
+    const driver = new FakeDriver(async (req) => {
+      for (const t of ["Read", "Grep", "Edit", "Write", "Bash", "mcp:teambot:task_create"]) answers[t] = await req.onPermission({ toolId: t, input: {}, description: "" });
+      return { finish: "stop" };
+    });
+    const h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
+    await h.runtime.run({ agent: cliAgent({ autonomy: 3, access: { tools: ["*"], policy: { write: "always", "system-change": "always" } } }), input: "x", threadId: "thr_1" });
+    expect(answers).toEqual({ Read: true, Grep: true, Edit: false, Write: false, Bash: false, "mcp:teambot:task_create": true });
+    expect(requested).toBe(0);
   });
 
   it("keeps the run waiting-approval until the last of concurrent permission waits is decided", async () => {
@@ -271,6 +291,7 @@ describe("external agent CLIs", () => {
     let h: Harness | undefined;
     const statuses: string[] = [];
     const driver = new FakeDriver(async (req) => {
+      if (isNudge(req)) return { finish: "stop" };
       const both = Promise.all([req.onPermission({ toolId: "Bash", input: { c: 1 }, description: "" }), req.onPermission({ toolId: "Bash", input: { c: 2 }, description: "" })]);
       await asked.promise;
       const id = h?.runtime.active()[0] ?? "";
@@ -285,7 +306,7 @@ describe("external agent CLIs", () => {
       return { finish: "stop" };
     });
     h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir() });
-    await h.runtime.run({ agent: cliAgent({ autonomy: 2 }), input: "x" });
+    await h.runtime.run({ agent: cliAgent({ autonomy: 2 }), input: "x", task: makeTask() });
     expect(statuses).toEqual(["waiting-approval", "waiting-approval", "running"]);
   });
 

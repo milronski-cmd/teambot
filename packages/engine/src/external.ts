@@ -101,7 +101,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
           signal: turn.signal,
           onEvent: (e) => recorder.onEvent(e),
           onSession: remember,
-          onPermission: (req) => permission(ctx, st, req),
+          onPermission: (req) => (inScope(st, req.toolId) ? permission(ctx, st, req) : Promise.resolve(false)),
         });
       } catch (err) {
         if (!(st.end && turn.signal.aborted && !st.signal.aborted)) throw err;
@@ -292,6 +292,11 @@ export function cliToolAction(toolId: string): ActionKind {
   if (READ_TOOLS.has(name)) return "read";
   if (WRITE_TOOLS.has(name)) return "write";
   return "system-change";
+}
+
+/** Chat scope for a CLI's own tools: a chat run (no task) may only read; changes go through a task (allowedInChat). */
+function inScope(st: ActiveRun, toolId: string): boolean {
+  return st.task !== undefined || isTeamBotTool(toolId) || cliToolAction(toolId) === "read";
 }
 
 /**

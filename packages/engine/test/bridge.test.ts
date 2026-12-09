@@ -3,7 +3,7 @@ import type { ChatMessage, GenerateRequest } from "@teambot/contracts";
 import { compactMessages, messagesSize, sanitizeTranscript } from "../src/compaction.ts";
 import { LoopGuard } from "../src/loop-guard.ts";
 import { toolListing } from "../src/tools.ts";
-import { callTool, FakeGate, harness, lastToolResult, makeAgent, say, tool } from "./fakes.ts";
+import { callTool, FakeGate, harness, lastToolResult, makeAgent, makeTask, say, tool } from "./fakes.ts";
 
 const catalogTools = [
   tool("mcp:gmail:send_email", { description: "Send an email message from the connected Gmail account.", source: "mcp:gmail", deferred: true, action: "message-people", inputSchema: { type: "object", properties: { to: { type: "string" }, subject: { type: "string" } } } }),
@@ -22,7 +22,7 @@ describe("deferred tools through the bridge", () => {
 
   it("offers bridge tools with a listing instead of deferred tools", async () => {
     const h = harness([say("ok")], { tools: gateWithCatalog() });
-    await h.runtime.run({ agent: makeAgent(), input: "x" });
+    await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
     const tools = (h.model.requests[0] as GenerateRequest).tools ?? [];
     const ids = tools.map((t) => t.id);
     expect(ids).toContain("direct_tool");
@@ -48,7 +48,7 @@ describe("deferred tools through the bridge", () => {
       ],
       { tools: gate },
     );
-    await h.runtime.run({ agent: makeAgent(), input: "mail a@b.nl" });
+    await h.runtime.run({ agent: makeAgent(), input: "mail a@b.nl", task: makeTask() });
     expect(gate.searches).toEqual(["gmail send email"]);
     const search = lastToolResult(h.model.requests[1] as GenerateRequest) as { results: { matches: string[] }[]; totalAvailable: number };
     expect(search.results[0]?.matches[0]).toBe("mcp:gmail:send_email");
@@ -80,7 +80,7 @@ describe("deferred tools through the bridge", () => {
       [callTool("tool_search", { queries: "issue" }), callTool("tool_call", { calls: [{ name: "mcp:github:create_issue", arguments: {} }] }), say("ok")],
       { tools: gate },
     );
-    await h.runtime.run({ agent: makeAgent({ access: { tools: ["mcp:gmail:send_email"] } }), input: "x" });
+    await h.runtime.run({ agent: makeAgent({ access: { tools: ["mcp:gmail:send_email"] } }), input: "x", task: makeTask() });
     const search = lastToolResult(h.model.requests[1] as GenerateRequest) as { results: { matches: string[] }[] };
     expect(search.results[0]?.matches).toEqual(["mcp:gmail:send_email"]);
     const called = lastToolResult(h.model.requests[2] as GenerateRequest) as { results: { ok: boolean; error?: unknown }[] };

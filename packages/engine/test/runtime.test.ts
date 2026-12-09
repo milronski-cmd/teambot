@@ -105,7 +105,7 @@ describe("native turn loop", () => {
     const gate = new FakeGate();
     gate.register(tool("secret_tool"), async () => "x");
     const h = harness([say("ok")], { tools: gate });
-    await h.runtime.run({ agent: makeAgent({ access: { tools: [] } }), input: "x" });
+    await h.runtime.run({ agent: makeAgent({ access: { tools: [] } }), input: "x", task: makeTask() });
     expect((h.model.requests[0] as GenerateRequest).tools?.map((t) => t.id).sort()).toEqual(["ask_user", "task_report"]);
   });
 

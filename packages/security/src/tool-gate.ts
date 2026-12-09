@@ -1,5 +1,7 @@
 import {
+  allowedInChat,
   CHANGE_PROPOSAL_FIELD,
+  CHAT_SCOPE_ERROR,
   ToolCall,
   ToolDescriptor,
   actor,
@@ -598,6 +600,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     if (!reg) return denied(`unknown tool ${call.toolId}`);
     const d = reg.descriptor;
     if (!toolInAccess(agent, d)) return denied(`agent has no access to ${d.id}`);
+    if (ctx.chat && !taskId && !allowedInChat(d)) return denied(CHAT_SCOPE_ERROR);
     const p = policy();
     if (globallyDenied(p, d)) return denied(`${d.id} is on the never list`);
     const scopeKey = taskId ?? call.runId;
