@@ -15,7 +15,7 @@ Voor TeamBot 5.0 (alpha). Elk hoofdstuk gaat over iets wat je wilt doen. **Inste
 3. [De app en het systeemvak](#3-de-app-en-het-systeemvak)
 4. [Het dashboard](#4-het-dashboard)
 5. [Modellen kiezen](#5-modellen-kiezen)
-6. [Je team: agents en de chief of staff](#6-je-team-agents-en-de-chief-of-staff)
+6. [Je team: agents en de chef-staf](#6-je-team-agents-en-de-chef-staf)
 7. [Taken en doelen](#7-taken-en-doelen)
 8. [Beslissingen en tegenspraak](#8-beslissingen-en-tegenspraak)
 9. [Wijzigingen: slim, niet druk](#9-wijzigingen-slim-niet-druk)
@@ -34,7 +34,7 @@ Voor TeamBot 5.0 (alpha). Elk hoofdstuk gaat over iets wat je wilt doen. **Inste
 ## 1. Wat TeamBot is
 
 TeamBot is een programma voor Windows waarmee een team van AI-agents op je eigen pc voor je werkt. Je praat met één
-**chief of staff**. Die zet je vraag om in taken en verdeelt die over specialisten, zoals een SEO-agent, een
+**chef-staf**. Die zet je vraag om in taken en verdeelt die over specialisten, zoals een SEO-agent, een
 leads-agent of een agent voor je inbox. Elke taak wordt gecontroleerd voordat hij klaar heet, en je hoort alleen iets
 als er een besluit of akkoord van jou nodig is.
 
@@ -122,21 +122,23 @@ dan krijg je geen melding (behalve bij iets urgents). Komen er veel tegelijk, da
 
 ## 4. Het dashboard
 
-Links staat het menu. Bovenin staat **Zoeken of vragen** (ook met **Ctrl+K**): typ een vraag voor je chief of staff,
-start een taak of ga naar een agent of scherm.
+Links staat het menu, in vier groepen: wat je dagelijks gebruikt, **Werk**, **Team en kennis** en **Beheer**. Bovenin
+staat **Zoeken of vragen** (ook met **Ctrl+K**): typ een vraag voor je chef-staf, start een taak of ga naar een agent
+of scherm.
 
 | Scherm | Wat je er ziet en doet |
 |---|---|
-| **Vandaag** | Wat op jou wacht, wie er bezig is, de kosten van vandaag, je doelen en de resultaten van vandaag. |
-| **Chat** | Gesprekken met je chief of staff of een andere agent. **Nieuw gesprek** begint een nieuw onderwerp. |
+| **Vandaag** | Eerst wat op jou wacht, dan de resultaten van vandaag met hun bewijs, dan wat het team nu doet en je doelen. Bovenaan in één regel: hoeveel er wacht, wie er werkt en de kosten van vandaag. |
 | **Inbox** | Alles wat jouw akkoord of antwoord nodig heeft: goedkeuringen, vragen en leervoorstellen. |
-| **Team** | Je agents als **Organogram** of **Lijst**, met wat ze nu doen. **Nieuwe agent** maakt er een bij. |
-| **Doelen** | Je doelen met hun cijfers, het verloop en wie eigenaar is. |
-| **Runs** | Elke taak stap voor stap, met skills, tools, akkoorden en bewijs. |
+| **Chat** | Gesprekken met je chef-staf of een andere agent. **Nieuw gesprek** begint een nieuw onderwerp. |
+| **Taken** | Elke taak stap voor stap, in gewone zinnen, met skills, tools, akkoorden en bewijs. Het tabblad **Alle runs** toont ook runs zonder taak. |
 | **Beslissingen** | Voorstellen met tegenspraak, en op het tabblad **Wijzigingen** alles wat er veranderd is en de meting. |
-| **Skills & kennis** | Wat je team kan, hoe goed het werkt, de kennis die het verzamelt en wat het deze week leerde. |
+| **Doelen** | Je doelen met hun cijfers, het verloop en wie eigenaar is. |
+| **Routines** | Wat vanzelf gebeurt, in een weekoverzicht. Systeemroutines (onderhoud door TeamBot zelf) staan apart. |
+| **Team** | Je agents als **Organogram**, **Lijst** of per team, met wat ze nu doen en welk model ze gebruiken. **Nieuwe agent** maakt er een bij. |
 | **Geheugen** | Wat je team weet, met bron, en een logboek van wijzigingen. |
-| **Routines** | Wat vanzelf gebeurt, in een weekoverzicht. |
+| **Skills & kennis** | Wat je team kan, hoe goed het werkt, de kennis die het verzamelt en wat het deze week leerde. |
+| **Computers** | De computers van de agents en wie jouw pc bedient. |
 | **Logins** | De accounts waarmee je agents werken, en of ze nog in orde zijn. |
 | **Instellingen** | Taal, thema, meldingen, modellen, apparaten en beveiliging. |
 
@@ -190,9 +192,9 @@ is, hoe ver de download is en waarom hij mislukte. Er gaat alleen een verzoek om
 gegevens van jou, en je hoeft TeamBot niet opnieuw te starten. Zonder het model zoeken skills en geheugen op
 trefwoorden: dat werkt meteen, maar vindt minder (een Nederlandse vraag vindt dan bijvoorbeeld geen Engelse skill).
 
-## 6. Je team: agents en de chief of staff
+## 6. Je team: agents en de chef-staf
 
-Elk team begint met een **chief of staff**: je vaste aanspreekpunt, dat het werk verdeelt. Daaronder komen
+Elk team begint met een **chef-staf**: je vaste aanspreekpunt, dat het werk verdeelt. Daaronder komen
 specialisten.
 
 ### Een agent toevoegen
@@ -204,7 +206,7 @@ Klik op **Team** › **Nieuwe agent**. Je hebt twee manieren:
   rol en rechten; jij controleert het en klikt op **Agent aanmaken**.
 - **Begin met een sjabloon**: SEO, leads, content, agenda, inbox, onderzoek, financiën of developer.
 
-Een agent die TeamBot voor je opstelt, krijgt hooguit zelfstandigheid 2, rapporteert aan je chief of staff en mag
+Een agent die TeamBot voor je opstelt, krijgt hooguit zelfstandigheid 2, rapporteert aan je chef-staf en mag
 niemand buiten je team berichten. Controleer het voorstel voordat je op **Agent aanmaken** klikt.
 
 ### Wat een agent mag
@@ -229,7 +231,7 @@ Een agent is een gewoon tekstbestand (`<naam>.agent.md`) in `%USERPROFILE%\.team
 
 ### Iets vragen
 
-Typ in **Chat** of met **Ctrl+K** wat je wilt. Je chief of staff doet altijd dezelfde stappen: **Begrijpen**,
+Typ in **Chat** of met **Ctrl+K** wat je wilt. Je chef-staf doet altijd dezelfde stappen: **Begrijpen**,
 **Uitzoeken**, **Plannen**, **Verdelen**, **Controleren** en **Melden**.
 
 - Elke taak krijgt **één eigenaar**. Grote taken worden opgedeeld in deeltaken.
@@ -241,9 +243,9 @@ Typ in **Chat** of met **Ctrl+K** wat je wilt. Je chief of staff doet altijd dez
 Mogelijke uitkomsten: **Gelukt**, **Niets nodig**, **Deels**, **Mislukt** of **Beslissing nodig**. *Niets nodig* is
 een goede uitkomst: niet elke vraag vraagt om actie.
 
-### Runs terugkijken
+### Taken terugkijken
 
-Onder **Runs** zie je elke taak met zijn status. Klik op een taak voor de stappen, **Klaar als**, het bewijs, de
+Onder **Taken** zie je elke taak met zijn status. Klik op een taak voor de stappen, **Klaar als**, het bewijs, de
 deeltaken en **Terugkijken**: per stap welk model, welke skill, welke tool en welk akkoord. Bij **Skills gebruikt**
 staat *(uit de trace, niet zelf gemeld)*: dat is wat de engine heeft gezien, niet wat de agent zegt.
 
@@ -252,7 +254,7 @@ Een lopende taak kun je **Pauzeren**, **Hervatten** of **Annuleren**.
 ### Doelen
 
 Een doel is iets wat je wilt bereiken, met een cijfer dat je kunt meten: *50 leads per maand*, *top-10 voor het
-hoofdzoekwoord van elke site*. Vertel het je chief of staff in de chat; die maakt er een meetbaar doel van met een
+hoofdzoekwoord van elke site*. Vertel het je chef-staf in de chat; die maakt er een meetbaar doel van met een
 eigenaar. Onder **Doelen** zie je het verloop sinds de start.
 
 Doelen worden regelmatig gecontroleerd. Ligt een doel op schema, dan kost die controle geen modelaanroep; pas als het
@@ -358,7 +360,7 @@ Na een taak kijkt een agent terug op zijn werk. Dat levert hooguit drie **leervo
 het werk. Ze verschijnen in je **Inbox**; jij kiest **Overnemen** of **Afwijzen**. Een week zonder iets nieuws is
 normaal: je team leert alleen als er iets te leren valt.
 
-Zie je zelf iets interessants, stuur de link dan naar je chief of staff. Het team beoordeelt of er iets in zit.
+Zie je zelf iets interessants, stuur de link dan naar je chef-staf. Het team beoordeelt of er iets in zit.
 
 ## 13. Routines en automatisch werk
 
@@ -379,7 +381,7 @@ Per routine:
 - **Gemist?**: wat er gebeurt als de pc uit stond: **Overslaan**, **Eén keer inhalen** of **Alles inhalen**.
 
 Het werk staat in een wachtrij die een herstart van je pc overleeft. In deze alpha kun je routines aan- en uitzetten,
-maar nog niet in het dashboard maken of wijzigen; vraag je chief of staff om een routine.
+maar nog niet in het dashboard maken of wijzigen; vraag je chef-staf om een routine.
 
 ## 14. Browser, logins en je pc
 
@@ -468,7 +470,7 @@ pc; ben je weg, dan op je telefoon en via Telegram. Eén keer per dag komt er ee
 
 ### Telegram
 
-Via Telegram chat je met je chief of staff en geef je akkoord met knoppen (alleen voor deze keer; *altijd* kan
+Via Telegram chat je met je chef-staf en geef je akkoord met knoppen (alleen voor deze keer; *altijd* kan
 bewust niet via een kanaal). Spraakberichten en foto's gaan mee als bijlage. Wie TeamBot niet kent, moet eerst
 koppelen met een code; berichten van onbekenden worden niet doorgegeven.
 

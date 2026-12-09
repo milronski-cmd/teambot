@@ -27,8 +27,8 @@
     ]
   },
   "pages": {
-    "home": { "slug": "index.html", "nav": "Home", "title": "TeamBot: je eigen team van AI-agents, op je eigen pc", "description": "Een chief of staff die werk verdeelt over AI-agents, je tegenspreekt met data en niets verandert zonder bewijs. Draait op je eigen Windows-pc; € 0 plus je eigen AI-abonnement of lokale modellen." },
-    "features": { "slug": "functies.html", "nav": "Functies", "title": "Functies", "description": "Wat TeamBot 5 kan: een chief of staff met specialisten, tegenspraak met data, wijzigingen met bewijs en meting, skills die aantoonbaar gebruikt worden, geheugen met bron en veiligheid op je eigen pc.", "kicker": "Functies", "h1": "Wat TeamBot 5 kan", "lead": "Alles op deze pagina is gebouwd en heeft automatische tests. Onderaan staat eerlijk wat nog niet kan." },
+    "home": { "slug": "index.html", "nav": "Home", "title": "TeamBot: je eigen team van AI-agents, op je eigen pc", "description": "Een chef-staf die werk verdeelt over AI-agents, je tegenspreekt met data en niets verandert zonder bewijs. Draait op je eigen Windows-pc; € 0 plus je eigen AI-abonnement of lokale modellen." },
+    "features": { "slug": "functies.html", "nav": "Functies", "title": "Functies", "description": "Wat TeamBot 5 kan: een chef-staf met specialisten, tegenspraak met data, wijzigingen met bewijs en meting, skills die aantoonbaar gebruikt worden, geheugen met bron en veiligheid op je eigen pc.", "kicker": "Functies", "h1": "Wat TeamBot 5 kan", "lead": "Alles op deze pagina is gebouwd en heeft automatische tests. Onderaan staat eerlijk wat nog niet kan." },
     "compare": { "slug": "vergelijking.html", "nav": "Vergelijken", "title": "TeamBot vergeleken", "description": "TeamBot 5 naast OpenClaw, Hermes Agent, OpenMausBot, OpenBot, Grok Bot en Bloks: prijs, waar het draait, delegeren, tegenspraak, skills, wijzigen met bewijs, akkoorden, telefoon en Windows. Met bron per cel, stand december 2026.", "kicker": "Vergelijken", "h1": "TeamBot naast de rest", "lead": "Zes andere agentplatforms op negen punten, met een bron bij elke cel. Stand {asOf}, gecontroleerd op {checked}. Waar we iets niet konden vinden, staat *niet gevonden*." },
     "switch": { "slug": "overstappen.html", "nav": "Overstappen", "title": "Overstappen", "description": "Van TeamBot 4 naar TeamBot 5, of van een ander agentplatform: wat ernaast kan draaien, wat je meeneemt en wat nog niet.", "kicker": "Overstappen", "h1": "Overstappen naar TeamBot 5", "lead": "TeamBot 5 is helemaal opnieuw gebouwd. Het draait naast TeamBot 4, zodat je in je eigen tempo overstapt." },
     "pricing": { "slug": "prijzen.html", "nav": "Prijzen", "title": "Prijzen", "description": "TeamBot kost € 0: geen abonnement, geen account, geen cloud. Je gebruikt je eigen AI-abonnement, je eigen API-sleutels of gratis lokale modellen, met budgetten per agent.", "kicker": "Prijzen", "h1": "€ 0. Je betaalt alleen je eigen AI.", "lead": "TeamBot is open source en draait op je eigen pc. Er is geen betaalde versie en geen account." },
@@ -40,16 +40,16 @@
     "notfound": { "slug": "404.html", "nav": "Niet gevonden", "title": "Pagina niet gevonden", "description": "Deze pagina bestaat niet (meer)." }
   },
   "shots": {
-    "today": { "alt": "Het dashboard van TeamBot, scherm Vandaag: wat op je wacht (drie akkoorden), welke agents bezig zijn, de kosten van vandaag en de voortgang van drie doelen.", "caption": "Het dashboard in demomodus, met verzonnen gegevens." },
-    "chat": { "alt": "Chat met de chief of staff: die raadt een ander domein aan dan je eigen idee, met zoekvolumes, en toont een beslissing met het label Spreekt je tegen en 78% zekerheid.", "caption": "De chief of staff spreekt je tegen, met zoekvolumes als bewijs." },
+    "today": { "alt": "Het dashboard van TeamBot, scherm Vandaag: bovenaan in één regel hoeveel er wacht, wie er werkt en de kosten van vandaag; daaronder de akkoorden die op je wachten, wat het team nu doet en de voortgang van drie doelen.", "caption": "Het dashboard in demomodus, met verzonnen gegevens." },
+    "chat": { "alt": "Chat met de chef-staf: die raadt een ander domein aan dan je eigen idee, met de zoekvolumes erbij, en meldt daarna dat het besluit in je inbox staat, met een link naar de taak.", "caption": "De chef-staf spreekt je tegen, met zoekvolumes als bewijs." },
     "decisions": { "alt": "Het scherm Beslissingen: voorstellen met jouw idee, het advies, de zekerheid, de tegenspraak van een criticus op een ander model en de opties.", "caption": "" },
     "changes": { "alt": "Het tabblad Wijzigingen: per wijziging het probleem, het verwachte effect, de meting, de datum waarop gemeten wordt en een afgewezen wijziging omdat de vorige nog gemeten wordt.", "caption": "Elke wijziging met probleem, verwachting en meting. Deze werd afgewezen: de vorige wordt nog gemeten." },
-    "runs": { "alt": "Een run stap voor stap: de stappen begrijpen tot melden, Klaar als, Vereist bewijs, een deeltaak en de gebruikte skills met versie, uit de trace.", "caption": "Gebruikte skills komen uit de trace, niet uit wat de agent zelf meldt." },
-    "team": { "alt": "Het organogram van een team: de chief of staff bovenaan, daaronder specialisten voor leads, agenda, onderzoek en SEO, elk met hun status.", "caption": "" },
+    "runs": { "alt": "Een taak stap voor stap: de stappen van begrijpen tot melden, Klaar als, Vereist bewijs en een stappen-log in gewone zinnen met bevindingen en bewijs.", "caption": "Elke stap in gewone zinnen, met de bevindingen en het bewijs." },
+    "team": { "alt": "Het organogram van een team: de chef-staf bovenaan, daaronder specialisten voor leads, agenda, onderzoek en SEO, elk met hun status.", "caption": "" },
     "goals": { "alt": "Doelen met meetbare cijfers, een verloop in de tijd en de agent die eigenaar is.", "caption": "" },
     "skills": { "alt": "Skills met hun bron, slagingspercentage, aantal runs en meldingen; één skill draait proef, één staat in quarantaine.", "caption": "" },
     "memory": { "alt": "Het geheugen: feiten met soort, bron en zekerheid, doorzoekbaar.", "caption": "" },
-    "routines": { "alt": "Routines in een weekoverzicht, met welke stil blijven als er niets is.", "caption": "" },
+    "routines": { "alt": "Routines in een weekoverzicht, per dag met de tijden, en welke stil blijven als er niets is.", "caption": "" },
     "devices": { "alt": "Instellingen, Apparaten: een koppelcode met QR-code om een telefoon te koppelen, die over een paar minuten verloopt.", "caption": "" },
     "phone": { "alt": "Het dashboard op een telefoon: de inbox met akkoordvragen en de knoppen Goedkeuren en Afwijzen.", "caption": "" }
   },
@@ -57,7 +57,7 @@
     "hero": {
       "badge": "TeamBot 5 · alpha",
       "h1": "Je eigen team van AI-agents. Op je eigen pc.",
-      "lead": "Een chief of staff verdeelt het werk over specialisten, spreekt je tegen als de data iets anders zegt en verandert niets zonder reden en bewijs. TeamBot draait op je eigen Windows-pc en kost niets; je gebruikt je eigen AI-abonnement of lokale modellen.",
+      "lead": "Een chef-staf verdeelt het werk over specialisten, spreekt je tegen als de data iets anders zegt en verandert niets zonder reden en bewijs. TeamBot draait op je eigen Windows-pc en kost niets; je gebruikt je eigen AI-abonnement of lokale modellen.",
       "primary": "Download voor Windows",
       "secondary": "Bekijk wat het kan",
       "facts": ["Windows 10 en 11", "€ 0, open source", "Geen account, geen extra cloud", "Nederlands en Engels"]
@@ -68,7 +68,7 @@
       "lead": "Je praat met één aanspreekpunt. Dat verdeelt het werk, controleert het en meldt zich alleen als jij nodig bent.",
       "steps": [
         { "t": "Je vraagt iets of stelt een doel", "d": "In de chat, met Ctrl+K of via Telegram. Een doel krijgt een cijfer dat je kunt meten, zoals 50 leads per maand." },
-        { "t": "De chief of staff verdeelt het werk", "d": "Begrijpen, uitzoeken, plannen, verdelen. Elke taak krijgt één eigenaar, een *klaar als* en het bewijs dat erbij hoort." },
+        { "t": "De chef-staf verdeelt het werk", "d": "Begrijpen, uitzoeken, plannen, verdelen. Elke taak krijgt één eigenaar, een *klaar als* en het bewijs dat erbij hoort." },
         { "t": "Je krijgt resultaat, of één vraag", "d": "Werk wordt gecontroleerd voordat het klaar heet. Je hoort alleen iets als er een besluit of akkoord van jou nodig is." }
       ]
     },
@@ -76,9 +76,9 @@
       {
         "id": "delegate",
         "icon": "org",
-        "kicker": "Chief of staff",
+        "kicker": "Chef-staf",
         "h2": "Eén aanspreekpunt dat het werk verdeelt",
-        "lead": "Je chief of staff zet elke vraag om in taken voor de juiste specialist, en houdt bij dat het af komt.",
+        "lead": "Je chef-staf zet elke vraag om in taken voor de juiste specialist, en houdt bij dat het af komt.",
         "points": ["Eén eigenaar per taak, met deeltaken. Twee agents doen nooit hetzelfde werk.", "Klaar is pas klaar als het bewijs er is. Anders volgt één herkansing, en anders zie je waarom het *deels* lukte.", "Loopt een agent vast, dan probeert die het opnieuw, anders, vraagt een collega, en pas daarna jou."],
         "shot": "team",
         "link": { "text": "Meer over je team", "href": "page:features#team" }
@@ -140,7 +140,7 @@
       "kicker": "Telefoon",
       "h2": "Onderweg akkoord geven",
       "lead": "Je team meldt zich alleen als het iets van je nodig heeft. Zit je achter je pc, dan op je pc; ben je weg, dan op je telefoon.",
-      "points": ["Telegram: chatten met je chief of staff en akkoord geven met één knop.", "Pushmeldingen naar de iPhone-app en via Web Push. Koppelen met een QR-code.", "Stille uren, en een dagelijkse samenvatting in plaats van een stroom meldingen."],
+      "points": ["Telegram: chatten met je chef-staf en akkoord geven met één knop.", "Pushmeldingen naar de iPhone-app en via Web Push. Koppelen met een QR-code.", "Stille uren, en een dagelijkse samenvatting in plaats van een stroom meldingen."],
       "note": [
         { "if": "!iphone", "text": "De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5. Er is geen Android-app." },
         { "if": "iphone", "text": "De iPhone-app staat op TestFlight. Er is geen Android-app." }
@@ -173,8 +173,8 @@
         "id": "team",
         "icon": "org",
         "nav": "Je team",
-        "h2": "Een team met een chief of staff",
-        "lead": "Je praat met één chief of staff. Die zet elke vraag om in taken voor de juiste specialist en zorgt dat het af komt.",
+        "h2": "Een team met een chef-staf",
+        "lead": "Je praat met één chef-staf. Die zet elke vraag om in taken voor de juiste specialist en zorgt dat het af komt.",
         "points": [
           "Elke taak volgt dezelfde stappen: begrijpen, uitzoeken, plannen, verdelen, controleren, melden.",
           "Eén eigenaar per taak, met deeltaken. Twee agents doen nooit tegelijk hetzelfde werk.",
@@ -186,7 +186,7 @@
           "Doelen met meetbare cijfers. Een doelcontrole die op schema ligt, kost geen modelaanroep."
         ],
         "shot": "team",
-        "manual": "je-team-agents-en-de-chief-of-staff"
+        "manual": "je-team-agents-en-de-chef-staf"
       },
       {
         "id": "council",
@@ -338,7 +338,7 @@
         "h2": "Telefoon en kanalen",
         "lead": "Meldingen alleen als het nuttig is, en akkoord geven waar je ook bent.",
         "points": [
-          "Telegram: chatten met je chief of staff en akkoord geven met knoppen. Spraakberichten en foto's gaan mee als bijlage.",
+          "Telegram: chatten met je chef-staf en akkoord geven met knoppen. Spraakberichten en foto's gaan mee als bijlage.",
           "E-mail als kanaal, alleen van afzenders die DMARC halen. Akkoord geven per mail kan bewust niet.",
           "Wie TeamBot niet kent, moet eerst koppelen. Berichten van onbekenden worden niet doorgegeven.",
           "Een telefoon koppelen met een code of QR-code, 5 minuten geldig. Pushmeldingen naar de iPhone-app en via Web Push.",
@@ -356,8 +356,8 @@
         "points": [
           "Een achtergronddienst die meestart als je inlogt, zonder beheerdersrechten. Venster dicht? Je agents werken door.",
           "Het systeemvak met een statuslampje, **Alle agents stoppen** en **Engine opnieuw starten**. Windows-meldingen alleen als iets op jou wacht.",
-          "Schermen: Vandaag, Chat, Inbox, Team, Doelen, Runs, Beslissingen, Skills & kennis, Geheugen, Routines, Logins en Instellingen.",
-          "Elke run terugkijken, stap voor stap: model, skills, tools, akkoorden en bewijs.",
+          "Schermen: Vandaag, Inbox, Chat, Taken, Beslissingen, Doelen, Routines, Team, Geheugen, Skills & kennis, Computers, Logins en Instellingen.",
+          "Elke taak terugkijken, stap voor stap en in gewone zinnen: model, skills, tools, akkoorden en bewijs.",
           "Ctrl+K om iets te vragen, een taak te starten of ergens heen te gaan. Nederlands en Engels, licht en donker, ook op een smal scherm.",
           "Koppelingen via MCP (stdio, HTTP, SSE, met OAuth). Bestaande servers uit Claude Code, Claude Desktop en Cursor kun je importeren; ze staan eerst uit."
         ],
@@ -407,7 +407,7 @@
     "rows": {
       "price": "Prijs en licentie",
       "where": "Waar het draait",
-      "delegate": "Chief of staff die werk verdeelt",
+      "delegate": "Chef-staf die werk verdeelt",
       "contradict": "Spreekt je tegen, met data",
       "skills": "Skills aantoonbaar gebruikt",
       "calm": "Alleen wijzigen met bewijs, meten en terugdraaien",
@@ -440,7 +440,7 @@
         "hermes": "Ja: subagents en een Kanban-bord met orkestrerende agents.",
         "openmausbot": "Ja: Chief of Staff met een opdrachtboom die een herstart overleeft.",
         "openbot": "Ja: delegeren op vaardigheid, met een eigenaar en deeltaken.",
-        "grokbot": "Ja: de hoofdbot werkt als chief of staff.",
+        "grokbot": "Ja: de hoofdbot werkt als chef-staf.",
         "bloks": "Ja: kamers met een lead die als laatste spreekt."
       },
       "contradict": {
@@ -522,7 +522,7 @@
         ["Programmamap", "`%LOCALAPPDATA%\\Programs\\teambot`", "`%LOCALAPPDATA%\\Programs\\teambot-5`"],
         ["Gegevens", "`%APPDATA%\\TeamBot`", "`%USERPROFILE%\\.teambot`"],
         ["Bijwerken", "Vanzelf", "Nieuwe installer downloaden"],
-        ["Bots of agents", "Bots met teams", "Agents met een chief of staff"]
+        ["Bots of agents", "Bots met teams", "Agents met een chef-staf"]
       ],
       "after": ["De twee delen niets: geen gegevens, geen poort, geen instellingen. Je kunt TeamBot 5 dus proberen zonder risico voor TeamBot 4, en het later weer verwijderen."]
     },
@@ -532,7 +532,7 @@
       "cards": [
         { "icon": "plug", "t": "MCP-servers", "d": "TeamBot 5 leest je bestaande MCP-servers uit Claude Code (`~/.claude.json`), Claude Desktop en Cursor. Ze komen binnen als *uit*; jij zet ze aan." },
         { "icon": "verified", "t": "Skills", "d": "Skills in het Agent Skills-formaat (een map met `SKILL.md`) installeer je vanaf GitHub, een adres of een bestand. Elke skill wordt eerst gescand." },
-        { "icon": "book", "t": "Wat je team moet weten", "d": "Vertel je chief of staff in de chat wat belangrijk is. Het geheugen bewaart het met jou als bron. Je profiel kun je ook zelf aanpassen in `USER.md`." }
+        { "icon": "book", "t": "Wat je team moet weten", "d": "Vertel je chef-staf in de chat wat belangrijk is. Het geheugen bewaart het met jou als bron. Je profiel kun je ook zelf aanpassen in `USER.md`." }
       ]
     },
     "others": {
@@ -601,7 +601,7 @@
         "id": "basics",
         "h2": "Algemeen",
         "items": [
-          { "q": "Wat is TeamBot?", "a": ["Een programma voor Windows waarmee je een team van AI-agents op je eigen pc laat werken: een chief of staff die het werk verdeelt over specialisten, zoals een SEO-agent, een leads-agent en een agent voor je inbox."] },
+          { "q": "Wat is TeamBot?", "a": ["Een programma voor Windows waarmee je een team van AI-agents op je eigen pc laat werken: een chef-staf die het werk verdeelt over specialisten, zoals een SEO-agent, een leads-agent en een agent voor je inbox."] },
           { "q": "Wat betekent alpha?", "a": [{ "if": "!integrated", "text": "Dat alle onderdelen gebouwd en getest zijn, maar nog worden samengevoegd tot één engine. De geïnstalleerde app laat het dashboard en de achtergronddienst zien; veel schermen doen nog niets. Zie [wat nog niet kan](page:features#not-yet)." }, { "if": "integrated", "text": "Dat alles werkt, maar nog niet door veel mensen is gebruikt, en dat een paar onderdelen nog niet met echte accounts zijn getest. Zie [wat nog niet kan](page:features#not-yet)." }] },
           { "q": "Werkt het op een Mac of Linux?", "a": ["Nee. TeamBot 5 is gemaakt voor Windows 10 en 11. De engine is Node.js en kan in principe elders draaien, maar dat testen we niet."] },
           { "q": "Kan ik TeamBot 4 houden?", "a": ["Ja. TeamBot 5 heeft een eigen map, snelkoppeling en gegevensmap en draait ernaast. Zie [Overstappen](page:switch)."] }
@@ -718,7 +718,7 @@
         ["packages/engine", "De agent-lus: skills laden, tools, stappen en bewijs."],
         ["packages/providers", "Modellen, rollen, reserves en kosten."],
         ["packages/drivers", "Externe CLI's: Claude Code, Codex en ACP-agents."],
-        ["packages/orchestrator", "Chief of staff, agents, taken en doelen."],
+        ["packages/orchestrator", "Chef-staf, agents, taken en doelen."],
         ["packages/council", "De beslis-raad en het wijzigingslogboek."],
         ["packages/memory", "Geheugen, zoeken en de nachtelijke opruiming."],
         ["packages/skills", "Skills: register, scanner, router, versies en curator."],

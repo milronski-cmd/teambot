@@ -40,16 +40,16 @@
     "notfound": { "slug": "404.html", "nav": "Not found", "title": "Page not found", "description": "This page does not exist (any more)." }
   },
   "shots": {
-    "today": { "alt": "The TeamBot dashboard, Today screen (in Dutch): what is waiting for you (three approvals), which agents are working, today's cost and the progress of three goals.", "caption": "The dashboard in demo mode, with made-up data." },
-    "chat": { "alt": "Chat with the chief of staff: it recommends a different domain than your own idea, with search volumes, and shows a decision labelled Contradicts you with 78% confidence.", "caption": "The chief of staff contradicts you, with search volumes as evidence." },
+    "today": { "alt": "The TeamBot dashboard, Today screen (in Dutch): one line at the top with what waits, who works and today's cost; below it the approvals waiting for you, what the team is doing now and the progress of three goals.", "caption": "The dashboard in demo mode, with made-up data." },
+    "chat": { "alt": "Chat with the chief of staff: it recommends a different domain than your own idea, with the search volumes, and then reports that the decision is in your inbox, with a link to the task.", "caption": "The chief of staff contradicts you, with search volumes as evidence." },
     "decisions": { "alt": "The Decisions screen: proposals with your idea, the advice, the confidence, the critique from a critic on another model and the options.", "caption": "" },
     "changes": { "alt": "The Changes tab: for every change the problem, the expected effect, the metric, the date it will be measured and a change rejected because the previous one is still being measured.", "caption": "Every change with problem, expectation and measurement. This one was rejected: the previous one is still being measured." },
-    "runs": { "alt": "A run step by step: the steps from understand to report, Done when, Required evidence, a subtask and the skills used with their version, from the trace.", "caption": "Skills used come from the trace, not from what the agent says about itself." },
+    "runs": { "alt": "A task step by step: the steps from understand to report, Done when, Required evidence and a step log in plain sentences with findings and evidence.", "caption": "Every step in plain sentences, with the findings and the evidence." },
     "team": { "alt": "The org chart of a team: the chief of staff at the top, specialists for leads, calendar, research and SEO below, each with their status.", "caption": "" },
     "goals": { "alt": "Goals with measurable numbers, a trend over time and the agent that owns them.", "caption": "" },
     "skills": { "alt": "Skills with their source, success rate, number of runs and reports; one skill is on trial, one is in quarantine.", "caption": "" },
     "memory": { "alt": "Memory: facts with kind, source and confidence, searchable.", "caption": "" },
-    "routines": { "alt": "Routines in a week view, with which ones stay quiet when there is nothing.", "caption": "" },
+    "routines": { "alt": "Routines in a week view, per day with the times, and which ones stay quiet when there is nothing.", "caption": "" },
     "devices": { "alt": "Settings, Devices: a pairing code with a QR code to pair a phone, expiring in a few minutes.", "caption": "" },
     "phone": { "alt": "The dashboard on a phone (in Dutch): the inbox with approval requests and the Approve and Deny buttons.", "caption": "" }
   },
@@ -186,7 +186,7 @@
           "Goals with measurable numbers. A goal check that is on track costs no model call."
         ],
         "shot": "team",
-        "manual": "je-team-agents-en-de-chief-of-staff"
+        "manual": "je-team-agents-en-de-chef-staf"
       },
       {
         "id": "council",
@@ -356,8 +356,8 @@
         "points": [
           "A background service that starts when you sign in, without admin rights. Window closed? Your agents keep working.",
           "The system tray with a status light, **Stop all agents** and **Restart engine**. Windows notifications only when something waits for you.",
-          "Screens: Today, Chat, Inbox, Team, Goals, Runs, Decisions, Skills & knowledge, Memory, Routines, Logins and Settings.",
-          "Replay every run, step by step: model, skills, tools, approvals and evidence.",
+          "Screens: Today, Inbox, Chat, Tasks, Decisions, Goals, Routines, Team, Memory, Skills & knowledge, Computers, Logins and Settings.",
+          "Replay every task, step by step and in plain sentences: model, skills, tools, approvals and evidence.",
           "Ctrl+K to ask something, start a task or go somewhere. Dutch and English, light and dark, also on a narrow screen.",
           "Connections through MCP (stdio, HTTP, SSE, with OAuth). Existing servers from Claude Code, Claude Desktop and Cursor can be imported; they start switched off."
         ],
