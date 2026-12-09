@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import {
   createMainWindowController, createPcControlIndicator, createPermissionPolicy, createTrayController, drawBadge, encodePng, escapeHtml, indicatorBounds,
-  indicatorPage, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, PC_FREE, restoreBounds, SHELL_ACTION, trayMenuTemplate, trayTooltip,
+  indicatorPage, indicatorText, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, PC_FREE, placeholderPage, restoreBounds, SHELL_ACTION, trayMenuTemplate, trayTooltip,
   type HotkeyStatus, type StatusView, type TrayActions, type TrayExtras, type WindowBounds,
 } from "../src/index.ts";
 import { en, nl } from "./helpers.ts";
@@ -121,6 +121,26 @@ describe("indicator", () => {
     const o = indicatorWindowOptions(indicatorBounds({ x: 0, y: 0, width: 1920, height: 1040 }));
     expect(o).toMatchObject({ x: 730, y: 8, width: 460, height: 40, transparent: false, focusable: false, alwaysOnTop: true, skipTaskbar: true });
     expect(o.webPreferences).toMatchObject({ javascript: false, sandbox: true, nodeIntegration: false });
+  });
+
+  it("the shell's retry button keeps the accent colour: it is not inside the dimmed text", () => {
+    const page = placeholderPage({ title: "De Engine draait niet", body: "Poort 1 is bezet", action: { href: SHELL_ACTION.retry, label: "Opnieuw proberen" }, lang: "nl" });
+    expect(page).toContain(`<p>Poort 1 is bezet</p><div class="act"><a class="btn" href="${SHELL_ACTION.retry}">Opnieuw proberen</a></div>`);
+    expect(page).toContain("background:#00706d;color:#fff");
+  });
+
+  it("long bar texts wrap to a second line instead of losing the end", () => {
+    const page = indicatorPage({ text: "Sanne neemt je pc over zodra je even niets doet (+1 wacht)", stop: "Stop", hint: "Ctrl+Alt+Pause stopt dit", lang: "nl", tone: "waiting" });
+    expect(page).toMatch(/\.text\{[^}]*-webkit-line-clamp:2/);
+    expect(page).not.toMatch(/\.text\{[^}]*white-space:nowrap/);
+  });
+
+  it("counts the agents waiting behind the one at the PC in the right number", () => {
+    const at = (queue: string[]) => indicatorText(nl, { active: true, state: "in-use", agentId: "agt_a", queue }, "Sanne");
+    expect(at(["agt_a"])).toBe("Sanne bedient je pc");
+    expect(at(["agt_a", "agt_b"])).toBe("Sanne bedient je pc (+1 wacht)");
+    expect(at(["agt_a", "agt_b", "agt_c"])).toBe("Sanne bedient je pc (+2 wachten)");
+    expect(indicatorText(en, { active: true, state: "in-use", agentId: "agt_a", queue: ["agt_a", "agt_b"] }, "Sanne")).toBe("Sanne is operating your PC (+1 waiting)");
   });
 
   it("waiting for the user to be idle is shown in amber with the queue; the language can switch", () => {
