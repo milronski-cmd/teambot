@@ -51,6 +51,7 @@ function Transcript({ threadId, agents }: { threadId: string; agents: AgentDefin
   const end = useRef<HTMLDivElement>(null);
   const byId = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const saved = new Set(messages.data?.map((m) => m.id));
+  const savedRuns = new Set(messages.data?.flatMap((m) => (m.runId ? [m.runId] : [])));
   const liveText = live.map((l) => l.text).join("");
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
@@ -70,7 +71,7 @@ function Transcript({ threadId, agents }: { threadId: string; agents: AgentDefin
         ),
       )}
       {live
-        .filter((l) => !saved.has(l.messageId))
+        .filter((l) => !saved.has(l.messageId) && !savedRuns.has(l.runId))
         .map((l) => (
           <AgentMessage key={l.messageId} agent={l.agentId ? byId.get(l.agentId) : undefined} text={l.text} streaming={!l.done} gapped={l.gapped} />
         ))}

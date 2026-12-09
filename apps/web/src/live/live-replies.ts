@@ -1,7 +1,7 @@
 // Design adapted from OpenMausBot src/state/live-reply.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot
 // contributors), which adapts T3 Code's chat timeline and text-delta coalescing (MIT, Copyright (c) 2026 T3 Tools Inc.).
 // Replies stream per message id outside React state, so a delta re-renders only the transcript showing that thread,
-// and a streamed reply stays drawn until the saved message with the same id is in the transcript.
+// and a streamed reply stays drawn until the saved message with the same id, or of the same run, is in the transcript.
 import type { TeamBotEvent } from "@teambot/contracts";
 
 export interface LiveReply {
@@ -71,19 +71,23 @@ export class LiveReplies {
         return;
       }
       case "message.created":
-        this.settle(e.data.threadId, e.data.id);
+        this.settle(e.data.threadId, e.data.id, e.data.runId);
         return;
       default:
         return;
     }
   }
 
-  /** The saved message replaced the streamed one. */
-  settle(threadId: string, messageId: string): void {
+  /**
+   * The saved message replaced the streamed one. The engine streams under a message id per model step while the
+   * thread saves the run's answer under its own id, so a saved message also replaces everything its run streamed.
+   */
+  settle(threadId: string, messageId: string, runId?: string): void {
     this.saved.add(messageId);
     if (this.saved.size > MAX_TRACKED) this.saved.delete(this.saved.values().next().value!);
     const items = this.byThread.get(threadId);
-    if (items?.some((i) => i.messageId === messageId)) this.put(threadId, items.filter((i) => i.messageId !== messageId));
+    const replaced = (i: LiveReply) => i.messageId === messageId || (runId !== undefined && i.runId === runId);
+    if (items?.some(replaced)) this.put(threadId, items.filter((i) => !replaced(i)));
   }
 
   /** Stream reconnected without the deltas it missed. */

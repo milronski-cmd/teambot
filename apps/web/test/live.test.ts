@@ -28,6 +28,19 @@ describe("LiveReplies", () => {
     expect(listener).toHaveBeenCalledTimes(4);
   });
 
+  it("drops everything a run streamed once its saved message arrives under another id (the engine's ids)", () => {
+    const bus = new MemoryBus(() => new Date(at));
+    const replies = new LiveReplies();
+    bus.subscribe((e) => replies.note(e));
+    bus.publish({ type: "run.started", runId: "run_1", data: run("run_1", "thr_1") });
+    bus.publish({ type: "run.text", runId: "run_1", data: { delta: "Even kijken. ", messageId: "msg_step1" } });
+    bus.publish({ type: "run.text", runId: "run_1", data: { delta: "Klaar.", messageId: "msg_step2" } });
+    bus.publish({ type: "run.finished", runId: "run_1", data: run("run_1", "thr_1", "succeeded") });
+    expect(replies.replies("thr_1")).toHaveLength(2);
+    bus.publish({ type: "message.created", runId: "run_1", data: { ...message("msg_saved", "thr_1", "Klaar."), runId: "run_1" } });
+    expect(replies.replies("thr_1")).toEqual([]);
+  });
+
   it("ignores late deltas for a message that is already saved", () => {
     const replies = new LiveReplies();
     replies.bindRun("run_1", "thr_1");
