@@ -34,6 +34,7 @@ for await (const chunk of models.stream({ choice: agent.model, messages, tools, 
 | `events: EventBus` | no | `system` notices only (fallback taken, model benched, work paused, unknown price, usage not bookable). No `run.*` events: the engine owns those. |
 | `budget: BudgetService` | no | With `agentId` on the request: `allow(agentId, estimateUsd)` before the call (estimate = prompt tokens × input rate of the primary), `record(agentId, usage, runId)` after it, also for failed or abandoned streams. |
 | `drivers` | no | The wired `ExternalAgentDriver`s (array or getter). `status()` lists them; `resolve`/`stream` skip a `cli:`/`acp:` candidate whose driver is not installed, logged out or missing. `available()` is cached for 60 s and times out after `timeouts.driverMs` (20 s). |
+| `locale` | no | Getter for Settings.locale, read when a notice is written: the language of the `system` notices (`i18n/*.json`, failure kinds in words). Default Dutch. |
 | `imageDirs` | no | Directories image parts may be read from (array or getter). Without it every image part is refused. |
 | `db: Db` | no | Persists benches and rate-limit windows (table `providers_health`) so a restart does not hammer a rate-limited provider. Rejected-key verdicts are never persisted. |
 | `modelsDir` | no | Cache of the default local embedder; default `<TEAMBOT_HOME>/models`. |

@@ -18,6 +18,7 @@ All factories take one deps object and `now?: Clock`. Errors a caller can act on
 | `events` | `EventBus` | `agent.updated`, `agent.removed` |
 | `models` | `ModelGateway` | only for `draftAgent()` (503 without it) |
 | `agentsDir` | `string` | default `TEAMBOT_HOME/agents` |
+| `locale` | `() => Locale` | Settings.locale for its `system` warnings and the status detail of a switched-off agent; default `nl` |
 | `templatesDir` | `string` | default `templates/agents` at the repo root |
 | `promptsDir` | `string` | default `prompts/orchestrator` at the repo root |
 | `defaultModel` | `string` | model for templates/drafts without one; default `role:act` |

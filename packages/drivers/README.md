@@ -40,6 +40,7 @@ Single-driver factories: `createClaudeCodeDriver(deps)`, `createCodexDriver(deps
 | `now` | `Clock` | Stored and compared times (session pruning, `updated_at`, usage-window cache). Default `systemClock`. |
 | `env` | env record | Base environment for the CLIs (default `process.env`). |
 | `promptsDir` | string | Driver prompts. Default `<repo>/prompts/drivers`; packaged builds pass `<resourcesDir>/prompts/drivers`. |
+| `locale` | `() => Locale` | Settings.locale, read when a warning is written: the language of the `system` warnings (`i18n/*.json`). Default Dutch. |
 | `claude` | `ClaudeCodeOptions \| false` | `permissionMode` (default `default`), `settingSources` (default none), `keepAliveMs` (600000), `maxWarmProcesses` (4), `steerSettleMs` (2000), `useApiKey`, `mcpHttp` (true), `launch`/`cli`, `extraArgs`, `stopGraceMs`. |
 | `codex` | `CodexOptions \| false` | `approvalPolicy` (default `untrusted`), `sandbox` (default `workspace-write`), `useApiKey`, `usageCacheMs`, `mcpStartupTimeoutMs` (30000), `mcpHttp` (true), `launch`/`cli`, ... |
 | `acp` | `AcpAgentConfig[]` | Extra ACP agents or overrides by name: `command`, `args`, `modelArgs` (`["-m", "{model}"]`), `keepEnv`, `mcpHttp`, ... |
