@@ -10,15 +10,6 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "./shell.tsx";
 import { TodayScreen } from "../screens/today.tsx";
-import { ChatScreen } from "../screens/chat.tsx";
-import { InboxScreen } from "../screens/inbox.tsx";
-import { GoalsScreen } from "../screens/goals.tsx";
-import { RunsScreen } from "../screens/runs.tsx";
-import { DecisionsScreen } from "../screens/decisions.tsx";
-import { SkillsScreen } from "../screens/skills.tsx";
-import { MemoryScreen } from "../screens/memory.tsx";
-import { RoutinesScreen } from "../screens/routines.tsx";
-import { LoginsScreen } from "../screens/logins.tsx";
 import { NotFound } from "../screens/not-found.tsx";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
@@ -30,32 +21,37 @@ const routes = [
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/chat",
-    component: ChatScreen,
+    component: lazyRouteComponent(() => import("../screens/chat.tsx"), "ChatScreen"),
     validateSearch: (s: Record<string, unknown>): { thread?: string; agent?: string } => ({ thread: str(s.thread), agent: str(s.agent) }),
   }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: InboxScreen }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: lazyRouteComponent(() => import("../screens/inbox.tsx"), "InboxScreen") }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/team",
     component: lazyRouteComponent(() => import("../screens/team.tsx"), "TeamScreen"),
-    validateSearch: (s: Record<string, unknown>): { agent?: string; create?: boolean; view?: "chart" | "list" } => ({
+    validateSearch: (s: Record<string, unknown>): { agent?: string; create?: boolean; view?: "chart" | "list" | "teams" } => ({
       agent: str(s.agent),
       create: s.create === true || s.create === "true" ? true : undefined,
-      view: s.view === "list" ? "list" : s.view === "chart" ? "chart" : undefined,
+      view: s.view === "list" || s.view === "chart" || s.view === "teams" ? s.view : undefined,
     }),
   }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/goals", component: GoalsScreen }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/goals", component: lazyRouteComponent(() => import("../screens/goals.tsx"), "GoalsScreen") }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/runs",
-    component: RunsScreen,
-    validateSearch: (s: Record<string, unknown>): { task?: string; run?: string } => ({ task: str(s.task), run: str(s.run) }),
+    component: lazyRouteComponent(() => import("../screens/runs.tsx"), "RunsScreen"),
+    validateSearch: (s: Record<string, unknown>): { task?: string; run?: string; view?: "tasks" | "runs" } => ({
+      task: str(s.task),
+      run: str(s.run),
+      view: s.view === "runs" ? "runs" : s.view === "tasks" ? "tasks" : undefined,
+    }),
   }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/decisions", component: DecisionsScreen }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/skills", component: SkillsScreen }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/memory", component: MemoryScreen }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/routines", component: RoutinesScreen }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/logins", component: LoginsScreen }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/decisions", component: lazyRouteComponent(() => import("../screens/decisions.tsx"), "DecisionsScreen") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/skills", component: lazyRouteComponent(() => import("../screens/skills.tsx"), "SkillsScreen") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/memory", component: lazyRouteComponent(() => import("../screens/memory.tsx"), "MemoryScreen") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/routines", component: lazyRouteComponent(() => import("../screens/routines.tsx"), "RoutinesScreen") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/computers", component: lazyRouteComponent(() => import("../screens/computers.tsx"), "ComputersScreen") }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/logins", component: lazyRouteComponent(() => import("../screens/logins.tsx"), "LoginsScreen") }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings",

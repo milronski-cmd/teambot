@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { BookOpen, Brain, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, FileDiff, Gavel, MessageSquare, Pause, Play, Rocket, ShieldQuestion, Wrench, type LucideIcon } from "lucide-react";
-import type { Run, Task, TaskStep } from "@teambot/contracts";
+import { Activity, BookOpen, Brain, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, FileDiff, Gavel, MessageCircleQuestion, MessageSquare, Navigation, Pause, Play, Rocket, ShieldQuestion, Wrench, type LucideIcon } from "lucide-react";
+import type { Run, RunReport, Task, TaskAction, TaskStep, TaskStepRecord } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
@@ -12,7 +12,7 @@ import { Markdown } from "../components/markdown.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { toast } from "../components/toaster.tsx";
-import type { TaskAction } from "../api/actions.ts";
+import { Input, NativeSelect, Textarea } from "../components/ui/input.tsx";
 
 const STEPS: TaskStep[] = ["understand", "research", "plan", "delegate", "verify", "report"];
 type Filter = "all" | "active" | "waiting" | "done";
@@ -52,8 +52,31 @@ function Stepper({ task }: { task: Task }) {
 
 const STEP_ICON: Record<RunStep["kind"], LucideIcon> = {
   started: Rocket, skill: BookOpen, tool: Wrench, text: MessageSquare, reasoning: Brain, approval: ShieldQuestion,
-  decision: Gavel, change: FileDiff, message: MessageSquare, finished: CheckCircle2,
+  decision: Gavel, change: FileDiff, message: MessageSquare, finished: CheckCircle2, status: Activity,
 };
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** What the run reported at the end: summary, findings and (outcome ask-user) the question it asks. */
+export function ReportBlock({ report }: { report: RunReport }) {
+  const { t } = useI18n();
+  return (
+    <div className="mt-1 space-y-2 text-[13px] text-ink-2">
+      <p>
+        <Badge tone="outline" className="me-2">{t(`runOutcome.${report.outcome}`)}</Badge>
+        {report.summary}
+      </p>
+      {report.reason ? <p className="text-xs text-ink-3">{t(`runReason.${report.reason}`)}{report.retryAt ? ` · ${t("runs.retryAt", { at: report.retryAt.slice(11, 16) })}` : ""}</p> : null}
+      {report.findings.length ? <ul className="list-disc space-y-0.5 ps-5">{report.findings.map((f, i) => <li key={i}>{f}</li>)}</ul> : null}
+      {report.question ? (
+        <p className="flex gap-2 font-medium text-ink">
+          <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />
+          {report.question.text}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function StepBody({ step }: { step: RunStep }) {
   const { t, fmt } = useI18n();
@@ -101,9 +124,121 @@ function StepBody({ step }: { step: RunStep }) {
       return <p className="text-[13px] text-ink-2">{step.label}</p>;
     case "change":
       return <p className="text-[13px] text-ink-2"><span className="font-mono text-xs">{step.resource}</span> · {t(`changeStatus.${step.status as "proposed"}`)}</p>;
+    case "status":
+      return <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}</p>;
     case "finished":
-      return <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status as Run["status"]}`)}{step.error ? ` — ${step.error}` : ""}</p>;
+      return (
+        <div>
+          <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}{step.error ? ` — ${step.error}` : ""}</p>
+          {step.report ? <ReportBlock report={step.report} /> : null}
+        </div>
+      );
   }
+}
+
+/** Sends an extra instruction into a running run (POST /runs/:id/steer); the agent picks it up at its next step. */
+function SteerBox({ runId }: { runId: string }) {
+  const { t } = useI18n();
+  const [text, setText] = useState("");
+  const steer = useApiMutation("steer", {
+    onSuccess: () => {
+      setText("");
+      toast({ title: t("runs.steered"), tone: "success" });
+    },
+    onError: (err) => toast({ title: t("runs.steerFailed"), body: errorText(err), tone: "danger" }),
+  });
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) steer.mutate({ params: { id: runId }, body: { text: text.trim() } });
+      }}
+    >
+      <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("runs.steerPlaceholder")} aria-label={t("runs.steer")} />
+      <Button type="submit" size="sm" disabled={!text.trim() || steer.isPending}>
+        <Navigation aria-hidden="true" />
+        {t("runs.steer")}
+      </Button>
+    </form>
+  );
+}
+
+/** A task waiting for the user: the question from the last run's report, its options and a free answer. */
+function AnswerBox({ task, report }: { task: Task; report: RunReport | undefined }) {
+  const { t } = useI18n();
+  const [text, setText] = useState("");
+  const answer = useApiMutation("answerTask", {
+    invalidate: ["getTask", "listTasks", "today", "messages"],
+    onSuccess: () => {
+      setText("");
+      toast({ title: t("inbox.answerSent"), tone: "success" });
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  const send = (value: string) => answer.mutate({ params: { id: task.id }, body: { text: value } });
+  return (
+    <section className="rounded-xl border border-accent/40 bg-accent-soft/40 p-4" aria-label={t("runs.question")}>
+      <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+        <MessageCircleQuestion className="size-4 text-accent-text" aria-hidden="true" />
+        {report?.question?.text ?? t("runs.waitingForYou")}
+      </h3>
+      {report?.question?.options.length ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {report.question.options.map((o) => (
+            <Button key={o} size="sm" onClick={() => send(o)} disabled={answer.isPending}>
+              {o}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <form
+        className="mt-3 flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) send(text.trim());
+        }}
+      >
+        <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder={t("inbox.answerPlaceholder")} aria-label={t("runs.answer")} />
+        <Button type="submit" size="sm" variant="primary" disabled={!text.trim() || answer.isPending}>
+          {t("inbox.send")}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function stepOutput(output: unknown): string[] {
+  if (output === null || output === undefined) return [];
+  if (typeof output === "string") return [output];
+  if (Array.isArray(output)) return output.map((x) => (typeof x === "string" ? x : JSON.stringify(x)));
+  if (typeof output === "object") {
+    return Object.entries(output as Record<string, unknown>).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(" · ") : typeof v === "string" ? v : JSON.stringify(v)}`);
+  }
+  return [String(output)];
+}
+
+/** The task-flow step log (TaskStepRecord: understand → research → … with what each step produced). */
+function StepLog({ steps }: { steps: TaskStepRecord[] }) {
+  const { t, fmt } = useI18n();
+  if (!steps.length) return null;
+  return (
+    <div>
+      <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.stepLog")}</h3>
+      <ol className="space-y-2">
+        {steps.map((s, i) => (
+          <li key={i} className="rounded-lg border border-line px-3 py-2">
+            <p className="text-xs text-ink-3">
+              <span className="font-medium text-ink-2">{STEPS.includes(s.step as TaskStep) ? t(`taskStep.${s.step as TaskStep}`) : s.step}</span> · <time dateTime={s.at}>{fmt.time(s.at)}</time>
+            </p>
+            <ul className="mt-1 space-y-0.5 text-[13px] text-ink-2">
+              {stepOutput(s.output).map((line, j) => <li key={j} className="break-words">{line}</li>)}
+            </ul>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 function Playback({ runId }: { runId: string }) {
@@ -137,6 +272,7 @@ function Playback({ runId }: { runId: string }) {
 
   return (
     <div className="space-y-4">
+      {run.status === "running" || run.status === "waiting-approval" ? <SteerBox runId={run.id} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-ink-3">{t("runs.skillsUsed")}</span>
         {run.skillsLoaded.length ? (
@@ -234,10 +370,11 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
   const act = (a: TaskAction) => action.mutate({ params: { id: taskId, action: a } });
   if (q.isLoading) return <LoadingRows rows={5} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  const { task, runs, subtasks } = q.data!;
+  const { task, runs, subtasks, steps } = q.data!;
   const owner = agents.data?.find((x) => x.agent.id === task.ownerAgentId)?.agent;
   const selected = runs.find((r) => r.id === runId) ?? [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const terminal = ["done", "failed", "cancelled"].includes(task.status);
+  const lastReport = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).find((r) => r.report)?.report;
 
   return (
     <div className="space-y-6">
@@ -256,6 +393,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
         </p>
       </div>
       <Stepper task={task} />
+      {task.status === "waiting-user" ? <AnswerBox task={task} report={lastReport} /> : null}
       {!terminal ? (
         <div className="flex gap-2">
           {task.status === "paused" ? (
@@ -289,6 +427,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           <EvidenceList evidence={task.result.evidence} className="mt-3" />
         </div>
       ) : null}
+      <StepLog steps={steps} />
       {subtasks.length ? (
         <div>
           <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.subtasks")}</h3>
@@ -327,11 +466,64 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
   );
 }
 
+const RUN_FILTERS = ["all", "running", "paused", "succeeded", "failed", "stopped"] as const;
+
+/** Every run, also chat turns without a task (GET /runs), filterable by agent and status. */
+function RunsView({ runId }: { runId?: string }) {
+  const { t, fmt } = useI18n();
+  const navigate = useNavigate({ from: "/runs" });
+  const [agentId, setAgentId] = useState("");
+  const [status, setStatus] = useState<(typeof RUN_FILTERS)[number]>("all");
+  const agents = useApiQuery("listAgents");
+  const runs = useApiQuery("listRuns", { query: { ...(agentId ? { agentId } : {}), ...(status !== "all" ? { status } : {}), limit: 100 } });
+  const selected = runId ?? runs.data?.[0]?.id;
+  return (
+    <div className="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <NativeSelect value={agentId} onChange={(e) => setAgentId(e.target.value)} aria-label={t("runs.agentFilter")} className="w-auto">
+            <option value="">{t("common.all")}</option>
+            {agents.data?.map(({ agent }) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          </NativeSelect>
+          <NativeSelect value={status} onChange={(e) => setStatus(e.target.value as (typeof RUN_FILTERS)[number])} aria-label={t("runs.statusFilter")} className="w-auto">
+            {RUN_FILTERS.map((f) => <option key={f} value={f}>{f === "all" ? t("common.all") : t(`runStatus.${f}`)}</option>)}
+          </NativeSelect>
+        </div>
+        {runs.isLoading ? <LoadingRows rows={6} /> : null}
+        {runs.isError ? <ErrorState error={runs.error} onRetry={() => void runs.refetch()} /> : null}
+        {runs.data && !runs.data.length ? <EmptyState title={t("runs.noRuns")} /> : null}
+        <ul className="space-y-1">
+          {runs.data?.map((r) => (
+            <li key={r.id}>
+              <button
+                type="button"
+                onClick={() => void navigate({ search: { view: "runs", run: r.id } })}
+                aria-current={r.id === selected ? "true" : undefined}
+                className={cn("w-full rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-hover", r.id === selected && "bg-surface shadow-[0_0_0_1px_var(--line)]")}
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[13px] font-medium text-ink">{agentName(agents.data, r.agentId)}</span>
+                  <Badge tone={r.status === "failed" ? "danger" : r.status === "running" ? "accent" : "neutral"}>{t(`runStatus.${r.status}`)}</Badge>
+                </span>
+                <span className="mt-0.5 block truncate text-xs text-ink-3">
+                  {r.taskId ? t("runs.forTask") : r.threadId ? t("runs.chatTurn") : ""} · {fmt.relative(r.startedAt)} · {fmt.money(r.usage.costUsd)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="min-w-0">{selected ? <Playback key={selected} runId={selected} /> : null}</div>
+    </div>
+  );
+}
+
 export function RunsScreen() {
   const { t, fmt } = useI18n();
   const search = useSearch({ from: "/runs" });
   const navigate = useNavigate({ from: "/runs" });
   const [filter, setFilter] = useState<Filter>("all");
+  const view = search.view ?? (search.run && !search.task ? "runs" : "tasks");
   const tasks = useApiQuery("listTasks");
   const agents = useApiQuery("listAgents");
   const list = (tasks.data ?? []).filter((x) => !FILTERS[filter] || FILTERS[filter]!.includes(x.status));
@@ -340,7 +532,23 @@ export function RunsScreen() {
   return (
     <Page wide>
       <PageHeader title={t("runs.title")} description={t("runs.description")} />
-      {tasks.isError ? <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} /> : null}
+      <div className="mb-5 flex gap-1" role="tablist" aria-label={t("runs.view")}>
+        {(["tasks", "runs"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={view === v}
+            onClick={() => void navigate({ search: { view: v } })}
+            className={cn("rounded-lg px-3 py-1.5 text-[13px]", view === v ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]" : "text-ink-3 hover:text-ink")}
+          >
+            {t(`runs.view_${v}`)}
+          </button>
+        ))}
+      </div>
+      {view === "runs" ? <RunsView {...(search.run ? { runId: search.run } : {})} /> : null}
+      {view === "tasks" && tasks.isError ? <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} /> : null}
+      {view === "tasks" ? (
       <div className="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label={t("runs.filter")}>
@@ -381,6 +589,7 @@ export function RunsScreen() {
         </div>
         <div className="min-w-0">{selectedId ? <TaskDetail key={selectedId} taskId={selectedId} {...(search.run ? { runId: search.run } : {})} /> : null}</div>
       </div>
+      ) : null}
     </Page>
   );
 }

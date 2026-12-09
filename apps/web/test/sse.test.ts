@@ -73,7 +73,8 @@ describe("createSseEvents", () => {
     await vi.waitFor(() => expect(seen).toEqual([1, 2, 3]));
     expect(urls).toEqual(["http://x/api/v1/events", "http://x/api/v1/events?since=2"]);
     expect(headers[0]!.authorization).toBe("Bearer tok");
-    expect(resync).toHaveBeenCalledTimes(1);
+    // "connected" once the live-only stream is up (refetch what may have changed before), then "reconnected" after the gap.
+    expect(resync.mock.calls.map((c) => c[0])).toEqual(["connected", "reconnected"]);
     expect(sleeps).toEqual([10]);
     expect(live.lastSeq()).toBe(3);
     expect(states).toContain("live");
@@ -108,6 +109,29 @@ describe("createSseEvents", () => {
     live.start();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/events?since=41");
+    live.stop();
+  });
+
+  it("asks the server for only the wanted types and drops other types the stream still sends", async () => {
+    const fetch = vi.fn(async () => sseResponse([status(1), { ...status(2), type: "system", agentId: undefined, data: { level: "info", message: "x" } }], { close: false }));
+    const live = createSseEvents({ types: ["agent.status"], fetch: fetch as unknown as typeof globalThis.fetch });
+    const seen: string[] = [];
+    live.subscribe((e) => seen.push(e.type));
+    live.start();
+    await vi.waitFor(() => expect(live.lastSeq()).toBe(2));
+    expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/events?types=agent.status");
+    expect(seen).toEqual(["agent.status"]);
+    live.stop();
+  });
+
+  it("sends the token as a bearer header and keeps it out of the URL", async () => {
+    const fetch = vi.fn(async () => new Promise<Response>(() => {}));
+    const live = createSseEvents({ token: "tok", fetch: fetch as unknown as typeof globalThis.fetch });
+    live.start();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/events");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer tok");
     live.stop();
   });
 });

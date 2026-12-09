@@ -79,11 +79,11 @@ describe("connectLive", () => {
     bus.publish({ type: "agent.status", agentId: "agt_mila", data: { agentId: "agt_mila", state: "working", spentTodayUsd: 0.2 } });
     bus.publish({ type: "message.created", data: message("msg_1", "thr_1", "nieuw") });
     bus.publish({ type: "message.created", data: message("msg_1", "thr_1", "nieuw") });
-    bus.publish({ type: "budget.limit", data: { scope: "agent:agt_mila", limitUsd: 1, spentUsd: 1.02 } });
+    bus.publish({ type: "budget.limit", data: { scope: "agent:agt_mila", unit: "usd", limit: 1, spent: 1.02 } });
 
     expect(qc.getQueryData<{ status: { state: string } }[]>(["listAgents", {}, {}, {}])![0]!.status.state).toBe("working");
     expect(qc.getQueryData<Message[]>(["messages", { id: "thr_1" }, {}, {}])!.map((m) => m.id)).toEqual(["msg_0", "msg_1"]);
-    expect(notify).toHaveBeenCalledWith({ kind: "budget", scope: "agent:agt_mila", limitUsd: 1, spentUsd: 1.02 });
+    expect(notify).toHaveBeenCalledWith({ kind: "budget", scope: "agent:agt_mila", unit: "usd", limit: 1, spent: 1.02 });
     expect(qc.getQueryState(["threads", {}, {}, {}])!.isInvalidated).toBe(false);
     await vi.waitFor(() => expect(qc.getQueryState(["threads", {}, {}, {}])!.isInvalidated).toBe(true));
     off();

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Brain, History, Pencil, Pin, Search, Trash2, Undo2 } from "lucide-react";
-import { MemoryKind, type MemoryItem, type MemoryJournalEntry } from "@teambot/contracts";
+import { useState } from "react";
+import { Brain, CircleHelp, History, Layers, Pencil, Pin, Plus, Search, Trash2, Undo2 } from "lucide-react";
+import { MemoryKind, newId, type MemoryItem, type MemoryJournalEntry, type MemoryScope } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
@@ -9,21 +9,141 @@ import { EmptyState, ErrorState, LoadingRows, PageHeader, SourceLine, agentName 
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
-import { Input, Label, Textarea } from "../components/ui/input.tsx";
+import { Input, Label, NativeSelect, Textarea } from "../components/ui/input.tsx";
 import { Switch } from "../components/ui/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
+import { useDebounced } from "../lib/use-debounced.ts";
 
 const KINDS = MemoryKind.options;
+const MEMORY_KEYS = ["memorySearch", "memoryJournal", "memoryHistory", "memoryItem"] as const;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Scope picker value: "global", "team:<id>" or "private:<agentId>". */
+function scopeValue(s: MemoryScope): string {
+  return s.level === "global" ? "global" : s.level === "team" ? `team:${s.teamId ?? ""}` : `private:${s.agentId ?? ""}`;
+}
+function scopeFrom(v: string): MemoryScope {
+  const [level, id] = v.split(":");
+  if (level === "team" && id) return { level: "team", teamId: id };
+  if (level === "private" && id) return { level: "private", agentId: id };
+  return { level: "global" };
+}
+
+function ScopeSelect({ id, value, onChange }: { id: string; value: MemoryScope; onChange: (s: MemoryScope) => void }) {
+  const { t } = useI18n();
+  const agents = useApiQuery("listAgents");
+  const teams = useApiQuery("listTeams");
+  return (
+    <NativeSelect id={id} value={scopeValue(value)} onChange={(e) => onChange(scopeFrom(e.target.value))}>
+      <option value="global">{t("memoryScope.global")}</option>
+      {teams.data?.map((tm) => <option key={tm.id} value={`team:${tm.id}`}>{t("memoryScope.team", { name: tm.name })}</option>)}
+      {agents.data?.map(({ agent }) => <option key={agent.id} value={`private:${agent.id}`}>{t("memoryScope.private", { name: agent.name })}</option>)}
+    </NativeSelect>
+  );
+}
+
+/** "Remember this": a fact the user adds by hand (source user, confidence 1). */
+function AddFactDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
+  const [kind, setKind] = useState<MemoryItem["kind"]>("fact");
+  const [scope, setScope] = useState<MemoryScope>({ level: "global" });
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+  const [pinned, setPinned] = useState(false);
+  const save = useApiMutation("memorySave", {
+    invalidate: [...MEMORY_KEYS],
+    onSuccess: () => {
+      toast({ title: t("memory.added"), tone: "success" });
+      onClose();
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
+      <DialogContent title={t("memory.addTitle")} description={t("memory.addBody")} closeLabel={t("common.close")}>
+        <form
+          className="space-y-4 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const now = new Date().toISOString();
+            const id = newId("mem");
+            const item: MemoryItem = {
+              id, kind, scope, content: content.trim(), ...(title.trim() ? { title: title.trim() } : {}),
+              source: { kind: "user", at: now }, confidence: 1, entityIds: [], tags: [], pinned, createdAt: now, updatedAt: now,
+            };
+            save.mutate({ params: { id }, body: item });
+          }}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="m-kind">{t("memory.kind")}</Label>
+              <NativeSelect id="m-kind" value={kind} onChange={(e) => setKind(e.target.value as MemoryItem["kind"])}>
+                {KINDS.map((k) => <option key={k} value={k}>{t(`memoryKind.${k}`)}</option>)}
+              </NativeSelect>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="m-scope">{t("memory.scope")}</Label>
+              <ScopeSelect id="m-scope" value={scope} onChange={setScope} />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="m-title">{t("memory.titleField")} ({t("common.optional")})</Label>
+            <Input id="m-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="m-content">{t("memory.content")}</Label>
+            <Textarea id="m-content" value={content} onChange={(e) => setContent(e.target.value)} rows={3} required />
+          </div>
+          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+            {t("memory.pinField")}
+            <Switch checked={pinned} onCheckedChange={setPinned} aria-label={t("memory.pinField")} />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={!content.trim() || save.isPending}>{t("common.save")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "Why do I know this?": every journal entry of one item, oldest first. */
+function HistoryDialog({ item, onClose }: { item: MemoryItem; onClose: () => void }) {
+  const { t, fmt } = useI18n();
+  const agents = useApiQuery("listAgents");
+  const history = useApiQuery("memoryHistory", { params: { id: item.id } });
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
+      <DialogContent side="right" title={t("memory.historyTitle")} description={item.title ?? item.content.slice(0, 80)} closeLabel={t("common.close")}>
+        <div className="space-y-3 px-5 py-4">
+          <SourceLine source={item.source} />
+          {history.isLoading ? <LoadingRows rows={3} /> : null}
+          {history.isError ? <ErrorState error={history.error} onRetry={() => void history.refetch()} /> : null}
+          {history.data && !history.data.length ? <p className="text-[13px] text-ink-3">{t("memory.historyEmpty")}</p> : null}
+          <ol className="space-y-2">
+            {history.data?.map((e) => (
+              <li key={e.id} className="rounded-lg border border-line px-3 py-2">
+                <p className="text-xs text-ink-3">
+                  <span className="font-medium text-ink-2">{actorName(e.actor, agents.data, t("common.you"), t("memory.system"))}</span> · {t(`journalOp.${e.op}`)} · {fmt.dateTime(e.at)}
+                  {e.undone ? ` · ${t("memory.undoneBadge")}` : ""}
+                </p>
+                <p className="mt-1 text-[13px] text-ink-2">{(e.after ?? e.before)?.content}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function actorName(actor: string, agents: Parameters<typeof agentName>[0], you: string, system: string): string {
+  if (actor === "user") return you;
+  if (actor.startsWith("system")) return system;
+  return agentName(agents, actor.replace(/^agent:/, ""));
+}
 
 function ScopeLabel({ item }: { item: MemoryItem }) {
   const { t } = useI18n();
@@ -40,8 +160,9 @@ function MemoryCard({ item }: { item: MemoryItem }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.content);
   const [confirm, setConfirm] = useState(false);
+  const [history, setHistory] = useState(false);
   const save = useApiMutation("memorySave", {
-    invalidate: ["memorySearch", "memoryJournal"],
+    invalidate: [...MEMORY_KEYS],
     onSuccess: () => {
       setEditing(false);
       toast({ title: t("memory.saved"), tone: "success" });
@@ -49,7 +170,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
   const forget = useApiMutation("memoryForget", {
-    invalidate: ["memorySearch", "memoryJournal"],
+    invalidate: [...MEMORY_KEYS],
     onSuccess: () => toast({ title: t("memory.forgotten"), body: t("memory.forgottenBody"), tone: "info" }),
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
@@ -97,6 +218,14 @@ function MemoryCard({ item }: { item: MemoryItem }) {
         </div>
         {!editing ? (
           <div className="flex gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setHistory(true)}>
+              <CircleHelp aria-hidden="true" />
+              {t("memory.why")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => save.mutate({ params: { id: item.id }, body: { ...item, pinned: !item.pinned } })} aria-pressed={item.pinned}>
+              <Pin aria-hidden="true" />
+              {item.pinned ? t("memory.unpin") : t("memory.pin")}
+            </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
               <Pencil aria-hidden="true" />
               {t("memory.edit")}
@@ -108,6 +237,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
           </div>
         ) : null}
       </div>
+      {history ? <HistoryDialog item={item} onClose={() => setHistory(false)} /> : null}
       {confirm ? (
         <Dialog open onOpenChange={setConfirm}>
           <DialogContent title={t("memory.forgetTitle")} description={t("memory.forgetBody")} closeLabel={t("common.close")}>
@@ -138,16 +268,24 @@ function Browser() {
   const [query, setQuery] = useState("");
   const [kinds, setKinds] = useState<MemoryItem["kind"][]>([]);
   const [includeExpired, setIncludeExpired] = useState(false);
+  const [adding, setAdding] = useState(false);
   const q = useDebounced(query.trim(), 250);
   const body = { query: q, limit: 50, includeExpired, ...(kinds.length ? { kinds } : {}) };
   const hits = useApiQuery("memorySearch", { body });
   const toggle = (k: MemoryItem["kind"]) => setKinds((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
   return (
     <div className="space-y-4">
-      <div className="relative">
-        <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("memory.search")} aria-label={t("memory.search")} className="h-10 ps-9" />
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("memory.search")} aria-label={t("memory.search")} className="h-10 ps-9" />
+        </div>
+        <Button variant="primary" className="h-10" onClick={() => setAdding(true)}>
+          <Plus aria-hidden="true" />
+          {t("memory.add")}
+        </Button>
       </div>
+      {adding ? <AddFactDialog onClose={() => setAdding(false)} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("memory.kinds")}>
           {KINDS.map((k) => (
@@ -183,11 +321,11 @@ function JournalRow({ entry }: { entry: MemoryJournalEntry }) {
   const { t, fmt } = useI18n();
   const agents = useApiQuery("listAgents");
   const undo = useApiMutation("memoryUndo", {
-    invalidate: ["memorySearch", "memoryJournal"],
+    invalidate: [...MEMORY_KEYS],
     onSuccess: () => toast({ title: t("memory.undone"), tone: "success" }),
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
-  const actor = entry.actor === "user" ? t("common.you") : agentName(agents.data, entry.actor);
+  const actor = actorName(entry.actor, agents.data, t("common.you"), t("memory.system"));
   return (
     <li className="flex flex-wrap items-start gap-3 px-4 py-3">
       <div className="min-w-0 flex-1">
@@ -216,6 +354,62 @@ function JournalRow({ entry }: { entry: MemoryJournalEntry }) {
   );
 }
 
+/** Journal entries in order, with consecutive entries of one batch (e.g. a night of consolidation) grouped. */
+export function groupJournal(entries: readonly MemoryJournalEntry[]): ({ batchId: string; entries: MemoryJournalEntry[] } | MemoryJournalEntry)[] {
+  const out: ({ batchId: string; entries: MemoryJournalEntry[] } | MemoryJournalEntry)[] = [];
+  const groups = new Map<string, { batchId: string; entries: MemoryJournalEntry[] }>();
+  for (const e of entries) {
+    if (!e.batchId) {
+      out.push(e);
+      continue;
+    }
+    let g = groups.get(e.batchId);
+    if (!g) {
+      g = { batchId: e.batchId, entries: [] };
+      groups.set(e.batchId, g);
+      out.push(g);
+    }
+    g.entries.push(e);
+  }
+  return out;
+}
+
+function BatchGroup({ batchId, entries }: { batchId: string; entries: MemoryJournalEntry[] }) {
+  const { t, fmt } = useI18n();
+  const open = entries.filter((e) => !e.undone).length;
+  const undo = useApiMutation("memoryUndoBatch", {
+    invalidate: [...MEMORY_KEYS],
+    onSuccess: (r) =>
+      toast({
+        title: t("memory.batchUndone", { count: r.undone }),
+        ...(r.failed.length ? { body: t("memory.batchFailed", { count: r.failed.length }) } : {}),
+        tone: r.failed.length ? "warning" : "success",
+      }),
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  return (
+    <li className="bg-sunken/50">
+      <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+        <Layers className="size-4 text-ink-3" aria-hidden="true" />
+        <p className="flex-1 text-[13px] text-ink-2">
+          {t("memory.batch", { count: entries.length })} · <span className="text-ink-3">{fmt.relative(entries[0]!.at)}</span>
+        </p>
+        {open ? (
+          <Button size="sm" onClick={() => undo.mutate({ params: { id: batchId } })} disabled={undo.isPending}>
+            <Undo2 aria-hidden="true" />
+            {t("memory.undoBatch")}
+          </Button>
+        ) : (
+          <Badge tone="neutral">{t("memory.undoneBadge")}</Badge>
+        )}
+      </div>
+      <ul className="divide-y divide-line border-t border-line ps-6">
+        {entries.map((e) => <JournalRow key={e.id} entry={e} />)}
+      </ul>
+    </li>
+  );
+}
+
 function Journal() {
   const { t } = useI18n();
   const journal = useApiQuery("memoryJournal");
@@ -224,9 +418,7 @@ function Journal() {
   if (!journal.data?.length) return <EmptyState icon={History} title={t("memory.journalEmpty")} />;
   return (
     <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
-      {journal.data.map((e) => (
-        <JournalRow key={e.id} entry={e} />
-      ))}
+      {groupJournal(journal.data).map((g) => ("entries" in g ? <BatchGroup key={`b-${g.batchId}`} batchId={g.batchId} entries={g.entries} /> : <JournalRow key={g.id} entry={g} />))}
     </ul>
   );
 }

@@ -1,11 +1,13 @@
+import { useState } from "react";
 import { Gavel, History } from "lucide-react";
-import type { ChangeRecord } from "@teambot/contracts";
+import { ChangeRejection, type ChangeLedgerStats, type ChangeRecord } from "@teambot/contracts";
 import { useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
 import { AgentAvatar, EmptyState, ErrorState, EvidenceList, LoadingRows, PageHeader } from "../components/common.tsx";
 import { DecisionCard } from "../components/decision.tsx";
 import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
+import { NativeSelect } from "../components/ui/input.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 
 const CHANGE_TONE: Record<ChangeRecord["status"], BadgeTone> = { proposed: "warning", rejected: "neutral", applied: "accent", measuring: "accent", kept: "success", reverted: "danger" };
@@ -24,6 +26,8 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
             <Badge tone={CHANGE_TONE[c.status]}>{t(`changeStatus.${c.status}`)}</Badge>
             {c.verdict ? <Badge tone={VERDICT_TONE[c.verdict]}>{t(`changeVerdict.${c.verdict}`)}</Badge> : null}
             <Badge tone="outline">{t(`changeKind.${c.kind}`)}</Badge>
+            {c.rejectionCode ? <Badge tone="neutral">{t(`changeRejection.${c.rejectionCode}`)}</Badge> : null}
+            {c.necessity && c.necessity !== "needed" ? <Badge tone="warning">{t(`necessity.${c.necessity}`)}</Badge> : null}
             <span className="truncate font-mono text-xs text-ink-3">{c.resource}</span>
           </div>
           <p className="mt-2 text-sm text-ink">{c.problem}</p>
@@ -70,6 +74,59 @@ function ChangeItem({ c }: { c: ChangeRecord }) {
   );
 }
 
+const DAY_MS = 24 * 3600 * 1000;
+
+/** The anti-busy numbers: how often agents wanted to change something that did not need changing. */
+function ChangeStatsPanel() {
+  const { t, fmt } = useI18n();
+  const [days, setDays] = useState(30);
+  const [since] = useState(() => Date.now());
+  const stats = useApiQuery("changeStats", { query: days ? { since: new Date(since - days * DAY_MS).toISOString() } : {} });
+  const s: ChangeLedgerStats | undefined = stats.data;
+  return (
+    <section className="mb-6 rounded-xl border border-line bg-surface p-4" aria-labelledby="change-stats">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="change-stats" className="text-[13px] font-semibold text-ink-2">{t("changes.statsTitle")}</h2>
+        <NativeSelect value={String(days)} onChange={(e) => setDays(Number(e.target.value))} aria-label={t("changes.period")} className="w-auto">
+          <option value="30">{t("changes.last30")}</option>
+          <option value="90">{t("changes.last90")}</option>
+          <option value="0">{t("changes.allTime")}</option>
+        </NativeSelect>
+      </div>
+      {stats.isError ? <ErrorState error={stats.error} onRetry={() => void stats.refetch()} /> : null}
+      {s ? (
+        <>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div>
+              <dt className="text-xs text-ink-3">{t("changes.busyRate")}</dt>
+              <dd className="tabular text-xl font-semibold text-ink">{s.busyRate === null ? "—" : fmt.percent(s.busyRate)}</dd>
+            </div>
+            {(["proposed", "rejected", "applied", "kept"] as const).map((k) => (
+              <div key={k}>
+                <dt className="text-xs text-ink-3">{t(`changes.stat_${k}`)}</dt>
+                <dd className="tabular text-xl font-semibold text-ink">{s[k]}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs text-ink-3">{t("changes.busyHelp")}</p>
+          {s.rejected ? (
+            <ul className="mt-2 flex flex-wrap gap-2 text-xs text-ink-2">
+              {ChangeRejection.options.filter((c) => s.rejectedBy[c]).map((c) => (
+                <li key={c} className="rounded-full bg-sunken px-2.5 py-0.5">
+                  {t(`changeRejection.${c}`)}: {s.rejectedBy[c]}
+                </li>
+              ))}
+              {s.reverted ? <li className="rounded-full bg-sunken px-2.5 py-0.5">{t("changes.stat_reverted")}: {s.reverted}</li> : null}
+            </ul>
+          ) : null}
+        </>
+      ) : stats.isLoading ? (
+        <LoadingRows rows={1} />
+      ) : null}
+    </section>
+  );
+}
+
 export function DecisionsScreen() {
   const { t } = useI18n();
   const decisions = useApiQuery("decisions");
@@ -105,6 +162,7 @@ export function DecisionsScreen() {
         </TabsContent>
         <TabsContent value="changes">
           <p className="mb-4 max-w-2xl text-[13px] text-ink-3">{t("changes.intro")}</p>
+          <ChangeStatsPanel />
           {changes.isError ? <ErrorState error={changes.error} onRetry={() => void changes.refetch()} /> : null}
           {changes.isLoading ? <LoadingRows rows={3} /> : null}
           {changes.data && !sortedChanges.length ? <EmptyState icon={History} title={t("changes.empty")} /> : null}

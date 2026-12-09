@@ -27,6 +27,10 @@ export class MemoryBus implements EventBus {
     return this.log.filter((e) => e.seq > seq).slice(0, limit);
   }
 
+  forRun(runId: string): TeamBotEvent[] {
+    return this.log.filter((e) => e.runId === runId);
+  }
+
   lastSeq(): number {
     return this.seq;
   }

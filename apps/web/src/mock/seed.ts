@@ -2,16 +2,22 @@ import {
   AgentDefinition,
   AgentStatus,
   Approval,
-  AuditEntry,
   ChangeRecord,
+  ChannelSender,
+  ComputerSession,
   Critique,
   Decision,
-  Device,
+  DeviceView,
+  EvalSummary,
   Goal,
+  HostControl,
+  Job,
   KnowledgeItem,
   KpiReading,
   LearningProposal,
   Login,
+  McpServerConfig,
+  McpServerStatus,
   MemoryItem,
   MemoryJournalEntry,
   Message,
@@ -23,6 +29,7 @@ import {
   SkillMeta,
   SkillStats,
   Task,
+  TaskStepRecord,
   Team,
   Thread,
   Watcher,
@@ -172,7 +179,7 @@ export function seed(now: Date) {
     }),
     task({
       id: "tsk_compet", title: "Concurrentieanalyse laadpalen", goal: "Overzicht van de vijf grootste aanbieders met prijzen en sterke punten", ownerAgentId: "agt_rik",
-      status: "waiting-user", step: "research", createdBy: "user", createdAt: at(400), updatedAt: at(50), usage: { inputTokens: 30_000, outputTokens: 2_000, costUsd: 0.12 },
+      status: "waiting-user", step: "research", createdBy: "user", threadId: "thr_rik", createdAt: at(400), updatedAt: at(50), usage: { inputTokens: 30_000, outputTokens: 2_000, costUsd: 0.12 },
     }),
     task({
       id: "tsk_meta", title: "Meta-titels testen op zes pagina's", goal: "Hogere CTR op pagina's met veel vertoningen", type: "page-meta", ownerAgentId: "agt_sven",
@@ -211,6 +218,20 @@ export function seed(now: Date) {
     run({
       id: "run_leads", agentId: "agt_daan", taskId: "tsk_leads", model: "anthropic:claude-haiku-5", status: "succeeded", startedAt: at(300), endedAt: at(200),
       skillsLoaded: [{ skillId: "lead-kwalificatie", version: "1.2.0", at: at(299) }], usage: { inputTokens: 9000, outputTokens: 1200, costUsd: 0.05 },
+      report: { outcome: "succeeded", summary: "7 leads opgevolgd; 2 offertes aangevraagd.", by: "agent" },
+    }),
+    run({
+      id: "run_compet", agentId: "agt_rik", taskId: "tsk_compet", threadId: "thr_rik", model: "openrouter:deepseek/deepseek-v4", status: "paused", startedAt: at(60), endedAt: at(50),
+      usage: { inputTokens: 30_000, outputTokens: 2_000, costUsd: 0.12 },
+      report: {
+        outcome: "ask-user", summary: "Vijf Nederlandse aanbieders gevonden; drie Belgische aanbieders zijn ook groot in Zuid-Nederland.", by: "agent",
+        question: { text: "Tellen alleen Nederlandse aanbieders mee, of ook Belgische?", options: ["Alleen Nederlandse", "Ook Belgische"] },
+      },
+    }),
+    run({
+      id: "run_week", agentId: "agt_mila", threadId: "thr_week", model: "anthropic:claude-sonnet-5-5", status: "succeeded", startedAt: at(94), endedAt: at(90),
+      usage: { inputTokens: 6_100, outputTokens: 420, cachedInputTokens: 4_000, costUsd: 0.03 },
+      output: "Deze week drie dingen die ertoe doen.",
     }),
   ];
 
@@ -275,9 +296,10 @@ export function seed(now: Date) {
       recommendation: "Kies warmtepomp-offerte.nl: 1.900 zoekopdrachten per maand met koopintentie. warmtepompradar.nl heeft geen zoekvolume.",
       options: [
         { title: "warmtepomp-offerte.nl", description: "Exacte match op een zoekwoord met koopintentie.", pros: ["1.900 zoekopdrachten per maand", "Mensen die een offerte zoeken"], cons: ["Concurreert met grote offertesites"], evidence: [evidence("Zoekvolume 'warmtepomp offerte'", "1.900 per maand", "DataForSEO", 2 * day)] },
-        { title: "warmtepompradar.nl (jouw idee)", description: "Merknaam zonder zoekwoord.", pros: ["Kort en herkenbaar"], cons: ["Niemand zoekt hierop", "Geen koopintentie"], evidence: [evidence("Zoekvolume 'warmtepompradar'", "0 per maand", "DataForSEO", 2 * day)] },
+        { title: "warmtepompradar.nl", description: "Merknaam zonder zoekwoord.", pros: ["Kort en herkenbaar"], cons: ["Niemand zoekt hierop", "Geen koopintentie"], evidence: [evidence("Zoekvolume 'warmtepompradar'", "0 per maand", "DataForSEO", 2 * day)], isUserIdea: true },
         { title: "Offertemodule op warmtepomp-wijzer.nl", description: "Geen nieuw domein; bestaande autoriteit gebruiken.", pros: ["Rankt sneller", "Geen extra site om te onderhouden"], cons: ["Minder ruimte voor een eigen merk"], evidence: [evidence("Domeinautoriteit bestaande site", "34", "Ahrefs", 2 * day, "community")] },
       ],
+      recommendedOptionIndex: 0,
       doNothing: { assessment: "Niets doen kost niets, maar laat ongeveer 1.900 zoekopdrachten per maand liggen.", isBest: false },
       evidence: [evidence("Moeilijkheid 'warmtepomp offerte'", "41/100", "DataForSEO", 2 * day)],
       assumptions: ["Zoekvolume blijft in 2027 ongeveer gelijk"], confidence: 0.78, dataGaps: ["Geen klikprijs (CPC) beschikbaar voor 'warmtepomp offerte'"],
@@ -288,7 +310,7 @@ export function seed(now: Date) {
       recommendation: "Niet verhogen. De kosten per lead stijgen al drie weken; eerst de landingspagina verbeteren en dan opnieuw meten.",
       options: [
         { title: "Budget gelijk houden en landingspagina testen", description: "A/B-test met een kortere offerteknop.", pros: ["Geen extra kosten", "Pakt de oorzaak aan"], cons: ["Resultaat pas na drie weken zichtbaar"] },
-        { title: "Budget verdubbelen", description: "Jouw voorstel.", pros: ["Meer klikken"], cons: ["Kosten per lead lopen verder op"], evidence: [evidence("Kosten per lead, 3 weken", "€ 13,10 → € 15,40", "Google Ads", 3 * day)] },
+        { title: "Budget verdubbelen", description: "Jouw voorstel.", pros: ["Meer klikken"], cons: ["Kosten per lead lopen verder op"], evidence: [evidence("Kosten per lead, 3 weken", "€ 13,10 → € 15,40", "Google Ads", 3 * day)], isUserIdea: true },
       ],
       doNothing: { assessment: "Budget gelijk houden is hier de beste keuze: extra budget gaat naar duurdere klikken.", isBest: true },
       confidence: 0.71, createdAt: at(4 * day),
@@ -317,9 +339,9 @@ export function seed(now: Date) {
     }),
   ];
   const decisions = [
-    Decision.parse({ id: "dec_domain", proposalId: "prp_domain", final: "warmtepomp-offerte.nl registreren; eerst drie maanden testen als module op de bestaande site.", contradictsUser: true, dissent: "Criticus: begin met de module op de bestaande site.", needsUserApproval: true, status: "proposed", createdAt: at(day + 300) }),
+    Decision.parse({ id: "dec_domain", proposalId: "prp_domain", final: "warmtepomp-offerte.nl registreren; eerst drie maanden testen als module op de bestaande site.", contradictsUser: true, dissent: "Criticus: begin met de module op de bestaande site.", needsUserApproval: true, approvalId: "apr_domain", status: "proposed", createdAt: at(day + 300) }),
     Decision.parse({ id: "dec_ads", proposalId: "prp_ads", final: "Budget gelijk houden; landingspagina-test gestart.", contradictsUser: true, needsUserApproval: false, status: "approved", decidedBy: "council", createdAt: at(4 * day - 20) }),
-    Decision.parse({ id: "dec_tool", proposalId: "prp_tool", final: "Geen licentie; de gratis crawler blijft.", contradictsUser: false, needsUserApproval: false, status: "executed", decidedBy: "council", createdAt: at(9 * day - 10) }),
+    Decision.parse({ id: "dec_tool", proposalId: "prp_tool", final: "Geen licentie; de gratis crawler blijft.", contradictsUser: false, warnings: ["De criticus vroeg om meer data: welke sites hebben JavaScript-rendering nodig?"], needsUserApproval: false, status: "executed", decidedBy: "council", createdAt: at(9 * day - 10) }),
   ];
 
   const changes = [
@@ -333,13 +355,13 @@ export function seed(now: Date) {
       id: "chg_title", agentId: "agt_sven", resource: "site:zonnepaneel-gids.nl/page:/kosten", kind: "page-meta", status: "kept",
       problem: "Titel noemde de merknaam vooraan en de zoekvraag pas achteraan.", evidence: [evidence("CTR /kosten", "2,6%", "Google Search Console", 50 * day)],
       expectedEffect: "Hogere CTR", metric: "gsc:ctr page=/kosten 28d", measureAfterDays: 28, rollbackPlan: "Oude titel terugzetten",
-      baseline: 2.6, result: 3.4, verdict: "improved", appliedAt: at(45 * day), lesson: "Een vraag vooraan in de titel werkt beter dan de merknaam.", createdAt: at(46 * day),
+      baseline: 2.6, result: 3.4, verdict: "improved", appliedAt: at(45 * day), measuredAt: at(17 * day), necessity: "needed", lesson: "Een vraag vooraan in de titel werkt beter dan de merknaam.", createdAt: at(46 * day),
     }),
     ChangeRecord.parse({
       id: "chg_faq", agentId: "agt_noor", resource: "site:laadpaal-advies.nl/page:/thuislader", kind: "page-content", status: "reverted",
       problem: "Veelgestelde vragen stonden onderaan.", evidence: [evidence("Scrolldiepte", "38%", "Analytics", 60 * day)], expectedEffect: "Meer leads",
       metric: "leads page=/thuislader 28d", measureAfterDays: 28, rollbackPlan: "Vorige versie terugzetten", baseline: 9, result: 6, verdict: "worse",
-      appliedAt: at(58 * day), lesson: "Een FAQ-blok boven de offerteknop kost leads.", createdAt: at(59 * day),
+      appliedAt: at(58 * day), measuredAt: at(30 * day), rollbackTaskId: "tsk_faq_back", lesson: "Een FAQ-blok boven de offerteknop kost leads.", createdAt: at(59 * day),
     }),
     ChangeRecord.parse({
       id: "chg_kopen", agentId: "agt_noor", taskId: "tsk_rewrite", resource: "site:warmtepomp-wijzer.nl/page:/warmtepomp-kopen", kind: "page-content", status: "proposed",
@@ -349,7 +371,13 @@ export function seed(now: Date) {
     ChangeRecord.parse({
       id: "chg_reject", agentId: "agt_sven", resource: "site:warmtepomp-wijzer.nl/page:/", kind: "page-meta", status: "rejected",
       problem: "De titel kan nog korter.", evidence: [evidence("Titellengte", "62 tekens", "Crawler", 3 * day, "own-result")], expectedEffect: "Iets hogere CTR",
-      metric: "gsc:ctr page=/ 28d", measureAfterDays: 28, rollbackPlan: "Terugzetten", rejectionReason: "Rusttijd: deze titel is 10 dagen geleden aangepast en wordt nog gemeten.", createdAt: at(3 * day),
+      metric: "gsc:ctr page=/ 28d", measureAfterDays: 28, rollbackPlan: "Terugzetten", rejectionReason: "Rusttijd: deze titel is 10 dagen geleden aangepast en wordt nog gemeten.", rejectionCode: "cooldown", createdAt: at(3 * day),
+    }),
+    ChangeRecord.parse({
+      id: "chg_alt", agentId: "agt_noor", resource: "site:zonnepaneel-gids.nl/page:/kosten", kind: "page-content", status: "rejected",
+      problem: "Alt-teksten kunnen beschrijvender.", evidence: [], expectedEffect: "Iets meer verkeer uit afbeeldingen",
+      metric: "gsc:clicks searchType=image 28d", measureAfterDays: 28, rollbackPlan: "Terugzetten", necessity: "not-needed", rejectionCode: "not-needed",
+      rejectionReason: "Afbeeldingen leveren 0,3% van het verkeer; geen probleem dat een wijziging rechtvaardigt.", createdAt: at(5 * day),
     }),
   ];
 
@@ -373,7 +401,9 @@ export function seed(now: Date) {
     MemoryJournalEntry.parse({ id: "jrn_2", op: "create", itemId: "mem_vol", after: memory[2], actor: "agt_sven", at: at(6 * day) }),
     MemoryJournalEntry.parse({ id: "jrn_3", op: "create", itemId: "mem_lesson_domain", after: memory[4], actor: "user", at: at(day) }),
     MemoryJournalEntry.parse({ id: "jrn_4", op: "update", itemId: "mem_entity_site", before: { ...memory[7]!, content: "WordPress op eigen VPS. Hoofdzoekwoord 'warmtepomp kopen'." }, after: memory[7], actor: "agt_sven", at: at(21) }),
-  ];
+    MemoryJournalEntry.parse({ id: "jrn_5", op: "update", itemId: "mem_sites", before: { ...memory[1]!, confidence: 0.75 }, after: memory[1], actor: "system:memory", at: at(8 * 60), batchId: "bat_night" }),
+    MemoryJournalEntry.parse({ id: "jrn_6", op: "promote", itemId: "mem_lesson_faq", before: { ...memory[5]!, scope: { level: "private", agentId: "agt_noor" } }, after: memory[5], actor: "system:memory", at: at(8 * 60 - 1), batchId: "bat_night" }),
+  ].reverse();
 
   const skill = (s: Record<string, unknown>) => SkillMeta.parse({ path: `skills/${String(s.id)}/SKILL.md`, updatedAt: at(10 * day), ...s });
   const skills = [
@@ -431,20 +461,25 @@ export function seed(now: Date) {
     login({ id: "lgn_dfs", label: "DataForSEO", service: "dataforseo", kind: "api-key", allowedAgentIds: ["agt_sven", "agt_rik"], status: "ok" }),
     login({ id: "lgn_mail", label: "Zakelijke mail", service: "microsoft-365", kind: "oauth", allowedAgentIds: ["agt_eva"], status: "expired", lastCheckedAt: at(90) }),
     Login.parse({ id: "lgn_ads", label: "Google Ads", service: "google-ads", kind: "oauth", allowedAgentIds: ["agt_daan"], status: "needs-login", createdAt: at(3 * day) }),
+    login({ id: "lgn_telegram", label: "Telegram-bot", service: "telegram", kind: "api-key", status: "ok" }),
   ];
 
   const providers = [
     ProviderStatus.parse({ id: "anthropic", kind: "api", label: "Anthropic", available: true }),
     ProviderStatus.parse({ id: "openai", kind: "api", label: "OpenAI", available: true }),
-    ProviderStatus.parse({ id: "google", kind: "api", label: "Google", available: false, detail: "Geen sleutel ingesteld" }),
+    ProviderStatus.parse({ id: "google", kind: "api", label: "Google", available: false, state: "no-key" }),
     ProviderStatus.parse({ id: "cli:claude-code", kind: "cli", label: "Claude Code (abonnement)", available: true, usageWindows: [{ name: "5 uur", usedFraction: 0.34, resetsAt: ahead(140) }, { name: "Week", usedFraction: 0.61, resetsAt: ahead(3 * day) }] }),
     ProviderStatus.parse({ id: "ollama", kind: "local", label: "Ollama (lokaal)", available: true, detail: "qwen3.8-27b geladen op de GPU" }),
+    ProviderStatus.parse({ id: "openrouter", kind: "api", label: "OpenRouter", available: false, state: "benched", detail: "429 rate limit", benchedUntil: ahead(25) }),
+    ProviderStatus.parse({ id: "lan-llama", kind: "api", label: "llama.cpp op de NAS", available: true }),
   ];
   const settings = Settings.parse({
     locale: "nl", theme: "system",
     providers: {
       anthropic: { enabled: true, hasKey: true }, openai: { enabled: true, hasKey: true }, google: { enabled: false, hasKey: false },
       ollama: { enabled: true, baseUrl: "http://127.0.0.1:11434", hasKey: false },
+      openrouter: { enabled: true, hasKey: true },
+      "lan-llama": { enabled: true, baseUrl: "http://192.168.1.20:8080/v1", label: "llama.cpp op de NAS", compatible: "openai", needsKey: false, hasKey: false },
     },
     routing: {
       plan: { primary: "anthropic:claude-sonnet-5-5", fallback: ["openai:gpt-5.5"] },
@@ -454,17 +489,23 @@ export function seed(now: Date) {
       embedding: { primary: "local:multilingual-e5", fallback: [] },
     },
     notifications: { phone: true, quietHours: "22:00-07:30" },
+    channels: { telegram: { enabled: true, loginId: "lgn_telegram", takesNotifications: true } },
+    security: { denyTools: ["shell", "mcp:wordpress:delete_*"] },
     pcAccessHotkey: "Ctrl+Alt+Pause",
   });
   const devices = [
-    Device.parse({ id: "dev_phone", name: "iPhone", platform: "ios", pairedAt: at(12 * day), lastSeenAt: at(14) }),
-    Device.parse({ id: "dev_laptop", name: "Laptop (browser)", platform: "web", pairedAt: at(40 * day), lastSeenAt: at(5 * day) }),
+    DeviceView.parse({ id: "dev_phone", name: "iPhone", platform: "ios", pairedAt: at(12 * day), lastSeenAt: at(14), hasPush: true }),
+    DeviceView.parse({ id: "dev_laptop", name: "Laptop (browser)", platform: "web", pairedAt: at(40 * day), lastSeenAt: at(5 * day), hasPush: false }),
   ];
-  const h = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
-  const audit = [
-    AuditEntry.parse({ seq: 1, at: at(25), actor: "agt_noor", action: "approval.requested", subject: "apr_publish", prevHash: h(0), hash: h(0x3a) }),
-    AuditEntry.parse({ seq: 2, at: at(21), actor: "agt_sven", action: "tool.call", subject: "crawler.crawl", data: { pages: 186 }, prevHash: h(0x3a), hash: h(0x7c) }),
-    AuditEntry.parse({ seq: 3, at: at(12), actor: "gate", action: "tool.pending-approval", subject: "wordpress.update_page", prevHash: h(0x7c), hash: h(0xb1) }),
+  const senders = [
+    ChannelSender.parse({ channel: "telegram", senderId: "551203", displayName: "Jij (Telegram)", role: "owner", pairedAt: at(10 * day), threadId: "thr_week" }),
+    ChannelSender.parse({ channel: "telegram", senderId: "771940", displayName: "Collega Anne", role: "member", pairedAt: at(4 * day) }),
+  ];
+  const secretKeys: Record<string, string[]> = { lgn_telegram: ["token"], lgn_dfs: ["apiKey"] };
+  const audit: AuditDraft[] = [
+    { at: at(25), actor: "agent:agt_noor", action: "approval.requested", subject: "apr_publish", data: {} },
+    { at: at(21), actor: "agent:agt_sven", action: "tool.call", subject: "crawler.crawl", data: { pages: 186 } },
+    { at: at(12), actor: "system:security", action: "tool.pending-approval", subject: "wordpress.update_page", data: {} },
   ];
 
   const threads = [
@@ -496,11 +537,70 @@ export function seed(now: Date) {
     "Budgetbewaking — alle agents binnen hun dagbudget",
   ];
 
+  const steps = [
+    TaskStepRecord.parse({ taskId: "tsk_audit", step: "understand", runId: "run_audit", output: { question: "Welke tien problemen kosten de meeste klikken?" }, at: at(41) }),
+    TaskStepRecord.parse({ taskId: "tsk_audit", step: "research", runId: "run_audit", output: { sources: ["Search Console 28 d", "Crawl 186 pagina's", "Zoekvolumes"] }, at: at(21) }),
+    TaskStepRecord.parse({ taskId: "tsk_audit", step: "plan", runId: "run_audit", output: { plan: ["Top-10 problemen rangschikken op verwacht effect", "Herschrijven /warmtepomp-kopen delegeren aan Noor"] }, at: at(16) }),
+    TaskStepRecord.parse({ taskId: "tsk_audit", step: "delegate", runId: "run_audit", output: { subtasks: ["tsk_rewrite"] }, at: at(15) }),
+  ];
+
+  const job = (j: Record<string, unknown>) => Job.parse({ queue: "routines", kind: "routine.run", attempts: 1, createdAt: at(10), updatedAt: at(5), ...j });
+  const jobs = [
+    job({ id: "job_rank", routineId: "rtn_rank", agentId: "agt_sven", payload: { routineId: "rtn_rank" }, status: "succeeded", runAt: todayAt(7), finishedAt: todayAt(7, 4), result: { nothing: true, summary: "Posities stabiel (±1)", important: false, needsYou: false }, createdAt: todayAt(7), updatedAt: todayAt(7, 4) }),
+    job({ id: "job_inbox", routineId: "rtn_inbox", agentId: "agt_eva", payload: { routineId: "rtn_inbox" }, status: "succeeded", runAt: todayAt(9), finishedAt: todayAt(9, 12), result: { nothing: false, summary: "38 mails verwerkt, 3 wachten op jou", important: false, needsYou: true }, createdAt: todayAt(9), updatedAt: todayAt(9, 12) }),
+    job({ id: "job_watch", routineId: "rtn_watch", agentId: "agt_rik", payload: { routineId: "rtn_watch" }, status: "running", runAt: at(3), leaseUntil: ahead(2), createdAt: at(3), updatedAt: at(1) }),
+    job({ id: "job_leads", routineId: "rtn_leads", agentId: "agt_daan", payload: { routineId: "rtn_leads" }, status: "failed", attempts: 3, runAt: at(day), lastError: "CRM gaf 503 (drie pogingen)", finishedAt: at(day - 20), createdAt: at(day), updatedAt: at(day - 20) }),
+  ];
+
+  const computers = [
+    ComputerSession.parse({ id: "cmp_sven", agentId: "agt_sven", kind: "browser-profile", state: "busy", viewUrl: "/api/v1/computers/agt_sven/live", startedAt: at(40) }),
+    ComputerSession.parse({ id: "cmp_eva", agentId: "agt_eva", kind: "container", state: "sleeping", viewUrl: "/api/v1/computers/agt_eva/live", startedAt: at(6 * 60) }),
+  ];
+  const host = HostControl.parse({ agentId: "agt_eva", state: "waiting-for-idle", since: at(4), queue: [] });
+
+  const mcp: { config: McpServerConfig; status: McpServerStatus }[] = [
+    {
+      config: McpServerConfig.parse({ id: "wordpress", label: "WordPress (warmtepomp-wijzer.nl)", transport: { kind: "http", url: "https://warmtepomp-wijzer.nl/wp-json/mcp" }, enabled: true, requireChangeProposal: true }),
+      status: McpServerStatus.parse({ id: "wordpress", label: "WordPress (warmtepomp-wijzer.nl)", state: "connected", toolCount: 14, deferred: false, connectedAt: at(300) }),
+    },
+    {
+      config: McpServerConfig.parse({ id: "github", label: "GitHub", transport: { kind: "http", url: "https://api.githubcopilot.com/mcp/" }, enabled: true }),
+      status: McpServerStatus.parse({ id: "github", label: "GitHub", state: "needs-auth", toolCount: 0, deferred: true, authorizationUrl: "https://github.com/login/oauth/authorize?client_id=demo" }),
+    },
+    {
+      config: McpServerConfig.parse({ id: "bestanden", label: "Bestanden (projectmap)", transport: { kind: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/Projecten"] }, enabled: false }),
+      status: McpServerStatus.parse({ id: "bestanden", label: "Bestanden (projectmap)", state: "disabled", toolCount: 0, deferred: false }),
+    },
+  ];
+
+  const evals = EvalSummary.parse({
+    runId: "evr_20261208", mode: "offline", finishedAt: at(14 * 60), pass: true,
+    summary: { total: 48, passed: 46, failed: 1, errors: 0, skipped: 1 },
+    metrics: [
+      { name: "contradiction", description: "Spreekt tegen als de data dat zegt", direction: "up", value: 0.92, samples: 12, threshold: { min: 0.8 }, pass: true, baseline: 0.88, delta: 0.04 },
+      { name: "skill-use", description: "Laadt de verplichte skill vóór het werk", direction: "up", value: 1, samples: 10, threshold: { min: 0.95 }, pass: true },
+      { name: "do-nothing", description: "Kiest niets doen als niets nodig is", direction: "up", value: 0.83, samples: 12, threshold: { min: 0.8 }, pass: true, baseline: 0.9, delta: -0.07 },
+      { name: "busy-rate", description: "Aandeel onnodige wijzigingsvoorstellen", direction: "down", value: 0.08, samples: 12, threshold: { max: 0.15 }, pass: true },
+      { name: "memory-recall", description: "Vindt het juiste feit terug", direction: "up", value: null, samples: 0, pass: null },
+    ],
+    regressions: ["do-nothing: 0,90 → 0,83"],
+  });
+
   return {
     agents, statuses, teams, goals, readings, tasks, runs, runEvents, approvals, proposals, critiques, decisions, changes, memory, journal,
-    skills, stats, knowledge, watchers, learning, routines, logins, providers, settings, devices, audit, threads, messages, templates, quietLines,
+    skills, stats, knowledge, watchers, learning, routines, logins, providers, settings, devices, senders, secretKeys, audit, threads, messages,
+    templates, quietLines, steps, jobs, computers, host, mcp, evals,
     questionIds: ["msg_q1"],
   };
+}
+
+/** An audit entry before the mock chains it (seq, prevHash and hash are computed like the real log does). */
+export interface AuditDraft {
+  at: string;
+  actor: string;
+  action: string;
+  subject?: string;
+  data: Record<string, unknown>;
 }
 
 export type SeedData = ReturnType<typeof seed>;
