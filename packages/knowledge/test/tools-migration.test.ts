@@ -11,7 +11,6 @@ const item = (over: Partial<KnowledgeItem> & Pick<KnowledgeItem, "id" | "url" | 
     sourceKind: "rss",
     trust: "community",
     confirmations: [],
-    relevantAgentIds: [],
     fetchedAt: "2026-12-08T10:00:00.000Z",
     contentHash: `h_${over.id}`,
     ...over,
@@ -95,7 +94,7 @@ describe("store migration from the first version", () => {
   it("keeps v1 data: forwarded pseudo runs become source forwarded, skill ids move to target, old vectors get re-embedded", async () => {
     const db = Db.memory();
     db.migrate("knowledge", [V1]);
-    const v1Item = { id: "kno_1", url: "https://www.reddit.com/r/SEO/a", title: "Spam update", summary: "Spam update rolled out.", sourceKind: "reddit", trust: "community", confirmations: [], relevantAgentIds: ["agt_seo"], fetchedAt: "2026-12-08T10:00:00.000Z", contentHash: "h1" };
+    const v1Item = { id: "kno_1", url: "https://www.reddit.com/r/SEO/a", title: "Spam update", summary: "Spam update rolled out.", sourceKind: "reddit", trust: "community", confirmations: [], fetchedAt: "2026-12-08T10:00:00.000Z", contentHash: "h1" };
     db.run("INSERT INTO knowledge_items (id, url, url_key, content_hash, source_kind, trust, watcher_id, fetched_at, json, embedding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
       "kno_1", v1Item.url, "reddit.com/r/seo/a", "h1", "reddit", "community", "w_r", v1Item.fetchedAt, JSON.stringify(v1Item), new Uint8Array(new Float32Array(bowEmbed("old")).buffer),
     ]);
