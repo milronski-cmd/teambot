@@ -1,6 +1,6 @@
 export { createOrchestrator, TASK_JOB, TASK_QUEUE } from "./orchestrator.ts";
 export type { ClaimResult, OrchestratorDeps, OrchestratorImpl, OrchestratorLimits, SubmitOptions } from "./orchestrator.ts";
-export { createAgentRegistry, DEFAULT_MODEL } from "./registry.ts";
+export { chatQuestions, createAgentRegistry, DEFAULT_MODEL } from "./registry.ts";
 export type { AgentRegistryDeps, AgentRegistryImpl, AgentStatusSources, AgentVersion, AgentVersionReason, SyncReport, TemplateInfo } from "./registry.ts";
 export { createThreadStore } from "./threads.ts";
 export type { ThreadStoreDeps, ThreadStoreImpl } from "./threads.ts";

@@ -427,6 +427,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       bus.publish({ type: "message.created", data: userMsg });
       const waiting = s.tasks.find((t) => t.threadId === thread.id && t.status === "waiting-user");
       if (waiting) answerWaitingTask(waiting);
+      else s.questionIds = s.questionIds.filter((id) => s.messages.find((m) => m.id === id)?.threadId !== thread.id);
       const run: Run = {
         id: newId("run"), agentId: agent.id, threadId: thread.id, model: agent.model.primary, status: "running", skillsLoaded: [],
         usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, startedAt: iso(),

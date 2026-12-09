@@ -15,7 +15,7 @@ import {
   type ToolContext,
 } from "@teambot/contracts";
 import { describe, expect, it } from "vitest";
-import { createAgentRegistry, createOrchestrator, createThreadStore, Understanding, type OrchestratorLimits } from "../src/index.ts";
+import { chatQuestions, createAgentRegistry, createOrchestrator, createThreadStore, Understanding, type OrchestratorLimits } from "../src/index.ts";
 import { approval, createClock, createFakeModels, createFakeRuntime, createFakeScheduler, ev, newDb, tempHome, tick, type TurnScript } from "./fakes.ts";
 
 type Script = (req: RunRequest, n: number, run: Run) => TurnScript | Promise<TurnScript>;
@@ -1065,6 +1065,24 @@ describe("chat", () => {
     expect(ctx(s.runtime.calls[1]!)).not.toContain("Hallo! Waarmee");
     expect(s.runtime.calls[1]?.threadId).toBe(first.threadId);
     expect(s.registry.status(s.chief.id).state).toBe("idle");
+  });
+
+  it("a question the chief asks in a chat waits for the person (status and chatQuestions) until they answer in that chat", async () => {
+    const question = { text: "Wil je de titel van /hybride-warmtepomp/ toch veranderen?", options: ["Nee, laat staan (aanbevolen)", "Ja"] };
+    const s = setup((_req, n) => (n === 1 ? report({ outcome: "ask-user", summary: "", question }) : { text: "Dan laat ik de titel staan." }));
+    const { threadId, run } = await s.orch.chat({ text: "Maak de titel van /hybride-warmtepomp/ pakkender." });
+    await tick(10);
+    expect(s.runtime.runs.get(run.id)?.status).toBe("paused");
+    expect(s.registry.status(s.chief.id)).toMatchObject({ state: "waiting-user", currentRunId: run.id, detail: question.text });
+    expect(chatQuestions(s.runtime, s.chief.id).map((r) => r.id)).toEqual([run.id]);
+    expect(s.seen.some((e) => e.type === "agent.status" && e.data.state === "waiting-user")).toBe(true);
+    expect(s.threads.messages(threadId).at(-1)).toMatchObject({ role: "agent", runId: run.id, text: question.text });
+
+    await s.orch.chat({ text: "Nee, laat staan.", threadId });
+    await tick(10);
+    expect(chatQuestions(s.runtime, s.chief.id)).toEqual([]);
+    expect(s.registry.status(s.chief.id).state).toBe("idle");
+    expect(s.runtime.calls[1]?.threadId).toBe(threadId);
   });
 
   it("passes thread history only when chatHistory is set, and attachments as a card and context", async () => {

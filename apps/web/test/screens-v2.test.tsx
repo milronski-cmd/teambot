@@ -23,6 +23,17 @@ describe("Noodknop", () => {
   });
 });
 
+describe("Waiting for you", () => {
+  it("counts the open questions in the menu badge next to the approvals, like the Inbox and Today", async () => {
+    const { mock } = renderApp("/");
+    const pending = (await mock.api.call("approvals")).filter((a) => a.status === "pending").length;
+    const questions = (await mock.api.call("today")).questions.length;
+    expect(questions).toBeGreaterThan(0);
+    const nav = await screen.findByRole("navigation", { name: "Hoofdmenu" });
+    expect(await within(nav).findByLabelText(`${pending + questions} wachten op jou`)).toBeInTheDocument();
+  });
+});
+
 describe("Computers", () => {
   it("shows who waits for the PC, lets it go ahead and says the live view needs a server in demo mode", async () => {
     const { user, mock } = renderApp("/computers");

@@ -16,6 +16,7 @@ import {
   type EventBus,
   type ModelGateway,
   type PolicyDecision,
+  type Run,
   type Task,
 } from "@teambot/contracts";
 import { DocTable, fromJson, paths, toJson, type Db } from "@teambot/store";
@@ -34,6 +35,27 @@ export interface AgentStatusSources {
   runtime?: Pick<AgentRuntime, "list">;
   tasks?: { listTasks(filter?: { agentId?: string; status?: Task["status"][] }): Task[] };
   budget?: Pick<BudgetService, "spent" | "allow"> & Partial<Pick<BudgetService, "usage">>;
+}
+
+const firstLine = (text: string, max = 120): string => {
+  const line = text.trim().split(/\r?\n/)[0] ?? "";
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+};
+
+/** Recent runs looked at for chat questions (an older unanswered question no longer counts). */
+const CHAT_QUESTION_RUNS = 50;
+
+/**
+ * Chat turns that ended with a question to the person (run paused, outcome "ask-user") and are still the agent's last
+ * turn in their thread: nobody answered in that thread since. Newest first. A task's question is the task's own
+ * (status "waiting-user"); task runs do not count here.
+ */
+export function chatQuestions(runtime: Pick<AgentRuntime, "list"> | undefined, agentId: string): Run[] {
+  const latest = new Map<string, Run>();
+  for (const r of runtime?.list({ agentId, limit: CHAT_QUESTION_RUNS }) ?? []) {
+    if (r.threadId && !r.taskId && !latest.has(r.threadId)) latest.set(r.threadId, r);
+  }
+  return [...latest.values()].filter((r) => r.status === "paused" && r.report?.outcome === "ask-user");
 }
 
 export interface AgentRegistryDeps extends AgentStatusSources {
@@ -428,6 +450,8 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
     if (sources.budget && !sources.budget.allow(agentId)) return make("over-budget");
     const asking = tasks.find((t) => t.status === "waiting-user");
     if (asking) return make("waiting-user", { taskId: asking.id, detail: asking.title });
+    const question = chatQuestions(sources.runtime, agentId)[0];
+    if (question) return make("waiting-user", { runId: question.id, detail: firstLine(question.report?.question?.text || question.report?.summary || question.output || "") });
     const paused = tasks.find((t) => t.status === "paused");
     if (paused) return make("paused", { taskId: paused.id, detail: paused.title });
     const last = (sources.runtime?.list({ agentId, limit: 3 }) ?? []).sort((x, y) => y.startedAt.localeCompare(x.startedAt))[0];
