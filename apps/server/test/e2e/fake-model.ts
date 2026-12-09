@@ -49,6 +49,8 @@ export interface Reply {
   json?: unknown;
   /** The response waits for this before it is sent (a model that is still thinking). */
   hold?: Promise<unknown>;
+  /** Streamed requests get the text word by word, this many ms apart (a model that types); default all at once. */
+  streamDelayMs?: number;
 }
 
 export type Brain = (req: ModelRequest) => Reply | undefined | Promise<Reply | undefined>;
@@ -181,12 +183,27 @@ function completion(model: string, reply: Reply, stream: boolean, res: ServerRes
     return;
   }
   const chunk = (delta: Record<string, unknown>, finishReason: string | null = null) => ({ id: "cmpl", object: "chat.completion.chunk", created: 1, model, choices: [{ index: 0, delta, finish_reason: finishReason }] });
-  const frames: unknown[] = [chunk({ role: "assistant", ...(content ? { content } : {}) })];
+  const delay = reply.streamDelayMs ?? 0;
+  const pieces = delay > 0 && content ? (content.match(/\S+\s*|\s+/g) ?? [content]) : [content];
+  const frames: unknown[] = [chunk({ role: "assistant", ...(pieces[0] ? { content: pieces[0] } : {}) })];
+  for (const piece of pieces.slice(1)) frames.push(chunk({ content: piece }));
   toolCalls.forEach((c, index) => frames.push(chunk({ tool_calls: [{ index, ...c }] })));
   frames.push(chunk({}, finish));
   frames.push({ id: "cmpl", object: "chat.completion.chunk", created: 1, model, choices: [], usage });
   res.writeHead(200, { "content-type": "text/event-stream" });
-  res.end(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("") + "data: [DONE]\n\n");
+  const lines = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`);
+  if (delay <= 0) {
+    res.end(lines.join("") + "data: [DONE]\n\n");
+    return;
+  }
+  void (async () => {
+    for (const line of lines) {
+      if (res.destroyed) return;
+      res.write(line);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+    res.end("data: [DONE]\n\n");
+  })();
 }
 
 export async function startFakeModel(initial?: Brain): Promise<FakeModelServer> {
