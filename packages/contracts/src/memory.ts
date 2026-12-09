@@ -50,6 +50,13 @@ export const Entity = z.object({
 });
 export type Entity = z.infer<typeof Entity>;
 
+/** What MemoryService.write/supersede accept: the input shape (defaults optional). */
+export type MemoryDraft = Omit<z.input<typeof MemoryItem>, "id" | "createdAt" | "updatedAt"> & { id?: string };
+
+/**
+ * An empty query returns the most recent items first. agentId means "search as this agent": private items of
+ * other agents and scopes the agent may not see are left out.
+ */
 export const MemorySearch = z.object({
   query: z.string(),
   agentId: Id.optional(),
@@ -78,6 +85,44 @@ export const MemoryJournalEntry = z.object({
   after: MemoryItem.optional(),
   actor: z.string(),
   at: Timestamp,
+  /** Groups the changes of one maintenance run (dream) so they can be undone together. */
+  batchId: z.string().optional(),
   undone: z.boolean().default(false),
 });
 export type MemoryJournalEntry = z.infer<typeof MemoryJournalEntry>;
+
+/**
+ * Model output of the capture step of captureFromTurn (responseSchema of prompts/memory capture). Fixed here so
+ * scripted eval models work with any memory implementation. An empty items list is the normal answer for most turns.
+ * A second call classifies each candidate against similar stored items (CaptureVerdicts); "updates" and
+ * "contradicts" supersede the old item.
+ */
+export const CapturedFact = z.object({
+  kind: z.enum(["fact", "profile", "lesson", "episode", "entity"]),
+  content: z.string(),
+  title: z.string().optional(),
+  confidence: Confidence,
+  scope: z.enum(["private", "team", "global"]).default("private"),
+  /** Stated by the user (not inferred by the agent). */
+  fromUser: z.boolean().default(false),
+  /** The user corrected the agent: stored as a lesson. */
+  correction: z.boolean().default(false),
+  entities: z.array(z.object({ name: z.string(), type: Entity.shape.type })).default([]),
+  validUntil: Timestamp.optional(),
+});
+export type CapturedFact = z.infer<typeof CapturedFact>;
+export const CapturedFacts = z.object({ items: z.array(CapturedFact) });
+export type CapturedFacts = z.infer<typeof CapturedFacts>;
+export const CaptureVerdicts = z.object({
+  verdicts: z.array(z.object({ index: z.number().int(), relation: z.enum(["duplicate", "updates", "contradicts", "unrelated"]) })),
+});
+export type CaptureVerdicts = z.infer<typeof CaptureVerdicts>;
+
+export interface DreamResult {
+  merged: number;
+  promoted: number;
+  expired: number;
+  lessons: number;
+  /** undoBatch(batchId) reverts the whole night. */
+  batchId: string;
+}

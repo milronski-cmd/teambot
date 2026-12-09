@@ -12,6 +12,8 @@ export * from "./knowledge.ts";
 export * from "./routine.ts";
 export * from "./computer.ts";
 export * from "./channel.ts";
+export * from "./mcp.ts";
+export * from "./system.ts";
 export * from "./events.ts";
 export * from "./api.ts";
 export type * from "./services.ts";

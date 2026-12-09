@@ -12,9 +12,22 @@ export function newId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 }
 
-export const nowIso = (): string => new Date().toISOString();
+/**
+ * Injectable clock. Every service factory takes `now?: Clock` in its deps (default systemClock) and uses it for
+ * every time it stores or compares (createdAt, cooldowns, TTLs, measurement dates, "today"). Evals pass their own
+ * clock to backdate history; production passes nothing. Timers (setTimeout) stay real time.
+ */
+export type Clock = () => Date;
+export const systemClock: Clock = () => new Date();
 
-/** Where a piece of information came from. Every fact, evidence item and memory carries one. */
+export const nowIso = (clock: Clock = systemClock): string => clock().toISOString();
+
+/**
+ * Where a piece of information came from. Every fact, evidence item and memory carries one.
+ * Evidence from a tool call has kind "tool" and ref = the ToolCall id; the tool handler that receives the
+ * evidence checks the ref with ToolContext.lookupCall, takes `at` from the recorded call and downgrades
+ * evidence whose ref is unknown to kind "agent". Agents never set the time of tool evidence themselves.
+ */
 export const Provenance = z.object({
   kind: z.enum(["user", "agent", "tool", "web", "api", "document", "import", "system"]),
   ref: z.string().optional(),
@@ -58,3 +71,42 @@ export const Evidence = z.object({
   trust: Trust.default("unverified"),
 });
 export type Evidence = z.infer<typeof Evidence>;
+
+/**
+ * Who did something (audit log, memory journal, approvals, change records). One naming rule for every package:
+ * "user" (dashboard or desktop session) · "user:<deviceId>" (paired phone) · "channel:<kind>:<senderId>" (paired
+ * chat sender) · "agent:<agentId>" · "system:<package>" (background work, e.g. "system:memory").
+ */
+export const actor = {
+  user: "user",
+  device: (deviceId: string): string => `user:${deviceId}`,
+  channel: (kind: string, senderId: string): string => `channel:${kind}:${senderId}`,
+  agent: (agentId: string): string => `agent:${agentId}`,
+  system: (pkg: string): string => `system:${pkg}`,
+} as const;
+
+/** True for actors that are the person (any session, phone or paired chat sender), false for agents and the system. */
+export const isPersonActor = (a: string): boolean => a === "user" || a.startsWith("user:") || a.startsWith("channel:");
+
+/**
+ * Expected failure of a service call (unknown id, wrong state, invalid input). apps/server maps `status` to the
+ * HTTP status and `code` to the error body; any other thrown error becomes a 500. Packages may keep their own
+ * error classes as long as they carry a numeric 4xx `status` and a string `code`.
+ */
+export class ServiceError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, status: number, message?: string, options?: { cause?: unknown }) {
+    super(message ?? code, options);
+    this.name = "ServiceError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** HTTP status for an error thrown by a service: a 4xx `status` with a string `code`, otherwise 500. */
+export function errorStatus(err: unknown): number {
+  if (typeof err !== "object" || err === null) return 500;
+  const { status, code } = err as { status?: unknown; code?: unknown };
+  return typeof status === "number" && status >= 400 && status < 500 && typeof code === "string" ? status : 500;
+}

@@ -1,33 +1,42 @@
 import { z } from "zod";
 import { AgentDefinition, AgentStatus, Team } from "./agent.ts";
 import { Id } from "./common.ts";
-import { ChangeRecord } from "./change.ts";
-import { Device, Message, Thread } from "./channel.ts";
-import { Login } from "./computer.ts";
-import { Decision, Proposal, Critique } from "./decision.ts";
+import { ChangeLedgerStats, ChangeRecord } from "./change.ts";
+import { ChannelSender, ChannelSettings, ChannelStatus, DeviceView, Message, Thread } from "./channel.ts";
+import { ComputerSession, HostControl, Login } from "./computer.ts";
+import { Decision, DecisionRecord } from "./decision.ts";
+import { TeamBotEvent } from "./events.ts";
 import { Goal, KpiReading } from "./goal.ts";
-import { KnowledgeItem, LearningProposal, Watcher } from "./knowledge.ts";
+import { KnowledgeItem, LearningAction, LearningProposal, Watcher } from "./knowledge.ts";
+import { McpServerConfig, McpServerStatus } from "./mcp.ts";
 import { MemoryHit, MemoryItem, MemoryJournalEntry, MemorySearch } from "./memory.ts";
-import { ProviderStatus } from "./provider.ts";
-import { Routine } from "./routine.ts";
-import { SkillMeta, SkillStats, SkillScanReport } from "./skills.ts";
-import { Assignment, Run, Task } from "./task.ts";
+import { ModelChoice, ModelRole, ProviderSettings, ProviderStatus } from "./provider.ts";
+import { Job, Routine } from "./routine.ts";
+import { SkillAction, SkillMeta, SkillScanReport, SkillStats } from "./skills.ts";
+import { Presence, Where } from "./system.ts";
+import { Assignment, Run, RunStatus, Task, TaskStepRecord } from "./task.ts";
 import { Approval, AuditEntry } from "./tools.ts";
 
 /**
  * HTTP API, served by apps/server under /api/v1. Shared by the dashboard, desktop app, iPhone app
- * and channels. Auth: loopback requests from the desktop shell carry a local session token;
- * phones use a device token from pairing (Authorization: Bearer <token>).
- * Live updates: GET /api/v1/events?since=<seq> (Server-Sent Events, each data line = TeamBotEvent).
+ * and channels. Auth: loopback requests from the desktop shell carry a local session token (Bearer, or the
+ * SESSION_COOKIE set by GET /session); phones use a device token from pairing (Authorization: Bearer <token>).
+ * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, pair,
+ * session (loopback only) and hooks (own token).
+ * Expected failures answer { error: <code>, message } with the status of the ServiceError (see common.ts).
+ * Streams (events SSE, live views) are in LiveRoutes, not in this JSON table.
  */
 export const API_PREFIX = "/api/v1";
 
 type Route = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
+  /** Typed path parameters (named after the :segments). */
+  params?: z.ZodType;
   query?: z.ZodType;
   body?: z.ZodType;
   response: z.ZodType;
+  auth?: "local" | "public";
 };
 
 const r = <R extends Route>(route: R) => route;
@@ -39,6 +48,7 @@ export const TodaySummary = z.object({
   questions: z.array(Message),
   goals: z.array(z.object({ goal: Goal, progress: z.number().min(0).max(1).optional() })),
   agents: z.array(z.object({ agent: AgentDefinition, status: AgentStatus })),
+  /** BudgetService.spent({ period: "day" }) (all agents). */
   costTodayUsd: z.number(),
   recentResults: z.array(Task),
   /** One line per quiet routine: "nothing to do". */
@@ -49,87 +59,226 @@ export type TodaySummary = z.infer<typeof TodaySummary>;
 export const Settings = z.object({
   locale: z.enum(["nl", "en"]),
   theme: z.enum(["system", "light", "dark"]),
-  providers: z.record(z.string(), z.object({ enabled: z.boolean(), baseUrl: z.string().optional(), hasKey: z.boolean() })),
-  routing: z.record(z.string(), z.object({ primary: z.string(), fallback: z.array(z.string()) })),
+  providers: z.record(z.string(), ProviderSettings),
+  routing: z.partialRecord(ModelRole, ModelChoice),
   notifications: z.object({ phone: z.boolean(), quietHours: z.string().optional() }),
+  channels: ChannelSettings.prefault({}),
+  /** The person's "never" list: tool patterns no agent may call (AgentAccess.tools syntax). */
+  security: z.object({ denyTools: z.array(z.string()).default([]) }).prefault({}),
   pcAccessHotkey: z.string().default("Ctrl+Alt+Pause"),
 });
 export type Settings = z.infer<typeof Settings>;
 
+/** Kill switch result (POST /stop-all). Best effort per item; one failure never stops the rest. */
+export const StopAllResult = z.object({
+  ok: z.literal(true),
+  gateHalted: z.boolean(),
+  hostStopped: z.boolean(),
+  schedulerStopped: z.boolean(),
+  pausedTasks: z.array(Id),
+  stoppedRuns: z.array(Id),
+  releasedComputers: z.array(Id),
+  errors: z.array(z.object({ target: z.string(), error: z.string() })),
+});
+export type StopAllResult = z.infer<typeof StopAllResult>;
+
+export const TaskAction = z.enum(["pause", "resume", "cancel"]);
+export type TaskAction = z.infer<typeof TaskAction>;
+
+/** Summary of the latest eval report (evals writes TEAMBOT_HOME/evals/reports/<runId>.json; the server reads the newest). */
+export const EvalMetric = z.object({
+  name: z.string(),
+  description: z.string(),
+  direction: z.enum(["up", "down"]),
+  value: z.number().nullable(),
+  samples: z.number().int(),
+  threshold: z.object({ min: z.number().optional(), max: z.number().optional() }).optional(),
+  pass: z.boolean().nullable(),
+  baseline: z.number().optional(),
+  delta: z.number().optional(),
+});
+export type EvalMetric = z.infer<typeof EvalMetric>;
+export const EvalSummary = z.object({
+  runId: z.string(),
+  mode: z.enum(["offline", "live"]),
+  finishedAt: z.string(),
+  pass: z.boolean(),
+  summary: z.object({ total: z.number(), passed: z.number(), failed: z.number(), errors: z.number(), skipped: z.number() }),
+  metrics: z.array(EvalMetric),
+  regressions: z.array(z.string()).default([]),
+});
+export type EvalSummary = z.infer<typeof EvalSummary>;
+
+const idParam = z.object({ id: Id });
+
 export const Api = {
-  health: r({ method: "GET", path: "/health", response: z.object({ ok: z.boolean(), version: z.string(), uptimeSec: z.number() }) }),
+  health: r({ method: "GET", path: "/health", auth: "public", response: z.object({ ok: z.boolean(), version: z.string(), uptimeSec: z.number() }) }),
+  /** Loopback-only bootstrap for the desktop shell and the local dashboard; also sets SESSION_COOKIE. */
+  session: r({ method: "GET", path: "/session", auth: "public", response: z.object({ token: z.string() }) }),
   today: r({ method: "GET", path: "/today", response: TodaySummary }),
 
+  /** Kill switch: halt the gate, stop host control, stop the scheduler, pause open tasks, stop runs, release computers. */
+  stopAll: r({ method: "POST", path: "/stop-all", response: StopAllResult }),
+  /** Undo the halt: gate and scheduler run again. Paused tasks stay paused until resumed one by one. */
+  resumeAll: r({ method: "POST", path: "/resume-all", response: ok }),
+  /** Graceful engine shutdown (desktop shell "Quit"). */
+  shutdown: r({ method: "POST", path: "/system/shutdown", auth: "local", response: ok }),
+  presence: r({ method: "POST", path: "/presence", auth: "local", body: Presence, response: z.object({ where: Where }) }),
+
   listAgents: r({ method: "GET", path: "/agents", response: z.array(z.object({ agent: AgentDefinition, status: AgentStatus })) }),
-  getAgent: r({ method: "GET", path: "/agents/:id", response: AgentDefinition }),
-  /** Create from a plain description ("describe what it should do"); returns a draft to review. */
+  getAgent: r({ method: "GET", path: "/agents/:id", params: idParam, response: AgentDefinition }),
+  /** Create from a plain description ("describe what it should do"); returns a draft to review (not saved). */
   draftAgent: r({ method: "POST", path: "/agents/draft", body: z.object({ description: z.string() }), response: AgentDefinition }),
-  saveAgent: r({ method: "PUT", path: "/agents/:id", body: AgentDefinition, response: AgentDefinition }),
-  deleteAgent: r({ method: "DELETE", path: "/agents/:id", response: ok }),
+  saveAgent: r({ method: "PUT", path: "/agents/:id", params: idParam, auth: "local", body: AgentDefinition, response: AgentDefinition }),
+  deleteAgent: r({ method: "DELETE", path: "/agents/:id", params: idParam, auth: "local", response: ok }),
   listTeams: r({ method: "GET", path: "/teams", response: z.array(Team) }),
-  saveTeam: r({ method: "PUT", path: "/teams/:id", body: Team, response: Team }),
+  saveTeam: r({ method: "PUT", path: "/teams/:id", params: idParam, auth: "local", body: Team, response: Team }),
   templates: r({ method: "GET", path: "/templates", response: z.array(z.object({ slug: z.string(), name: z.string(), description: z.string() })) }),
+  installTemplate: r({
+    method: "POST", path: "/templates/:slug/install", params: z.object({ slug: z.string() }), auth: "local",
+    body: z.object({ overrides: AgentDefinition.partial().optional() }), response: AgentDefinition,
+  }),
 
   chat: r({ method: "POST", path: "/chat", body: z.object({ text: z.string(), agentId: Id.optional(), threadId: Id.optional() }), response: z.object({ run: Run, threadId: Id }) }),
   threads: r({ method: "GET", path: "/threads", query: z.object({ agentId: Id.optional() }), response: z.array(Thread) }),
-  messages: r({ method: "GET", path: "/threads/:id/messages", response: z.array(Message) }),
-  steer: r({ method: "POST", path: "/runs/:id/steer", body: z.object({ text: z.string() }), response: ok }),
-  stopRun: r({ method: "POST", path: "/runs/:id/stop", response: ok }),
-  getRun: r({ method: "GET", path: "/runs/:id", response: z.object({ run: Run, events: z.array(z.unknown()) }) }),
+  messages: r({ method: "GET", path: "/threads/:id/messages", params: idParam, response: z.array(Message) }),
+  listRuns: r({
+    method: "GET", path: "/runs",
+    query: z.object({ agentId: Id.optional(), taskId: Id.optional(), status: RunStatus.optional(), limit: z.coerce.number().int().positive().max(500).optional() }),
+    response: z.array(Run),
+  }),
+  steer: r({ method: "POST", path: "/runs/:id/steer", params: idParam, body: z.object({ text: z.string() }), response: ok }),
+  stopRun: r({ method: "POST", path: "/runs/:id/stop", params: idParam, response: ok }),
+  getRun: r({ method: "GET", path: "/runs/:id", params: idParam, response: z.object({ run: Run, events: z.array(TeamBotEvent) }) }),
 
   submitTask: r({ method: "POST", path: "/tasks", body: Assignment, response: Task }),
   listTasks: r({ method: "GET", path: "/tasks", query: z.object({ agentId: Id.optional(), status: z.string().optional(), goalId: Id.optional() }), response: z.array(Task) }),
-  getTask: r({ method: "GET", path: "/tasks/:id", response: z.object({ task: Task, runs: z.array(Run), subtasks: z.array(Task) }) }),
-  taskAction: r({ method: "POST", path: "/tasks/:id/:action", body: z.object({}).optional(), response: Task }),
+  getTask: r({ method: "GET", path: "/tasks/:id", params: idParam, response: z.object({ task: Task, runs: z.array(Run), subtasks: z.array(Task), steps: z.array(TaskStepRecord).default([]) }) }),
+  taskAction: r({ method: "POST", path: "/tasks/:id/:action", params: z.object({ id: Id, action: TaskAction }), body: z.object({}).optional(), response: Task }),
+  /** Answer the question of a task in status waiting-user; the task continues. */
+  answerTask: r({ method: "POST", path: "/tasks/:id/answer", params: idParam, body: z.object({ text: z.string().min(1) }), response: Task }),
 
   listGoals: r({ method: "GET", path: "/goals", response: z.array(Goal) }),
-  saveGoal: r({ method: "PUT", path: "/goals/:id", body: Goal, response: Goal }),
-  goalReadings: r({ method: "GET", path: "/goals/:id/readings", response: z.array(KpiReading) }),
+  saveGoal: r({ method: "PUT", path: "/goals/:id", params: idParam, body: Goal, response: Goal }),
+  deleteGoal: r({ method: "DELETE", path: "/goals/:id", params: idParam, response: ok }),
+  goalReadings: r({ method: "GET", path: "/goals/:id/readings", params: idParam, response: z.array(KpiReading) }),
 
   approvals: r({ method: "GET", path: "/approvals", response: z.array(Approval) }),
-  decide: r({ method: "POST", path: "/approvals/:id", body: z.object({ approve: z.boolean(), scope: z.enum(["once", "task", "always-for-agent"]).default("once") }), response: Approval }),
-  decisions: r({ method: "GET", path: "/decisions", response: z.array(z.object({ decision: Decision, proposal: Proposal, critique: Critique })) }),
+  /** Also decides council decisions: their approval has kind "decision" and payload { decisionId }. */
+  decide: r({ method: "POST", path: "/approvals/:id", params: idParam, body: z.object({ approve: z.boolean(), scope: z.enum(["once", "task", "always-for-agent"]).default("once") }), response: Approval }),
+  decisions: r({ method: "GET", path: "/decisions", query: z.object({ status: Decision.shape.status.optional() }), response: z.array(DecisionRecord) }),
   changes: r({ method: "GET", path: "/changes", query: z.object({ resource: z.string().optional() }), response: z.array(ChangeRecord) }),
+  changeStats: r({ method: "GET", path: "/changes/stats", query: z.object({ agentId: Id.optional(), since: z.string().optional() }), response: ChangeLedgerStats }),
 
+  /** An empty query lists the most recent items first. */
   memorySearch: r({ method: "POST", path: "/memory/search", body: MemorySearch, response: z.array(MemoryHit) }),
-  memoryItem: r({ method: "GET", path: "/memory/items/:id", response: MemoryItem }),
-  memorySave: r({ method: "PUT", path: "/memory/items/:id", body: MemoryItem, response: MemoryItem }),
-  memoryForget: r({ method: "DELETE", path: "/memory/items/:id", response: ok }),
+  memoryItem: r({ method: "GET", path: "/memory/items/:id", params: idParam, response: MemoryItem }),
+  /** "Why do I know this?": the journal of one item, oldest first. */
+  memoryHistory: r({ method: "GET", path: "/memory/items/:id/history", params: idParam, response: z.array(MemoryJournalEntry) }),
+  memorySave: r({ method: "PUT", path: "/memory/items/:id", params: idParam, body: MemoryItem, response: MemoryItem }),
+  memoryForget: r({ method: "DELETE", path: "/memory/items/:id", params: idParam, response: ok }),
   memoryJournal: r({ method: "GET", path: "/memory/journal", response: z.array(MemoryJournalEntry) }),
-  memoryUndo: r({ method: "POST", path: "/memory/journal/:id/undo", response: ok }),
+  memoryUndo: r({ method: "POST", path: "/memory/journal/:id/undo", params: idParam, response: ok }),
+  /** Undo one whole maintenance batch (a night of dreaming). */
+  memoryUndoBatch: r({
+    method: "POST", path: "/memory/batches/:id/undo", params: idParam,
+    response: z.object({ undone: z.number().int(), failed: z.array(z.object({ id: z.string(), error: z.string() })) }),
+  }),
 
   skills: r({ method: "GET", path: "/skills", response: z.array(z.object({ meta: SkillMeta, stats: SkillStats.optional() })) }),
-  skill: r({ method: "GET", path: "/skills/:id", response: z.object({ meta: SkillMeta, body: z.string(), stats: SkillStats.optional() }) }),
-  installSkill: r({ method: "POST", path: "/skills/install", body: z.object({ kind: z.enum(["github", "url", "file"]), ref: z.string() }), response: z.object({ meta: SkillMeta.optional(), scan: SkillScanReport }) }),
-  skillAction: r({ method: "POST", path: "/skills/:id/:action", response: SkillMeta }),
+  /** A view, not a use: SkillService.body, no load recorded in any run trace. */
+  skill: r({ method: "GET", path: "/skills/:id", params: idParam, response: z.object({ meta: SkillMeta, body: z.string(), stats: SkillStats.optional() }) }),
+  installSkill: r({ method: "POST", path: "/skills/install", auth: "local", body: z.object({ kind: z.enum(["github", "url", "file"]), ref: z.string() }), response: z.object({ meta: SkillMeta.optional(), scan: SkillScanReport }) }),
+  skillAction: r({ method: "POST", path: "/skills/:id/:action", params: z.object({ id: z.string(), action: SkillAction }), response: SkillMeta }),
 
   knowledge: r({ method: "GET", path: "/knowledge", query: z.object({ q: z.string().optional() }), response: z.array(KnowledgeItem) }),
   watchers: r({ method: "GET", path: "/knowledge/watchers", response: z.array(Watcher) }),
-  saveWatcher: r({ method: "PUT", path: "/knowledge/watchers/:id", body: Watcher, response: Watcher }),
+  saveWatcher: r({ method: "PUT", path: "/knowledge/watchers/:id", params: idParam, body: Watcher, response: Watcher }),
+  deleteWatcher: r({ method: "DELETE", path: "/knowledge/watchers/:id", params: idParam, response: ok }),
+  /** The person forwards a link, repo, tool or skill: an honest verdict whether it adds anything. */
+  forwardLink: r({
+    method: "POST", path: "/knowledge/forward", body: z.object({ url: z.string(), agentId: Id.optional() }),
+    response: z.object({ verdict: z.enum(["useful", "not-useful", "unsure"]), reasoning: z.string(), proposals: z.array(LearningProposal) }),
+  }),
   learning: r({ method: "GET", path: "/learning", response: z.array(LearningProposal) }),
-  learningAction: r({ method: "POST", path: "/learning/:id/:action", response: LearningProposal }),
+  learningAction: r({ method: "POST", path: "/learning/:id/:action", params: z.object({ id: Id, action: LearningAction }), response: LearningProposal }),
 
   routines: r({ method: "GET", path: "/routines", response: z.array(Routine) }),
-  saveRoutine: r({ method: "PUT", path: "/routines/:id", body: Routine, response: Routine }),
-  deleteRoutine: r({ method: "DELETE", path: "/routines/:id", response: ok }),
+  saveRoutine: r({ method: "PUT", path: "/routines/:id", params: idParam, body: Routine, response: Routine }),
+  deleteRoutine: r({ method: "DELETE", path: "/routines/:id", params: idParam, response: ok }),
   calendar: r({ method: "GET", path: "/routines/calendar", query: z.object({ from: z.string(), to: z.string() }), response: z.array(z.object({ routineId: Id, at: z.string() })) }),
+  /** Timeline: jobs with their results (job.updated events keep it live). */
+  jobs: r({
+    method: "GET", path: "/jobs",
+    query: z.object({ routineId: Id.optional(), agentId: Id.optional(), status: z.string().optional(), limit: z.coerce.number().int().positive().max(500).optional() }),
+    response: z.array(Job),
+  }),
+  /** Webhook trigger (see Trigger "webhook"): public, checked against the routine's token. */
+  hook: r({
+    method: "POST", path: "/hooks/:path", params: z.object({ path: z.string() }), auth: "public", body: z.unknown(),
+    response: z.object({ matched: z.number().int(), jobIds: z.array(Id), duplicate: z.boolean().optional() }),
+  }),
 
   logins: r({ method: "GET", path: "/logins", response: z.array(Login) }),
-  saveLogin: r({ method: "PUT", path: "/logins/:id", body: Login, response: Login }),
-  loginStation: r({ method: "POST", path: "/logins/:id/station", response: z.object({ viewUrl: z.string() }) }),
-  computers: r({ method: "GET", path: "/computers", response: z.array(z.unknown()) }),
+  saveLogin: r({ method: "PUT", path: "/logins/:id", params: idParam, auth: "local", body: Login, response: Login }),
+  /** Write the secret of a login (bot token, IMAP password, API key). Never readable through the API. */
+  setLoginSecret: r({ method: "PUT", path: "/logins/:id/secret", params: idParam, auth: "local", body: z.object({ secret: z.record(z.string(), z.string()) }), response: ok }),
+  loginStation: r({ method: "POST", path: "/logins/:id/station", params: idParam, auth: "local", response: z.object({ viewUrl: z.string() }) }),
+  finishLoginStation: r({ method: "POST", path: "/logins/:id/station/finish", params: idParam, auth: "local", response: z.object({ saved: z.boolean(), status: Login.shape.status }) }),
+  cancelLoginStation: r({ method: "POST", path: "/logins/:id/station/cancel", params: idParam, auth: "local", response: ok }),
+  computers: r({ method: "GET", path: "/computers", response: z.array(ComputerSession) }),
+  host: r({ method: "GET", path: "/host", response: HostControl }),
+  /** "Go ahead": an agent may take mouse and keyboard now (for ms), or lift an emergency stop. */
+  hostAllow: r({ method: "POST", path: "/host/allow", auth: "local", body: z.object({ ms: z.number().int().positive().optional() }).optional(), response: HostControl }),
+  hostStop: r({ method: "POST", path: "/host/stop", response: HostControl }),
 
   providers: r({ method: "GET", path: "/providers", response: z.array(ProviderStatus) }),
-  setProviderKey: r({ method: "PUT", path: "/providers/:id/key", body: z.object({ key: z.string() }), response: ok }),
+  setProviderKey: r({ method: "PUT", path: "/providers/:id/key", params: idParam, auth: "local", body: z.object({ key: z.string() }), response: ok }),
   settings: r({ method: "GET", path: "/settings", response: Settings }),
-  saveSettings: r({ method: "PUT", path: "/settings", body: Settings, response: Settings }),
+  saveSettings: r({ method: "PUT", path: "/settings", auth: "local", body: Settings, response: Settings }),
+  mcpServers: r({ method: "GET", path: "/mcp/servers", response: z.array(z.object({ config: McpServerConfig, status: McpServerStatus })) }),
+  saveMcpServer: r({ method: "PUT", path: "/mcp/servers/:id", params: idParam, auth: "local", body: McpServerConfig, response: McpServerStatus }),
+  deleteMcpServer: r({ method: "DELETE", path: "/mcp/servers/:id", params: idParam, auth: "local", response: ok }),
+  /** Start an OAuth sign-in; open authorizationUrl in the browser (the hub's loopback callback finishes it). */
+  mcpSignIn: r({ method: "POST", path: "/mcp/servers/:id/auth", params: idParam, auth: "local", response: z.object({ authorizationUrl: z.string().optional() }) }),
   audit: r({ method: "GET", path: "/audit", query: z.object({ from: z.coerce.number().optional() }), response: z.array(AuditEntry) }),
+  auditVerify: r({ method: "GET", path: "/audit/verify", response: z.object({ ok: z.boolean(), brokenAt: z.number().int().optional() }) }),
+  evalsLatest: r({ method: "GET", path: "/evals/latest", response: EvalSummary.nullable() }),
 
-  pairingCode: r({ method: "POST", path: "/devices/pairing-code", response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string() }) }),
-  pair: r({ method: "POST", path: "/devices/pair", body: z.object({ code: z.string(), name: z.string(), platform: Device.shape.platform, pushToken: z.string().optional() }), response: z.object({ device: Device, token: z.string() }) }),
-  devices: r({ method: "GET", path: "/devices", response: z.array(Device) }),
-  revokeDevice: r({ method: "DELETE", path: "/devices/:id", response: ok }),
+  pairingCode: r({
+    method: "POST", path: "/devices/pairing-code", auth: "local",
+    body: z.object({ purpose: z.enum(["device", "channel-sender"]).default("device"), role: z.enum(["owner", "member"]).optional() }).optional(),
+    response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string() }),
+  }),
+  pair: r({ method: "POST", path: "/devices/pair", auth: "public", body: z.object({ code: z.string(), name: z.string(), platform: DeviceView.shape.platform, pushToken: z.string().optional() }), response: z.object({ device: DeviceView, token: z.string() }) }),
+  devices: r({ method: "GET", path: "/devices", response: z.array(DeviceView) }),
+  revokeDevice: r({ method: "DELETE", path: "/devices/:id", params: idParam, response: ok }),
+  /** A paired phone renews its own push token (APNs rotation, Web Push resubscribe); undefined removes it. */
+  setPushToken: r({ method: "PUT", path: "/devices/:id/push-token", params: idParam, body: z.object({ pushToken: z.string().optional() }), response: DeviceView }),
+  /** VAPID public key for Web Push subscriptions; absent when Web Push is not configured. */
+  pushKey: r({ method: "GET", path: "/devices/push-key", response: z.object({ publicKey: z.string().optional() }) }),
+  channels: r({ method: "GET", path: "/channels", response: z.array(ChannelStatus) }),
+  channelSenders: r({ method: "GET", path: "/channels/senders", response: z.array(ChannelSender) }),
+  revokeSender: r({ method: "DELETE", path: "/channels/senders/:channel/:senderId", params: z.object({ channel: ChannelSender.shape.channel, senderId: z.string() }), auth: "local", response: ok }),
 } as const;
 
 export type ApiRoutes = typeof Api;
 export type ApiResponse<K extends keyof ApiRoutes> = z.infer<ApiRoutes[K]["response"]>;
+
+/**
+ * Streaming routes (not JSON; same auth as Api unless noted). EventSource cannot send headers, so these also take
+ * ?access_token=<token> (session or device token).
+ *  - events: SSE, each data line one TeamBotEvent JSON with id = seq. Without since: live only; since=0: the whole
+ *    log, then live; Last-Event-ID works too. types=a,b filters server-side. Heartbeat comment every 15 s.
+ *  - computerLive / stationLive: multipart/x-mixed-replace (MJPEG) of ComputerService.screencast /
+ *    stationScreencast; usable directly as <img src>. Watching never starts a computer.
+ */
+export const LiveRoutes = {
+  events: {
+    path: "/events",
+    kind: "sse",
+    query: z.object({ since: z.coerce.number().int().nonnegative().optional(), types: z.string().optional(), access_token: z.string().optional() }),
+  },
+  computerLive: { path: "/computers/:agentId/live", kind: "mjpeg", query: z.object({ access_token: z.string().optional() }) },
+  stationLive: { path: "/logins/:id/station/live", kind: "mjpeg", auth: "local", query: z.object({ access_token: z.string().optional() }) },
+} as const;

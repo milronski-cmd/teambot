@@ -1,4 +1,4 @@
-import { newId, nowIso, TeamBotEvent, type EventBus, type NewEvent, type TeamBotEventType } from "@teambot/contracts";
+import { newId, systemClock, TeamBotEvent, type Clock, type EventBus, type NewEvent, type TeamBotEventType } from "@teambot/contracts";
 import type { Db } from "./db.ts";
 
 /** Durable event log + in-process pub/sub. Implements the EventBus contract. */
@@ -7,10 +7,13 @@ export class EventLog implements EventBus {
   private seq: number;
   private db: Db;
   private opts: { validate?: boolean };
+  private now: Clock;
 
-  constructor(db: Db, opts: { validate?: boolean } = {}) {
+  /** now: the injectable clock for event timestamps (evals backdate with it); default the system clock. */
+  constructor(db: Db, opts: { validate?: boolean; now?: Clock } = {}) {
     this.db = db;
     this.opts = opts;
+    this.now = opts.now ?? systemClock;
     db.migrate("events", [
       `CREATE TABLE events (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, at TEXT NOT NULL,
         agent_id TEXT, task_id TEXT, run_id TEXT, json TEXT NOT NULL);
@@ -21,7 +24,7 @@ export class EventLog implements EventBus {
   }
 
   publish<T extends TeamBotEventType>(event: NewEvent<T>): TeamBotEvent {
-    const full = { ...event, id: newId("evt"), seq: ++this.seq, at: nowIso() } as TeamBotEvent;
+    const full = { ...event, id: newId("evt"), seq: ++this.seq, at: this.now().toISOString() } as TeamBotEvent;
     const e = this.opts.validate === false ? full : TeamBotEvent.parse(full);
     // Streaming deltas are high-volume; they are delivered live but not persisted.
     if (e.type !== "run.text" && e.type !== "run.reasoning") {

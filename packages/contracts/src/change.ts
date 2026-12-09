@@ -4,6 +4,13 @@ import { Evidence, Id, Timestamp } from "./common.ts";
 /**
  * "Slim, niet druk": every change to the outside world is an experiment with a reason,
  * evidence, expected effect and a measurement date. Without those it does not pass the tool gate.
+ *
+ * Flow: change_propose → ChangeLedger.propose (rejected without evidence, during cooldown or when not needed)
+ * → the agent calls a requiresChangeProposal tool with changeProposalId → ToolGate asks ChangeLedger.authorize
+ * → after a successful call the gate calls markApplied → a "change.measure" job runs at measureAt → the value comes
+ * from the measure hook (a KPI reading for the same metric) or from a "change-measure" task in which the owning
+ * agent calls change_evaluate → evaluate() keeps or reverts (rollback task), stores the lesson in memory and
+ * publishes change.measured.
  */
 
 /** A stable key for the thing being changed, e.g. "site:warmtepompkopen.nl/page:/kopen" or "gbp:listing-123". */
@@ -28,30 +35,63 @@ export const ChangeProposal = z.object({
   problem: z.string().min(10),
   evidence: z.array(Evidence).min(1),
   expectedEffect: z.string().min(5),
-  /** KPI expression used to judge the change, e.g. "gsc:ctr page=/kopen 28d". */
+  /** KPI expression used to judge the change, e.g. "gsc:ctr page=/kopen 28d". Same syntax as Kpi.measure. */
   metric: z.string(),
+  /** Whether a higher metric value is better. When absent the ledger infers it from the metric name. */
+  metricDirection: z.enum(["up", "down"]).optional(),
+  /** Current metric value (should also appear in the evidence). Without it the verdict can only be "inconclusive". */
+  baseline: z.number().optional(),
   measureAfterDays: z.number().int().positive(),
   rollbackPlan: z.string(),
+  /** Council decision this change carries out, when there was one. */
+  decisionId: Id.optional(),
 });
 export type ChangeProposal = z.infer<typeof ChangeProposal>;
 
+/** Why a proposal was rejected; the dashboard breaks the anti-busy metric down by it. */
+export const ChangeRejection = z.enum(["invalid", "missing-evidence", "cooldown", "not-needed"]);
+export type ChangeRejection = z.infer<typeof ChangeRejection>;
+
+/** Rejected records keep what the agent sent, so the strict proposal rules are relaxed here. */
 export const ChangeRecord = ChangeProposal.extend({
+  problem: z.string(),
+  evidence: z.array(Evidence).default([]),
+  expectedEffect: z.string(),
   id: Id,
   agentId: Id,
   taskId: Id.optional(),
   status: z.enum(["proposed", "rejected", "applied", "measuring", "kept", "reverted"]),
   rejectionReason: z.string().optional(),
-  baseline: z.number().optional(),
+  rejectionCode: ChangeRejection.optional(),
+  /** The critic's view of whether the change is needed at all. */
+  necessity: z.enum(["needed", "questionable", "not-needed"]).optional(),
   result: z.number().optional(),
   verdict: z.enum(["improved", "no-effect", "worse", "inconclusive"]).optional(),
   appliedAt: Timestamp.optional(),
   measureAt: Timestamp.optional(),
+  measuredAt: Timestamp.optional(),
   /** No new change of the same kind on the same resource before this, unless there is new data. */
   cooldownUntil: Timestamp.optional(),
+  /** Task created to carry out the rollbackPlan; "reverted" means it was created, the task shows whether it ran. */
+  rollbackTaskId: Id.optional(),
   lesson: z.string().optional(),
   createdAt: Timestamp,
 });
 export type ChangeRecord = z.infer<typeof ChangeRecord>;
+
+/** The anti-busy metric for the dashboard: how often agents tried to change something that did not need it. */
+export const ChangeLedgerStats = z.object({
+  proposed: z.number().int(),
+  rejected: z.number().int(),
+  rejectedBy: z.partialRecord(ChangeRejection, z.number().int()).default({}),
+  applied: z.number().int(),
+  kept: z.number().int(),
+  reverted: z.number().int(),
+  verdicts: z.partialRecord(z.enum(["improved", "no-effect", "worse", "inconclusive"]), z.number().int()).default({}),
+  /** Share of proposals rejected as not needed or during cooldown, plus applied changes without effect. Must go down. */
+  busyRate: z.number().min(0).max(1).nullable(),
+});
+export type ChangeLedgerStats = z.infer<typeof ChangeLedgerStats>;
 
 /** Default minimum rest period per change kind, in days. Configurable. */
 export const DEFAULT_COOLDOWN_DAYS: Record<ChangeKind, number> = {

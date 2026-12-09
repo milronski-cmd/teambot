@@ -12,9 +12,14 @@ export type PcAccess = z.infer<typeof PcAccess>;
 export const PolicyDecision = z.enum(["always", "ask", "never"]);
 export type PolicyDecision = z.infer<typeof PolicyDecision>;
 
-/** Kinds of action the policy is set on. "never" always wins. */
+/**
+ * Kinds of action the policy is set on. "never" always wins.
+ * "internal" = changes only TeamBot's own journaled state (memory, tasks, skill feedback, change proposals,
+ * decisions, notifications to the user); it never touches the outside world. Autonomy levels 0 and 1 may still use it.
+ */
 export const ActionKind = z.enum([
   "read",
+  "internal",
   "write",
   "publish",
   "spend-money",
@@ -22,6 +27,17 @@ export const ActionKind = z.enum([
   "system-change",
 ]);
 export type ActionKind = z.infer<typeof ActionKind>;
+
+/** Policy for an action kind the agent's own policy does not mention. */
+export const DEFAULT_POLICY: Readonly<Record<ActionKind, PolicyDecision>> = {
+  read: "always",
+  internal: "always",
+  write: "ask",
+  publish: "ask",
+  "spend-money": "ask",
+  "message-people": "ask",
+  "system-change": "ask",
+};
 
 export const AgentAccess = z.object({
   /** Tool ids and MCP server ids ("mcp:<server>") the agent may use. "*" = all registered. */
@@ -38,14 +54,8 @@ export const AgentAccess = z.object({
     user: z.boolean().default(true),
     external: z.boolean().default(false),
   }).default({ agents: ["*"], user: true, external: false }),
-  policy: z.record(ActionKind, PolicyDecision).default({
-    read: "always",
-    write: "ask",
-    publish: "ask",
-    "spend-money": "ask",
-    "message-people": "ask",
-    "system-change": "ask",
-  }),
+  /** Missing kinds fall back to DEFAULT_POLICY (partial, so adding a kind never invalidates agent files). */
+  policy: z.partialRecord(ActionKind, PolicyDecision).default({ ...DEFAULT_POLICY }),
 });
 export type AgentAccess = z.infer<typeof AgentAccess>;
 
@@ -65,6 +75,7 @@ export const AgentDefinition = z.object({
   /** The chief of staff has no reportsTo. Specialists report to their lead. */
   reportsTo: Id.optional(),
   isChiefOfStaff: z.boolean().default(false),
+  /** "role:<ModelRole>" refs let routing pick the model (templates use "role:act"). */
   model: ModelChoice,
   /** Critic for the decision council: must be a different provider than model.primary. */
   criticModel: z.string().optional(),
@@ -97,6 +108,11 @@ export const Team = z.object({
 });
 export type Team = z.infer<typeof Team>;
 
+/**
+ * Live status of an agent. Computed on read from durable state, never kept only in memory: the engine's persisted
+ * runs (AgentRuntime.list), the orchestrator's tasks and BudgetService (spentTodayUsd = spent({ agentId, period: "day" }),
+ * over-budget = allow() is false). It therefore survives restarts. agent.status is published on every change.
+ */
 export const AgentStatus = z.object({
   agentId: Id,
   state: z.enum(["idle", "working", "waiting-approval", "waiting-user", "paused", "error", "over-budget"]),

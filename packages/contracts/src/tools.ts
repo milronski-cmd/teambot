@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ActionKind } from "./agent.ts";
 import { Id, Timestamp } from "./common.ts";
+import type { ApprovalService, ToolCallContext, ToolGate } from "./services.ts";
 
 /**
  * Capability labels. The policy (Rule of Two) is enforced by the tool gate in the engine,
@@ -38,6 +39,10 @@ export const ToolDescriptor = z.object({
   requiresLogin: z.string().optional(),
   /** Deferred tools are found through tool search instead of being offered up front. */
   deferred: z.boolean().default(false),
+  /** Per-call time limit the gate applies (default 120 s). */
+  timeoutMs: z.number().int().positive().optional(),
+  /** Expected spend of one call; passed to BudgetService.allow before paid calls. */
+  costEstimateUsd: z.number().nonnegative().optional(),
 });
 export type ToolDescriptor = z.infer<typeof ToolDescriptor>;
 
@@ -50,6 +55,11 @@ export const ToolCall = z.object({
   input: z.record(z.string(), z.unknown()),
   /** Present for tools with requiresChangeProposal. */
   changeProposalId: Id.optional(),
+  /**
+   * Set when the same call is submitted again after its approval was granted (see callWithApproval). The gate checks
+   * that the approval is approved and belongs to this agent, tool and input, and then runs it without asking again.
+   */
+  approvalId: Id.optional(),
   at: Timestamp,
 });
 export type ToolCall = z.infer<typeof ToolCall>;
@@ -61,12 +71,15 @@ export const ToolResult = z.object({
   error: z.string().optional(),
   /** Set when the gate blocked or paused the call. */
   gate: z.enum(["allowed", "denied", "pending-approval", "over-budget", "cooldown", "missing-evidence"]).default("allowed"),
+  /** Always set with gate "pending-approval": the approval to wait for. The gate never blocks on approvals itself. */
+  approvalId: Id.optional(),
   durationMs: z.number().int().nonnegative().default(0),
   costUsd: z.number().nonnegative().default(0),
 });
 export type ToolResult = z.infer<typeof ToolResult>;
 
 export const ApprovalScope = z.enum(["once", "task", "always-for-agent"]);
+export type ApprovalScope = z.infer<typeof ApprovalScope>;
 
 export const Approval = z.object({
   id: Id,
@@ -82,6 +95,8 @@ export const Approval = z.object({
   scope: ApprovalScope.optional(),
   decidedVia: z.enum(["dashboard", "phone", "channel", "voice", "policy"]).optional(),
   createdAt: Timestamp,
+  /** Every approval has a TTL (default 24 h); after it the status becomes "expired", which counts as a denial. */
+  expiresAt: Timestamp.optional(),
   decidedAt: Timestamp.optional(),
 });
 export type Approval = z.infer<typeof Approval>;
@@ -98,3 +113,70 @@ export const AuditEntry = z.object({
   hash: z.string(),
 });
 export type AuditEntry = z.infer<typeof AuditEntry>;
+
+/** A gated call as the gate recorded it; handlers look calls up to verify tool evidence (ToolContext.lookupCall). */
+export interface RecordedCall {
+  id: string;
+  toolId: string;
+  runId: string;
+  taskId?: string;
+  at: string;
+  ok: boolean;
+}
+
+/**
+ * Platform tools: fixed ids, one owning package each (it exports the descriptor + handler; the composition root
+ * registers them in the ToolGate). Tools that touch only TeamBot's own state use action "internal".
+ * base = always offered by ToolGate.toolsFor, whatever access.tools says (still gated, audited and subject to the
+ * never-list). Other tool ids follow naming rules per owner: computer "browser_*", "computer_*", "shell";
+ * MCP "mcp:<server>:<tool>"; agent-built "agent-built:<agentId>:<tool>". The engine's tool_search, tool_describe
+ * and tool_call bridge reaches deferred tools; it is not registered in the gate (tool_call goes through it).
+ */
+export type PlatformToolOwner = "engine" | "skills" | "memory" | "council" | "orchestrator" | "knowledge" | "gateway";
+
+export const PLATFORM_TOOLS = {
+  task_report: { owner: "engine", action: "internal", base: true },
+  ask_user: { owner: "engine", action: "internal", base: true },
+  skill_load: { owner: "skills", action: "read", base: true },
+  skill_read: { owner: "skills", action: "read", base: true },
+  skill_feedback: { owner: "skills", action: "internal", base: true },
+  memory: { owner: "memory", action: "internal", base: true },
+  memory_search: { owner: "memory", action: "read", base: true },
+  memory_save: { owner: "memory", action: "internal", base: true },
+  memory_source: { owner: "memory", action: "read", base: true },
+  change_propose: { owner: "council", action: "internal", base: true },
+  change_evaluate: { owner: "council", action: "internal", base: true },
+  council_deliberate: { owner: "council", action: "internal", base: true },
+  task_create: { owner: "orchestrator", action: "internal", base: false },
+  task_status: { owner: "orchestrator", action: "read", base: true },
+  resource_claim: { owner: "orchestrator", action: "internal", base: true },
+  kpi_record: { owner: "orchestrator", action: "internal", base: true },
+  knowledge_search: { owner: "knowledge", action: "read", base: true },
+  notify: { owner: "gateway", action: "internal", base: true },
+} as const satisfies Record<string, { owner: PlatformToolOwner; action: ActionKind; base: boolean }>;
+export type PlatformToolId = keyof typeof PLATFORM_TOOLS;
+
+export const ENGINE_BRIDGE_TOOLS = ["tool_search", "tool_describe", "tool_call"] as const;
+
+/** Tool-input field the engine adds to requiresChangeProposal tools; it moves to ToolCall.changeProposalId. */
+export const CHANGE_PROPOSAL_FIELD = "changeProposalId";
+
+/**
+ * The approval convention for every caller of ToolGate.call (the engine's native loop and the MCP server that
+ * serves CLI agents): call; on "pending-approval" wait for the person's decision; when approved, submit the same
+ * call again with approvalId; otherwise return a denial. Stopping the run (ctx.signal) aborts the wait.
+ */
+export async function callWithApproval(
+  gate: Pick<ToolGate, "call">,
+  approvals: Pick<ApprovalService, "waitFor">,
+  call: ToolCall,
+  ctx: ToolCallContext,
+): Promise<ToolResult> {
+  const first = await gate.call(call, ctx);
+  if (first.gate !== "pending-approval" || !first.approvalId) return first;
+  const decided = await approvals.waitFor(first.approvalId, ctx.signal);
+  if (decided.status !== "approved") {
+    return { callId: call.id, ok: false, error: `not approved (${decided.status})`, gate: "denied", approvalId: decided.id, durationMs: first.durationMs, costUsd: 0 };
+  }
+  return gate.call({ ...call, approvalId: decided.id }, ctx);
+}
