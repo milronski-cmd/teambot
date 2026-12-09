@@ -107,6 +107,11 @@ export function vaultOf(keys: Record<string, string | undefined>, asked?: string
   };
 }
 
+/** Tests never reach the network: status() key checks and probes get what an offline machine gets. */
+export const offlineFetch = (async (url: string | URL | Request) => {
+  throw new TypeError(`fetch failed: tests are offline (${String(url)})`);
+}) as typeof fetch;
+
 /** A clock the test moves by hand. */
 export function manualClock(start = Date.parse("2026-12-09T10:00:00Z")) {
   const c = { t: start, now: () => new Date(c.t), advance: (ms: number) => void (c.t += ms) };
@@ -126,6 +131,7 @@ export function gatewayWith(models: Record<string, ScriptedModel>, routing: Rout
       return m.model;
     },
     localEmbedder: fakeEmbedder(),
+    fetch: offlineFetch,
     maxRetries: 0,
     timeouts: { firstChunkMs: 2000, chunkMs: 2000 },
     ...extra,

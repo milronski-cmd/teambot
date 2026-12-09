@@ -270,7 +270,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
   const failureOf = (ref: ModelRef, a: Exclude<Availability, { ok: true }>): CandidateFailure => ({ model: ref, kind: a.kind, message: a.message, ...(a.retryAt ? { retryAt: a.retryAt } : {}) });
 
   function pausedFor(plan: Plan, failures: CandidateFailure[]): PausedForModel {
-    const first = failures[0];
+    const first = failures.find((f) => f.model === plan.primary) ?? failures.find((f) => f.kind !== "not-configured") ?? failures[0];
     return new PausedForModel({
       model: plan.primary,
       ...(plan.role ? { role: plan.role } : {}),
@@ -296,7 +296,9 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
     const stop = new AbortController();
     const signal = req.signal ? AbortSignal.any([req.signal, stop.signal]) : stop.signal;
     let finished = false;
+    let generating = false;
     let outputChars = 0;
+    const streamedInputs = new Set<string>();
     try {
       const result = streamText({
         model,
@@ -316,13 +318,25 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
       let finish: { reason: string; usage: LanguageModelUsage } | undefined;
       for await (const part of result.fullStream) {
         switch (part.type) {
+          case "text-start":
+          case "reasoning-start":
+          case "tool-input-start":
+            generating = true;
+            break;
+          case "tool-input-delta":
+            generating = true;
+            streamedInputs.add(part.id);
+            outputChars += part.delta.length;
+            break;
           case "text-delta":
+            generating = true;
             if (part.text) {
               outputChars += part.text.length;
               yield { type: "text", delta: part.text };
             }
             break;
           case "reasoning-delta":
+            generating = true;
             if (part.text) {
               outputChars += part.text.length;
               yield { type: "reasoning", delta: part.text };
@@ -331,7 +345,8 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
           case "tool-call": {
             const input = part.input;
             const valid = part.invalid !== true && typeof input === "object" && input !== null && !Array.isArray(input);
-            outputChars += jsonLength(input);
+            generating = true;
+            if (!streamedInputs.has(part.toolCallId)) outputChars += jsonLength(input);
             yield {
               type: "tool-call",
               callId: part.toolCallId,
@@ -360,7 +375,8 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
     } finally {
       if (!finished) {
         stop.abort();
-        if (outputChars > 0) {
+        // Once the model has started generating, the provider has processed (and bills) the whole prompt.
+        if (generating || outputChars > 0) {
           attempt.partial = priced(priceOf(p, req), { inputTokens: inputEstimate, outputTokens: tokensForChars(outputChars) });
           book(req, attempt.partial);
         }

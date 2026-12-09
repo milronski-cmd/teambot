@@ -6,8 +6,8 @@ Copyright 2026 Milind Soni and OpenMausBot contributors. Licensed under the Apac
 
 | Our file | Adapted from | Changes |
 |---|---|---|
-| `src/pricing.ts` | `server/prices.ts` (`billableFor`), `server/model-prices.ts` (`listPriceFor`, dated `changes`) | Keyed by parsed ModelRef; operator overrides by `<provider>:<model>`; local models priced at 0; driver-specific rate mapping dropped. |
-| `src/prices.json` | price data in `server/model-manifest/model-manifest.json` (`prices`) | Only the `prices` block and `updatedAt`; engines, CLI floors, aliases and the manifest schema/remote cache are not used. |
+| `src/pricing.ts` | `server/prices.ts` (`billableFor`), `server/model-prices.ts` (`listPriceFor`, dated `changes`) | Keyed by parsed ModelRef; operator overrides by `<provider>:<model>`; local models priced at 0; cache-write rate and long-context tiers added; driver-specific rate mapping dropped. |
+| `src/prices.json` | price data in `server/model-manifest/model-manifest.json` (`prices`) | Only the `prices` block; engines, CLI floors, aliases and the manifest schema/remote cache are not used. Entries for Claude 5.5 / Mythos / 4.6–4.8 models, cache-write rates and tiers were added from the providers' published price lists (2026-11-03), not from OpenMausBot. |
 
 No code from OpenMausBot's `enterprise/` directory is used. The manifest schema that OpenMausBot adapted from
 T3 Code (MIT) is not included here.

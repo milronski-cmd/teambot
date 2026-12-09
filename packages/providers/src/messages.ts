@@ -68,7 +68,7 @@ async function imagePart(p: Extract<ChatPart, { type: "image" }>, imageDirs: rea
   const info = await stat(file);
   if (!info.isFile()) throw new InvalidRequestError(`image ${p.path} is not a file`);
   if (info.size > MAX_IMAGE_BYTES) throw new InvalidRequestError(`image ${p.path} is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
-  return { type: "image" as const, image: new Uint8Array(await readFile(file)), mediaType: p.mime };
+  return { type: "file" as const, data: new Uint8Array(await readFile(file)), mediaType: p.mime };
 }
 
 function toolResultPart(p: Extract<ChatPart, { type: "tool-result" }>, toolIds: Map<string, string>) {

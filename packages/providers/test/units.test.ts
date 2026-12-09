@@ -152,7 +152,7 @@ describe("prompt conversion", () => {
       ],
     }, { imageDirs: [dir] });
     expect(p.instructions).toBeUndefined();
-    expect(p.messages[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "kijk" }, { type: "image", mediaType: "image/png" }] });
+    expect(p.messages[0]).toMatchObject({ role: "user", content: [{ type: "text", text: "kijk" }, { type: "file", mediaType: "image/png" }] });
     expect(p.messages[1]).toMatchObject({ role: "assistant", content: [{ type: "text" }, { type: "tool-call", toolCallId: "c1", toolName: toolNameFor("mcp:gsc:query"), input: { q: "a" } }] });
     expect(p.messages[2]).toEqual({ role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: toolNameFor("mcp:gsc:query"), output: { type: "json", value: { rows: 3 } } }] });
     expect(p.messages[4]).toMatchObject({ role: "tool", content: [{ output: { type: "error-text", value: "403 Forbidden" } }] });
