@@ -1,5 +1,6 @@
 import { Cron } from "croner";
-import type { Routine, Trigger } from "@teambot/contracts";
+import { ServiceError, type Routine, type Trigger } from "@teambot/contracts";
+import { assertWatchableUrl } from "./net.ts";
 
 export type TimeTrigger = Extract<Trigger, { kind: "cron" | "interval" | "once" | "goal-check" }>;
 
@@ -27,11 +28,19 @@ export function cronFor(expr: string, tz: string): Cron {
   return new Cron(expr, { timezone: tz || DEFAULT_TZ, paused: true, mode: "5-part" });
 }
 
+/** Throws ServiceError 400 for a trigger that can never work (bad cron or zone, bad date, empty path, unsafe url). */
 export function validateTrigger(t: Trigger): void {
-  if (t.kind === "cron") cronFor(t.expr, t.tz).nextRun();
-  if (t.kind === "once" && Number.isNaN(Date.parse(t.at))) throw new Error(`invalid once.at: ${t.at}`);
-  if (t.kind === "webhook" && normalizeWebhookPath(t.path) === "") throw new Error("webhook path is empty");
-  if ((t.kind === "feed" || t.kind === "page-change") && !/^https?:\/\//i.test(t.url)) throw new Error(`only http(s) urls can be watched: ${t.url}`);
+  const invalid = (message: string) => new ServiceError("invalid-trigger", 400, message);
+  if (t.kind === "cron") {
+    try {
+      cronFor(t.expr, t.tz).nextRun();
+    } catch (err) {
+      throw invalid(`invalid cron "${t.expr}" (${t.tz}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (t.kind === "once" && Number.isNaN(Date.parse(t.at))) throw invalid(`invalid once.at: ${t.at}`);
+  if (t.kind === "webhook" && normalizeWebhookPath(t.path) === "") throw invalid("webhook path is empty");
+  if (t.kind === "feed" || t.kind === "page-change") assertWatchableUrl(t.url);
 }
 
 export function slotSource(t: TimeTrigger, ctx: ScheduleContext): SlotSource {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { WAKE_TASK_NAME } from "@teambot/contracts";
 
 /** Keeps at most one OS wake timer: the next moment a routine with wakePc is due. */
 export interface WakeTimer {
@@ -71,7 +72,7 @@ export const runPowerShell: PowerShellRunner = (script) =>
  * power plan; the task itself does nothing, the TeamBot service runs the routine once the PC is awake.
  */
 export function createWindowsWakeTimer(opts: { taskName?: string; run?: PowerShellRunner } = {}): WakeTimer {
-  const taskName = opts.taskName ?? "TeamBot\\Wake";
+  const taskName = opts.taskName ?? WAKE_TASK_NAME;
   const run = opts.run ?? runPowerShell;
   const exec = async (script: string) => {
     const res = await run(script);

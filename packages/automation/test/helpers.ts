@@ -27,7 +27,7 @@ export function makeEnv(opts: { start?: string; db?: Db; deps?: Partial<Schedule
   const db = opts.db ?? Db.memory();
   const bus = new EventLog(db);
   const notifications: Notification[] = [];
-  const notifier: Notifier = { notify: (n) => notifications.push(n) };
+  const notifier: Pick<Notifier, "notify"> = { notify: (n) => void notifications.push(n) };
   const scheduler = createScheduler({
     db,
     bus,

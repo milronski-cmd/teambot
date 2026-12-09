@@ -1,28 +1,10 @@
-import type { EventBus, GoalService, Job, Notifier, Orchestrator, Routine, Scheduler } from "@teambot/contracts";
+import type { Clock, EventBus, GoalService, Job, Locale, Notifier, Orchestrator, Scheduler } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { WakeTimer } from "./wake.ts";
 
-// CONTRACT-PROPOSAL: Job should carry agentId, routineId, result and finishedAt so the dashboard can show a run's outcome.
-export type JobRecord = Job & {
-  agentId?: string;
-  routineId?: string;
-  result?: unknown;
-  finishedAt?: string;
-};
+export type PauseScope = Parameters<Scheduler["pause"]>[0];
 
-// CONTRACT-PROPOSAL: JobHandler's ctl should expose checkpoint() so a handler can persist progress (e.g. a submitted
-// task id) before it parks, which makes a retry after a crash idempotent.
-export interface JobControl {
-  heartbeat(): void;
-  signal: AbortSignal;
-  wait(on: string): never;
-  checkpoint(patch: Record<string, unknown>): void;
-}
-
-/** Superset of the contract's JobHandler: every contract JobHandler is assignable to it. */
-export type AutomationJobHandler = (job: JobRecord, ctl: JobControl) => Promise<unknown>;
-
-export type PauseScope = { queue: string } | { agentId: string };
+export type WebhookResult = ReturnType<Scheduler["handleWebhook"]>;
 
 /** One structured line for the daily summary; the summary writer renders it through i18n. */
 export interface SummaryEntry {
@@ -30,15 +12,9 @@ export interface SummaryEntry {
   at: string;
   routineId?: string;
   agentId?: string;
+  /** "nothing" lines are folded per routine per local day (data.count, data.firstAt). */
   kind: "nothing" | "result" | "failed" | "missed" | "skipped-paused" | "watch-error";
   data: Record<string, unknown>;
-}
-
-export interface WebhookResult {
-  matched: number;
-  jobIds: string[];
-  duplicate?: boolean;
-  error?: "too-large";
 }
 
 export interface EmailMessage {
@@ -55,12 +31,16 @@ export interface EmailSource {
   poll(filter: string, cursor?: string, signal?: AbortSignal): Promise<{ messages: EmailMessage[]; cursor?: string }>;
 }
 
-export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{
+export interface FetchResponseLike {
   ok: boolean;
   status: number;
   text(): Promise<string>;
   headers?: { get(name: string): string | null };
-}>;
+  /** Streamed body. When present the watchers read at most 2 MB of it and never call text(). */
+  body?: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array> | null;
+}
+
+export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<FetchResponseLike>;
 
 export interface Logger {
   info(msg: string, data?: Record<string, unknown>): void;
@@ -72,19 +52,24 @@ export interface SchedulerDeps {
   db: Db;
   bus: EventBus;
   /** Quiet notifications; when absent, "notification" events are published on the bus. */
-  notifier?: Notifier;
-  /** When present, a default "routine.run" handler submits each run as a task and waits (durably) for it. */
-  orchestrator?: Pick<Orchestrator, "submit" | "getTask">;
-  /** Reads Goal.reviewCron for "goal-check" triggers. */
+  notifier?: Pick<Notifier, "notify">;
+  /**
+   * When present, a default "routine.run" handler submits each run as a task and waits (durably) for it; cancel()
+   * and stopWork() cancel the submitted task. With listTasks, a run that crashed between submit and saving the task
+   * id adopts its task instead of submitting a second one.
+   */
+  orchestrator?: Pick<Orchestrator, "submit" | "getTask" | "cancel"> & Partial<Pick<Orchestrator, "listTasks">>;
+  /** Reads Goal.reviewCron and Goal.status for "goal-check" triggers. */
   goals?: Pick<GoalService, "get">;
   /** Keeps one Windows wake timer for the next routine with wakePc. Use createDryRunWakeTimer() in tests. */
   wakeTimer?: WakeTimer;
   email?: EmailSource;
+  /** For feed and page-change polling. Default: createSafeFetch() (SSRF guard, 2 MB cap). An injected fetch must guard itself. */
   fetch?: FetchLike;
-  now?: () => Date;
+  now?: Clock;
   logger?: Logger;
-  locale?: "nl" | "en";
-  /** IANA zone for goal-check cron; defaults to the system zone. */
+  locale?: Locale;
+  /** IANA zone for goal-check cron and the daily folding of summary lines; defaults to the system zone. */
   timezone?: string;
   /** Directory with routine-run.md; defaults to <repo>/prompts/automation. */
   promptsDir?: string;
@@ -105,41 +90,37 @@ export interface SchedulerOptions {
   pollMinutes?: number;
   /** "run-all" catch-up fires at most this many missed runs per routine. */
   maxCatchUpRuns?: number;
-  /** Terminal jobs (succeeded/cancelled) older than this are purged; nothing else is ever deleted. */
+  /** Finished jobs (succeeded, cancelled, failed) older than this are purged; unfinished jobs are never deleted. */
   retentionDays?: number;
-  /** Unconsumed signals older than this are purged. */
+  /** Signal keys (pending or delivered) older than this are forgotten. */
   signalTtlDays?: number;
+  /** Graceful stop(): how long running jobs may finish before they are aborted and put back in the queue. */
   shutdownGraceMs?: number;
+  /** stop({ abort: true }) and the end of a graceful stop: how long to wait for aborted handlers to settle. */
+  abortWaitMs?: number;
+  /** After an opt-in timeout aborts a handler, how long it may take to stop before its job is failed anyway. */
+  timeoutGraceMs?: number;
   folderDebounceMs?: number;
   /** Wake the PC this long before the routine is due. */
   wakeLeadMs?: number;
   routineMaxAttempts?: number;
 }
 
-/** Scheduler plus the operations the dashboard and server need beyond the shared contract. */
-// CONTRACT-PROPOSAL: move these methods into the Scheduler interface in contracts/src/services.ts.
+/** The Scheduler contract plus what only the composition root, the server and tests call. */
 export interface AutomationScheduler extends Scheduler {
-  /** timeoutMs is opt-in; by default a job may run as long as it needs (its lease is renewed by the runner). */
-  registerHandler(kind: string, handler: AutomationJobHandler, opts?: { timeoutMs?: number }): void;
-  getJob(id: string): JobRecord | undefined;
-  jobs(filter?: { queue?: string; agentId?: string; routineId?: string; status?: Job["status"][]; limit?: number }): JobRecord[];
-  cancel(jobId: string): boolean;
-  /** Requeues a failed (dead-letter) job with a fresh attempt budget. */
-  retry(jobId: string): JobRecord | undefined;
-  deadLetters(limit?: number): JobRecord[];
-  pause(scope: PauseScope): void;
-  resume(scope: PauseScope): void;
-  /** Cancels every queued, waiting and running job in scope. Does not pause. Returns the number cancelled. */
+  /** Requeues a failed (dead-letter) job with a fresh attempt budget. A routine run starts over with a new task. */
+  retry(jobId: string): Job | undefined;
+  deadLetters(limit?: number): Job[];
+  /** Cancels every queued, waiting and running job in scope (and the tasks their routine runs submitted). Does not pause. */
   stopWork(scope: PauseScope): number;
   paused(): PauseScope[];
-  runRoutineNow(id: string): JobRecord;
-  handleWebhook(path: string, body: unknown, opts?: { deliveryId?: string }): WebhookResult;
+  runRoutineNow(id: string): Job;
   emitAppEvent(source: string, event: string, data?: Record<string, unknown>): number;
   summary(fromIso: string, toIso: string): SummaryEntry[];
+  /** True between start() and stop(). */
+  isRunning(): boolean;
   /** One scheduling pass; resolves when the jobs it started have settled. */
   tick(): Promise<void>;
   /** Resolves when no job and no poll is running. */
   idle(): Promise<void>;
 }
-
-export type { Routine };
