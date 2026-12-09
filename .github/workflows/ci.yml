@@ -43,3 +43,25 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm vitest run
       - run: pnpm --filter @teambot/web build
+
+  # The installed app runs the engine in Electron's Node (Electron 45: Node 24.23), not the Node 26 used to develop
+  # and test. This job runs the engine's suites (server with its e2e tests, and engine) on Node 24 so code that needs
+  # a newer Node shows up here instead of in the app. Same actions as the test job.
+  node24:
+    name: engine on Node 24 (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run --project @teambot/server --project @teambot/engine
