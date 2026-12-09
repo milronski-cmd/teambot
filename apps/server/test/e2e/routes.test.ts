@@ -112,6 +112,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       mcpSignIn: { status: 400, why: "a stdio server has no OAuth sign-in" },
       learningAction: { status: 404, why: "there is no learning proposal yet" },
       revokeSender: { status: 404, why: "no channel sender is paired" },
+      downloadEmbeddingModel: { status: 409, why: "downloading the local embedding model is off by default" },
     };
 
     let deviceId = "";
@@ -199,6 +200,8 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       setProviderKey: () => req("/providers/openai/key", { method: "PUT", json: { key: "sk-e2e-not-a-real-key" } }),
       settings: () => req("/settings"),
       saveSettings: () => req("/settings", { method: "PUT", json: { ...settings, theme: "dark" } }),
+      embeddingModel: () => req("/embeddings/model"),
+      downloadEmbeddingModel: () => req("/embeddings/model/download", { method: "POST" }),
       saveMcpServer: () => req(`/mcp/servers/${mcpConfig.id}`, { method: "PUT", json: mcpConfig }),
       mcpServers: () => req("/mcp/servers"),
       mcpSignIn: () => req(`/mcp/servers/${mcpConfig.id}/auth`, { method: "POST" }),

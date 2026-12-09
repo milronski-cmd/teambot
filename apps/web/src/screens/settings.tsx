@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import QRCode from "qrcode";
 import { BellRing, Cpu, Laptop, Monitor, Plus, ShieldCheck, Smartphone, Trash2, X } from "lucide-react";
-import type { DeviceView, ProviderStatus, Settings } from "@teambot/contracts";
+import type { DeviceView, LocalEmbeddingStatus, ProviderStatus, Settings } from "@teambot/contracts";
 import { useApiMutation, useApiQuery, useLiveEvent } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { useTheme, type ThemePref } from "../lib/theme.tsx";
@@ -200,6 +200,77 @@ const STATE_TONE: Record<ProviderStatus["state"], BadgeTone> = {
   ok: "success", "no-key": "warning", disabled: "neutral", "auth-failed": "danger", unreachable: "danger", benched: "warning", "not-installed": "neutral", "logged-out": "warning",
 };
 
+const EMBEDDING_TONE: Record<LocalEmbeddingStatus["state"], BadgeTone> = { present: "success", missing: "neutral", downloading: "accent", failed: "danger" };
+
+/**
+ * Settings.embeddings: may the engine download the local search model (the one outside service besides the AI
+ * providers)? Shows whether the model is on this PC and the download as a status, polled while it runs.
+ */
+function LocalSearchModel({ settings }: { settings: Settings }) {
+  const { t, fmt } = useI18n();
+  const [allow, setAllow] = useState(settings.embeddings.allowModelDownload);
+  const [polling, setPolling] = useState(false);
+  const status = useApiQuery("embeddingModel", undefined, { refetchInterval: polling ? 1000 : false });
+  const save = useApiMutation("saveSettings", {
+    invalidate: ["settings", "providers", "embeddingModel"],
+    onSuccess: () => toast({ title: t("settings.saved"), tone: "success" }),
+    onError: (err) => {
+      setAllow(settings.embeddings.allowModelDownload);
+      toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" });
+    },
+  });
+  const download = useApiMutation("downloadEmbeddingModel", {
+    invalidate: ["embeddingModel", "providers"],
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  const s = status.data;
+  const downloading = s?.state === "downloading";
+  useEffect(() => setPolling(downloading), [downloading]);
+  useEffect(() => setAllow(settings.embeddings.allowModelDownload), [settings.embeddings.allowModelDownload]);
+  const name = (s?.model ?? "").replace(/^transformers:/, "").split("/").at(-1) ?? "";
+  const vars = { model: name, size: s?.sizeMb ?? 0, source: s?.source ?? "huggingface.co" };
+  return (
+    <Section title={t("localModel.title")} id="local-model">
+      <div className="rounded-xl border border-line bg-surface px-4">
+        <Row label={t("localModel.allow")} hint={s?.sizeMb ? t("localModel.hint", vars) : t("localModel.hintNoSize", vars)} htmlFor="set-model-download">
+          <Switch
+            id="set-model-download"
+            checked={allow}
+            disabled={save.isPending}
+            onCheckedChange={(v) => {
+              setAllow(v);
+              save.mutate({ body: { ...settings, embeddings: { ...settings.embeddings, allowModelDownload: v } } });
+            }}
+          />
+        </Row>
+        <div className="border-t border-line py-3" aria-live="polite">
+          {status.isError ? <ErrorState error={status.error} onRetry={() => void status.refetch()} /> : null}
+          {s ? (
+            <div className="space-y-2">
+              <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+                <Badge tone={EMBEDDING_TONE[s.state]}>{t(`localModel.state.${s.state}`)}</Badge>
+                {downloading && s.progress !== undefined ? <span className="tabular text-xs text-ink-3">{fmt.percent(s.progress)}</span> : null}
+                <span className="font-mono text-xs text-ink-3">{s.model.replace(/^transformers:/, "")}</span>
+              </p>
+              {downloading ? <Progress value={s.progress ?? 0} label={t("localModel.progressLabel")} className="max-w-sm" /> : null}
+              {s.state === "failed" && s.error ? <p className="text-xs text-danger-text">{t("localModel.failedReason", { error: s.error })}</p> : null}
+              {s.state !== "present" && !downloading && !s.allowDownload ? <p className="text-xs text-ink-3">{t("localModel.keywords")}</p> : null}
+              {!s.inUse ? <p className="text-xs text-ink-3">{t("localModel.notInUse", { model: settings.routing.embedding?.primary ?? "" })}</p> : null}
+              {s.allowDownload && (s.state === "failed" || s.state === "missing") ? (
+                <Button size="sm" onClick={() => download.mutate({})} disabled={download.isPending}>
+                  {s.state === "failed" ? t("localModel.retry") : t("localModel.downloadNow")}
+                </Button>
+              ) : null}
+            </div>
+          ) : status.isLoading ? (
+            <LoadingRows rows={1} />
+          ) : null}
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 /** A user-defined OpenAI-compatible endpoint (DeepSeek, Groq, a LAN llama.cpp box): Settings.providers[id]. */
 function CustomProviderDialog({ settings, id, onClose }: { settings: Settings; id?: string; onClose: () => void }) {
   const { t } = useI18n();
@@ -318,6 +389,7 @@ function ProvidersTab({ settings }: { settings: Settings }) {
         </ul>
         <p className="mt-2 text-xs text-ink-3">{t("settings.keysNote")}</p>
       </Section>
+      <LocalSearchModel settings={settings} />
       <Section title={t("settings.routing")} id="routing">
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <table className="w-full text-[13px]">

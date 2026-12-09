@@ -38,3 +38,17 @@ test("contracts v2: defaults, enums, events, routes and the approval helper", as
   expect(C.MemorySearch.parse({ query: "" }).limit).toBe(12);
   expect(C.Routine.parse({ id: "rtn_1", name: "w", trigger: { kind: "cron", expr: "0 * * * *" }, instruction: "", job: { kind: "knowledge.watch" }, createdAt: now }).job?.payload).toEqual({});
 });
+
+test("Settings.embeddings: downloading the local embedding model is off unless the person turns it on", () => {
+  const base = { locale: "nl", theme: "system", providers: {}, routing: {}, notifications: { phone: true } };
+  expect(C.Settings.parse(base).embeddings).toEqual({ allowModelDownload: false });
+  expect(C.Settings.parse({ ...base, embeddings: {} }).embeddings.allowModelDownload).toBe(false);
+  expect(C.Settings.parse({ ...base, embeddings: { allowModelDownload: true } }).embeddings.allowModelDownload).toBe(true);
+  expect(() => C.Settings.parse({ ...base, embeddings: { allowModelDownload: "yes" } })).toThrow();
+  const status = C.LocalEmbeddingStatus.parse({ model: "transformers:Xenova/multilingual-e5-small", inUse: true, allowDownload: false, state: "missing", source: "huggingface.co", sizeMb: 130 });
+  expect(status.progress).toBeUndefined();
+  expect(() => C.LocalEmbeddingStatus.parse({ ...status, state: "downloading", progress: 1.5 })).toThrow();
+  expect(() => C.LocalEmbeddingStatus.parse({ ...status, state: "half" })).toThrow();
+  expect(C.Api.embeddingModel).toMatchObject({ method: "GET", path: "/embeddings/model" });
+  expect(C.Api.downloadEmbeddingModel).toMatchObject({ method: "POST", auth: "local" });
+});

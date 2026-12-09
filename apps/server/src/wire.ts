@@ -147,7 +147,7 @@ export function wireServices(opts: WireOptions): Wiring {
   // 5-6. drivers, models
   // Settings hold no per-driver options yet, so the drivers look their CLIs up on PATH.
   const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now });
-  const models =
+  const models: ModelGateway & { localEmbedding?: Services["embeddings"] } =
     opts.models ??
     f.createModelGateway({
       getRouting: () => ({ roles: settings.get().routing }),
@@ -158,6 +158,7 @@ export function wireServices(opts: WireOptions): Wiring {
       drivers,
       db,
       modelsDir: home.models,
+      allowModelDownload: () => settings.get().embeddings.allowModelDownload,
       // Images may only be read from attachments and the agents' own workspaces.
       imageDirs: () => [home.media, home.computers],
       now,
@@ -393,6 +394,7 @@ export function wireServices(opts: WireOptions): Wiring {
     gateway,
     notifier,
     toolGate,
+    ...(models.localEmbedding ? { embeddings: models.localEmbedding } : {}),
   };
 
   const ensureSystemRoutines = () => {
@@ -448,6 +450,8 @@ export function wireServices(opts: WireOptions): Wiring {
       await step("mcp.serve", () => mcp.serveTeamBotTools(toolGate));
       await step("gateway.configure", () => gateway.configure(settings.get().channels));
       await step("gateway.start", () => gateway.start());
+      // Allowed and missing: the one-time download starts now, in the background, instead of during a first run.
+      await step("embeddings.apply", () => services.embeddings?.apply());
       await step("orchestrator.start", () => orchestrator.start(), true);
       await step("system routines", ensureSystemRoutines);
       await step("scheduler.start", () => scheduler.start(), true);

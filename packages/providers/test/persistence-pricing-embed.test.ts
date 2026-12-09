@@ -131,13 +131,20 @@ describe("embeddings", () => {
     expect(fallbackCalls).toBe(0);
   });
 
-  test("the real transformers.js loader, offline with an empty cache, fails cleanly and reports it", async () => {
+  test("the real embedder with downloading off and an empty cache fails at once, without loading transformers.js", async () => {
     const cacheDir = mkdtempSync(join(tmpdir(), "tb-providers-models-"));
     const embedder = createTransformersEmbedder({ cacheDir, allowDownload: false });
-    await expect(embedder.embed("Xenova/multilingual-e5-small", ["x"], "query")).rejects.toThrow();
-    expect(embedder.state("Xenova/multilingual-e5-small")).toMatch(/^load-failed: /);
+    const started = Date.now();
+    await expect(embedder.embed("Xenova/multilingual-e5-small", ["x"], "query")).rejects.toMatchObject({ name: "LocalModelUnavailableError", reason: "download-off" });
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(embedder.state("Xenova/multilingual-e5-small")).toBe("not-downloaded");
+    expect(embedder.info?.("Xenova/multilingual-e5-small")).toEqual({ state: "missing", downloadAllowed: false });
     const gw = createModelGateway({ getRouting: () => routing({}), localEmbedder: embedder });
     await expect(gw.embed(["x"])).rejects.toMatchObject({ code: "model-unavailable", role: "embedding" });
-    expect((await gw.status()).find((s) => s.id === "transformers")).toMatchObject({ state: "unreachable", available: false });
-  }, 60_000);
+    expect((await gw.status()).find((s) => s.id === "transformers")).toMatchObject({
+      state: "not-installed",
+      available: false,
+      detail: "Xenova/multilingual-e5-small: not downloaded; downloading is off in Settings",
+    });
+  });
 });

@@ -13,6 +13,7 @@ import type {
   DeviceView,
   EventBus,
   KnowledgeService,
+  LocalEmbeddingStatus,
   Login,
   McpHub,
   MemoryService,
@@ -47,6 +48,14 @@ export type ServerToolGate = ToolGate & {
   resumeAll(opts?: By): void;
 };
 
+/** The local embedding model and its one-time download (ProvidersModelGateway.localEmbedding). */
+export interface LocalEmbeddingService {
+  status(): Promise<LocalEmbeddingStatus>;
+  download(): Promise<LocalEmbeddingStatus>;
+  /** Applies Settings.embeddings: starts a missing model's download when allowed, aborts a running one when not. */
+  apply(): Promise<void>;
+}
+
 export type ServerChannelGateway = ChannelGateway & {
   /** clientKey: per-client attempt limit inside the gateway (the remote address); ServiceError 429 when exceeded. */
   redeemPairingCode(code: string, device: Omit<Device, "id" | "pairedAt" | "revoked">, opts?: { clientKey?: string }): { device: DeviceView; token: string } | undefined;
@@ -80,6 +89,8 @@ export interface Services {
   gateway: ServerChannelGateway;
   notifier: Notifier;
   toolGate: ServerToolGate;
+  /** Absent when the ModelGateway has no local embedder (evals pass scripted models). */
+  embeddings?: LocalEmbeddingService;
 }
 
 export type ServiceName = keyof Services;

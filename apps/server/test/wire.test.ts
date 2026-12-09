@@ -77,6 +77,25 @@ describe("wireServices", () => {
     expect(gate.policy()).toEqual({ denyTools: ["shell_exec"] });
   });
 
+  it("the local embedder reads Settings.embeddings.allowModelDownload on every call (off by default) and caches under the home", () => {
+    fw = fakeFactories();
+    const w = wire(fw);
+    const models = fw.deps.get("createModelGateway") as { allowModelDownload: () => boolean; modelsDir: string };
+    expect(models.modelsDir).toBe(join(home, "models"));
+    expect(models.allowModelDownload()).toBe(false);
+    w.services.settings.save({ ...w.services.settings.get(), embeddings: { allowModelDownload: true } });
+    expect(models.allowModelDownload()).toBe(true);
+    expect(w.services.embeddings).toBeDefined();
+  });
+
+  it("without a local embedder (scripted models) there is no embeddings service, and the start does not need one", async () => {
+    fw = fakeFactories();
+    const w = wire(fw, { models: fw.fakes.services.models });
+    expect(w.services.embeddings).toBeUndefined();
+    await w.start();
+    expect(fw.calls).not.toContain("life:embeddings.apply");
+  });
+
   it("registers every platform tool in the gate and logs a refused one instead of failing", () => {
     fw = fakeFactories({ failTool: "skill_load" });
     wire(fw);
@@ -113,7 +132,7 @@ describe("wireServices", () => {
     expect(fw.calls).toEqual([
       "life:runtime.recover", "life:registry.sync", "life:registry.ensureChiefOfStaff", "life:registry.watch", "life:skills.refresh",
       "life:knowledge.syncRoutines", "life:mcp.connectAll", "life:mcp.serveTeamBotTools", "life:gateway.configure", "life:gateway.start",
-      "life:orchestrator.start", "life:scheduler.start",
+      "life:embeddings.apply", "life:orchestrator.start", "life:scheduler.start",
     ]);
     const ids = [...fw.routines.keys()];
     expect(ids).toEqual(SYSTEM_ROUTINES.map((r) => systemRoutineId(r.kind)));

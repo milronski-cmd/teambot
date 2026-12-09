@@ -11,7 +11,7 @@ async function start() {
   const history = location.protocol === "file:" ? "hash" : "browser";
   if (import.meta.env.VITE_MOCK === "1") {
     const { createMockBackend } = await import("./mock/backend.ts");
-    const mock = createMockBackend({ latencyMs: 150, streamDelayMs: 45, ambient: true });
+    const mock = createMockBackend({ latencyMs: 150, streamDelayMs: 45, ambient: true, downloadStepMs: 1200 });
     createDashboard({ api: mock.api, events: mock.events, demo: true, history }).mount(el);
     return;
   }

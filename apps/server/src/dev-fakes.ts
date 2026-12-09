@@ -35,6 +35,7 @@ import {
   type KnowledgeService,
   type KpiReading,
   type LearningProposal,
+  type LocalEmbeddingStatus,
   type Login,
   type McpServerConfig,
   type McpServerStatus,
@@ -58,7 +59,7 @@ import {
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { buildDemoData, DEMO, type DemoData } from "./demo-data.ts";
-import type { ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault, Services } from "./services.ts";
+import type { LocalEmbeddingService, ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault, Services } from "./services.ts";
 import { createSettingsStore } from "./settings-store.ts";
 import type { ComputerHandle, McpHandle, NotifierHandle, RuntimeHandle } from "./wiring/types.ts";
 
@@ -863,6 +864,20 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   };
 
   const settings = createSettingsStore({ db, now });
+  let embeddingState: LocalEmbeddingStatus["state"] = "missing";
+  const embeddings: LocalEmbeddingService = {
+    async status() {
+      const allowDownload = settings.get().embeddings.allowModelDownload;
+      return { model: "transformers:Xenova/multilingual-e5-small", inUse: true, allowDownload, state: embeddingState, source: "huggingface.co", sizeMb: 130 };
+    },
+    async download() {
+      if (!settings.get().embeddings.allowModelDownload) throw new ServiceError("download-off", 409, "downloading the local embedding model is off in Settings");
+      // The demo downloads nothing: the model is simply there.
+      embeddingState = "present";
+      return embeddings.status();
+    },
+    async apply() {},
+  };
   const services: Services = {
     bus,
     settings,
@@ -886,6 +901,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     gateway,
     notifier,
     toolGate,
+    embeddings,
   };
 
   seedEvents(bus, data);

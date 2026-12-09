@@ -27,10 +27,10 @@ export const badRequest = (code: string, message?: string, detail?: unknown): Ap
 export const notFound = (what: string): ApiError => new ApiError("not-found", 404, `${what} not found`, { what });
 
 /** Returns the service or throws 503 so a partly wired engine still serves the rest. */
-export function need<K extends ServiceName>(services: AvailableServices, name: K): Services[K] {
+export function need<K extends ServiceName>(services: AvailableServices, name: K): NonNullable<Services[K]> {
   const s = services[name];
   if (!s) throw new ApiError("service-unavailable", 503, `${name} is not available`, { service: name });
-  return s as Services[K];
+  return s as NonNullable<Services[K]>;
 }
 
 export function found<T>(value: T | undefined, what: string): T {

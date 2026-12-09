@@ -113,7 +113,9 @@ describe("contract coverage", () => {
       providers: () => t.req(`${P}/providers`),
       setProviderKey: () => t.req(`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-not-a-real-key" } }),
       settings: () => t.req(`${P}/settings`),
-      saveSettings: () => t.req(`${P}/settings`, { method: "PUT", json: { ...settings, theme: "dark" } }),
+      saveSettings: () => t.req(`${P}/settings`, { method: "PUT", json: { ...settings, theme: "dark", embeddings: { allowModelDownload: true } } }),
+      embeddingModel: () => t.req(`${P}/embeddings/model`),
+      downloadEmbeddingModel: () => t.req(`${P}/embeddings/model/download`, { method: "POST" }),
       mcpServers: () => t.req(`${P}/mcp/servers`),
       saveMcpServer: () => t.req(`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }),
       mcpSignIn: () => t.req(`${P}/mcp/servers/files/auth`, { method: "POST" }),
@@ -166,6 +168,7 @@ describe("auth from the contract", () => {
       [`${P}/agents/${agent.id}`, { method: "DELETE" }],
       [`${P}/settings`, { method: "PUT", json: {} }],
       [`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-1234567890" } }],
+      [`${P}/embeddings/model/download`, { method: "POST" }],
       [`${P}/logins/lgn_demo_wp/secret`, { method: "PUT", json: { secret: { a: "b" } } }],
       [`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }],
       [`${P}/skills/install`, { method: "POST", json: { kind: "github", ref: "a/b" } }],
@@ -359,6 +362,21 @@ describe("route behaviour", () => {
     expect(configure).toHaveBeenCalledWith(channels);
     const status = (await (await t.req(`${P}/channels`)).json()) as { kind: string }[];
     expect(status.map((c) => c.kind)).toContain("telegram");
+  });
+
+  it("saveSettings applies a changed embedding download setting at once, and only when it changed", async () => {
+    t = makeApp();
+    const apply = vi.spyOn(t.fakes.services.embeddings!, "apply");
+    const s = (await (await t.req(`${P}/settings`)).json()) as { embeddings: { allowModelDownload: boolean } };
+    expect(s.embeddings).toEqual({ allowModelDownload: false });
+    expect(await (await t.req(`${P}/embeddings/model`)).json()).toMatchObject({ allowDownload: false, state: "missing" });
+    expect((await t.req(`${P}/embeddings/model/download`, { method: "POST" })).status).toBe(409);
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...s, theme: "dark" } });
+    expect(apply).not.toHaveBeenCalled();
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...s, embeddings: { allowModelDownload: true } } });
+    expect(apply).toHaveBeenCalledOnce();
+    expect(await (await t.req(`${P}/embeddings/model`)).json()).toMatchObject({ allowDownload: true });
+    expect(await (await t.req(`${P}/embeddings/model/download`, { method: "POST" })).json()).toMatchObject({ state: "present" });
   });
 
   it("presence goes to the notifier and the computer and answers where the person is", async () => {

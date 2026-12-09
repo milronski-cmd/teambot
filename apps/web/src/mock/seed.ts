@@ -486,7 +486,7 @@ export function seed(now: Date) {
       act: { primary: "anthropic:claude-sonnet-5-5", fallback: ["openrouter:deepseek/deepseek-v4"] },
       critic: { primary: "openai:gpt-5.5", fallback: ["google:gemini-3-pro"] },
       cheap: { primary: "ollama:qwen3.8-27b", fallback: ["anthropic:claude-haiku-5"] },
-      embedding: { primary: "local:multilingual-e5", fallback: [] },
+      embedding: { primary: "transformers:Xenova/multilingual-e5-small", fallback: [] },
     },
     notifications: { phone: true, quietHours: "22:00-07:30" },
     channels: { telegram: { enabled: true, loginId: "lgn_telegram", takesNotifications: true } },

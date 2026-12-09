@@ -85,6 +85,8 @@ const INPUTS: Record<ApiKey, unknown> = {
   setProviderKey: { params: { id: "google" }, body: { key: "k" } },
   settings: undefined,
   saveSettings: undefined,
+  embeddingModel: undefined,
+  downloadEmbeddingModel: undefined,
   mcpServers: undefined,
   saveMcpServer: { params: { id: "fs" }, body: { id: "fs", label: "Bestanden", transport: { kind: "stdio", command: "npx" }, enabled: true } },
   deleteMcpServer: { params: { id: "bestanden" } },
@@ -115,7 +117,7 @@ describe("mock backend routes", () => {
     inputs.saveAgent = { params: { id: "agt_rik" }, body: await api.call("getAgent", { params: { id: "agt_rik" } }) };
     const item = await api.call("memoryItem", { params: { id: "mem_profile" } });
     inputs.memorySave = { params: { id: item.id }, body: { ...item, pinned: true } };
-    inputs.saveSettings = { body: await api.call("settings") };
+    inputs.saveSettings = { body: { ...(await api.call("settings")), embeddings: { allowModelDownload: true } } };
     const code = await api.call("pairingCode", { body: { purpose: "device" } });
     inputs.pair = { body: { code: code.code, name: "Tablet", platform: "android" } };
     const { run } = await api.call("chat", { body: { text: "Lang verhaal graag" } });

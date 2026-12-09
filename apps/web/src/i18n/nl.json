@@ -965,6 +965,24 @@
     "customNeedsKey": "Heeft een API-sleutel nodig",
     "customModels": "Modellen gebruik je als {id}:<model>."
   },
+  "localModel": {
+    "title": "Lokaal zoekmodel",
+    "allow": "Zoekmodel downloaden toestaan",
+    "hint": "Downloadt één keer het zoekmodel voor skills en geheugen ({model}, ongeveer {size} MB) van Hugging Face ({source}); er gaan geen gegevens van jou naartoe.",
+    "hintNoSize": "Downloadt één keer het zoekmodel voor skills en geheugen ({model}) van Hugging Face ({source}); er gaan geen gegevens van jou naartoe.",
+    "state": {
+      "present": "Staat op deze pc",
+      "missing": "Niet gedownload",
+      "downloading": "Wordt gedownload",
+      "failed": "Downloaden mislukt"
+    },
+    "progressLabel": "Voortgang van de download",
+    "failedReason": "Reden: {error}",
+    "keywords": "Zonder dit model zoeken skills en geheugen op trefwoorden.",
+    "notInUse": "Zoeken loopt nu via {model}, dus deze instelling doet nu niets.",
+    "retry": "Opnieuw proberen",
+    "downloadNow": "Nu downloaden"
+  },
   "providerKind": {
     "api": "API",
     "cli": "CLI-abonnement",
