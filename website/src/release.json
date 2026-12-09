@@ -2,15 +2,15 @@
   "_uitleg": "Schakelaars die de site eerlijk houden. Een tekst in nl.json/en.json met \"if\": \"<naam>\" verschijnt alleen als die schakelaar aan staat; met \"if\": \"!<naam>\" alleen als hij uit staat. Voor één build overschrijven: TEAMBOT_FLAGS=published,!integrated. Vóór elke publicatie nalopen.",
   "flags": {
     "published": {
-      "on": false,
+      "on": true,
       "wat": "De installer van deze versie (TeamBot-Setup-<versie>.exe) en SHA256SUMS.txt staan op GitHub Releases onder tag v<versie> (.github/workflows/release.yml). Aan: de downloadknop wijst rechtstreeks naar het bestand. Uit: de pagina zegt dat de installer nog niet gepubliceerd is en wijst naar de releasepagina. TEAMBOT_SHA256SUMS zet hem vanzelf aan."
     },
     "integrated": {
-      "on": false,
+      "on": true,
       "wat": "Alle pakketten draaien samen in de engine van de geïnstalleerde app (apps/server/src/wire.ts heeft geen 'pending' diensten meer). Uit: de site zegt overal dat de onderdelen gebouwd en getest zijn maar nog worden samengevoegd."
     },
     "iphone": {
-      "on": false,
+      "on": true,
       "wat": "De iPhone-app (TestFlight, repo teambot-ios) praat met de API van TeamBot 5. Uit: de site zegt dat de app nog wordt aangepast."
     },
     "signed": {
