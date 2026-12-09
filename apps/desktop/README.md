@@ -15,8 +15,9 @@ Wat werkt (en getest is):
   vertaalde reden in systeemvak en venster ("poort 4848 is al in gebruik door een ander programma").
 - **Afsluiten** (`supervisor.stop`): eerst `POST /api/v1/system/shutdown` (de Engine stopt in zijn eigen volgorde),
   dan `engine.stop` naar de host, die `signal` afbreekt en wacht tot `EngineHandle.stop()` klaar is (database dicht)
-  en dan pas stopt; de schil wacht op het einde van het proces en doodt het pas na 8 s. Een Engine van de Geplande
-  taak laat de schil met rust.
+  en dan pas stopt; de schil wacht op het einde van het proces en doodt het pas na 8 s. Het dashboardvenster gaat
+  vóór de Engine dicht (anders herverbindt het zijn eventstromen en logt het fouten), het systeemvak als laatste.
+  Een Engine van de Geplande taak laat de schil met rust.
 - **Supervisor** (`src/engine/supervisor.ts`): wacht op `GET /api/v1/health`, herstart met oplopende pauzes, en
   eindigt in `failed` met de echte reden in plaats van te crashen (OMB #8592). Draait er al een Engine (Geplande taak
   `ENGINE_TASK_NAME`), dan koppelt de schil daaraan. Valt de eventstroom weg, dan controleert `recheck()`: een
@@ -44,7 +45,8 @@ Wat werkt (en getest is):
   `POST /api/v1/resume-all`; gepauzeerde taken hervat je één voor één in het dashboard.
 - **Lampje "agent bedient je pc"** (`src/pc-control.ts`, `src/ui/indicator.ts`): alleen gestuurd door
   `host.control` (en `GET /host` bij verbinden). Rood "Sanne bedient je pc" bij `in-use`, oranje "Sanne neemt je pc
-  over zodra je even niets doet" bij `waiting-for-idle`, met "(+2 wachten)" voor de rij. Geen gokken meer op
+  over zodra je even niets doet" bij `waiting-for-idle`, met "(+1 wacht)" / "(+2 wachten)" voor de rij; een lange tekst
+  loopt door op een tweede regel in plaats van weg te vallen. Geen gokken meer op
   `computer_*`-toolcalls. De balk is ondoorzichtig, kan geen focus krijgen, heeft geen JavaScript, en de Stop-knop is
   een link die de schil onderschept (→ `POST /host/stop`).
 - **Aanwezigheid** (`src/presence.ts`): `POST /api/v1/presence` met `{ idleSeconds, locked, shell: "desktop" }`
@@ -72,7 +74,7 @@ Wat werkt (en getest is):
   (eigen appId `app.teambot.v5`, map `%LOCALAPPDATA%\Programs\teambot-5`, snelkoppeling "TeamBot 5").
   `extraResources`: `apps/web/dist` → `resources/web`, `prompts/`, `templates/`, `skills/`. De Engine krijgt
   `resources/` als `TEAMBOT_RESOURCES_DIR` en `resources/web` als `TEAMBOT_WEB_DIST` (in ontwikkeling: de repo-root
-  en `apps/web/dist`). `pack`/`dist` bouwen eerst het dashboard en stoppen als er iets ontbreekt
+  en `apps/web/dist`). `pack:dir`/`dist` bouwen eerst het dashboard en stoppen als er iets ontbreekt
   (`scripts/check-resources.ts`), in plaats van een installer zonder dashboard te maken.
 
 Muisgehapper (OMB #7359): de schil doet geen werk per token, schrijft logboeken gebundeld, werkt het systeemvak hooguit
@@ -85,7 +87,7 @@ streamende tekst ook gebundeld tekenen.
 pnpm --filter @teambot/desktop start            # Electron op de .ts-bronnen
 pnpm --filter @teambot/desktop smoke            # echte Electron + nep-Engine: lampje, Stop → host/stop, aanwezigheid, afsluiten
 TEAMBOT_SMOKE_KEYS=1 pnpm --filter @teambot/desktop smoke   # ook een echte Ctrl+Alt+Pause (synthetisch) sturen
-pnpm --filter @teambot/desktop pack             # dashboard bouwen + controle + bundel (esbuild) + electron-builder --dir
+pnpm --filter @teambot/desktop pack:dir         # dashboard bouwen + controle + bundel (esbuild) + electron-builder --dir
 pnpm --filter @teambot/desktop dist             # idem + NSIS-setup: apps/desktop/release/TeamBot-Setup-<versie>.exe
 ```
 
@@ -93,9 +95,26 @@ Omgevingsvariabelen: de contract-`ENV` (`TEAMBOT_HOME`, `TEAMBOT_PORT` standaard
 `TEAMBOT_RESOURCES_DIR`, `TEAMBOT_WEB_DIST`), en alleen voor de schil `TEAMBOT_ENGINE_MODULE`,
 `TEAMBOT_ENGINE_TASK` (standaard `ENGINE_TASK_NAME`) en `TEAMBOT_DESKTOP_AUTOSTART=0` (aanmeld-item niet aanraken).
 
+(Het script heet `pack:dir` omdat `pnpm pack` de ingebouwde tarball-opdracht van pnpm is.)
+
 Waarom een bundel bij inpakken: Node stript geen types in bestanden onder `node_modules`, en daar staan de
 workspace-pakketten in `app.asar`. `scripts/bundle.ts` maakt daarom `dist/main.mjs`, `dist/engine-host.mjs` en
-`dist/server.mjs`; in ontwikkeling draait alles direct op de `.ts`-bestanden.
+`dist/server.mjs`; in ontwikkeling draait alles direct op de `.ts`-bestanden. Voor de Engine-bundel
+(`src/packaging.ts`):
+
+- `scripts/engine-entry.ts` geeft de platformpakketten statisch mee aan `startEngineWith` (de dynamische
+  `loadPackageFactories` zoekt `.ts`-bestanden die in de bundel niet bestaan).
+- `import.meta.url`/`dirname`/`filename` in `apps/server` en `packages/*` wijzen in de bundel naar de plek van het
+  bronbestand onder `resources/` (`relocateImportMeta`); een ander gebruik van `import.meta` laat de build falen.
+- Wat die pakketten naast hun bron lezen (i18n-JSON, `packages/mcp/bin`, …) komt op dezelfde paden in `resources/`.
+- Wat niet te bundelen is (`ENGINE_EXTERNALS`: `playwright-core`, `sqlite-vec` met `vec0.dll`,
+  `@huggingface/transformers` met `onnxruntime-node` en `sharp`) gaat met zijn hele afhankelijkheidsboom naar
+  `resources/node_modules`, in de structuur die Node's opzoekregels verwachten (een tweede versie genest onder wie
+  hem nodig heeft); het staging-script controleert dat elke `require` iets vindt. Het zijn N-API-modules of laadbare
+  extensies: geen rebuild voor Electron nodig. `onnxruntime-web` (al in de node-build van transformers ingebakken)
+  en de binaries voor andere platforms gaan niet mee.
+- electron-builder laat een map `node_modules` bovenaan een `from` stilletjes vallen; daarom staat
+  `dist/engine/node_modules` apart in `extraResources`.
 
 ## Factories en deps (`src/index.ts`)
 
@@ -148,12 +167,21 @@ prompts (geen modelaanroepen), dus geen `prompts/desktop/`.
 
 ## Tests
 
-`pnpm vitest run apps/desktop`: 125 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
+`pnpm vitest run apps/desktop`: 135 tests, zonder netwerk (alleen loopback naar een nep-Engine in de test), met een
 tijdelijke `TEAMBOT_HOME`. Op Windows registreert één test echt een obscure sneltoets (Ctrl+Alt+Shift+F23) via
 `RegisterHotKey` en geeft hem meteen weer vrij. "Niets doen is goed"-gevallen: zonder `host.control` geen lampje (ook
 niet bij `computer_*`-calls); samenvattingen, info en gewone wijzigingen geven geen melding; een stilstaande TeamBot
 houdt de pc nooit wakker. `pnpm --filter @teambot/desktop smoke` (echte Electron, nep-Engine via `startEngine`) gaf
 na deze wijzigingen SMOKE OK, inclusief afsluiten via `/system/shutdown` zonder kill.
+
+Echte test van de ingepakte app (9 dec 2026, `pack:dir`, playwright-core `_electron` op `release/win-unpacked`,
+tijdelijke `TEAMBOT_HOME`, willekeurige poort, `TEAMBOT_DESKTOP_AUTOSTART=0`): Engine gezond in de utilityProcess
+"TeamBot Engine" (~1,4 s), sqlite-vec geladen uit `resources/node_modules`, Vandaag zonder consolefouten in licht en
+donker, systeemvak (kleur, regel, menu, noodrem en hervatten), lampje (rood/oranje, Stop-knop, synthetische
+Ctrl+Alt+Pause, menu-item), venster sluiten = systeemvak, tweede start toont het eerste venster, foutpagina bij
+bezette poort met werkende Opnieuw-knop, afsluiten in < 0,1 s zonder achtergebleven processen. Schermafbeeldingen in
+`docs/screenshots/desktop/`. `dist` gaf `TeamBot-Setup-5.0.0-alpha.0.exe` van 151 MB (2479 bestanden, 509 MB
+uitgepakt); de installer zelf is niet uitgevoerd.
 
 ## Ondertekenen en updates
 
@@ -176,4 +204,7 @@ is een proefrit: de bestanden worden dan alleen een workflow-artefact.
 - macOS/Linux: de code is platformneutraal waar het kan, maar alleen Windows is gebouwd en getest; de Pause-sneltoets
   werkt alleen op Windows (andere toetsen via `globalShortcut` overal).
 - TeamBot 4 vervangen (zelfde appId/map) is een beslissing voor fase 3; tot dan installeert v5 ernaast.
-- `electron-builder --dir` / NSIS is na deze wijzigingen niet opnieuw gedraaid (wel de esbuild-bundel en de smoke).
+- De gebundelde Engine-code (`dist/server.mjs`) heeft nog geen volledige licentielijst: esbuild schrijft alleen
+  `/*!`- en `@license`-commentaren naar `server.mjs.LEGAL.txt`. De pakketten in `resources/node_modules` hebben hun
+  eigen `LICENSE`.
+- `engine.log` toont bij elke start de Node-waarschuwing `DEP0040` (`punycode`) uit een afhankelijkheid.
