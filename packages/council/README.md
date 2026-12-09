@@ -1,121 +1,142 @@
 # @teambot/council
 
-Implements two contracts from `@teambot/contracts` (`services.ts`):
+Implements two contracts from `@teambot/contracts` (`services.ts`) and owns three platform tools (`PLATFORM_TOOLS`):
 
 - **`DecisionCouncil`**: decisions that touch money, reputation, strategy or anything public go through an evidence
   gate, a critic model from a different provider, and a decision that may contradict the user.
 - **`ChangeLedger`**: "slim, niet druk". Every change to the outside world needs evidence, respects a cooldown, is
   checked for necessity, gets measured, and is kept or reverted, with the lesson stored.
+- **Tools** `change_propose`, `change_evaluate`, `council_deliberate` (owner council, action `internal`, base).
 
 No code was copied from other projects. The design follows PLAN §0.1, §3.2 and §8.2. It also keeps clear of two
 known weaknesses from the research notes: learning loops that must always produce something (the necessity check and
 the critic may answer "not needed"), and rollback that only works by hand (here a revert creates a rollback task).
 
-## Usage
+## Usage (composition root)
 
 ```ts
-import { createDecisionCouncil, createChangeLedger } from "@teambot/council";
+import { createDecisionCouncil, createChangeLedger, createCouncilTools } from "@teambot/council";
 
-const council = createDecisionCouncil({ db, events, models, agents: registry, approvals });
+const council = createDecisionCouncil({ db, events, models, agents: registry, approvals, memory, now });
 const ledger = createChangeLedger({
-  db, events,
-  createTask: (a, from) => orchestrator.submit(a, from),
+  db, events, now,
+  createTask: (a, from) => fwd.orchestrator.submit(a, from),
   scheduler, memory, models, agents: registry,
+  measure: (record) => latestKpiReadingAfter(record.metric, record.measureAt), // WIRING.md glue A
+  decisions: council,
 });
+for (const { descriptor, handler } of createCouncilTools({ council, ledger, promptsDir, now })) gate.register(descriptor, handler);
 ```
 
-Both factories share the `council` migration namespace in the same `Db`.
+Both factories share the `council` migration namespace in the same `Db` (migration 2 adds lookup columns and
+indexes). The council has no dependency on the ledger, so build it first and pass it to the ledger as `decisions`.
 
-### `createDecisionCouncil(deps)`
-
-| dep | required | what for |
-|---|---|---|
-| `db: Db` | yes | table `council_decisions` (proposal + critique + decision + warnings per row) |
-| `events: EventBus` | yes | publishes `decision.proposed`, `decision.critiqued`, `decision.decided`, `system` (warnings); listens to `approval.resolved` |
-| `models: Pick<ModelGateway, "generate" \| "resolve">` | yes | critic call; `resolve("critic")` is a candidate |
-| `agents: Pick<AgentRegistry, "get">` | yes | proposer's `model.primary`, `criticModel`, `autonomy`, `language` |
-| `approvals?: Pick<ApprovalService, "request">` | no | decisions that need the user become a `decision` approval |
-| `criticModels?: ModelRef[]` | no | extra critic candidates, tried after `agent.criticModel` and before role `critic` |
-| `decideAloneFrom?` | no | per decision kind, the lowest autonomy at which the council may decide without the user (default: other 2, strategy/money/reputation/public 3, irreversible never) |
-| `promptsDir?`, `now?` | no | prompt folder (default `<repo>/prompts/council`), clock for tests |
-
-How `deliberate` works:
-1. **Evidence gate (in code).** Without evidence from a data source (`source.kind` other than `agent`, in the
-   proposal or its options), the result is critique verdict `needs-data` and decision status `rejected`. No model
-   is called.
-2. **Critic on a different provider (in code).** The candidates, in order, are `agent.criticModel`, then
-   `criticModels`, then role `critic`. The first one whose vendor family (`providerFamily`, so
-   `openrouter:anthropic/…` = `cli:claude-code` = `anthropic:…`) differs from the proposer's runs. When it fails, the
-   next independent one runs. A same-provider critic runs only when no independent one works, and that adds a visible
-   warning. The model the gateway actually used is checked too: when the gateway swapped in a model from the
-   proposer's provider, the next independent candidate runs first. Warnings go into `decision.final`,
-   `critique.notes`, `CouncilDecision.warnings` and a `system` event, and they force user approval.
-3. **Structured critique** from `prompts/council/critic.*.md`: strongest counter-argument, flawed premises, missing
-   data, necessity ("is doing nothing better?") and verdict. The output is validated with zod. If the critic
-   cannot run, the decision is marked as not reviewed and needs the user.
-4. **Decision (deterministic, no model).** `final` holds the advice, the evidence with numbers and the other
-   options. `contradictsUser` is true when `userIdea` is not the recommended option (or doing nothing is best).
-   `dissent` is set when the critic disagrees or finds the action unnecessary. `needsUserApproval` comes from kind
-   × autonomy, and also when there is dissent, a contradiction of the user, or a warning. A "do nothing" decision
-   needs approval only when there is dissent or it contradicts the user. Decisions without approval are `approved`
-   by the council.
-
-Extra methods besides the contract: `entries()` (shape of `GET /decisions`), `get`, `resolve`, `markExecuted`,
-`close`.
-
-### `createChangeLedger(deps)`
+### `createDecisionCouncil(deps)` -> `DecisionCouncilService`
 
 | dep | required | what for |
 |---|---|---|
-| `db: Db` | yes | table `change_records` |
-| `events: EventBus` | yes | `change.recorded` on every state change; `system` for records the contract schema cannot carry (rejected without evidence) and for warnings |
-| `createTask: Orchestrator["submit"]` | yes | rollback task on revert; measurement task when there is no `measure` |
-| `scheduler?: Pick<Scheduler, "enqueue" \| "registerHandler">` | no | `markApplied` enqueues job `change.measure` (queue `council`) at `measureAt`; the ledger registers its handler |
-| `memory?: Pick<MemoryService, "write">` | no | lesson as a memory item of kind `lesson` (team scope when the agent has a team) |
-| `models?: Pick<ModelGateway, "generate" \| "resolve">` | no | necessity check by a critic from another provider (`prompts/council/change-necessity.*.md`), with the resource's history |
-| `agents?: Pick<AgentRegistry, "get">` | no | proposer model, criticModel, team, language |
-| `measure?: (record) => Promise<number \| undefined>` | no | reads the metric at `measureAt` |
-| `necessityCheck?` | no | replaces the model-based necessity check |
-| `criticModels?`, `cooldownDays?`, `minRelativeEffect?` (0.05), `metricDirection?`, `promptsDir?`, `now?` | no | tuning and tests |
+| `db`, `events` | yes | table `council_decisions`; publishes `decision.proposed`, `decision.critiqued`, `decision.decided`; listens to `approval.resolved` |
+| `models: Pick<ModelGateway, "generate" \| "resolve">` | yes | critic call; resolves `role:` refs and role `critic` |
+| `agents: Pick<AgentRegistry, "get">` | yes | proposer's models (primary + fallbacks), `criticModel`, `autonomy`, `language` |
+| `approvals: Pick<ApprovalService, "request">` | yes | decisions that need the person become an Approval of kind `decision`, payload `{ decisionId }` |
+| `memory?: Pick<MemoryService, "search">` | no | lessons relevant to the question are shown to the critic |
+| `criticModels?`, `decideAloneFrom?`, `promptsDir?`, `now?` | no | extra critic candidates, autonomy thresholds per kind, prompt folder, clock |
 
-- `propose` runs the cheap checks first. It rejects (status `rejected`, `rejectionReason`, stored and counted) when
-  there is no evidence (or only the agent's own claims), when the proposal is incomplete, during the cooldown
-  (`DEFAULT_COOLDOWN_DAYS` per kind, the same kind on the same resource, unless an evidence item from a data source,
-  not the agent's own claim, is dated after the last change and not in the future), and when the necessity check says `not-needed`. If the necessity check itself fails, the change is
-  admitted with a `system` warning.
-- `markApplied` sets `appliedAt`, `measureAt`, `cooldownUntil` and the baseline, and schedules the measurement. The
-  status is `measuring`, or `applied` without a scheduler.
-- `evaluate` judges `improved` / `no-effect` / `worse` / `inconclusive`. It uses the relative change against the
-  baseline, and a direction guessed from the metric name (position, cost, bounce, errors: lower is better).
-  `improved` and `inconclusive` mean kept. `no-effect` and `worse` mean reverted, which creates a high-priority
-  `change-rollback` task with the `rollbackPlan`. The lesson is stored on the record and in memory. The call is
-  idempotent.
-- `stats({ agentId?, since? })` is the anti-busy metric: applied vs rejected-as-unnecessary vs cooldown churn vs
-  reverted. `busyRate` = (not needed + cooldown + reverted without effect) / proposals.
+`deliberate(input)` returns a `DecisionRecord { decision, proposal, critique }`:
+1. **Validation (in code).** ServiceError 400 when `recommendedOptionIndex` is out of range, missing while doing
+   nothing is not best, or set while doing nothing is best, and when `userIdea` is set but no option is marked
+   `isUserIdea` (the user's idea must be evaluated like every other option).
+2. **Evidence gate.** Without evidence from a data source (`source.kind` other than `agent`), the critique is
+   `needs-data` and the decision status `needs-data`. No model is called.
+3. **Critic on a different provider.** Candidates: `agent.criticModel`, `criticModels`, role `critic` (`role:` refs
+   resolved). Preferred: a vendor family (`providerFamily`) different from the proposer's primary *and* fallbacks,
+   then one different from the primary, and a same-provider critic only when no independent one works (a visible
+   warning). The model the gateway actually used is checked too. The critic sees earlier decisions on the same
+   question (or of the same kind by the same agent) and stored lessons.
+4. **Decision (deterministic, no model).** `contradictsUser` = there is a user idea and the option at
+   `recommendedOptionIndex` is not marked `isUserIdea` (or doing nothing is best). `dissent` when the critic disagrees
+   or finds acting unnecessary. `warnings` (same provider, critic failed, proposer unknown) are on the Decision.
+   `needsUserApproval` from kind x autonomy, and always on dissent, contradiction or a warning; "do nothing" needs
+   approval only on dissent or contradiction. Decisions without approval are `approved` by the council.
+5. **Approval.** The decision gets `approvalId`; `approval.resolved` decides it (approved -> `approved`,
+   denied/expired -> `rejected`; expiry and policy count as the council, not the person) and publishes
+   `decision.decided`. A standing grant that resolves at once is handled too.
+
+Extra methods: `get(id)`, `markExecuted(id)` (idempotent; the ledger calls it), `close()`. `list()`/`records()`
+are newest first with a limit (default 100, max 1000).
+
+### `createChangeLedger(deps)` -> `ChangeLedgerService`
+
+| dep | required | what for |
+|---|---|---|
+| `db`, `events` | yes | table `change_records`; publishes `change.recorded` (every create and status change, rejected included) and `change.measured`; `system` warnings |
+| `createTask: Orchestrator["submit"]` | yes | rollback task on revert; `change-measure` task when there is no reading |
+| `models` or `necessityCheck` | one of them | necessity check by a critic from another provider (`prompts/council/change-necessity.*.md`) or an injected check |
+| `scheduler?` | no | `markApplied` enqueues `JOB_KIND.changeMeasure` (queue `council`, payload `{ changeId }`) at `measureAt`; the ledger registers the handler. Without it nothing measures (status stays `applied`). |
+| `measure?: (record) => Promise<number \| undefined>` | no | reads the metric after `measureAt` (composition root: newest KpiReading) |
+| `memory?`, `agents?` | no | lesson as memory item of kind `lesson` (team scope when the agent has a team, actor `system:council`); agent models, team, language |
+| `decisions?: Pick<DecisionCouncilService, "get" \| "markExecuted">` | no | council link (below) |
+| `decisionRequiredFor?`, `criticModels?`, `cooldownDays?`, `minRelativeEffect?` (0.05), `promptsDir?`, `now?` | no | tuning and tests |
+
+- `propose(agentId, p, taskId?)` keeps only ChangeProposal fields from the input. It throws ServiceError 400 when the
+  input cannot even be stored as a ChangeRecord (no resource, bad kind, `measureAfterDays` not positive). Otherwise it
+  stores and announces a rejection with `rejectionCode`: `missing-evidence` (none, or only the agent's own claims),
+  `invalid` (incomplete; or, with `decisions` wired, a pricing/site-structure change without an approved
+  `decisionId`, or a `decisionId` that is unknown or not approved), `cooldown` (same kind on the same resource,
+  unless an item of kind `tool` is dated after the last change and not in the future) and `not-needed` (necessity
+  check; a same-provider critic adds a warning). A failing necessity check admits the change with a warning.
+- `authorize(id, { agentId, taskId })` (the gate's pre-check): only the proposing agent; `proposed` any time;
+  `applied`/`measuring` only within the same task; refused when another change of the same resource and kind was
+  applied after this record was created (logical sequence, not clock time).
+- `markApplied(id, baseline?)` (the gate only): idempotent; baseline = argument, else the proposal's; sets
+  `appliedAt`, `measureAt`, `cooldownUntil`, schedules the job and marks the council decision executed.
+- `evaluate(id, result, { baseline, evidence })`: `improved` / `no-effect` / `worse` / `inconclusive` from the
+  relative change against the baseline and `metricDirection` (from the proposal; the metric name is only the
+  fallback). Stores `result`, `verdict`, `measuredAt`, the evidence and the lesson; revert creates a high-priority
+  `change-rollback` task (`rollbackTaskId`). Idempotent; concurrent calls share one evaluation.
+- The `change.measure` job evaluates with the measure hook's value, or (no value, or the hook failed) creates one
+  `change-measure` task for the owning agent, who reports with `change_evaluate`.
+- `stats({ agentId?, since? })` -> contract `ChangeLedgerStats` from one indexed aggregate query. `busyRate` =
+  (rejected not-needed + cooldown + verdict no-effect) / proposals. `list()` newest first with a limit.
+- `measureTask(id)`: the change-measure task of a change.
+
+### Tools (`createCouncilTools({ council, ledger, promptsDir?, now? })`)
+
+Descriptions and field docs come from `prompts/council/tools.md`. Agent and task always come from the ToolContext.
+Evidence follows the Provenance rule: an item whose `source.ref` is a successful gated call of the run or task
+(`ctx.lookupCall`) becomes `kind: "tool"` dated by that call; a `tool` item without one is downgraded to `agent`
+(listed back as `unverifiedEvidence`); other items are dated now. Agents never set evidence times, so only data a
+tool fetched after the last change can lift a cooldown.
+
+- `change_propose`: the proposal fields; returns `changeId`, `status`, `changeProposalId` when accepted, or the
+  rejection code and reason.
+- `change_evaluate { changeId, value?, evidence }`: only the owning agent, only in that change's `change-measure`
+  task; a value needs data evidence; without a value the verdict is `inconclusive`.
+- `council_deliberate`: the proposal fields; returns status, advice, approvalId, warnings and the critique summary.
 
 ## Tests
 
-`pnpm vitest run packages/council`: 39 tests. They use scripted fake models, an in-memory `Db` with the real
-`EventLog` (so every event is checked against the contract schema), and no network. They cover the domain-name case
-(the user wants warmtepompenradar.nl at 0 searches/month, the data shows warmtepompkopen.nl at 2,400/month, so the
-decision contradicts the user and lists the other options), "doing nothing is best" in both the council and the
-ledger, the evidence gate, critic independence and fallback, approvals (including a standing grant that resolves at once), cooldown with new data, keep/revert with
-lessons, and the measurement job.
+`pnpm vitest run packages/council`: 84 tests (plus 2 live ones that skip without a local model), scripted fake models, an in-memory `Db` with the real `EventLog` (every
+event is checked against the contract schema), no network. They cover the domain-name case (warmtepompenradar.nl at
+0 searches/month vs warmtepompkopen.nl at 2,400/month: the decision contradicts the user and lists the other
+options), "doing nothing is best" in the council and the ledger, the evidence gate, critic independence (role refs,
+fallback models, gateway substitution, open-model hosts), earlier decisions and lessons for the critic, approvals
+(approve, deny, expire, foreign approval, standing grant), validation, authorize and the cooldown race, evidence
+stamping through the tools, keep/revert with lessons, the measurement job, the council link and the v1 -> v2 migration.
+
+`test/live.test.ts` runs the council prompts on a local OpenAI-compatible model when one answers on
+`LIVE_MODEL_URL` (default `http://127.0.0.1:18434/v1`, key in `LIVE_MODEL_API_KEY`), loopback only; otherwise it is
+skipped.
 
 ## Nog niet gedaan
 
-- No live check against a real (local) model; the prompts are only tested with fake models. There is no eval
-  scenario in `evals/` yet (contradiction rate, doing-nothing rate).
-- `contradictsUser` and the recommended option are matched on text (option titles in `recommendation` /
-  `userIdea`). An explicit field would be more reliable (see contract proposals).
-- The metric direction is guessed from the metric name, unless `metricDirection` is injected.
-- Without `measure`, the measurement job only creates a task. Something (an engine tool or the orchestrator) must
-  then call `evaluate` with the value. There are no agent tools yet (`change_propose`, `council_deliberate`,
-  `change_evaluate`); ToolGate/engine wiring is up to integration.
-- A "reverted" status means the rollback task was created, not that it has finished.
-- The cooldown is checked in `propose` against applied changes only. Two proposals for the same resource and kind
-  that are both accepted before either is applied can both be applied; the gate (or `markApplied`) must catch that.
-- The decision council does not yet look up lessons from memory, or earlier decisions on the same question.
-- Not linked to the ledger: a change of kind `pricing` / `site-structure` does not trigger a council decision by
-  itself.
-- User-facing text is in `src/i18n.ts` (nl/en), not yet in a shared i18n system.
+- Live check: the live test exists but has not run against a real model yet (the local server on this PC needs an
+  API key that is not available to the tests). It was verified against a mock OpenAI-compatible server only.
+- Eval scenarios for contradiction rate and doing-nothing rate belong to `evals/` (evals package).
+- Wiring in apps/server: register `createCouncilTools(...)` in the gate, pass `memory` to the council and
+  `decisions: council` to the ledger (build the council first), and wire `measure` (WIRING.md glue A). Without
+  `decisions` the ledger does not require council decisions for pricing/site-structure changes.
+- Notification when a decision approval expires is the Notifier's job (it owns approval alerts); the council only
+  publishes `decision.decided` with status `rejected`.
+- `reverted` means the rollback task was created (contract); the task shows whether it ran.
+- User-facing text is in `src/i18n.ts` (nl/en); there is no shared i18n system in contracts.

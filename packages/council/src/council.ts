@@ -1,26 +1,33 @@
 import {
   Critique,
   Proposal,
+  ServiceError,
   newId,
+  nowIso,
+  systemClock,
   type AgentDefinition,
   type AgentRegistry,
   type ApprovalService,
   type AutonomyLevel,
+  type Clock,
   type Decision,
   type DecisionCouncil,
+  type DecisionRecord,
   type EventBus,
   type Evidence,
   type Locale,
+  type MemoryService,
   type ModelGateway,
   type ModelRef,
+  type ProposalInput,
   type TeamBotEvent,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { z } from "zod";
-import { criticCandidates, hasData, runCritic } from "./critic.ts";
+import { criticCandidates, hasData, proposerModels, runCritic } from "./critic.ts";
 import { t } from "./i18n.ts";
 import { createPromptLoader } from "./prompts.ts";
-import { migrate } from "./schema.ts";
+import { listLimit, migrate } from "./schema.ts";
 
 export type DecisionKind = Proposal["kind"];
 
@@ -43,37 +50,28 @@ export interface DecisionCouncilDeps {
   db: Db;
   events: EventBus;
   models: Pick<ModelGateway, "generate" | "resolve">;
-  /** Looks up the proposing agent: its model (for provider independence), criticModel, autonomy and language. */
+  /** Looks up the proposing agent: its models (for provider independence), criticModel, autonomy and language. */
   agents: Pick<AgentRegistry, "get">;
-  /** When present, decisions that need the user become a "decision" approval. */
-  approvals?: Pick<ApprovalService, "request">;
+  /** Decisions that need the person become an approval of kind "decision" with payload { decisionId }. */
+  approvals: Pick<ApprovalService, "request">;
+  /** Lessons relevant to the question are shown to the critic. */
+  memory?: Pick<MemoryService, "search">;
   /** Extra critic candidates tried after agent.criticModel and before ModelGateway role "critic". */
   criticModels?: ModelRef[];
   decideAloneFrom?: DecideAloneFrom;
   /** Defaults to <repo>/prompts/council. */
   promptsDir?: string;
-  now?: () => Date;
-}
-
-// CONTRACT-PROPOSAL: add `warnings: string[]` to Decision (e.g. "critic ran on the same provider") so every
-// client can show them; until then they are stored here, appended to `final` and put in critique.notes.
-export type CouncilDecision = Decision & { warnings: string[]; approvalId?: string };
-
-export interface CouncilEntry {
-  proposal: Proposal;
-  critique: Critique;
-  decision: CouncilDecision;
+  now?: Clock;
 }
 
 export interface DecisionCouncilService extends DecisionCouncil {
-  deliberate(p: Omit<Proposal, "id" | "createdAt">): Promise<CouncilEntry>;
-  list(filter?: { status?: Decision["status"] }): CouncilDecision[];
-  /** Decision + proposal + critique, newest first (the shape of GET /decisions). */
-  entries(filter?: { status?: Decision["status"] }): CouncilEntry[];
-  get(decisionId: string): CouncilEntry | undefined;
-  /** Records the user's (or a policy's) answer; also triggered by approval.resolved events. */
-  resolve(decisionId: string, approve: boolean, by?: "user" | "council"): CouncilDecision;
-  markExecuted(decisionId: string): CouncilDecision;
+  /** Newest first; limit defaults to 100 (max 1000). */
+  list(filter?: { status?: Decision["status"]; limit?: number }): Decision[];
+  records(filter?: { status?: Decision["status"][]; limit?: number }): DecisionRecord[];
+  get(decisionId: string): DecisionRecord | undefined;
+  /** An approved decision has been carried out (the ledger calls this when a change with its decisionId is applied). Idempotent. */
+  markExecuted(decisionId: string): Decision;
+  /** Stops following approval.resolved events. */
   close(): void;
 }
 
@@ -90,6 +88,8 @@ const CRITIC_JSON_SCHEMA = z.toJSONSchema(CriticOutput, { io: "input" }) as Reco
 export const EVIDENCE_GATE_MODEL = "engine:evidence-gate";
 export const NO_CRITIC_MODEL = "engine:no-critic";
 
+const HISTORY_SIZE = 5;
+
 interface Row {
   id: string;
   proposal: string;
@@ -99,32 +99,15 @@ interface Row {
   approval_id: string | null;
 }
 
-function normalize(s: string): string {
-  return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-/** Index of the option the text points at: the option title that appears earliest in it, or the text inside a title. */
-export function optionIndexFor(options: readonly { title: string }[], text: string): number {
-  const hay = normalize(text);
-  let best = -1;
-  let bestPos = Number.POSITIVE_INFINITY;
-  options.forEach((o, i) => {
-    const title = normalize(o.title);
-    if (!title) return;
-    const pos = hay.indexOf(title);
-    if (pos >= 0 && (pos < bestPos || (pos === bestPos && title.length > normalize(options[best]?.title ?? "").length))) {
-      best = i;
-      bestPos = pos;
-    }
-  });
-  if (best >= 0) return best;
-  return hay ? options.findIndex((o) => normalize(o.title).includes(hay)) : -1;
-}
-
-function mentions(a: string, b: string): boolean {
-  const x = normalize(a);
-  const y = normalize(b);
-  return x.length > 0 && y.length > 0 && (x.includes(y) || y.includes(x));
+/** Key under which decisions on "the same question" are found again. */
+export function questionKey(question: string): string {
+  return question
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[\s?!.]+$/, "")
+    .trim();
 }
 
 function formatEvidence(e: Evidence): string {
@@ -132,44 +115,74 @@ function formatEvidence(e: Evidence): string {
   return `${e.claim}${e.value ? `: ${e.value}` : ""} (${src})`;
 }
 
+function invalid(message: string): ServiceError {
+  return new ServiceError("invalid-proposal", 400, message);
+}
+
+/** Rules the Proposal schema cannot express; they replace guessing the recommended option from text. */
+function checkProposal(p: Proposal): void {
+  const idx = p.recommendedOptionIndex;
+  if (idx !== undefined && idx >= p.options.length) {
+    throw invalid(`recommendedOptionIndex ${idx} is out of range: there are ${p.options.length} options (index starts at 0).`);
+  }
+  if (p.doNothing.isBest && idx !== undefined) {
+    throw invalid("Leave recommendedOptionIndex out when doing nothing is best (doNothing.isBest is true).");
+  }
+  if (!p.doNothing.isBest && idx === undefined) {
+    throw invalid("Set recommendedOptionIndex to the recommended option, or set doNothing.isBest when doing nothing is best.");
+  }
+  if (p.userIdea?.trim() && !p.options.some((o) => o.isUserIdea)) {
+    throw invalid("The user's idea must be one of the options, marked isUserIdea, so it is evaluated like every other option.");
+  }
+}
+
 export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCouncilService {
   migrate(deps.db);
-  const clock = deps.now ?? (() => new Date());
+  const clock = deps.now ?? systemClock;
   const prompt = createPromptLoader(deps.promptsDir);
   const thresholds = { ...DEFAULT_DECIDE_ALONE_FROM, ...deps.decideAloneFrom };
 
-  const toEntry = (r: Row): CouncilEntry => ({
-    proposal: JSON.parse(r.proposal) as Proposal,
-    critique: JSON.parse(r.critique) as Critique,
-    decision: {
-      ...(JSON.parse(r.decision) as Decision),
-      warnings: JSON.parse(r.warnings) as string[],
-      ...(r.approval_id ? { approvalId: r.approval_id } : {}),
-    },
-  });
+  const toRecord = (r: Row): DecisionRecord => {
+    const decision = JSON.parse(r.decision) as Decision;
+    return {
+      proposal: JSON.parse(r.proposal) as Proposal,
+      critique: JSON.parse(r.critique) as Critique,
+      decision: {
+        ...decision,
+        warnings: decision.warnings ?? (JSON.parse(r.warnings) as string[]),
+        ...(decision.approvalId || !r.approval_id ? {} : { approvalId: r.approval_id }),
+      },
+    };
+  };
 
-  const rows = (status?: Decision["status"]): Row[] =>
-    status
-      ? deps.db.all<Row>("SELECT * FROM council_decisions WHERE status = ? ORDER BY created_at DESC, rowid DESC", [status])
-      : deps.db.all<Row>("SELECT * FROM council_decisions ORDER BY created_at DESC, rowid DESC");
-
-  const get = (decisionId: string): CouncilEntry | undefined => {
+  const get = (decisionId: string): DecisionRecord | undefined => {
     const r = deps.db.get<Row>("SELECT * FROM council_decisions WHERE id = ?", [decisionId]);
-    return r ? toEntry(r) : undefined;
+    return r ? toRecord(r) : undefined;
   };
 
-  const plainDecision = (d: CouncilDecision): Decision => {
-    const { warnings: _w, approvalId: _a, ...rest } = d;
-    return rest;
+  const select = (statuses: readonly Decision["status"][], limit: number | undefined): DecisionRecord[] => {
+    const where = statuses.length ? `WHERE status IN (${statuses.map(() => "?").join(", ")})` : "";
+    return deps.db
+      .all<Row>(`SELECT * FROM council_decisions ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`, [...statuses, listLimit(limit)])
+      .map(toRecord);
   };
 
-  const save = (entry: CouncilEntry, insert: boolean): void => {
-    const { proposal, critique, decision } = entry;
-    const now = clock().toISOString();
-    if (insert) {
+  const publishDecision = (record: DecisionRecord): void => {
+    deps.events.publish({
+      type: "decision.decided",
+      agentId: record.proposal.agentId,
+      taskId: record.proposal.taskId,
+      data: record.decision,
+    });
+  };
+
+  const insert = (record: DecisionRecord, publish: boolean): void => {
+    const { proposal, critique, decision } = record;
+    deps.db.tx(() => {
       deps.db.run(
-        `INSERT INTO council_decisions (id, proposal_id, agent_id, task_id, status, approval_id, proposal, critique, decision, warnings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO council_decisions (id, proposal_id, agent_id, task_id, status, approval_id, proposal, critique, decision, warnings,
+           kind, question_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           decision.id,
           proposal.id,
@@ -179,39 +192,78 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
           decision.approvalId ?? null,
           JSON.stringify(proposal),
           JSON.stringify(critique),
-          JSON.stringify(plainDecision(decision)),
+          JSON.stringify(decision),
           JSON.stringify(decision.warnings),
+          proposal.kind,
+          questionKey(proposal.question),
           decision.createdAt,
-          now,
+          nowIso(clock),
         ],
       );
-    } else {
-      deps.db.run("UPDATE council_decisions SET status = ?, decision = ?, updated_at = ? WHERE id = ?", [
-        decision.status,
-        JSON.stringify(plainDecision(decision)),
-        now,
-        decision.id,
-      ]);
-    }
-  };
-
-  const publishDecision = (entry: CouncilEntry): void => {
-    deps.events.publish({
-      type: "decision.decided",
-      agentId: entry.proposal.agentId,
-      taskId: entry.proposal.taskId,
-      data: plainDecision(entry.decision),
+      if (publish) publishDecision(record);
     });
   };
 
+  const update = (record: DecisionRecord, publish: boolean): void => {
+    const { decision } = record;
+    deps.db.tx(() => {
+      deps.db.run("UPDATE council_decisions SET status = ?, approval_id = ?, decision = ?, updated_at = ? WHERE id = ?", [
+        decision.status,
+        decision.approvalId ?? null,
+        JSON.stringify(decision),
+        nowIso(clock),
+        decision.id,
+      ]);
+      if (publish) publishDecision(record);
+    });
+  };
+
+  /** Settles a decision that waits for the person; anything else is left as it is. */
+  const settle = (decisionId: string, approve: boolean, by: "user" | "council"): void => {
+    const record = get(decisionId);
+    if (!record || record.decision.status !== "proposed") return;
+    record.decision = { ...record.decision, status: approve ? "approved" : "rejected", decidedBy: by };
+    update(record, true);
+  };
+
+  async function criticContext(proposal: Proposal): Promise<{ history: string; lessons: string }> {
+    const earlier = deps.db
+      .all<Row>(
+        `SELECT * FROM council_decisions WHERE question_key = ? OR (agent_id = ? AND kind = ?)
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        [questionKey(proposal.question), proposal.agentId, proposal.kind, HISTORY_SIZE],
+      )
+      .map(toRecord)
+      .map(({ proposal: p, critique: c, decision: d }) => ({
+        date: d.createdAt.slice(0, 10),
+        question: p.question,
+        kind: p.kind,
+        status: d.status,
+        advice: d.final,
+        criticVerdict: c.verdict,
+        contradictedUser: d.contradictsUser,
+      }));
+    let lessons: { title?: string; lesson: string; date: string }[] = [];
+    if (deps.memory) {
+      try {
+        const hits = await deps.memory.search({ query: proposal.question, agentId: proposal.agentId, kinds: ["lesson"], limit: HISTORY_SIZE });
+        lessons = hits.map((h) => ({ ...(h.item.title ? { title: h.item.title } : {}), lesson: h.item.content, date: h.item.createdAt.slice(0, 10) }));
+      } catch {
+        lessons = [];
+      }
+    }
+    return { history: JSON.stringify(earlier, null, 2), lessons: JSON.stringify(lessons, null, 2) };
+  }
+
   async function critique(proposal: Proposal, agent: AgentDefinition | undefined, locale: Locale, warnings: string[]) {
-    const now = clock().toISOString();
-    const proposer = agent?.model.primary;
-    if (!proposer) warnings.push(t(locale, "warn.proposerUnknown"));
+    const now = nowIso(clock);
+    const proposer = await proposerModels(deps.models, agent);
+    if (!proposer.primary) warnings.push(t(locale, "warn.proposerUnknown"));
     const candidates = await criticCandidates(deps.models, agent, deps.criticModels);
     const { id: _id, createdAt: _c, ...view } = proposal;
+    const context = candidates.length ? await criticContext(proposal) : undefined;
     const run =
-      candidates.length === 0
+      candidates.length === 0 || !context
         ? undefined
         : await runCritic({
             models: deps.models,
@@ -220,17 +272,21 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
             schema: CriticOutput,
             jsonSchema: CRITIC_JSON_SCHEMA,
             system: prompt("critic.system", { language: t(locale, "prompt.language") }),
-            user: prompt("critic.user", { today: now.slice(0, 10), proposal: JSON.stringify(view, null, 2) }),
+            user: prompt("critic.user", {
+              today: now.slice(0, 10),
+              proposal: JSON.stringify(view, null, 2),
+              history: context.history,
+              lessons: context.lessons,
+            }),
             agentId: proposal.agentId,
           });
     if (run?.ok) {
-      if (proposer && !run.independent) {
-        warnings.push(t(locale, "warn.sameProvider", { critic: run.model, proposer }));
+      if (proposer.primary && !run.independent) {
+        warnings.push(t(locale, "warn.sameProvider", { critic: run.model, proposer: proposer.primary }));
       }
-      const notes = [run.value.notes, ...warnings].filter(Boolean).join("\n");
       return {
         failed: false,
-        critique: Critique.parse({ ...run.value, notes, proposalId: proposal.id, criticModel: run.model, createdAt: now }),
+        critique: Critique.parse({ ...run.value, proposalId: proposal.id, criticModel: run.model, createdAt: now }),
       };
     }
     warnings.push(
@@ -257,38 +313,33 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
     agent: AgentDefinition | undefined,
     locale: Locale,
     warnings: string[],
-  ): CouncilDecision {
-    const createdAt = clock().toISOString();
-    const base = { id: newId("dec"), proposalId: proposal.id, createdAt, warnings };
-    const needsData = crit.verdict === "needs-data" && !criticFailed;
+  ): Decision {
+    const base = { id: newId("dec"), proposalId: proposal.id, createdAt: nowIso(clock), warnings };
 
-    if (needsData) {
+    if (crit.verdict === "needs-data" && !criticFailed) {
       const missing = [...new Set([...crit.missingData, ...proposal.dataGaps])];
       return {
         ...base,
-        final: [t(locale, "final.needsData", { missing: missing.join("; ") || "-" }), ...warnings].join("\n"),
+        final: t(locale, "final.needsData", { missing: missing.join("; ") || "-" }),
         contradictsUser: false,
         needsUserApproval: false,
-        status: "rejected",
+        status: "needs-data",
         decidedBy: "council",
       };
     }
 
     const doNothing = proposal.doNothing.isBest;
-    const recIdx = optionIndexFor(proposal.options, proposal.recommendation);
-    const userIdea = proposal.userIdea?.trim();
-    const userIdx = userIdea ? optionIndexFor(proposal.options, userIdea) : -1;
-    const contradictsUser =
-      !!userIdea && (doNothing || (recIdx >= 0 ? recIdx !== userIdx : !mentions(proposal.recommendation, userIdea)));
+    const recommended = doNothing || proposal.recommendedOptionIndex === undefined ? undefined : proposal.options[proposal.recommendedOptionIndex];
+    const userIdea = proposal.userIdea?.trim() || proposal.options.filter((o) => o.isUserIdea).map((o) => o.title).join(", ");
+    const contradictsUser = userIdea.length > 0 && !recommended?.isUserIdea;
     const criticObjects = crit.verdict === "disagree" || (crit.necessity === "not-needed" && !doNothing);
 
-    const evidence = [...proposal.evidence, ...proposal.options.flatMap((o) => o.evidence)];
     const seen = new Set<string>();
-    const evidenceText = evidence
+    const evidenceText = [...proposal.evidence, ...proposal.options.flatMap((o) => o.evidence)]
       .map(formatEvidence)
       .filter((s) => (seen.has(s) ? false : (seen.add(s), true)))
       .slice(0, 6);
-    const alternatives = proposal.options.filter((_, i) => doNothing || i !== recIdx).map((o) => o.title);
+    const alternatives = proposal.options.filter((o) => o !== recommended).map((o) => o.title);
 
     const lines = [
       doNothing
@@ -298,7 +349,6 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
     if (contradictsUser) lines.push(t(locale, "final.contradictsUser", { userIdea }));
     if (evidenceText.length) lines.push(t(locale, "final.evidence", { items: evidenceText.join("; ") }));
     if (alternatives.length) lines.push(t(locale, "final.alternatives", { list: alternatives.join("; ") }));
-    lines.push(...warnings);
 
     const threshold = thresholds[proposal.kind];
     const autonomy = agent?.autonomy ?? 0;
@@ -319,18 +369,22 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
   }
 
   const service: DecisionCouncilService = {
-    async deliberate(input) {
-      const proposal = Proposal.parse({ ...input, id: newId("prp"), createdAt: clock().toISOString() });
+    async deliberate(input: ProposalInput) {
+      const parsed = Proposal.safeParse({ ...input, id: newId("prp"), createdAt: nowIso(clock) });
+      if (!parsed.success) {
+        throw invalid(parsed.error.issues.map((i) => `${i.path.join(".") || "proposal"}: ${i.message}`).join("; "));
+      }
+      const proposal = parsed.data;
+      checkProposal(proposal);
       const agent = deps.agents.get(proposal.agentId);
       const locale: Locale = agent?.language ?? "nl";
       const meta = { agentId: proposal.agentId, taskId: proposal.taskId };
       deps.events.publish({ type: "decision.proposed", ...meta, data: proposal });
 
       const warnings: string[] = [];
-      const allEvidence = [...proposal.evidence, ...proposal.options.flatMap((o) => o.evidence)];
       let crit: Critique;
       let criticFailed = false;
-      if (!hasData(allEvidence)) {
+      if (!hasData([...proposal.evidence, ...proposal.options.flatMap((o) => o.evidence)])) {
         crit = Critique.parse({
           proposalId: proposal.id,
           criticModel: EVIDENCE_GATE_MODEL,
@@ -338,7 +392,7 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
           missingData: proposal.dataGaps.length ? proposal.dataGaps : [t(locale, "gate.missingEvidence")],
           necessity: "questionable",
           verdict: "needs-data",
-          createdAt: clock().toISOString(),
+          createdAt: nowIso(clock),
         });
       } else {
         const res = await critique(proposal, agent, locale, warnings);
@@ -348,62 +402,51 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
       deps.events.publish({ type: "decision.critiqued", ...meta, data: crit });
 
       const decision = decide(proposal, crit, criticFailed, agent, locale, warnings);
-      const entry: CouncilEntry = { proposal, critique: crit, decision };
-      save(entry, true);
-      publishDecision(entry);
-      for (const message of warnings) deps.events.publish({ type: "system", ...meta, data: { level: "warn", message } });
-      if (!decision.needsUserApproval || !deps.approvals) return entry;
+      const record: DecisionRecord = { proposal, critique: crit, decision };
+      insert(record, !decision.needsUserApproval);
+      if (!decision.needsUserApproval) return record;
 
-      // Saved and published before requesting: a standing grant may resolve the approval synchronously.
+      // Saved before requesting; decision.decided goes out once it carries the approvalId. A standing grant may
+      // resolve the approval before request() returns: the event handler leaves that case to the code below.
       const approval = deps.approvals.request({
         agentId: proposal.agentId,
-        taskId: proposal.taskId,
+        ...(proposal.taskId ? { taskId: proposal.taskId } : {}),
         kind: "decision",
-        title: t(locale, decision.contradictsUser ? "approval.titleContradicts" : "approval.title", {
-          question: proposal.question,
-        }),
-        explanation: [decision.final, decision.dissent ? t(locale, "approval.dissent", { dissent: decision.dissent }) : ""]
+        title: t(locale, decision.contradictsUser ? "approval.titleContradicts" : "approval.title", { question: proposal.question }),
+        explanation: [decision.final, decision.dissent ? t(locale, "approval.dissent", { dissent: decision.dissent }) : "", ...warnings]
           .filter(Boolean)
           .join("\n"),
-        payload: { decisionId: decision.id, proposalId: proposal.id, kind: proposal.kind, contradictsUser: decision.contradictsUser },
+        payload: { decisionId: decision.id },
       });
-      deps.db.run("UPDATE council_decisions SET approval_id = ? WHERE id = ?", [approval.id, decision.id]);
-      if (approval.status === "approved" || approval.status === "denied") {
-        service.resolve(decision.id, approval.status === "approved", approval.decidedVia === "policy" ? "council" : "user");
+      const current = get(decision.id) ?? record;
+      current.decision = { ...current.decision, approvalId: approval.id };
+      update(current, true);
+      if (approval.status !== "pending") {
+        settle(decision.id, approval.status === "approved", approval.decidedVia === "policy" || approval.status === "expired" ? "council" : "user");
       }
-      return get(decision.id) ?? entry;
+      return get(decision.id) ?? current;
     },
 
     list(filter) {
-      return rows(filter?.status).map((r) => toEntry(r).decision);
+      return select(filter?.status ? [filter.status] : [], filter?.limit).map((r) => r.decision);
     },
 
-    entries(filter) {
-      return rows(filter?.status).map(toEntry);
+    records(filter) {
+      return select(filter?.status ?? [], filter?.limit);
     },
 
     get,
 
-    resolve(decisionId, approve, by = "user") {
-      const entry = get(decisionId);
-      if (!entry) throw new Error(`decision ${decisionId} not found`);
-      if (entry.decision.status !== "proposed") return entry.decision;
-      entry.decision = { ...entry.decision, status: approve ? "approved" : "rejected", decidedBy: by };
-      save(entry, false);
-      publishDecision(entry);
-      return entry.decision;
-    },
-
     markExecuted(decisionId) {
-      const entry = get(decisionId);
-      if (!entry) throw new Error(`decision ${decisionId} not found`);
-      if (entry.decision.status !== "approved") {
-        throw new Error(`decision ${decisionId} is ${entry.decision.status}; only approved decisions can be executed`);
+      const record = get(decisionId);
+      if (!record) throw new ServiceError("decision-not-found", 404, `decision ${decisionId} not found`);
+      if (record.decision.status === "executed") return record.decision;
+      if (record.decision.status !== "approved") {
+        throw new ServiceError("decision-not-approved", 409, `decision ${decisionId} is ${record.decision.status}; only approved decisions can be executed`);
       }
-      entry.decision = { ...entry.decision, status: "executed" };
-      save(entry, false);
-      publishDecision(entry);
-      return entry.decision;
+      record.decision = { ...record.decision, status: "executed" };
+      update(record, true);
+      return record.decision;
     },
 
     close() {
@@ -415,10 +458,12 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
     (e) => {
       if (e.type !== "approval.resolved") return;
       const id = e.data.payload["decisionId"];
-      if (typeof id !== "string" || !get(id)) return;
-      if (e.data.status !== "approved" && e.data.status !== "denied" && e.data.status !== "expired") return;
-      const byCouncil = e.data.status === "expired" || e.data.decidedVia === "policy";
-      service.resolve(id, e.data.status === "approved", byCouncil ? "council" : "user");
+      if (typeof id !== "string") return;
+      const record = get(id);
+      if (!record || record.decision.approvalId !== e.data.id) return;
+      const status = e.data.status;
+      if (status !== "approved" && status !== "denied" && status !== "expired") return;
+      settle(id, status === "approved", status === "expired" || e.data.decidedVia === "policy" ? "council" : "user");
     },
     (e: TeamBotEvent) => e.type === "approval.resolved" && e.data.kind === "decision",
   );

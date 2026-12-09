@@ -1,25 +1,33 @@
 import {
   AgentDefinition,
   Approval,
+  MemoryItem,
   Task,
   newId,
   type Assignment,
+  type Embeddings,
   type Evidence,
   type GenerateChunk,
   type GenerateRequest,
   type Job,
+  type JobControl,
   type JobHandler,
-  type MemoryItem,
+  type MemoryDraft,
+  type MemoryHit,
+  type MemorySearch,
   type ModelGateway,
   type ModelRef,
   type ModelRole,
   type ProviderStatus,
+  type RecordedCall,
+  type ToolContext,
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
+import type { z } from "zod";
 
 export const T0 = new Date("2026-12-01T09:00:00.000Z");
 
-export class Clock {
+export class TestClock {
   t: Date;
   constructor(start: Date = T0) {
     this.t = new Date(start);
@@ -36,12 +44,12 @@ type Reply = unknown | Error;
 export class FakeModels implements ModelGateway {
   calls: GenerateRequest[] = [];
   replies: Record<ModelRef, Reply[]>;
-  criticRole: ModelRef | undefined;
+  roles: Partial<Record<ModelRole, ModelRef>>;
   /** Model the gateway reports as used, to simulate a provider fallback. */
   actualModel: Record<ModelRef, ModelRef> = {};
 
-  constructor(opts: { criticRole?: ModelRef; replies?: Record<ModelRef, Reply[]> } = {}) {
-    this.criticRole = opts.criticRole;
+  constructor(opts: { criticRole?: ModelRef; roles?: Partial<Record<ModelRole, ModelRef>>; replies?: Record<ModelRef, Reply[]> } = {}) {
+    this.roles = { ...opts.roles, ...(opts.criticRole ? { critic: opts.criticRole } : {}) };
     this.replies = opts.replies ?? {};
   }
 
@@ -60,14 +68,15 @@ export class FakeModels implements ModelGateway {
   }
 
   async resolve(role: ModelRole): Promise<ModelRef> {
-    if (role === "critic" && this.criticRole) return this.criticRole;
+    const ref = this.roles[role];
+    if (ref) return ref;
     throw new Error(`no model for role ${role}`);
   }
 
   stream(): AsyncIterable<GenerateChunk> {
     throw new Error("not used");
   }
-  async embed(): Promise<number[][]> {
+  async embed(): Promise<Embeddings> {
     throw new Error("not used");
   }
   async status(): Promise<ProviderStatus[]> {
@@ -80,14 +89,14 @@ export class FakeModels implements ModelGateway {
   }
 }
 
-export function makeAgent(over: Partial<AgentDefinition> & { primary?: ModelRef } = {}): AgentDefinition {
-  const { primary, ...rest } = over;
+export function makeAgent(over: Partial<AgentDefinition> & { primary?: ModelRef; fallback?: ModelRef[] } = {}): AgentDefinition {
+  const { primary, fallback, ...rest } = over;
   return AgentDefinition.parse({
     id: "agt_seo",
     slug: "seo",
     name: "SEO",
     role: "SEO specialist",
-    model: { primary: primary ?? "anthropic:claude-sonnet-5-5" },
+    model: { primary: primary ?? "anthropic:claude-sonnet-5-5", fallback: fallback ?? [] },
     criticModel: "openai:gpt-5.5",
     autonomy: 2,
     language: "nl",
@@ -109,8 +118,8 @@ export class FakeAgents {
 
 export class FakeApprovals {
   requests: Approval[] = [];
-  request(a: Omit<Approval, "id" | "status" | "createdAt">): Approval {
-    const approval = Approval.parse({ ...a, id: newId("apr"), status: "pending", createdAt: new Date().toISOString() });
+  request(a: Omit<Approval, "id" | "status" | "createdAt" | "expiresAt">): Approval {
+    const approval = Approval.parse({ ...a, id: newId("apr"), status: "pending", createdAt: T0.toISOString() });
     this.requests.push(approval);
     return approval;
   }
@@ -122,8 +131,8 @@ export class FakeScheduler {
   registerHandler(kind: string, handler: JobHandler): void {
     this.handlers.set(kind, handler);
   }
-  enqueue(queue: string, kind: string, payload: Record<string, unknown>, opts: { runAt?: string; maxAttempts?: number } = {}): Job {
-    const now = new Date().toISOString();
+  enqueue(queue: string, kind: string, payload: Record<string, unknown>, opts: { runAt?: string; maxAttempts?: number; agentId?: string } = {}): Job {
+    const now = T0.toISOString();
     const job: Job = {
       id: newId("job"),
       queue,
@@ -132,6 +141,7 @@ export class FakeScheduler {
       status: "queued",
       attempts: 0,
       maxAttempts: opts.maxAttempts ?? 3,
+      ...(opts.agentId ? { agentId: opts.agentId } : {}),
       runAt: opts.runAt ?? now,
       createdAt: now,
       updatedAt: now,
@@ -142,12 +152,13 @@ export class FakeScheduler {
   async run(job: Job): Promise<unknown> {
     const handler = this.handlers.get(job.kind);
     if (!handler) throw new Error(`no handler for ${job.kind}`);
-    const ctl = {
+    const ctl: JobControl = {
       heartbeat() {},
       signal: new AbortController().signal,
       wait(): never {
         throw new Error("not used");
       },
+      checkpoint() {},
     };
     return handler(job, ctl);
   }
@@ -155,18 +166,28 @@ export class FakeScheduler {
 
 export class FakeMemory {
   items: MemoryItem[] = [];
-  write(item: Omit<MemoryItem, "id" | "createdAt" | "updatedAt"> & { id?: string }, _actor: string): MemoryItem {
-    const now = new Date().toISOString();
-    const full: MemoryItem = { ...item, id: item.id ?? newId("mem"), createdAt: now, updatedAt: now };
-    this.items.push(full);
-    return full;
+  writes: { item: MemoryItem; actor: string }[] = [];
+  searches: z.input<typeof MemorySearch>[] = [];
+  write(draft: MemoryDraft, actor: string): MemoryItem {
+    const now = T0.toISOString();
+    const item = MemoryItem.parse({ ...draft, id: draft.id ?? newId("mem"), createdAt: now, updatedAt: now });
+    this.items.push(item);
+    this.writes.push({ item, actor });
+    return item;
+  }
+  async search(q: z.input<typeof MemorySearch>): Promise<MemoryHit[]> {
+    this.searches.push(q);
+    return this.items
+      .filter((i) => !q.kinds || q.kinds.includes(i.kind))
+      .slice(0, q.limit ?? 12)
+      .map((item) => ({ item, score: 1, why: "keyword" as const }));
   }
 }
 
 export class FakeTasks {
   created: { assignment: Assignment; from: string; task: Task }[] = [];
   submit = async (assignment: Assignment, from: string): Promise<Task> => {
-    const now = new Date().toISOString();
+    const now = T0.toISOString();
     const task = Task.parse({
       id: newId("tsk"),
       title: assignment.text.slice(0, 60),
@@ -183,9 +204,9 @@ export class FakeTasks {
   };
 }
 
-export function bus() {
+export function bus(clock?: TestClock) {
   const db = Db.memory();
-  const events = new EventLog(db);
+  const events = new EventLog(db, clock ? { now: clock.now } : {});
   return { db, events };
 }
 
@@ -196,4 +217,22 @@ export function ev(claim: string, value: string | undefined, source: Partial<Evi
     source: { kind: "tool", title: "DataForSEO", ref: "dataforseo.keyword_volume", at: T0.toISOString(), ...source },
     trust: "official",
   };
+}
+
+/** A ToolContext as the gate hands it to a handler, with the calls the gate recorded for this run. */
+export function toolCtx(opts: { agent?: AgentDefinition; runId?: string; taskId?: string; calls?: RecordedCall[] } = {}): ToolContext {
+  const agent = opts.agent ?? makeAgent();
+  const runId = opts.runId ?? "run_1";
+  const calls = new Map((opts.calls ?? []).map((c) => [c.id, c]));
+  return {
+    agent,
+    runId,
+    ...(opts.taskId ? { taskId: opts.taskId } : {}),
+    reportCost() {},
+    lookupCall: (id) => calls.get(id),
+  };
+}
+
+export function recorded(id: string, at: Date | string, over: Partial<RecordedCall> = {}): RecordedCall {
+  return { id, toolId: "gsc_query", runId: "run_1", at: typeof at === "string" ? at : at.toISOString(), ok: true, ...over };
 }
