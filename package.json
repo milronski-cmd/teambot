@@ -8,7 +8,11 @@
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "vitest run",
-    "dev": "pnpm --filter @teambot/server dev"
+    "dev": "pnpm --filter @teambot/server dev",
+    "website:build": "node website/build.mjs",
+    "website:dev": "node website/serve.mjs",
+    "website:check": "node website/build.mjs && node website/check.mjs",
+    "website:screenshots": "node website/screenshots.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

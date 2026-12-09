@@ -1,0 +1,762 @@
+{
+  "_uitleg": "Alle teksten van de Nederlandse site. en.json heeft precies dezelfde opbouw. Inline: `code`, **vet**, *schuin*, [tekst](page:features#not-yet), [tekst](page:home@en), [tekst](repo:LICENSE), [tekst](url:releases) of [tekst](https://…). {version}, {installer}, {tag}, {repo}, {checked} en {asOf} worden ingevuld. Een object met \"if\": \"<schakelaar>\" verschijnt alleen als die schakelaar in release.json aan staat (\"!<schakelaar>\": alleen als hij uit staat).",
+  "meta": {
+    "skip": "Naar de inhoud",
+    "navLabel": "Hoofdmenu",
+    "menu": "Menu",
+    "menuLabel": "Menu",
+    "themeToLight": "Licht thema",
+    "themeToDark": "Donker thema",
+    "ogAlt": "TeamBot: je eigen team van AI-agents, op je eigen pc",
+    "langName": "Nederlands",
+    "download": "Download"
+  },
+  "footer": {
+    "tagline": "Je eigen team van AI-agents, op je eigen Windows-pc. Open source onder Apache-2.0.",
+    "noTracking": "Deze website gebruikt geen cookies, geen trackers en geen lettertypen of scripts van andere servers.",
+    "product": "Product",
+    "more": "Meer",
+    "pagesLabel": "Alle pagina's",
+    "version": "Versie {version} (alpha)",
+    "trademarks": "Claude, ChatGPT, Codex, Gemini, Grok en andere namen zijn merken van hun eigenaren en staan hier alleen om te zeggen waarmee TeamBot werkt."
+  },
+  "status": {
+    "text": [
+      { "if": "!integrated", "text": "**Alpha.** Alle onderdelen op deze site zijn gebouwd en hebben automatische tests, maar ze worden nog samengevoegd tot één engine. De schermafbeeldingen komen uit de demomodus van het dashboard, met verzonnen gegevens. [Wat nog niet kan](page:features#not-yet)" },
+      { "if": "integrated", "text": "**Alpha.** Alles op deze site is gebouwd en getest; een paar onderdelen zijn nog niet met echte accounts geprobeerd. De schermafbeeldingen komen uit de demomodus van het dashboard, met verzonnen gegevens. [Wat nog niet kan](page:features#not-yet)" }
+    ]
+  },
+  "pages": {
+    "home": { "slug": "index.html", "nav": "Home", "title": "TeamBot: je eigen team van AI-agents, op je eigen pc", "description": "Een chief of staff die werk verdeelt over AI-agents, je tegenspreekt met data en niets verandert zonder bewijs. Draait op je eigen Windows-pc; € 0 plus je eigen AI-abonnement of lokale modellen." },
+    "features": { "slug": "functies.html", "nav": "Functies", "title": "Functies", "description": "Wat TeamBot 5 kan: een chief of staff met specialisten, tegenspraak met data, wijzigingen met bewijs en meting, skills die aantoonbaar gebruikt worden, geheugen met bron en veiligheid op je eigen pc.", "kicker": "Functies", "h1": "Wat TeamBot 5 kan", "lead": "Alles op deze pagina is gebouwd en heeft automatische tests. Onderaan staat eerlijk wat nog niet kan." },
+    "compare": { "slug": "vergelijking.html", "nav": "Vergelijken", "title": "TeamBot vergeleken", "description": "TeamBot 5 naast OpenClaw, Hermes Agent, OpenMausBot, OpenBot, Grok Bot en Bloks: prijs, waar het draait, delegeren, tegenspraak, skills, wijzigen met bewijs, akkoorden, telefoon en Windows. Met bron per cel, stand december 2026.", "kicker": "Vergelijken", "h1": "TeamBot naast de rest", "lead": "Zes andere agentplatforms op negen punten, met een bron bij elke cel. Stand {asOf}, gecontroleerd op {checked}. Waar we iets niet konden vinden, staat *niet gevonden*." },
+    "switch": { "slug": "overstappen.html", "nav": "Overstappen", "title": "Overstappen", "description": "Van TeamBot 4 naar TeamBot 5, of van een ander agentplatform: wat ernaast kan draaien, wat je meeneemt en wat nog niet.", "kicker": "Overstappen", "h1": "Overstappen naar TeamBot 5", "lead": "TeamBot 5 is helemaal opnieuw gebouwd. Het draait naast TeamBot 4, zodat je in je eigen tempo overstapt." },
+    "pricing": { "slug": "prijzen.html", "nav": "Prijzen", "title": "Prijzen", "description": "TeamBot kost € 0: geen abonnement, geen account, geen cloud. Je gebruikt je eigen AI-abonnement, je eigen API-sleutels of gratis lokale modellen, met budgetten per agent.", "kicker": "Prijzen", "h1": "€ 0. Je betaalt alleen je eigen AI.", "lead": "TeamBot is open source en draait op je eigen pc. Er is geen betaalde versie en geen account." },
+    "privacy": { "slug": "privacy.html", "nav": "Veiligheid", "title": "Veiligheid en privacy", "description": "Wat op je pc blijft, wat naar je AI-aanbieder gaat, hoe sleutels en wachtwoorden bewaard worden, hoe akkoorden werken en hoe je alles stopt.", "kicker": "Veiligheid en privacy", "h1": "Jouw pc, jouw gegevens, jouw besluit", "lead": "TeamBot draait bij jou. Er is geen TeamBot-server, geen account en geen telemetrie. Dit is wat er met je gegevens gebeurt." },
+    "faq": { "slug": "vragen.html", "nav": "Vragen", "title": "Veelgestelde vragen", "description": "Antwoorden over kosten, welke AI je nodig hebt, je gegevens, TeamBot 4 ernaast, je telefoon en wat alpha betekent.", "kicker": "Vragen", "h1": "Veelgestelde vragen", "lead": "Staat je vraag er niet tussen? Kijk in de [handleiding](page:manual) of stel hem op [GitHub](url:issues)." },
+    "download": { "slug": "download.html", "nav": "Download", "title": "Download", "description": "Download TeamBot 5 voor Windows: een installer per gebruiker, zonder beheerdersrechten, naast TeamBot 4. Met SHA-256-controle.", "kicker": "Download", "h1": "TeamBot 5 voor Windows", "lead": "Eén installer, voor jou alleen, zonder beheerdersrechten. Het draait naast TeamBot 4." },
+    "manual": { "slug": "handleiding.html", "nav": "Handleiding", "title": "Handleiding", "description": "De handleiding van TeamBot 5: installeren, modellen kiezen, je team, taken en doelen, beslissingen, skills, geheugen, routines, veiligheid en je telefoon.", "kicker": "Handleiding", "h1": "Handleiding", "lead": "Hoe je TeamBot 5 installeert, instelt en gebruikt. Dezelfde tekst staat in de repository als `docs/HANDLEIDING.md`." },
+    "opensource": { "slug": "open-source.html", "nav": "Open source", "title": "Open source", "description": "TeamBot is open source onder Apache-2.0. De onderdelen, zelf bouwen, meehelpen en de code van deze website.", "kicker": "Open source", "h1": "Open source, Apache-2.0", "lead": "Alle code staat op GitHub. Je mag hem lezen, aanpassen, zelf bouwen en gebruiken, ook zakelijk." },
+    "notfound": { "slug": "404.html", "nav": "Niet gevonden", "title": "Pagina niet gevonden", "description": "Deze pagina bestaat niet (meer)." }
+  },
+  "shots": {
+    "today": { "alt": "Het dashboard van TeamBot, scherm Vandaag: wat op je wacht (drie akkoorden), welke agents bezig zijn, de kosten van vandaag en de voortgang van drie doelen.", "caption": "Het dashboard in demomodus, met verzonnen gegevens." },
+    "chat": { "alt": "Chat met de chief of staff: die raadt een ander domein aan dan je eigen idee, met zoekvolumes, en toont een beslissing met het label Spreekt je tegen en 78% zekerheid.", "caption": "De chief of staff spreekt je tegen, met zoekvolumes als bewijs." },
+    "decisions": { "alt": "Het scherm Beslissingen: voorstellen met jouw idee, het advies, de zekerheid, de tegenspraak van een criticus op een ander model en de opties.", "caption": "" },
+    "changes": { "alt": "Het tabblad Wijzigingen: per wijziging het probleem, het verwachte effect, de meting, de datum waarop gemeten wordt en een afgewezen wijziging omdat de vorige nog gemeten wordt.", "caption": "Elke wijziging met probleem, verwachting en meting. Deze werd afgewezen: de vorige wordt nog gemeten." },
+    "runs": { "alt": "Een run stap voor stap: de stappen begrijpen tot melden, Klaar als, Vereist bewijs, een deeltaak en de gebruikte skills met versie, uit de trace.", "caption": "Gebruikte skills komen uit de trace, niet uit wat de agent zelf meldt." },
+    "team": { "alt": "Het organogram van een team: de chief of staff bovenaan, daaronder specialisten voor leads, agenda, onderzoek en SEO, elk met hun status.", "caption": "" },
+    "goals": { "alt": "Doelen met meetbare cijfers, een verloop in de tijd en de agent die eigenaar is.", "caption": "" },
+    "skills": { "alt": "Skills met hun bron, slagingspercentage, aantal runs en meldingen; één skill draait proef, één staat in quarantaine.", "caption": "" },
+    "memory": { "alt": "Het geheugen: feiten met soort, bron en zekerheid, doorzoekbaar.", "caption": "" },
+    "routines": { "alt": "Routines in een weekoverzicht, met welke stil blijven als er niets is.", "caption": "" },
+    "devices": { "alt": "Instellingen, Apparaten: een koppelcode met QR-code om een telefoon te koppelen, die over een paar minuten verloopt.", "caption": "" },
+    "phone": { "alt": "Het dashboard op een telefoon: de inbox met akkoordvragen en de knoppen Goedkeuren en Afwijzen.", "caption": "" }
+  },
+  "home": {
+    "hero": {
+      "badge": "TeamBot 5 · alpha",
+      "h1": "Je eigen team van AI-agents. Op je eigen pc.",
+      "lead": "Een chief of staff verdeelt het werk over specialisten, spreekt je tegen als de data iets anders zegt en verandert niets zonder reden en bewijs. TeamBot draait op je eigen Windows-pc en kost niets; je gebruikt je eigen AI-abonnement of lokale modellen.",
+      "primary": "Download voor Windows",
+      "secondary": "Bekijk wat het kan",
+      "facts": ["Windows 10 en 11", "€ 0, open source", "Geen account, geen extra cloud", "Nederlands en Engels"]
+    },
+    "how": {
+      "kicker": "Zo werkt het",
+      "h2": "Jij zegt wat je wilt. Je team zoekt uit hoe.",
+      "lead": "Je praat met één aanspreekpunt. Dat verdeelt het werk, controleert het en meldt zich alleen als jij nodig bent.",
+      "steps": [
+        { "t": "Je vraagt iets of stelt een doel", "d": "In de chat, met Ctrl+K of via Telegram. Een doel krijgt een cijfer dat je kunt meten, zoals 50 leads per maand." },
+        { "t": "De chief of staff verdeelt het werk", "d": "Begrijpen, uitzoeken, plannen, verdelen. Elke taak krijgt één eigenaar, een *klaar als* en het bewijs dat erbij hoort." },
+        { "t": "Je krijgt resultaat, of één vraag", "d": "Werk wordt gecontroleerd voordat het klaar heet. Je hoort alleen iets als er een besluit of akkoord van jou nodig is." }
+      ]
+    },
+    "pillars": [
+      {
+        "id": "delegate",
+        "icon": "org",
+        "kicker": "Chief of staff",
+        "h2": "Eén aanspreekpunt dat het werk verdeelt",
+        "lead": "Je chief of staff zet elke vraag om in taken voor de juiste specialist, en houdt bij dat het af komt.",
+        "points": ["Eén eigenaar per taak, met deeltaken. Twee agents doen nooit hetzelfde werk.", "Klaar is pas klaar als het bewijs er is. Anders volgt één herkansing, en anders zie je waarom het *deels* lukte.", "Loopt een agent vast, dan probeert die het opnieuw, anders, vraagt een collega, en pas daarna jou."],
+        "shot": "team",
+        "link": { "text": "Meer over je team", "href": "page:features#team" }
+      },
+      {
+        "id": "contradict",
+        "icon": "debate",
+        "kicker": "Tegenspraak",
+        "h2": "Spreekt je tegen, met data",
+        "lead": "Een team dat altijd ja zegt, helpt je niet. Bij belangrijke beslissingen kijkt een criticus op een model van een andere aanbieder mee.",
+        "points": ["Is jouw idee zwakker dan het alternatief, dan staat er **Spreekt je tegen**, met de cijfers erbij.", "De criticus vraagt ook altijd: is niets doen beter?", "Jij beslist. Een afwijkende mening blijft zichtbaar."],
+        "shot": "chat",
+        "link": { "text": "Hoe de beslis-raad werkt", "href": "page:features#council" }
+      },
+      {
+        "id": "calm",
+        "icon": "gauge",
+        "kicker": "Slim, niet druk",
+        "h2": "Niets veranderen zonder reden en bewijs",
+        "lead": "Agents die steeds iets aanpassen, maken je sites en campagnes onrustig. TeamBot verandert alleen iets als er een reden is, en meet daarna of het hielp.",
+        "points": ["Elke wijziging begint met het probleem, het bewijs en het verwachte effect.", "Een afkoelperiode per soort wijziging: wat net is aangepast, blijft even met rust.", "Na de meetperiode: beter blijft, slechter gaat terug. De les gaat het geheugen in."],
+        "shot": "changes",
+        "link": { "text": "Wijzigen met bewijs", "href": "page:features#changes" }
+      },
+      {
+        "id": "skills",
+        "icon": "verified",
+        "kicker": "Skills",
+        "h2": "Skills die aantoonbaar gebruikt worden",
+        "lead": "Een skill die een agent vergeet te laden, is niets waard. TeamBot dwingt verplichte skills af en meet of ze werken.",
+        "points": ["Verplichte skills worden geladen vóór de eerste modelaanroep. Zonder die skill begint de taak niet.", "Welke skills gebruikt zijn, komt uit de trace van de run.", "Een nieuwe versie draait eerst proef op de helft van de runs, en gaat bij een terugval vanzelf terug."],
+        "shot": "runs",
+        "link": { "text": "Meer over skills", "href": "page:features#skills" }
+      }
+    ],
+    "local": {
+      "kicker": "Lokaal",
+      "h2": "Op je eigen pc. Geen extra cloud.",
+      "lead": "TeamBot is geen dienst waar je op inlogt. Het is een programma op je eigen Windows-pc.",
+      "cards": [
+        { "icon": "monitor", "t": "Draait bij jou", "d": "Een achtergronddienst die meestart als je inlogt. Venster dicht? Je agents werken door. Je gegevens staan in één map op je pc." },
+        { "icon": "euro", "t": "€ 0 plus je eigen AI", "d": "TeamBot kost niets. Je gebruikt je eigen abonnement via Claude Code of Codex, je eigen API-sleutels, of gratis modellen op je eigen pc." },
+        { "icon": "cpu", "t": "Jij kiest het model", "d": "Per soort werk een model, met reserves. Belangrijk werk pauzeert liever dan dat het op een zwakker model doorgaat." }
+      ]
+    },
+    "safety": {
+      "kicker": "Veiligheid",
+      "h2": "Jij houdt de controle",
+      "lead": "Agents mogen alleen wat jij toestaat. Alles wat ze doen, staat in een logboek.",
+      "cards": [
+        { "icon": "shield", "t": "Akkoord vooraf", "d": "Per soort actie: mag, vraagt eerst of nooit. Geld uitgeven en publiceren vragen standaard eerst." },
+        { "icon": "lock", "t": "Een kluis voor geheimen", "d": "Sleutels en wachtwoorden versleuteld op je pc, beschermd door Windows. Agents zien ze nooit." },
+        { "icon": "power", "t": "Noodstop", "d": "Ctrl+Alt+Pause of **Alle agents stoppen** in het systeemvak stopt elke agent. Bedient een agent je pc, dan zie je een rode balk." },
+        { "icon": "runs", "t": "Een eerlijk logboek", "d": "Elke regel verwijst naar de vorige. Wie er stiekem iets in verandert, valt op." }
+      ],
+      "more": "Meer over veiligheid en privacy"
+    },
+    "phone": {
+      "kicker": "Telefoon",
+      "h2": "Onderweg akkoord geven",
+      "lead": "Je team meldt zich alleen als het iets van je nodig heeft. Zit je achter je pc, dan op je pc; ben je weg, dan op je telefoon.",
+      "points": ["Telegram: chatten met je chief of staff en akkoord geven met één knop.", "Pushmeldingen naar de iPhone-app en via Web Push. Koppelen met een QR-code.", "Stille uren, en een dagelijkse samenvatting in plaats van een stroom meldingen."],
+      "note": [
+        { "if": "!iphone", "text": "De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5. Er is geen Android-app." },
+        { "if": "iphone", "text": "De iPhone-app staat op TestFlight. Er is geen Android-app." }
+      ]
+    },
+    "notyet": {
+      "h2": "Eerlijk: wat nog niet kan",
+      "lead": "TeamBot 5 is een alpha. Dit zijn de belangrijkste dingen die nog ontbreken.",
+      "items": [
+        { "if": "!integrated", "text": "De onderdelen worden nog samengevoegd tot één engine. Tot dan doen veel schermen in de geïnstalleerde app nog niets." },
+        { "if": "!iphone", "text": "De iPhone-app praat nog met TeamBot 4. Er is geen Android-app." },
+        "WhatsApp, Discord, Slack en Signal zijn er nog niet; Telegram en e-mail wel.",
+        "Doelen, cijfers en routines maken of bewerken kan nog niet in het dashboard.",
+        "De installer is niet ondertekend en werkt nog niet vanzelf bij. Alleen voor Windows."
+      ],
+      "more": "De volledige lijst"
+    },
+    "final": {
+      "h2": "Probeer de alpha",
+      "lead": "Installeer naast wat je al hebt, kijk rond in het dashboard en lees wat er nog komt.",
+      "primary": "Download voor Windows",
+      "secondary": "Lees de handleiding"
+    }
+  },
+  "features": {
+    "tocLabel": "Op deze pagina",
+    "manualLink": "In de handleiding",
+    "sections": [
+      {
+        "id": "team",
+        "icon": "org",
+        "nav": "Je team",
+        "h2": "Een team met een chief of staff",
+        "lead": "Je praat met één chief of staff. Die zet elke vraag om in taken voor de juiste specialist en zorgt dat het af komt.",
+        "points": [
+          "Elke taak volgt dezelfde stappen: begrijpen, uitzoeken, plannen, verdelen, controleren, melden.",
+          "Eén eigenaar per taak, met deeltaken. Twee agents doen nooit tegelijk hetzelfde werk.",
+          "Elke taak heeft een **klaar als** en het **bewijs** dat erbij hoort. Ontbreekt dat, dan volgt één herkansing; lukt het dan nog niet, dan heet de taak *deels* en zie je waarom.",
+          "Loopt een agent vast: eerst opnieuw, dan een andere aanpak, dan een collega vragen, en pas daarna jou.",
+          "*Niets nodig* is een goede uitkomst. Een taak die niets hoeft te doen, doet niets.",
+          "Begin met sjablonen (SEO, leads, content, agenda, inbox, onderzoek, financiën, developer) of beschrijf in een paar zinnen wat een agent moet doen. Je controleert het voorstel voordat het wordt opgeslagen.",
+          "Per agent een zelfstandigheid van 0 (alleen advies) tot 3 (zelfstandig binnen het budget), wat hij mag, en een budget per dag.",
+          "Doelen met meetbare cijfers. Een doelcontrole die op schema ligt, kost geen modelaanroep."
+        ],
+        "shot": "team",
+        "manual": "je-team-agents-en-de-chief-of-staff"
+      },
+      {
+        "id": "council",
+        "icon": "debate",
+        "nav": "Tegenspraak",
+        "h2": "Tegenspraak met data",
+        "lead": "Bij beslissingen over geld, reputatie, strategie, iets openbaars of iets wat niet terug kan, gaat een voorstel eerst langs een beslis-raad.",
+        "points": [
+          "Geen advies zonder bewijs: de raad controleert in de code of er data onder een voorstel ligt.",
+          "De criticus draait op een model van een **andere aanbieder** dan de agent die het voorstel deed. Is dat niet mogelijk, dan krijg je een waarschuwing en beslis je zelf.",
+          "De criticus kijkt naar aannames, ontbrekende data en de vraag: **is niets doen beter?**",
+          "Is jouw idee zwakker dan het alternatief, dan staat er **Spreekt je tegen**, met jouw idee, het advies, de zekerheid en de opties naast elkaar.",
+          "Een afwijkende mening blijft zichtbaar. Jij neemt het besluit."
+        ],
+        "shot": "decisions",
+        "manual": "beslissingen-en-tegenspraak"
+      },
+      {
+        "id": "changes",
+        "icon": "gauge",
+        "nav": "Slim, niet druk",
+        "h2": "Wijzigen met reden, bewijs en meting",
+        "lead": "TeamBot verandert alleen iets aan je sites, advertenties, prijzen of instellingen als er een reden is, en kijkt daarna of het hielp.",
+        "points": [
+          "Elke wijziging begint met het probleem, het bewijs, het verwachte effect en een plan om terug te draaien.",
+          "Een criticus van een andere aanbieder toetst of de wijziging nodig is.",
+          "Per soort wijziging een afkoelperiode: een paginatitel die net is aangepast, blijft met rust tot hij gemeten is.",
+          "Na de meetperiode wordt gemeten. Beter: behouden. Geen effect of slechter: terugdraaien. De les gaat het geheugen in.",
+          "Routines die niets vinden, blijven stil. Je krijgt een samenvatting, geen stroom meldingen."
+        ],
+        "shot": "changes",
+        "manual": "wijzigingen-slim-niet-druk"
+      },
+      {
+        "id": "skills",
+        "icon": "verified",
+        "nav": "Skills",
+        "h2": "Skills die aantoonbaar gebruikt worden",
+        "lead": "Een skill is een map met een `SKILL.md` (het Agent Skills-formaat). TeamBot houdt bij of een skill echt geladen is, en hoe goed hij werkt.",
+        "points": [
+          "Een skill kan **verplicht** zijn voor een soort taak. De engine laadt hem dan vóór de eerste modelaanroep; zonder die skill begint de taak niet.",
+          "Welke skills gebruikt zijn, komt uit de trace van de run, niet uit wat de agent zelf meldt.",
+          "Per skill en per versie: hoe vaak geladen, hoe vaak gelukt, en meldingen van agents.",
+          "Een nieuwe versie draait eerst mee op de helft van de runs. Is hij even goed of beter, dan wordt hij de vaste versie; bij een terugval gaat hij vanzelf terug.",
+          "Vastgezette skills verandert niemand. Elke versie blijft bewaard, met verschil en terugzetten.",
+          "Installeren vanaf GitHub (vast op één commit), een adres of een bestand. Elke skill wordt eerst gescand op gevaarlijke opdrachten, datalekken en prompt-injectie.",
+          "Vier ingebouwde skills: SEO-audit, zoekwoordonderzoek, domeinkeuze en weekrapport."
+        ],
+        "shot": "skills",
+        "manual": "skills"
+      },
+      {
+        "id": "memory",
+        "icon": "book",
+        "nav": "Geheugen",
+        "h2": "Geheugen met bronvermelding",
+        "lead": "Wat je team over jou en je bedrijf weet, staat op je eigen pc, met bij elk feit de bron, de datum en hoe zeker het is. Je profiel en het kerngeheugen zijn gewone Markdown-bestanden die je zelf kunt aanpassen.",
+        "points": [
+          "Zoeken op woorden en op betekenis, in het Nederlands en het Engels, met een klein model op je eigen pc.",
+          "Bij elk feit de vraag **waarom weet ik dit?**, met de bron.",
+          "Elke wijziging staat in een logboek en kan ongedaan worden gemaakt, ook een hele nacht in één keer.",
+          "Vergeten is echt verwijderen, en het wordt niet opnieuw geleerd.",
+          "'s Nachts ruimt het geheugen op: dubbele feiten samenvoegen, nieuwer wint, oude dingen na 180 dagen laten vervagen.",
+          "Correcties van jou worden lessen voor de volgende keer."
+        ],
+        "shot": "memory",
+        "manual": "geheugen"
+      },
+      {
+        "id": "routines",
+        "icon": "clock",
+        "nav": "Routines",
+        "h2": "Routines die stil blijven als er niets is",
+        "lead": "Werk dat vanzelf moet gebeuren: op een vaste tijd, bij een gebeurtenis of als een doel achterloopt.",
+        "points": [
+          "Triggers: tijdschema, interval, eenmalig, doelcontrole, webhook, nieuw bericht in een feed, een pagina die verandert, e-mail of een nieuw bestand in een map.",
+          "Een wachtrij die een herstart overleeft. Gemist omdat de pc uit stond? Kies per routine: overslaan, één keer inhalen of alles inhalen.",
+          "Als je wilt, wekt TeamBot je pc uit de slaapstand voor een routine.",
+          "Niets gevonden? Dan alleen een regel in de samenvatting."
+        ],
+        "shot": "routines",
+        "manual": "routines-en-automatisch-werk"
+      },
+      {
+        "id": "computer",
+        "icon": "globe",
+        "nav": "Browser en pc",
+        "h2": "Een eigen browser per agent",
+        "lead": "Agents werken in hun eigen browserprofiel (Edge of Chrome), los van het jouwe.",
+        "points": [
+          "Eén keer inloggen in een afgeschermde browser; agents die het mogen, gebruiken die sessie. Wachtwoorden ziet geen agent.",
+          "Google-diensten alleen via OAuth, nooit via gekopieerde cookies.",
+          "Eén agent tegelijk per login die schrijft, zodat ze elkaar niet in de weg zitten.",
+          "Live meekijken met wat een agent in zijn browser doet.",
+          "Je eigen pc laten bedienen kan per agent: geen, alleen kijken, bedienen na akkoord of volledig. Altijd één agent tegelijk, alleen als jij niets doet, met een rode balk en een Stop-knop."
+        ],
+        "manual": "browser-logins-en-je-pc"
+      },
+      {
+        "id": "knowledge",
+        "icon": "rss",
+        "nav": "Kennis",
+        "h2": "Bijleren uit bronnen die jij kiest",
+        "lead": "Je team volgt bronnen over je vak en leert van zijn eigen werk, zonder zichzelf steeds om te gooien.",
+        "points": [
+          "Bronnen volgen: RSS, fora, nieuwsbrieven, Reddit, GitHub, Hacker News, webpagina's, Google-updates en YouTube (titels en beschrijvingen).",
+          "Elk stuk kennis krijgt een label: officieel, community, niet geverifieerd of eigen resultaat.",
+          "Na een taak kijkt een agent terug: hooguit drie leervoorstellen, elk met een citaat uit het werk. Een lege lijst is normaal.",
+          "Stuur een link door, en je team beoordeelt of er iets in zit."
+        ],
+        "manual": "kennis-en-bijleren"
+      },
+      {
+        "id": "models",
+        "icon": "cpu",
+        "nav": "Modellen",
+        "h2": "Jij kiest de modellen",
+        "lead": "TeamBot werkt met je eigen abonnement, je eigen API-sleutels of modellen op je eigen pc.",
+        "points": [
+          "Je abonnement via Claude Code of Codex, met je eigen login; andere agents via ACP, zoals Gemini CLI.",
+          "API's: Anthropic, OpenAI, Google, xAI, OpenRouter en elke dienst die OpenAI-compatibel is.",
+          "Op je eigen pc: Ollama, LM Studio en llama.cpp.",
+          "Per soort werk een model (plannen, uitvoeren, tegenspraak, eenvoudig werk, lokaal, zoekindex), met reserves.",
+          "Belangrijk werk pauzeert liever dan dat het op een zwakker model doorgaat. Achtergrondwerk leent nooit het dure model.",
+          "Kosten per run uit een meegeleverde prijstabel. Budgetten per agent, team, dag en maand; bij de grens pauzeert het werk."
+        ],
+        "manual": "modellen-kiezen"
+      },
+      {
+        "id": "safety",
+        "icon": "shield",
+        "nav": "Veiligheid",
+        "h2": "Veilig zonder gedoe",
+        "lead": "Eén poort beslist over elke actie van elke agent. Weigeren wint altijd.",
+        "points": [
+          "Per soort actie (lezen, wijzigen, publiceren, geld uitgeven, mensen berichten, systeem aanpassen): mag, vraagt eerst of nooit.",
+          "Akkoord geven voor deze keer, voor deze hele taak of altijd voor deze agent. Een akkoordvraag verloopt na 24 uur.",
+          "De regel van twee: heeft een taak onbetrouwbare invoer gelezen én gevoelige gegevens gezien, dan vraagt elke actie naar buiten om akkoord.",
+          "Een kluis: sleutels en wachtwoorden versleuteld (AES-256-GCM), de hoofdsleutel beschermd door Windows. Agents zien geen geheimen, en hun uitvoer wordt erop nagekeken.",
+          "Een logboek met een hash-keten: elke regel verwijst naar de vorige. Controleren kan in Instellingen › Beveiliging.",
+          "Noodstop: Ctrl+Alt+Pause of **Alle agents stoppen** in het systeemvak."
+        ],
+        "manual": "akkoorden-en-veiligheid"
+      },
+      {
+        "id": "phone",
+        "icon": "phone",
+        "nav": "Telefoon",
+        "h2": "Telefoon en kanalen",
+        "lead": "Meldingen alleen als het nuttig is, en akkoord geven waar je ook bent.",
+        "points": [
+          "Telegram: chatten met je chief of staff en akkoord geven met knoppen. Spraakberichten en foto's gaan mee als bijlage.",
+          "E-mail als kanaal, alleen van afzenders die DMARC halen. Akkoord geven per mail kan bewust niet.",
+          "Wie TeamBot niet kent, moet eerst koppelen. Berichten van onbekenden worden niet doorgegeven.",
+          "Een telefoon koppelen met een code of QR-code, 5 minuten geldig. Pushmeldingen naar de iPhone-app en via Web Push.",
+          "Zit je achter de pc, dan alleen een melding op de pc; ben je weg, dan op je telefoon. Stille uren en een dagelijkse samenvatting."
+        ],
+        "shot": "devices",
+        "manual": "je-telefoon-en-kanalen"
+      },
+      {
+        "id": "app",
+        "icon": "layout",
+        "nav": "App en dashboard",
+        "h2": "De app en het dashboard",
+        "lead": "Een Windows-app met een achtergronddienst, en een dashboard dat laat zien wat je team doet.",
+        "points": [
+          "Een achtergronddienst die meestart als je inlogt, zonder beheerdersrechten. Venster dicht? Je agents werken door.",
+          "Het systeemvak met een statuslampje, **Alle agents stoppen** en **Engine opnieuw starten**. Windows-meldingen alleen als iets op jou wacht.",
+          "Schermen: Vandaag, Chat, Inbox, Team, Doelen, Runs, Beslissingen, Skills & kennis, Geheugen, Routines, Logins en Instellingen.",
+          "Elke run terugkijken, stap voor stap: model, skills, tools, akkoorden en bewijs.",
+          "Ctrl+K om iets te vragen, een taak te starten of ergens heen te gaan. Nederlands en Engels, licht en donker, ook op een smal scherm.",
+          "Koppelingen via MCP (stdio, HTTP, SSE, met OAuth). Bestaande servers uit Claude Code, Claude Desktop en Cursor kun je importeren; ze staan eerst uit."
+        ],
+        "shot": "goals",
+        "manual": "het-dashboard"
+      },
+      {
+        "id": "evals",
+        "icon": "flask",
+        "nav": "Getest",
+        "h2": "Getest op gedrag, niet alleen op code",
+        "lead": "Naast de gewone tests is er een meetset die kijkt of het team zich gedraagt zoals hier beloofd.",
+        "points": [
+          "33 scenario's in vijf families: tegenspreken, niets doen, skills gebruiken, delegeren en geheugen, in het Nederlands en het Engels.",
+          "Elke familie heeft een drempel die gehaald moet worden.",
+          "Nu draaien ze met vaste, ingespeelde antwoorden; een meting met echte modellen volgt."
+        ]
+      }
+    ],
+    "notyet": {
+      "nav": "Wat nog niet kan",
+      "h2": "Wat nog niet kan",
+      "lead": "Eerlijk en concreet, voor versie {version}.",
+      "items": [
+        { "if": "!integrated", "t": "Eén engine", "d": "De onderdelen zijn gebouwd en getest, maar in de geïnstalleerde app nog niet allemaal aan elkaar gekoppeld. Tot dan laten veel schermen zien dat het onderdeel nog niet beschikbaar is." },
+        { "t": "Telefoon", "d": "De iPhone-app (TestFlight) wordt aangepast aan TeamBot 5. Er is geen Android-app. Verbinden van buiten je eigen netwerk (een tunnel) is nog niet gebouwd." },
+        { "t": "Kanalen", "d": "WhatsApp, Discord, Slack en Signal zijn er nog niet. Telegram en e-mail koppelen kan nog niet vanuit het dashboard. Spraakberichten worden nog niet uitgeschreven." },
+        { "t": "Dashboard", "d": "Doelen, cijfers en routines maken of bewerken kan nog niet in het dashboard (routines alleen aan en uit). Welk model voor welk werk zie je wel, maar kies je nog niet in het dashboard. Ingrijpen in een lopende taak en een scherm voor computers ontbreken nog." },
+        { "t": "Browser en pc", "d": "Meekijken kan, overnemen nog niet. Wachtwoorden en 2FA laten invullen kan niet. Containers (Podman of Docker) en het bedienen van je pc zijn nog niet op een echte pc getest." },
+        { "t": "CLI's en modellen", "d": "De koppelingen met Claude Code, Codex en andere CLI's zijn nog niet met de echte programma's getest. De meetset draait nog niet met echte modellen." },
+        { "t": "Skills", "d": "Installeren uit skills.sh, ClawHub of LobeHub en uit een zip-bestand kan nog niet." },
+        { "t": "Team", "d": "Een ideeënlijst met eigen initiatief, teamgeheugen, teammappen, een teambudget en een versiegeschiedenis van agents ontbreken nog." },
+        { "t": "MCP", "d": "MCP Apps en de resources en prompts van MCP-servers worden nog niet ondersteund." },
+        { "t": "Installatie", "d": "De installer is niet ondertekend (Windows zegt *onbekende uitgever*) en werkt nog niet vanzelf bij. Alleen voor Windows." },
+        { "t": "Overstappen", "d": "Je gegevens uit TeamBot 4 importeren komt later." }
+      ]
+    }
+  },
+  "compare": {
+    "topic": "Onderwerp",
+    "caption": "TeamBot 5 vergeleken met zes andere agentplatforms, stand {asOf}",
+    "legend": { "yes": "Ja", "partial": "Deels", "no": "Nee of niet gevonden", "info": "Anders" },
+    "sourceLabel": "Bron",
+    "tableTitle": "Negen punten, zeven producten",
+    "tableLead": "Een vinkje betekent dat de maker het zelf openbaar beschrijft. De cijfers verwijzen naar de bronnen onderaan.",
+    "scrollHint": "Schuif de tabel opzij om alle producten te zien.",
+    "rows": {
+      "price": "Prijs en licentie",
+      "where": "Waar het draait",
+      "delegate": "Chief of staff die werk verdeelt",
+      "contradict": "Spreekt je tegen, met data",
+      "skills": "Skills aantoonbaar gebruikt",
+      "calm": "Alleen wijzigen met bewijs, meten en terugdraaien",
+      "approvals": "Akkoord vooraf",
+      "phone": "Telefoon",
+      "windows": "Windows"
+    },
+    "cells": {
+      "price": {
+        "teambot": "€ 0, Apache-2.0. Geen betaalde versie.",
+        "openclaw": "Gratis, MIT. Een stichting, zonder betaalde versie.",
+        "hermes": "Gratis, MIT. Betaalde hosting (Hermes Cloud) kan erbij.",
+        "openmausbot": "Gratis, Apache-2.0 (behalve de map enterprise). Optionele cloud vanaf $ 15 per maand.",
+        "openbot": "PolyForm Noncommercial: zakelijk gebruik is betaald (Starter, Team).",
+        "grokbot": "Gesloten. Zit in X Premium ($ 30), Super ($ 100) of Ultra ($ 200) per maand.",
+        "bloks": "FSL-1.1-MIT. Betaalde extra's: Bloks Cloud, Team en AI."
+      },
+      "where": {
+        "teambot": "Op je eigen Windows-pc, als achtergronddienst.",
+        "openclaw": "Op je eigen machine (een gateway-dienst), elk besturingssysteem.",
+        "hermes": "Op je eigen machine of server; ook als Hermes Cloud.",
+        "openmausbot": "Desktop-app met de engine erin; cloud optioneel.",
+        "openbot": "Desktop-app; betaald ook als server.",
+        "grokbot": "In de cloud: één virtuele machine per gebruiker, die al je bots delen.",
+        "bloks": "Desktop-app, lokaal, met gewone bestanden."
+      },
+      "delegate": {
+        "teambot": "Ja: één eigenaar per taak, controle tegen *klaar als* en bewijs.",
+        "openclaw": "Ja: teamvoorbeeld met coördinator, onderzoeker, schrijver en reviewer.",
+        "hermes": "Ja: subagents en een Kanban-bord met orkestrerende agents.",
+        "openmausbot": "Ja: Chief of Staff met een opdrachtboom die een herstart overleeft.",
+        "openbot": "Ja: delegeren op vaardigheid, met een eigenaar en deeltaken.",
+        "grokbot": "Ja: de hoofdbot werkt als chief of staff.",
+        "bloks": "Ja: kamers met een lead die als laatste spreekt."
+      },
+      "contradict": {
+        "teambot": "Ja: een criticus op een andere aanbieder, met *is niets doen beter?* en het label *Spreekt je tegen*.",
+        "openclaw": "Een reviewer-rol in het team; tegenspraak op jouw idee met data niet gevonden.",
+        "hermes": "Een reviewbaan op het Kanban-bord; tegenspraak op jouw idee niet gevonden.",
+        "openmausbot": "Niet gevonden.",
+        "openbot": "Niet gevonden.",
+        "grokbot": "Een onafhankelijk model keurt riskante acties (Auto Review), niet jouw ideeën.",
+        "bloks": "De lead beoordeelt als laatste; een ander model of eis van data niet gevonden."
+      },
+      "skills": {
+        "teambot": "Verplichte skills laden vóór de eerste modelaanroep; gebruik uit de trace; succes per versie.",
+        "openclaw": "Skills met voorwaarden (gating); bewijs van gebruik niet gevonden.",
+        "hermes": "Gebruik per skill bijgehouden; een curator met logboek.",
+        "openmausbot": "Skills worden geladen als ze nodig zijn; de bibliotheek telt het gebruik.",
+        "openbot": "Telemetrie per skill.",
+        "grokbot": "Niet gevonden.",
+        "bloks": "Gebruik per skill, ook hoe vaak het direct daarna gecorrigeerd werd."
+      },
+      "calm": {
+        "teambot": "Bewijs, afkoelperiode, toets op noodzaak, meting, en terugdraaien als het niet hielp.",
+        "openclaw": "Leren met het label *Learned* en ongedaan maken; meting of afkoelperiode niet gevonden.",
+        "hermes": "Terugdraaien per wijziging, maar de review verwacht na bijna elke sessie een skill-update.",
+        "openmausbot": "Niet gevonden.",
+        "openbot": "Niet gevonden.",
+        "grokbot": "Niet gevonden; *Stop now* draait niets terug.",
+        "bloks": "Versies, een geheugenlogboek en bestanden terugzetten; meting niet gevonden."
+      },
+      "approvals": {
+        "teambot": "Per soort actie: mag, vraagt eerst of nooit. De regel van twee vraagt altijd.",
+        "openclaw": "Instelbaar, van weigeren tot volledig; de gateway vraagt standaard niets.",
+        "hermes": "Akkoordvragen, met een slimme modus waarin een hulpmodel beslist.",
+        "openmausbot": "Akkoordkaarten; het standaardniveau is volledige toegang.",
+        "openbot": "Akkoordkaarten.",
+        "grokbot": "Akkoordkaarten en Auto Review.",
+        "bloks": "Instelbare akkoordmodi."
+      },
+      "phone": {
+        "teambot": "Telegram en pushmeldingen; de iPhone-app wordt aangepast. Geen Android-app.",
+        "openclaw": "iOS-app met Apple Watch, en een Android-app.",
+        "hermes": "Via de webapp; eigen apps niet gevonden.",
+        "openmausbot": "iOS- en Android-app.",
+        "openbot": "iOS- en Android-app.",
+        "grokbot": "iOS- en Android-app.",
+        "bloks": "iPhone-, Apple Watch- en Android-app (gesloten bron)."
+      },
+      "windows": {
+        "teambot": "Gemaakt voor Windows; installer per gebruiker, zonder beheerdersrechten. Nog niet ondertekend.",
+        "openclaw": "Werkt, maar ruim 1.400 issues hebben *windows* in de titel.",
+        "hermes": "Windows 10 en 11 worden ondersteund.",
+        "openmausbot": "Desktop-app voor Windows, macOS en Linux.",
+        "openbot": "Ondertekende installers voor Windows, macOS en Linux.",
+        "grokbot": "Draait in de cloud; je gebruikt de app of de website.",
+        "bloks": "Windows-app, ook in het systeemvak."
+      }
+    },
+    "notesHead": {
+      "kicker": "Wat opvalt",
+      "h2": "Waar TeamBot anders is, en waar anderen verder zijn",
+      "lead": "Eerlijk in beide richtingen. TeamBot 5 is een alpha; de meeste andere producten hebben al veel gebruikers."
+    },
+    "notes": [
+      { "t": "Nergens anders gevonden", "d": ["Een criticus op een model van een **andere aanbieder** die jouw idee met data tegenspreekt, verplichte skills die vóór een taak worden afgedwongen, en een wijzigingslogboek met afkoelperiode, meting en terugdraaien.", "Andere producten hebben wel een reviewer-rol of een model dat riskante acties keurt. Dat staat in de tabel."] },
+      { "t": "Waar anderen verder zijn", "d": ["Telefoon-apps die al werken, ook voor Android. Meer kanalen, zoals WhatsApp en Discord. macOS en Linux. Ondertekende installers en automatische updates. En vooral: ze worden al door veel mensen gebruikt."] },
+      { "t": "Waar TeamBot voor kiest", "d": ["Liever een team dat weinig doet en het goed doet, dan een team dat steeds iets verandert. Alles lokaal, zonder account of eigen cloud. En gemaakt voor Windows, niet erbij."] }
+    ],
+    "sourcesTitle": "Bronnen",
+    "sourcesLead": "Pagina's van de makers zelf, gelezen tot {checked}. TeamBot-bronnen wijzen naar de code bij versie {version}. Klopt er iets niet meer? Meld het op [GitHub](url:issues)."
+  },
+  "switch": {
+    "tb4": {
+      "kicker": "Van TeamBot 4",
+      "h2": "TeamBot 4 en 5 naast elkaar",
+      "lead": "TeamBot 5 is een nieuwe app met een eigen map, een eigen snelkoppeling en een eigen gegevensmap. TeamBot 4 blijft gewoon werken.",
+      "what": "Wat",
+      "rows": [
+        ["Snelkoppeling", "TeamBot", "TeamBot 5"],
+        ["Programmamap", "`%LOCALAPPDATA%\\Programs\\teambot`", "`%LOCALAPPDATA%\\Programs\\teambot-5`"],
+        ["Gegevens", "`%APPDATA%\\TeamBot`", "`%USERPROFILE%\\.teambot`"],
+        ["Bijwerken", "Vanzelf", "Nieuwe installer downloaden"],
+        ["Bots of agents", "Bots met teams", "Agents met een chief of staff"]
+      ],
+      "after": ["De twee delen niets: geen gegevens, geen poort, geen instellingen. Je kunt TeamBot 5 dus proberen zonder risico voor TeamBot 4, en het later weer verwijderen."]
+    },
+    "bring": {
+      "h2": "Wat je meeneemt",
+      "lead": "Een automatische import van TeamBot 4 komt later. Dit kun je nu al meenemen.",
+      "cards": [
+        { "icon": "plug", "t": "MCP-servers", "d": "TeamBot 5 leest je bestaande MCP-servers uit Claude Code (`~/.claude.json`), Claude Desktop en Cursor. Ze komen binnen als *uit*; jij zet ze aan." },
+        { "icon": "verified", "t": "Skills", "d": "Skills in het Agent Skills-formaat (een map met `SKILL.md`) installeer je vanaf GitHub, een adres of een bestand. Elke skill wordt eerst gescand." },
+        { "icon": "book", "t": "Wat je team moet weten", "d": "Vertel je chief of staff in de chat wat belangrijk is. Het geheugen bewaart het met jou als bron. Je profiel kun je ook zelf aanpassen in `USER.md`." }
+      ]
+    },
+    "others": {
+      "h2": "Van een ander platform",
+      "lead": "Kom je van OpenClaw, Hermes Agent of een ander platform? Dit helpt.",
+      "points": [
+        "Skills in het Agent Skills-formaat (`SKILL.md`) kun je installeren; elke skill wordt eerst gescand op gevaarlijke opdrachten.",
+        "Gebruik je Claude Code of Codex al met een abonnement? TeamBot gebruikt dezelfde login, zonder extra sleutel.",
+        "Lokale modellen uit Ollama, LM Studio of llama.cpp werken meteen.",
+        "Draai het eerst naast wat je hebt. Vergelijk, en stap pas over als het voor jou beter werkt."
+      ]
+    }
+  },
+  "pricing": {
+    "price": {
+      "h2": "Wat TeamBot kost",
+      "text": ["Niets. Geen abonnement, geen account, geen proefperiode, geen betaalde versie met extra functies. TeamBot is open source onder Apache-2.0 en draait op je eigen pc.", "Wat je wel betaalt, betaal je rechtstreeks aan je AI-aanbieder, en alleen als je geen gratis of lokaal model gebruikt."],
+      "amount": "€ 0",
+      "per": "voor altijd, voor iedereen, ook zakelijk",
+      "points": ["Alle functies", "Zoveel agents als je pc aankan", "Geen account, geen cloud"],
+      "cta": "Download voor Windows"
+    },
+    "ai": {
+      "kicker": "Je eigen AI",
+      "h2": "Drie manieren om je modellen te betalen",
+      "lead": "Je kunt ze mengen: een duur model voor plannen, een goedkoop of lokaal model voor eenvoudig werk.",
+      "cards": [
+        { "icon": "key", "t": "Je abonnement", "d": "Heb je Claude Code of Codex met een abonnement, dan gebruikt TeamBot die login. Het telt mee in de limieten van je abonnement." },
+        { "icon": "euro", "t": "Een API-sleutel", "d": "Betalen per gebruik bij Anthropic, OpenAI, Google, xAI, OpenRouter of een andere aanbieder. TeamBot rekent de kosten per run uit en houdt je budget bij." },
+        { "icon": "monitor", "t": "Lokaal en gratis", "d": "Ollama, LM Studio of llama.cpp op je eigen pc. Kost niets behalve stroom, en er gaat niets naar buiten. Je hebt wel een snelle pc nodig." }
+      ]
+    },
+    "control": {
+      "h2": "Geen verrassingen",
+      "lead": "Kosten zijn zichtbaar en hebben een grens.",
+      "points": [
+        "Budgetten per agent, per team, per dag en per maand. Bij de grens pauzeert het werk, en je krijgt een melding.",
+        "Uitgaven die geld kosten buiten je AI (een dienst, een domeinnaam, een advertentie) vragen standaard eerst je akkoord.",
+        "Achtergrondwerk gebruikt nooit het dure model.",
+        "Het dashboard toont de kosten van vandaag, per agent en per run."
+      ]
+    },
+    "faq": {
+      "h2": "Vragen over geld",
+      "items": [
+        { "q": "Komt er later een betaalde versie?", "a": ["Er is geen plan voor een betaalde versie. De licentie (Apache-2.0) blijft gelden voor elke versie die al uit is."] },
+        { "q": "Wat kost een gemiddelde dag?", "a": ["Dat hangt af van je modellen en hoeveel werk je geeft. Met lokale modellen niets; met een abonnement niets extra binnen je limieten; met API-sleutels zie je het per run in het dashboard. Zet een dagbudget, dan weet je het maximum vooraf."] },
+        { "q": "Heb ik een abonnement nodig?", "a": ["Nee. Lokale modellen werken zonder abonnement. Voor plannen en tegenspraak werkt een sterk model wel beter, en voor de criticus is een tweede aanbieder nodig."] }
+      ]
+    }
+  },
+  "privacy": {
+    "sections": [
+      { "id": "local", "icon": "monitor", "h2": "Wat op je pc blijft", "text": ["Alles wat TeamBot bewaart, staat in één map op je pc: `%USERPROFILE%\\.teambot`. Daar staan de database, je agents, skills, het geheugen (deels als Markdown), de kluis, de browserprofielen van je agents en de logboeken."], "points": ["Er is geen TeamBot-server en geen account.", "Geen telemetrie: TeamBot stuurt niets naar de makers.", "Het dashboard luistert alleen op je eigen pc."] },
+      { "id": "leaves", "icon": "globe", "h2": "Wat je pc verlaat", "text": ["Alleen wat nodig is voor het werk dat jij geeft:"], "points": ["Wat een agent aan een model vraagt, gaat naar de aanbieder die jij kiest. Met een lokaal model gaat er niets naar buiten.", "Wat een agent op internet doet: zoeken, pagina's lezen, inloggen bij diensten die jij koppelt.", "Berichten via de kanalen die je koppelt (Telegram, e-mail) en pushmeldingen naar je telefoon (via Apple of je browser).", "Eén keer het kleine zoekmodel voor het geheugen (ongeveer 120 MB, van Hugging Face)."] },
+      { "id": "secrets", "icon": "lock", "h2": "Sleutels en wachtwoorden", "text": ["API-sleutels, tokens en wachtwoorden staan in een kluis: versleuteld met AES-256-GCM, met een hoofdsleutel die Windows beschermt (DPAPI), zodat alleen jouw Windows-account hem kan openen.", "Agents zien geen geheimen. Ze gebruiken een login via TeamBot, en alles wat ze teruggeven wordt nagekeken op geheimen. Inloggen bij een website doe je zelf in een afgeschermde browser; TeamBot bewaart alleen de sessie."] },
+      { "id": "control", "icon": "shield", "h2": "Wat agents mogen", "text": ["Per agent en per soort actie stel je in: mag, vraagt eerst of nooit. Nieuwe agents die TeamBot voor je opstelt, mogen standaard niet zelf publiceren, geld uitgeven, mensen berichten of je systeem aanpassen."], "points": ["Akkoord geven kan voor één keer, voor één taak of altijd voor die agent. Een vraag verloopt na 24 uur.", "Heeft een taak onbetrouwbare invoer gelezen en gevoelige gegevens gezien, dan vraagt elke actie naar buiten om akkoord.", "Elke gevoelige actie staat in een logboek met een hash-keten, dat je zelf kunt controleren.", "Noodstop: Ctrl+Alt+Pause of **Alle agents stoppen** in het systeemvak."] },
+      { "id": "remove", "icon": "undo", "h2": "Alles verwijderen", "text": ["Verwijder TeamBot 5 via Windows-instellingen › Apps. Je gegevens blijven dan staan, zodat een herinstallatie verder kan. Wil je alles kwijt, verwijder dan ook de map `%USERPROFILE%\\.teambot`.", "In het geheugen kun je ook losse dingen vergeten: dat is echt verwijderen, en het wordt niet opnieuw geleerd."] },
+      { "id": "site", "icon": "info", "h2": "Deze website", "text": ["Deze website heeft geen cookies, geen trackers, geen analytics en laadt niets van andere servers. De thema-keuze (licht of donker) wordt alleen in je eigen browser bewaard. De server die de site host, houdt zoals elke webserver gewone toegangslogboeken bij."] },
+      { "id": "report", "icon": "bell", "h2": "Een beveiligingsprobleem melden", "text": ["Meld het vertrouwelijk via [GitHub](url:security) (*Report a vulnerability*). Gaat dat niet, open dan een issue zonder details; dan nemen we contact met je op."] }
+    ]
+  },
+  "faq": {
+    "groups": [
+      {
+        "id": "basics",
+        "h2": "Algemeen",
+        "items": [
+          { "q": "Wat is TeamBot?", "a": ["Een programma voor Windows waarmee je een team van AI-agents op je eigen pc laat werken: een chief of staff die het werk verdeelt over specialisten, zoals een SEO-agent, een leads-agent en een agent voor je inbox."] },
+          { "q": "Wat betekent alpha?", "a": [{ "if": "!integrated", "text": "Dat alle onderdelen gebouwd en getest zijn, maar nog worden samengevoegd tot één engine. De geïnstalleerde app laat het dashboard en de achtergronddienst zien; veel schermen doen nog niets. Zie [wat nog niet kan](page:features#not-yet)." }, { "if": "integrated", "text": "Dat alles werkt, maar nog niet door veel mensen is gebruikt, en dat een paar onderdelen nog niet met echte accounts zijn getest. Zie [wat nog niet kan](page:features#not-yet)." }] },
+          { "q": "Werkt het op een Mac of Linux?", "a": ["Nee. TeamBot 5 is gemaakt voor Windows 10 en 11. De engine is Node.js en kan in principe elders draaien, maar dat testen we niet."] },
+          { "q": "Kan ik TeamBot 4 houden?", "a": ["Ja. TeamBot 5 heeft een eigen map, snelkoppeling en gegevensmap en draait ernaast. Zie [Overstappen](page:switch)."] }
+        ]
+      },
+      {
+        "id": "ai",
+        "h2": "AI en kosten",
+        "items": [
+          { "q": "Welke AI heb ik nodig?", "a": ["Een van deze: je Claude Code- of Codex-abonnement, een API-sleutel van bijvoorbeeld Anthropic, OpenAI, Google of OpenRouter, of een lokaal model met Ollama, LM Studio of llama.cpp. Voor tegenspraak is het goed om twee verschillende aanbieders te hebben."] },
+          { "q": "Wat kost het?", "a": ["TeamBot zelf kost € 0. Je betaalt alleen je eigen AI, en daar stel je budgetten voor in. Zie [Prijzen](page:pricing)."] },
+          { "q": "Werkt het zonder internet?", "a": ["Met lokale modellen kan het denkwerk zonder internet. Werk dat internet nodig heeft (zoeken, websites, je kanalen) natuurlijk niet."] }
+        ]
+      },
+      {
+        "id": "behaviour",
+        "h2": "Hoe het team werkt",
+        "items": [
+          { "q": "Waarom spreekt TeamBot me tegen?", "a": ["Omdat een team dat altijd ja zegt je niet helpt. Bij beslissingen over geld, reputatie of strategie kijkt een criticus op een ander model mee. Is jouw idee zwakker volgens de data, dan zie je dat, met de cijfers erbij. Jij beslist."] },
+          { "q": "Gaat het niet alles steeds veranderen?", "a": ["Nee, juist niet. Een wijziging moet een probleem en bewijs hebben, wordt getoetst, krijgt een afkoelperiode en wordt gemeten. Helpt het niet, dan gaat het terug. *Niets nodig* is een normale uitkomst."] },
+          { "q": "Wat als een agent iets fout doet?", "a": ["Riskante acties vragen eerst je akkoord. Wijzigingen hebben een plan om terug te draaien, het geheugen heeft een logboek met ongedaan maken, en Ctrl+Alt+Pause stopt alles."] },
+          { "q": "Mag een agent mijn pc bedienen?", "a": ["Alleen als jij dat per agent aanzet. Er is dan altijd maar één agent tegelijk, alleen als jij niets doet, met een rode balk bovenin en een Stop-knop. Dit onderdeel is nog niet op een echte pc getest."] }
+        ]
+      },
+      {
+        "id": "data",
+        "h2": "Gegevens en telefoon",
+        "items": [
+          { "q": "Waar staan mijn gegevens?", "a": ["In `%USERPROFILE%\\.teambot` op je eigen pc. Zie [Veiligheid en privacy](page:privacy)."] },
+          { "q": "Kan ik het op mijn telefoon gebruiken?", "a": ["Via Telegram, en met pushmeldingen naar de iPhone-app of je browser. De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5; er is geen Android-app. Verbinden van buiten je eigen netwerk is nog niet gebouwd."] },
+          { "q": "Hoe werk ik het bij?", "a": ["Download de nieuwe installer en voer hem uit. Je gegevens blijven staan. Vanzelf bijwerken komt als de installer ondertekend is."] }
+        ]
+      }
+    ]
+  },
+  "download": {
+    "card": {
+      "h2": "TeamBot {version}",
+      "lead": "Windows-installer, per gebruiker, zonder beheerdersrechten.",
+      "file": "Bestand",
+      "version": "Versie",
+      "size": "Grootte",
+      "sizeValue": "ongeveer 120 MB",
+      "system": "Systeem",
+      "systemValue": "Windows 10 of 11, 64-bit",
+      "button": "Download {installer}",
+      "sums": "SHA256SUMS.txt",
+      "releaseLine": "Van [GitHub Releases](url:release), tag `{tag}`. Een alpha: lees eerst [wat nog niet kan](page:features#not-yet).",
+      "notYet": "De installer van versie {version} is nog niet gepubliceerd. Zodra hij er is, staat hij als `{installer}` met `SHA256SUMS.txt` op GitHub Releases onder tag `{tag}`.",
+      "releases": "Naar GitHub Releases"
+    },
+    "install": {
+      "h2": "Installeren",
+      "lead": "Duurt een minuut. Je hebt geen beheerdersrechten nodig.",
+      "steps": [
+        { "t": "Download de installer", "d": ["Download `{installer}` en controleer zo nodig de SHA-256 (zie hieronder)."] },
+        { "t": "Open het bestand", "d": [{ "if": "!signed", "text": "De installer is nog niet ondertekend. Windows toont daarom *Windows heeft uw pc beschermd*. Klik op **Meer informatie** en dan op **Toch uitvoeren**." }, { "if": "signed", "text": "Windows controleert de handtekening en start de installatie." }] },
+        { "t": "TeamBot installeert zichzelf", "d": ["Alleen voor jou, in `%LOCALAPPDATA%\\Programs\\teambot-5`, met de snelkoppeling **TeamBot 5** in het Startmenu. TeamBot 4 blijft staan."] },
+        { "t": "Eerste start", "d": ["TeamBot verschijnt in het systeemvak met een statuslampje, en het dashboard gaat open. TeamBot start voortaan vanzelf als je inlogt; dat zet je uit met **Starten bij aanmelden** in het menu van het systeemvak.", { "if": "!integrated", "text": "In deze alpha zijn nog niet alle onderdelen gekoppeld; veel schermen zeggen dan dat het onderdeel nog niet beschikbaar is." }] }
+      ]
+    },
+    "verify": {
+      "h2": "Controleer je download",
+      "lead": "Bij elke release staat een `SHA256SUMS.txt`. Zo controleer je in PowerShell of je bestand precies dat bestand is:",
+      "code": "Get-FileHash .\\{installer} -Algorithm SHA256",
+      "after": ["De uitkomst moet gelijk zijn aan de regel voor `{installer}` in `SHA256SUMS.txt`. Is hij anders, voer het bestand dan niet uit."]
+    },
+    "req": {
+      "h2": "Wat je nodig hebt",
+      "points": [
+        "Windows 10 of 11, 64-bit. Getest op Windows 11.",
+        "Edge of Chrome, voor de browsers van je agents. Edge zit in Windows.",
+        "Een AI: je Claude Code- of Codex-abonnement, een API-sleutel, of een lokaal model met Ollama, LM Studio of llama.cpp.",
+        "Ruimte voor de app, je gegevens en het kleine zoekmodel (ongeveer 120 MB, één keer gedownload)."
+      ]
+    },
+    "update": {
+      "h2": "Bijwerken en verwijderen",
+      "points": [
+        "Bijwerken: download de nieuwe installer en voer hem uit. Je gegevens in `%USERPROFILE%\\.teambot` blijven staan.",
+        "Vanzelf bijwerken komt pas als de installer ondertekend is.",
+        "Verwijderen via Windows-instellingen › Apps › TeamBot 5. Je gegevens blijven staan tot je de map zelf verwijdert."
+      ]
+    },
+    "source": {
+      "h2": "Zelf bouwen",
+      "lead": "Met Node.js 26 en pnpm 12 kun je alles zelf bouwen en testen, ook het dashboard in demomodus.",
+      "code": "git clone {repo}.git\ncd teambot\ngit checkout {tag}\npnpm install\npnpm test\npnpm --filter @teambot/web dev:mock    # het dashboard met verzonnen gegevens\npnpm --filter @teambot/desktop dist    # de installer",
+      "after": ["Meer op [Open source](page:opensource)."]
+    }
+  },
+  "manual": {
+    "toc": "Hoofdstukken",
+    "dutchOnly": "De handleiding is er nog alleen in het Nederlands."
+  },
+  "opensource": {
+    "license": {
+      "h2": "De licentie",
+      "lead": "Apache-2.0: vrij te gebruiken, aan te passen en te delen, ook zakelijk.",
+      "points": [
+        "De volledige tekst staat in [LICENSE](repo:LICENSE); wie welke code maakte in [NOTICE](repo:NOTICE).",
+        "TeamBot 5 gebruikt code van OpenMausBot (Apache-2.0) en ontwerpen en logica van Hermes Agent (MIT). Elk onderdeel noemt de bestanden in zijn `THIRD_PARTY_NOTICES.md`.",
+        "Er zit geen code in van Bloks, OpenBot, OpenClaw of Grok Bot."
+      ]
+    },
+    "parts": {
+      "h2": "Hoe het in elkaar zit",
+      "lead": "Eén repository met losse onderdelen. Elk onderdeel heeft zijn eigen README en tests.",
+      "colPart": "Onderdeel",
+      "colWhat": "Wat het doet",
+      "rows": [
+        ["packages/contracts", "Gedeelde typen en het API-contract."],
+        ["packages/store", "De database (SQLite) en het gebeurtenissenlogboek."],
+        ["packages/engine", "De agent-lus: skills laden, tools, stappen en bewijs."],
+        ["packages/providers", "Modellen, rollen, reserves en kosten."],
+        ["packages/drivers", "Externe CLI's: Claude Code, Codex en ACP-agents."],
+        ["packages/orchestrator", "Chief of staff, agents, taken en doelen."],
+        ["packages/council", "De beslis-raad en het wijzigingslogboek."],
+        ["packages/memory", "Geheugen, zoeken en de nachtelijke opruiming."],
+        ["packages/skills", "Skills: register, scanner, router, versies en curator."],
+        ["packages/knowledge", "Bronnen volgen en leren van werk."],
+        ["packages/automation", "Wachtrij, routines, triggers en de wektaak."],
+        ["packages/computer", "Browsers per agent, logins en het bedienen van je pc."],
+        ["packages/security", "De poort, akkoorden, de kluis, het logboek en budgetten."],
+        ["packages/mcp", "MCP-client en -server."],
+        ["packages/gateway", "Telegram, e-mail, apparaten en meldingen."],
+        ["apps/server", "De engine als dienst, met de API."],
+        ["apps/web", "Het dashboard."],
+        ["apps/desktop", "De Windows-app en de installer."],
+        ["evals", "De meetset met 33 scenario's."]
+      ]
+    },
+    "build": {
+      "h2": "Zelf bouwen en testen",
+      "lead": "Je hebt Node.js 26 en pnpm 12 nodig.",
+      "code": "pnpm install\npnpm typecheck\npnpm test\npnpm --filter @teambot/web dev:mock      # dashboard met verzonnen gegevens\npnpm --filter @teambot/server dev:fake   # engine met verzonnen gegevens\npnpm --filter @teambot/desktop dist      # TeamBot-Setup-<versie>.exe",
+      "after": ["Tests gebruiken altijd een tijdelijke gegevensmap en willekeurige poorten, dus ze raken je echte TeamBot niet."]
+    },
+    "help": {
+      "h2": "Meehelpen",
+      "lead": "Fouten melden, ideeën en verbeteringen zijn welkom.",
+      "points": [
+        "Meld een fout of idee via [GitHub Issues](url:issues).",
+        "Lees eerst `AGENTS.md` in de repository: daar staan de regels voor code, teksten en tests.",
+        "Teksten die gebruikers zien, zijn er in het Nederlands en het Engels."
+      ]
+    },
+    "site": {
+      "h2": "Deze website",
+      "lead": "Gewone HTML, gebouwd met één script zonder afhankelijkheden. Geen cookies, geen trackers.",
+      "code": "pnpm website:build         # bouwt website/dist\npnpm website:dev           # bekijken op je eigen pc\npnpm website:check         # links, toegankelijkheid, licht en donker, 320 tot 1360 px\npnpm website:screenshots   # nieuwe schermafbeeldingen uit het dashboard"
+    }
+  },
+  "notfound": {
+    "h": "Deze pagina bestaat niet",
+    "lead": "Misschien is de link oud of zit er een tikfout in. Hier kun je verder:"
+  }
+}

@@ -1,0 +1,762 @@
+{
+  "_uitleg": "All texts of the English site. Same structure as nl.json (the build checks this).",
+  "meta": {
+    "skip": "Skip to content",
+    "navLabel": "Main menu",
+    "menu": "Menu",
+    "menuLabel": "Menu",
+    "themeToLight": "Light theme",
+    "themeToDark": "Dark theme",
+    "ogAlt": "TeamBot: your own team of AI agents, on your own PC",
+    "langName": "English",
+    "download": "Download"
+  },
+  "footer": {
+    "tagline": "Your own team of AI agents, on your own Windows PC. Open source under Apache-2.0.",
+    "noTracking": "This website uses no cookies, no trackers and no fonts or scripts from other servers.",
+    "product": "Product",
+    "more": "More",
+    "pagesLabel": "All pages",
+    "version": "Version {version} (alpha)",
+    "trademarks": "Claude, ChatGPT, Codex, Gemini, Grok and other names are trademarks of their owners and appear here only to say what TeamBot works with."
+  },
+  "status": {
+    "text": [
+      { "if": "!integrated", "text": "**Alpha.** Every part on this site is built and has automated tests, but the parts are still being joined into one engine. The screenshots come from the dashboard's demo mode, with made-up data. [What does not work yet](page:features#not-yet)" },
+      { "if": "integrated", "text": "**Alpha.** Everything on this site is built and tested; a few parts have not been tried with real accounts yet. The screenshots come from the dashboard's demo mode, with made-up data. [What does not work yet](page:features#not-yet)" }
+    ]
+  },
+  "pages": {
+    "home": { "slug": "index.html", "nav": "Home", "title": "TeamBot: your own team of AI agents, on your own PC", "description": "A chief of staff that hands out work to AI agents, contradicts you with data and changes nothing without evidence. Runs on your own Windows PC; €0 plus your own AI subscription or local models." },
+    "features": { "slug": "features.html", "nav": "Features", "title": "Features", "description": "What TeamBot 5 does: a chief of staff with specialists, pushback with data, changes with evidence and measurement, skills that are provably used, memory with sources and safety on your own PC.", "kicker": "Features", "h1": "What TeamBot 5 does", "lead": "Everything on this page is built and has automated tests. At the bottom you find, honestly, what does not work yet." },
+    "compare": { "slug": "comparison.html", "nav": "Compare", "title": "TeamBot compared", "description": "TeamBot 5 next to OpenClaw, Hermes Agent, OpenMausBot, OpenBot, Grok Bot and Bloks: price, where it runs, delegation, pushback, skills, changes with evidence, approvals, phone and Windows. A source for every cell, as of December 2026.", "kicker": "Compare", "h1": "TeamBot next to the others", "lead": "Six other agent platforms on nine points, with a source for every cell. As of {asOf}, checked on {checked}. Where we could not find something, it says *not found*." },
+    "switch": { "slug": "switching.html", "nav": "Switching", "title": "Switching", "description": "From TeamBot 4 to TeamBot 5, or from another agent platform: what runs side by side, what you bring along and what not yet.", "kicker": "Switching", "h1": "Switching to TeamBot 5", "lead": "TeamBot 5 is built from scratch. It runs next to TeamBot 4, so you switch at your own pace." },
+    "pricing": { "slug": "pricing.html", "nav": "Pricing", "title": "Pricing", "description": "TeamBot costs €0: no subscription, no account, no cloud. You use your own AI subscription, your own API keys or free local models, with budgets per agent.", "kicker": "Pricing", "h1": "€0. You only pay for your own AI.", "lead": "TeamBot is open source and runs on your own PC. There is no paid edition and no account." },
+    "privacy": { "slug": "privacy.html", "nav": "Security", "title": "Security and privacy", "description": "What stays on your PC, what goes to your AI provider, how keys and passwords are kept, how approvals work and how you stop everything.", "kicker": "Security and privacy", "h1": "Your PC, your data, your call", "lead": "TeamBot runs on your machine. There is no TeamBot server, no account and no telemetry. This is what happens to your data." },
+    "faq": { "slug": "faq.html", "nav": "FAQ", "title": "Frequently asked questions", "description": "Answers about cost, which AI you need, your data, TeamBot 4 alongside, your phone and what alpha means.", "kicker": "FAQ", "h1": "Frequently asked questions", "lead": "Question not listed? Look in the [manual](page:manual) (in Dutch) or ask it on [GitHub](url:issues)." },
+    "download": { "slug": "download.html", "nav": "Download", "title": "Download", "description": "Download TeamBot 5 for Windows: a per-user installer, no admin rights, next to TeamBot 4. With a SHA-256 check.", "kicker": "Download", "h1": "TeamBot 5 for Windows", "lead": "One installer, just for you, no admin rights. It runs next to TeamBot 4." },
+    "manual": { "slug": "manual.html", "nav": "Manual", "title": "Manual", "description": "The TeamBot 5 manual (in Dutch): installing, choosing models, your team, tasks and goals, decisions, skills, memory, routines, safety and your phone.", "kicker": "Manual", "h1": "Manual", "lead": "How to install, set up and use TeamBot 5. The same text is in the repository as `docs/HANDLEIDING.md`." },
+    "opensource": { "slug": "open-source.html", "nav": "Open source", "title": "Open source", "description": "TeamBot is open source under Apache-2.0. The parts, building it yourself, contributing and the code of this website.", "kicker": "Open source", "h1": "Open source, Apache-2.0", "lead": "All code is on GitHub. You may read it, change it, build it and use it, also for business." },
+    "notfound": { "slug": "404.html", "nav": "Not found", "title": "Page not found", "description": "This page does not exist (any more)." }
+  },
+  "shots": {
+    "today": { "alt": "The TeamBot dashboard, Today screen (in Dutch): what is waiting for you (three approvals), which agents are working, today's cost and the progress of three goals.", "caption": "The dashboard in demo mode, with made-up data." },
+    "chat": { "alt": "Chat with the chief of staff: it recommends a different domain than your own idea, with search volumes, and shows a decision labelled Contradicts you with 78% confidence.", "caption": "The chief of staff contradicts you, with search volumes as evidence." },
+    "decisions": { "alt": "The Decisions screen: proposals with your idea, the advice, the confidence, the critique from a critic on another model and the options.", "caption": "" },
+    "changes": { "alt": "The Changes tab: for every change the problem, the expected effect, the metric, the date it will be measured and a change rejected because the previous one is still being measured.", "caption": "Every change with problem, expectation and measurement. This one was rejected: the previous one is still being measured." },
+    "runs": { "alt": "A run step by step: the steps from understand to report, Done when, Required evidence, a subtask and the skills used with their version, from the trace.", "caption": "Skills used come from the trace, not from what the agent says about itself." },
+    "team": { "alt": "The org chart of a team: the chief of staff at the top, specialists for leads, calendar, research and SEO below, each with their status.", "caption": "" },
+    "goals": { "alt": "Goals with measurable numbers, a trend over time and the agent that owns them.", "caption": "" },
+    "skills": { "alt": "Skills with their source, success rate, number of runs and reports; one skill is on trial, one is in quarantine.", "caption": "" },
+    "memory": { "alt": "Memory: facts with kind, source and confidence, searchable.", "caption": "" },
+    "routines": { "alt": "Routines in a week view, with which ones stay quiet when there is nothing.", "caption": "" },
+    "devices": { "alt": "Settings, Devices: a pairing code with a QR code to pair a phone, expiring in a few minutes.", "caption": "" },
+    "phone": { "alt": "The dashboard on a phone (in Dutch): the inbox with approval requests and the Approve and Deny buttons.", "caption": "" }
+  },
+  "home": {
+    "hero": {
+      "badge": "TeamBot 5 · alpha",
+      "h1": "Your own team of AI agents. On your own PC.",
+      "lead": "A chief of staff hands out the work to specialists, contradicts you when the data says otherwise and changes nothing without a reason and evidence. TeamBot runs on your own Windows PC and costs nothing; you use your own AI subscription or local models.",
+      "primary": "Download for Windows",
+      "secondary": "See what it does",
+      "facts": ["Windows 10 and 11", "€0, open source", "No account, no extra cloud", "Dutch and English"]
+    },
+    "how": {
+      "kicker": "How it works",
+      "h2": "You say what you want. Your team works out how.",
+      "lead": "You talk to one point of contact. It hands out the work, checks it and only comes to you when you are needed.",
+      "steps": [
+        { "t": "You ask something or set a goal", "d": "In the chat, with Ctrl+K or through Telegram. A goal gets a number you can measure, like 50 leads a month." },
+        { "t": "The chief of staff hands out the work", "d": "Understand, research, plan, delegate. Every task gets one owner, a *done when* and the evidence that goes with it." },
+        { "t": "You get a result, or one question", "d": "Work is checked before it counts as done. You only hear something when a decision or approval from you is needed." }
+      ]
+    },
+    "pillars": [
+      {
+        "id": "delegate",
+        "icon": "org",
+        "kicker": "Chief of staff",
+        "h2": "One point of contact that hands out the work",
+        "lead": "Your chief of staff turns every request into tasks for the right specialist, and makes sure they get done.",
+        "points": ["One owner per task, with subtasks. Two agents never do the same work.", "Done is only done when the evidence is there. Otherwise there is one retry, and otherwise you see why it only *partly* worked.", "When an agent gets stuck, it tries again, tries another way, asks a colleague, and only then asks you."],
+        "shot": "team",
+        "link": { "text": "More about your team", "href": "page:features#team" }
+      },
+      {
+        "id": "contradict",
+        "icon": "debate",
+        "kicker": "Pushback",
+        "h2": "It contradicts you, with data",
+        "lead": "A team that always says yes does not help you. For important decisions, a critic on a model from another provider takes a look.",
+        "points": ["When your idea is weaker than the alternative, it says **Contradicts you**, with the numbers.", "The critic always asks too: is doing nothing the better choice?", "You decide. A dissenting view stays visible."],
+        "shot": "chat",
+        "link": { "text": "How the decision council works", "href": "page:features#council" }
+      },
+      {
+        "id": "calm",
+        "icon": "gauge",
+        "kicker": "Smart, not busy",
+        "h2": "No change without a reason and evidence",
+        "lead": "Agents that keep tweaking things make your sites and campaigns restless. TeamBot only changes something when there is a reason, and measures afterwards whether it helped.",
+        "points": ["Every change starts with the problem, the evidence and the expected effect.", "A rest period per kind of change: what was just changed is left alone for a while.", "After the measuring period: better stays, worse is rolled back. The lesson goes into memory."],
+        "shot": "changes",
+        "link": { "text": "Changing with evidence", "href": "page:features#changes" }
+      },
+      {
+        "id": "skills",
+        "icon": "verified",
+        "kicker": "Skills",
+        "h2": "Skills that are provably used",
+        "lead": "A skill an agent forgets to load is worth nothing. TeamBot enforces required skills and measures whether they work.",
+        "points": ["Required skills are loaded before the first model call. Without that skill, the task does not start.", "Which skills were used comes from the run's trace.", "A new version first runs on half of the runs, and rolls back by itself when results drop."],
+        "shot": "runs",
+        "link": { "text": "More about skills", "href": "page:features#skills" }
+      }
+    ],
+    "local": {
+      "kicker": "Local",
+      "h2": "On your own PC. No extra cloud.",
+      "lead": "TeamBot is not a service you log in to. It is a program on your own Windows PC.",
+      "cards": [
+        { "icon": "monitor", "t": "Runs on your machine", "d": "A background service that starts when you sign in. Window closed? Your agents keep working. Your data lives in one folder on your PC." },
+        { "icon": "euro", "t": "€0 plus your own AI", "d": "TeamBot costs nothing. You use your own subscription through Claude Code or Codex, your own API keys, or free models on your own PC." },
+        { "icon": "cpu", "t": "You choose the model", "d": "A model per kind of work, with fallbacks. Important work pauses rather than carrying on with a weaker model." }
+      ]
+    },
+    "safety": {
+      "kicker": "Safety",
+      "h2": "You stay in control",
+      "lead": "Agents may only do what you allow. Everything they do goes into a log.",
+      "cards": [
+        { "icon": "shield", "t": "Approval first", "d": "Per kind of action: allowed, ask first or never. Spending money and publishing ask first by default." },
+        { "icon": "lock", "t": "A vault for secrets", "d": "Keys and passwords encrypted on your PC, protected by Windows. Agents never see them." },
+        { "icon": "power", "t": "Emergency stop", "d": "Ctrl+Alt+Pause or **Stop all agents** in the system tray stops every agent. When an agent operates your PC, you see a red bar." },
+        { "icon": "runs", "t": "An honest log", "d": "Every line points to the one before. Anyone quietly changing it gets noticed." }
+      ],
+      "more": "More about security and privacy"
+    },
+    "phone": {
+      "kicker": "Phone",
+      "h2": "Approve on the go",
+      "lead": "Your team only comes to you when it needs something. At your PC, on your PC; away, on your phone.",
+      "points": ["Telegram: chat with your chief of staff and approve with one button.", "Push notifications to the iPhone app and through Web Push. Pair with a QR code.", "Quiet hours, and a daily summary instead of a stream of notifications."],
+      "note": [
+        { "if": "!iphone", "text": "The iPhone app (TestFlight) is still being adapted to TeamBot 5. There is no Android app." },
+        { "if": "iphone", "text": "The iPhone app is on TestFlight. There is no Android app." }
+      ]
+    },
+    "notyet": {
+      "h2": "Honestly: what does not work yet",
+      "lead": "TeamBot 5 is an alpha. These are the most important things still missing.",
+      "items": [
+        { "if": "!integrated", "text": "The parts are still being joined into one engine. Until then, many screens in the installed app do not do anything yet." },
+        { "if": "!iphone", "text": "The iPhone app still talks to TeamBot 4. There is no Android app." },
+        "WhatsApp, Discord, Slack and Signal are not there yet; Telegram and email are.",
+        "Creating or editing goals, numbers and routines is not possible in the dashboard yet.",
+        "The installer is not signed and does not update itself yet. Windows only."
+      ],
+      "more": "The full list"
+    },
+    "final": {
+      "h2": "Try the alpha",
+      "lead": "Install it next to what you have, look around the dashboard and read what is coming.",
+      "primary": "Download for Windows",
+      "secondary": "Read the manual"
+    }
+  },
+  "features": {
+    "tocLabel": "On this page",
+    "manualLink": "In the manual (Dutch)",
+    "sections": [
+      {
+        "id": "team",
+        "icon": "org",
+        "nav": "Your team",
+        "h2": "A team with a chief of staff",
+        "lead": "You talk to one chief of staff. It turns every request into tasks for the right specialist and makes sure they get done.",
+        "points": [
+          "Every task follows the same steps: understand, research, plan, delegate, verify, report.",
+          "One owner per task, with subtasks. Two agents never do the same work at the same time.",
+          "Every task has a **done when** and the **evidence** that goes with it. If that is missing, there is one retry; if it still fails, the task is marked *partly* and you see why.",
+          "When an agent gets stuck: first try again, then another approach, then ask a colleague, and only then you.",
+          "*Nothing needed* is a good outcome. A task that does not need to do anything, does nothing.",
+          "Start from templates (SEO, leads, content, calendar, inbox, research, finance, developer) or describe in a few sentences what an agent should do. You check the draft before it is saved.",
+          "Per agent an autonomy level from 0 (advice only) to 3 (independent within budget), what it may do, and a daily budget.",
+          "Goals with measurable numbers. A goal check that is on track costs no model call."
+        ],
+        "shot": "team",
+        "manual": "je-team-agents-en-de-chief-of-staff"
+      },
+      {
+        "id": "council",
+        "icon": "debate",
+        "nav": "Pushback",
+        "h2": "Pushback with data",
+        "lead": "For decisions about money, reputation, strategy, anything public or anything that cannot be undone, a proposal first goes to a decision council.",
+        "points": [
+          "No advice without evidence: the council checks in code whether there is data under a proposal.",
+          "The critic runs on a model from a **different provider** than the agent that made the proposal. If that is not possible, you get a warning and decide yourself.",
+          "The critic looks at assumptions, missing data and the question: **is doing nothing better?**",
+          "When your idea is weaker than the alternative, it says **Contradicts you**, with your idea, the advice, the confidence and the options side by side.",
+          "A dissenting view stays visible. You make the call."
+        ],
+        "shot": "decisions",
+        "manual": "beslissingen-en-tegenspraak"
+      },
+      {
+        "id": "changes",
+        "icon": "gauge",
+        "nav": "Smart, not busy",
+        "h2": "Changes with a reason, evidence and measurement",
+        "lead": "TeamBot only changes something on your sites, ads, prices or settings when there is a reason, and checks afterwards whether it helped.",
+        "points": [
+          "Every change starts with the problem, the evidence, the expected effect and a plan to roll it back.",
+          "A critic from another provider checks whether the change is needed.",
+          "A rest period per kind of change: a page title that was just changed is left alone until it has been measured.",
+          "After the measuring period it is measured. Better: kept. No effect or worse: rolled back. The lesson goes into memory.",
+          "Routines that find nothing stay quiet. You get a summary, not a stream of notifications."
+        ],
+        "shot": "changes",
+        "manual": "wijzigingen-slim-niet-druk"
+      },
+      {
+        "id": "skills",
+        "icon": "verified",
+        "nav": "Skills",
+        "h2": "Skills that are provably used",
+        "lead": "A skill is a folder with a `SKILL.md` (the Agent Skills format). TeamBot tracks whether a skill was really loaded, and how well it works.",
+        "points": [
+          "A skill can be **required** for a kind of task. The engine then loads it before the first model call; without that skill the task does not start.",
+          "Which skills were used comes from the run's trace, not from what the agent reports about itself.",
+          "Per skill and per version: how often loaded, how often successful, and reports from agents.",
+          "A new version first runs on half of the runs. When it is as good or better, it becomes the fixed version; when results drop, it rolls back by itself.",
+          "Pinned skills are changed by no one. Every version is kept, with a diff and restore.",
+          "Install from GitHub (pinned to one commit), an address or a file. Every skill is scanned first for dangerous commands, data leaks and prompt injection.",
+          "Four built-in skills: SEO audit, keyword research, domain choice and weekly report."
+        ],
+        "shot": "skills",
+        "manual": "skills"
+      },
+      {
+        "id": "memory",
+        "icon": "book",
+        "nav": "Memory",
+        "h2": "Memory with sources",
+        "lead": "What your team knows about you and your business lives on your own PC, with the source, the date and the confidence for every fact. Your profile and the core memory are plain Markdown files you can edit yourself.",
+        "points": [
+          "Search by words and by meaning, in Dutch and English, with a small model on your own PC.",
+          "For every fact the question **why do I know this?**, with the source.",
+          "Every change is logged and can be undone, even a whole night at once.",
+          "Forgetting is real deletion, and it is not learned again.",
+          "At night the memory tidies up: merge duplicates, newer wins, let old things fade after 180 days.",
+          "Your corrections become lessons for next time."
+        ],
+        "shot": "memory",
+        "manual": "geheugen"
+      },
+      {
+        "id": "routines",
+        "icon": "clock",
+        "nav": "Routines",
+        "h2": "Routines that stay quiet when there is nothing",
+        "lead": "Work that should happen by itself: at a set time, on an event or when a goal falls behind.",
+        "points": [
+          "Triggers: schedule, interval, once, goal check, webhook, a new item in a feed, a page that changes, email or a new file in a folder.",
+          "A queue that survives a restart. Missed because the PC was off? Choose per routine: skip, catch up once or catch up all.",
+          "If you want, TeamBot wakes your PC from sleep for a routine.",
+          "Found nothing? Then just one line in the summary."
+        ],
+        "shot": "routines",
+        "manual": "routines-en-automatisch-werk"
+      },
+      {
+        "id": "computer",
+        "icon": "globe",
+        "nav": "Browser and PC",
+        "h2": "A browser of its own for every agent",
+        "lead": "Agents work in their own browser profile (Edge or Chrome), separate from yours.",
+        "points": [
+          "Log in once in a shielded browser; agents that are allowed reuse that session. No agent sees a password.",
+          "Google services only through OAuth, never through copied cookies.",
+          "One writing agent at a time per login, so they do not get in each other's way.",
+          "Watch live what an agent does in its browser.",
+          "Letting an agent operate your own PC is set per agent: none, view only, operate after approval or full. Always one agent at a time, only while you are idle, with a red bar and a Stop button."
+        ],
+        "manual": "browser-logins-en-je-pc"
+      },
+      {
+        "id": "knowledge",
+        "icon": "rss",
+        "nav": "Knowledge",
+        "h2": "Learning from sources you choose",
+        "lead": "Your team follows sources about your field and learns from its own work, without constantly turning itself upside down.",
+        "points": [
+          "Follow sources: RSS, forums, newsletters, Reddit, GitHub, Hacker News, web pages, Google updates and YouTube (titles and descriptions).",
+          "Every piece of knowledge gets a label: official, community, unverified or own result.",
+          "After a task an agent looks back: at most three learning proposals, each quoting the work. An empty list is normal.",
+          "Forward a link, and your team judges whether there is something in it."
+        ],
+        "manual": "kennis-en-bijleren"
+      },
+      {
+        "id": "models",
+        "icon": "cpu",
+        "nav": "Models",
+        "h2": "You choose the models",
+        "lead": "TeamBot works with your own subscription, your own API keys or models on your own PC.",
+        "points": [
+          "Your subscription through Claude Code or Codex, with your own login; other agents through ACP, such as Gemini CLI.",
+          "APIs: Anthropic, OpenAI, Google, xAI, OpenRouter and any OpenAI-compatible service.",
+          "On your own PC: Ollama, LM Studio and llama.cpp.",
+          "A model per kind of work (plan, act, critique, simple work, local, search index), with fallbacks.",
+          "Important work pauses rather than carrying on with a weaker model. Background work never borrows the expensive model.",
+          "Cost per run from a bundled price table. Budgets per agent, team, day and month; at the limit the work pauses."
+        ],
+        "manual": "modellen-kiezen"
+      },
+      {
+        "id": "safety",
+        "icon": "shield",
+        "nav": "Safety",
+        "h2": "Safe without the hassle",
+        "lead": "One gate decides on every action of every agent. Deny always wins.",
+        "points": [
+          "Per kind of action (read, change, publish, spend money, message people, change the system): allowed, ask first or never.",
+          "Approve for this once, for this whole task or always for this agent. An approval request expires after 24 hours.",
+          "The rule of two: once a task has read untrusted input and seen sensitive data, every outward action asks for approval.",
+          "A vault: keys and passwords encrypted (AES-256-GCM), the master key protected by Windows. Agents see no secrets, and their output is checked for them.",
+          "A log with a hash chain: every line points to the one before. You can check it in Settings › Security.",
+          "Emergency stop: Ctrl+Alt+Pause or **Stop all agents** in the system tray."
+        ],
+        "manual": "akkoorden-en-veiligheid"
+      },
+      {
+        "id": "phone",
+        "icon": "phone",
+        "nav": "Phone",
+        "h2": "Phone and channels",
+        "lead": "Notifications only when useful, and approvals wherever you are.",
+        "points": [
+          "Telegram: chat with your chief of staff and approve with buttons. Voice notes and photos come along as attachments.",
+          "Email as a channel, only from senders that pass DMARC. Approving by email is deliberately not possible.",
+          "Anyone TeamBot does not know must pair first. Messages from strangers are not passed on.",
+          "Pair a phone with a code or QR code, valid for 5 minutes. Push notifications to the iPhone app and through Web Push.",
+          "At your PC, a notification on your PC only; away, on your phone. Quiet hours and a daily summary."
+        ],
+        "shot": "devices",
+        "manual": "je-telefoon-en-kanalen"
+      },
+      {
+        "id": "app",
+        "icon": "layout",
+        "nav": "App and dashboard",
+        "h2": "The app and the dashboard",
+        "lead": "A Windows app with a background service, and a dashboard that shows what your team is doing.",
+        "points": [
+          "A background service that starts when you sign in, without admin rights. Window closed? Your agents keep working.",
+          "The system tray with a status light, **Stop all agents** and **Restart engine**. Windows notifications only when something waits for you.",
+          "Screens: Today, Chat, Inbox, Team, Goals, Runs, Decisions, Skills & knowledge, Memory, Routines, Logins and Settings.",
+          "Replay every run, step by step: model, skills, tools, approvals and evidence.",
+          "Ctrl+K to ask something, start a task or go somewhere. Dutch and English, light and dark, also on a narrow screen.",
+          "Connections through MCP (stdio, HTTP, SSE, with OAuth). Existing servers from Claude Code, Claude Desktop and Cursor can be imported; they start switched off."
+        ],
+        "shot": "goals",
+        "manual": "het-dashboard"
+      },
+      {
+        "id": "evals",
+        "icon": "flask",
+        "nav": "Tested",
+        "h2": "Tested on behaviour, not just on code",
+        "lead": "Next to the ordinary tests there is a measuring set that checks whether the team behaves as promised here.",
+        "points": [
+          "33 scenarios in five families: contradicting, doing nothing, using skills, delegating and memory, in Dutch and English.",
+          "Every family has a threshold it must meet.",
+          "For now they run with fixed, scripted answers; a measurement with real models follows."
+        ]
+      }
+    ],
+    "notyet": {
+      "nav": "Not yet",
+      "h2": "What does not work yet",
+      "lead": "Honest and concrete, for version {version}.",
+      "items": [
+        { "if": "!integrated", "t": "One engine", "d": "The parts are built and tested, but not all joined together in the installed app yet. Until then, many screens show that the part is not available yet." },
+        { "t": "Phone", "d": "The iPhone app (TestFlight) is being adapted to TeamBot 5. There is no Android app. Connecting from outside your own network (a tunnel) is not built yet." },
+        { "t": "Channels", "d": "WhatsApp, Discord, Slack and Signal are not there yet. Linking Telegram and email is not possible from the dashboard yet. Voice notes are not transcribed yet." },
+        { "t": "Dashboard", "d": "Creating or editing goals, numbers and routines is not possible in the dashboard yet (routines only on and off). Which model does which work is shown, but cannot be chosen in the dashboard yet. Steering a running task and a screen for computers are still missing." },
+        { "t": "Browser and PC", "d": "Watching works, taking over does not yet. Filling in passwords and 2FA is not possible. Containers (Podman or Docker) and operating your PC have not been tested on a real PC yet." },
+        { "t": "CLIs and models", "d": "The links to Claude Code, Codex and other CLIs have not been tested with the real programs yet. The measuring set does not run with real models yet." },
+        { "t": "Skills", "d": "Installing from skills.sh, ClawHub or LobeHub and from a zip file is not possible yet." },
+        { "t": "Team", "d": "An ideas list with own initiative, team memory, team folders, a team budget and a version history of agents are still missing." },
+        { "t": "MCP", "d": "MCP Apps and the resources and prompts of MCP servers are not supported yet." },
+        { "t": "Installation", "d": "The installer is not signed (Windows says *unknown publisher*) and does not update itself yet. Windows only." },
+        { "t": "Switching", "d": "Importing your data from TeamBot 4 comes later." }
+      ]
+    }
+  },
+  "compare": {
+    "topic": "Topic",
+    "caption": "TeamBot 5 compared with six other agent platforms, as of {asOf}",
+    "legend": { "yes": "Yes", "partial": "Partly", "no": "No or not found", "info": "Different" },
+    "sourceLabel": "Source",
+    "tableTitle": "Nine points, seven products",
+    "tableLead": "A tick means the maker describes it publicly. The numbers point to the sources at the bottom.",
+    "scrollHint": "Scroll the table sideways to see all products.",
+    "rows": {
+      "price": "Price and licence",
+      "where": "Where it runs",
+      "delegate": "Chief of staff that hands out work",
+      "contradict": "Contradicts you, with data",
+      "skills": "Skills provably used",
+      "calm": "Only changes with evidence, measurement and rollback",
+      "approvals": "Approval first",
+      "phone": "Phone",
+      "windows": "Windows"
+    },
+    "cells": {
+      "price": {
+        "teambot": "€0, Apache-2.0. No paid edition.",
+        "openclaw": "Free, MIT. A foundation, with no paid edition.",
+        "hermes": "Free, MIT. Paid hosting (Hermes Cloud) is available.",
+        "openmausbot": "Free, Apache-2.0 (except the enterprise folder). Optional cloud from $15 a month.",
+        "openbot": "PolyForm Noncommercial: business use is paid (Starter, Team).",
+        "grokbot": "Closed. Part of X Premium ($30), Super ($100) or Ultra ($200) a month.",
+        "bloks": "FSL-1.1-MIT. Paid extras: Bloks Cloud, Team and AI."
+      },
+      "where": {
+        "teambot": "On your own Windows PC, as a background service.",
+        "openclaw": "On your own machine (a gateway service), any operating system.",
+        "hermes": "On your own machine or server; also as Hermes Cloud.",
+        "openmausbot": "Desktop app with the engine inside; cloud optional.",
+        "openbot": "Desktop app; paid also as a server.",
+        "grokbot": "In the cloud: one virtual machine per user, shared by all your bots.",
+        "bloks": "Desktop app, local, with plain files."
+      },
+      "delegate": {
+        "teambot": "Yes: one owner per task, checked against *done when* and evidence.",
+        "openclaw": "Yes: team preset with coordinator, researcher, writer and reviewer.",
+        "hermes": "Yes: subagents and a Kanban board with orchestrator agents.",
+        "openmausbot": "Yes: Chief of Staff with an assignment tree that survives a restart.",
+        "openbot": "Yes: delegation by capability, with an owner and subtasks.",
+        "grokbot": "Yes: the primary bot acts as chief of staff.",
+        "bloks": "Yes: rooms with a lead who speaks last."
+      },
+      "contradict": {
+        "teambot": "Yes: a critic on another provider, with *is doing nothing better?* and the label *Contradicts you*.",
+        "openclaw": "A reviewer role in the team; pushback on your idea with data not found.",
+        "hermes": "A review lane on the Kanban board; pushback on your idea not found.",
+        "openmausbot": "Not found.",
+        "openbot": "Not found.",
+        "grokbot": "An independent model reviews risky actions (Auto Review), not your ideas.",
+        "bloks": "The lead reviews last; another model or a demand for data not found."
+      },
+      "skills": {
+        "teambot": "Required skills load before the first model call; usage from the trace; success per version.",
+        "openclaw": "Skills with requirements (gating); proof of use not found.",
+        "hermes": "Usage tracked per skill; a curator with a ledger.",
+        "openmausbot": "Skills load when needed; the library counts usage.",
+        "openbot": "Telemetry per skill.",
+        "grokbot": "Not found.",
+        "bloks": "Usage per skill, including how often it was corrected straight after."
+      },
+      "calm": {
+        "teambot": "Evidence, rest period, necessity check, measurement, and rollback when it did not help.",
+        "openclaw": "Learning with a *Learned* label and undo; measurement or rest period not found.",
+        "hermes": "Rollback per change, but the review expects a skill update after almost every session.",
+        "openmausbot": "Not found.",
+        "openbot": "Not found.",
+        "grokbot": "Not found; *Stop now* rolls nothing back.",
+        "bloks": "Versions, a memory journal and file restore; measurement not found."
+      },
+      "approvals": {
+        "teambot": "Per kind of action: allowed, ask first or never. The rule of two always asks.",
+        "openclaw": "Configurable, from deny to full; the gateway asks nothing by default.",
+        "hermes": "Approval requests, with a smart mode in which a helper model decides.",
+        "openmausbot": "Approval cards; the default level is full access.",
+        "openbot": "Approval cards.",
+        "grokbot": "Approval cards and Auto Review.",
+        "bloks": "Configurable approval modes."
+      },
+      "phone": {
+        "teambot": "Telegram and push notifications; the iPhone app is being adapted. No Android app.",
+        "openclaw": "iOS app with Apple Watch, and an Android app.",
+        "hermes": "Through the web app; own apps not found.",
+        "openmausbot": "iOS and Android app.",
+        "openbot": "iOS and Android app.",
+        "grokbot": "iOS and Android app.",
+        "bloks": "iPhone, Apple Watch and Android apps (closed source)."
+      },
+      "windows": {
+        "teambot": "Made for Windows; per-user installer, no admin rights. Not signed yet.",
+        "openclaw": "Works, but more than 1,400 issues have *windows* in the title.",
+        "hermes": "Windows 10 and 11 are supported.",
+        "openmausbot": "Desktop app for Windows, macOS and Linux.",
+        "openbot": "Signed installers for Windows, macOS and Linux.",
+        "grokbot": "Runs in the cloud; you use the app or the website.",
+        "bloks": "Windows app, also in the system tray."
+      }
+    },
+    "notesHead": {
+      "kicker": "What stands out",
+      "h2": "Where TeamBot is different, and where others are ahead",
+      "lead": "Honest in both directions. TeamBot 5 is an alpha; most other products already have many users."
+    },
+    "notes": [
+      { "t": "Not found anywhere else", "d": ["A critic on a model from a **different provider** that contradicts your idea with data, required skills enforced before a task, and a change ledger with a rest period, measurement and rollback.", "Other products do have a reviewer role or a model that reviews risky actions. That is in the table."] },
+      { "t": "Where others are ahead", "d": ["Phone apps that already work, Android included. More channels, such as WhatsApp and Discord. macOS and Linux. Signed installers and automatic updates. And above all: many people already use them."] },
+      { "t": "What TeamBot chooses", "d": ["Rather a team that does little and does it well than a team that keeps changing things. Everything local, without an account or a cloud of our own. And made for Windows, not as an afterthought."] }
+    ],
+    "sourcesTitle": "Sources",
+    "sourcesLead": "Pages by the makers themselves, read up to {checked}. TeamBot sources point to the code at version {version}. Something no longer right? Report it on [GitHub](url:issues)."
+  },
+  "switch": {
+    "tb4": {
+      "kicker": "From TeamBot 4",
+      "h2": "TeamBot 4 and 5 side by side",
+      "lead": "TeamBot 5 is a new app with its own folder, its own shortcut and its own data folder. TeamBot 4 keeps working.",
+      "what": "What",
+      "rows": [
+        ["Shortcut", "TeamBot", "TeamBot 5"],
+        ["Program folder", "`%LOCALAPPDATA%\\Programs\\teambot`", "`%LOCALAPPDATA%\\Programs\\teambot-5`"],
+        ["Data", "`%APPDATA%\\TeamBot`", "`%USERPROFILE%\\.teambot`"],
+        ["Updates", "Automatic", "Download the new installer"],
+        ["Bots or agents", "Bots with teams", "Agents with a chief of staff"]
+      ],
+      "after": ["The two share nothing: no data, no port, no settings. So you can try TeamBot 5 without any risk to TeamBot 4, and remove it again later."]
+    },
+    "bring": {
+      "h2": "What you bring along",
+      "lead": "An automatic import from TeamBot 4 comes later. This you can bring along today.",
+      "cards": [
+        { "icon": "plug", "t": "MCP servers", "d": "TeamBot 5 reads your existing MCP servers from Claude Code (`~/.claude.json`), Claude Desktop and Cursor. They come in switched *off*; you switch them on." },
+        { "icon": "verified", "t": "Skills", "d": "Skills in the Agent Skills format (a folder with `SKILL.md`) install from GitHub, an address or a file. Every skill is scanned first." },
+        { "icon": "book", "t": "What your team should know", "d": "Tell your chief of staff in the chat what matters. Memory keeps it with you as the source. You can also edit your profile yourself in `USER.md`." }
+      ]
+    },
+    "others": {
+      "h2": "From another platform",
+      "lead": "Coming from OpenClaw, Hermes Agent or another platform? This helps.",
+      "points": [
+        "Skills in the Agent Skills format (`SKILL.md`) can be installed; every skill is scanned for dangerous commands first.",
+        "Already using Claude Code or Codex with a subscription? TeamBot uses the same login, without an extra key.",
+        "Local models from Ollama, LM Studio or llama.cpp work right away.",
+        "Run it next to what you have first. Compare, and only switch when it works better for you."
+      ]
+    }
+  },
+  "pricing": {
+    "price": {
+      "h2": "What TeamBot costs",
+      "text": ["Nothing. No subscription, no account, no trial, no paid edition with extra features. TeamBot is open source under Apache-2.0 and runs on your own PC.", "What you do pay, you pay directly to your AI provider, and only when you do not use a free or local model."],
+      "amount": "€0",
+      "per": "forever, for everyone, also for business",
+      "points": ["All features", "As many agents as your PC can handle", "No account, no cloud"],
+      "cta": "Download for Windows"
+    },
+    "ai": {
+      "kicker": "Your own AI",
+      "h2": "Three ways to pay for your models",
+      "lead": "You can mix them: an expensive model for planning, a cheap or local model for simple work.",
+      "cards": [
+        { "icon": "key", "t": "Your subscription", "d": "If you have Claude Code or Codex with a subscription, TeamBot uses that login. It counts towards your subscription's limits." },
+        { "icon": "euro", "t": "An API key", "d": "Pay per use with Anthropic, OpenAI, Google, xAI, OpenRouter or another provider. TeamBot works out the cost per run and keeps track of your budget." },
+        { "icon": "monitor", "t": "Local and free", "d": "Ollama, LM Studio or llama.cpp on your own PC. Costs nothing but power, and nothing leaves your PC. You do need a fast PC." }
+      ]
+    },
+    "control": {
+      "h2": "No surprises",
+      "lead": "Costs are visible and have a limit.",
+      "points": [
+        "Budgets per agent, per team, per day and per month. At the limit the work pauses, and you get a notification.",
+        "Spending money outside your AI (a service, a domain name, an ad) asks for your approval first by default.",
+        "Background work never uses the expensive model.",
+        "The dashboard shows today's cost, per agent and per run."
+      ]
+    },
+    "faq": {
+      "h2": "Questions about money",
+      "items": [
+        { "q": "Will there be a paid edition later?", "a": ["There is no plan for a paid edition. The licence (Apache-2.0) stays valid for every version already released."] },
+        { "q": "What does an average day cost?", "a": ["That depends on your models and how much work you give. With local models nothing; with a subscription nothing extra within your limits; with API keys you see it per run in the dashboard. Set a daily budget and you know the maximum in advance."] },
+        { "q": "Do I need a subscription?", "a": ["No. Local models work without a subscription. For planning and pushback a strong model does work better, and the critic needs a second provider."] }
+      ]
+    }
+  },
+  "privacy": {
+    "sections": [
+      { "id": "local", "icon": "monitor", "h2": "What stays on your PC", "text": ["Everything TeamBot keeps is in one folder on your PC: `%USERPROFILE%\\.teambot`. That holds the database, your agents, skills, memory (partly as Markdown), the vault, your agents' browser profiles and the logs."], "points": ["There is no TeamBot server and no account.", "No telemetry: TeamBot sends nothing to its makers.", "The dashboard only listens on your own PC."] },
+      { "id": "leaves", "icon": "globe", "h2": "What leaves your PC", "text": ["Only what the work you give needs:"], "points": ["What an agent asks a model goes to the provider you choose. With a local model nothing goes out.", "What an agent does on the internet: searching, reading pages, signing in to services you connect.", "Messages through the channels you connect (Telegram, email) and push notifications to your phone (through Apple or your browser).", "Once, the small search model for memory (about 120 MB, from Hugging Face)."] },
+      { "id": "secrets", "icon": "lock", "h2": "Keys and passwords", "text": ["API keys, tokens and passwords live in a vault: encrypted with AES-256-GCM, with a master key protected by Windows (DPAPI), so only your Windows account can open it.", "Agents see no secrets. They use a login through TeamBot, and everything they return is checked for secrets. Signing in to a website is something you do yourself in a shielded browser; TeamBot only keeps the session."] },
+      { "id": "control", "icon": "shield", "h2": "What agents may do", "text": ["Per agent and per kind of action you set: allowed, ask first or never. New agents TeamBot drafts for you may not publish, spend money, message people or change your system on their own by default."], "points": ["Approve once, for one task or always for that agent. A request expires after 24 hours.", "Once a task has read untrusted input and seen sensitive data, every outward action asks for approval.", "Every sensitive action is in a log with a hash chain that you can check yourself.", "Emergency stop: Ctrl+Alt+Pause or **Stop all agents** in the system tray."] },
+      { "id": "remove", "icon": "undo", "h2": "Removing everything", "text": ["Remove TeamBot 5 through Windows Settings › Apps. Your data stays, so a reinstall can carry on. To remove everything, also delete the folder `%USERPROFILE%\\.teambot`.", "In memory you can also forget single things: that is real deletion, and it is not learned again."] },
+      { "id": "site", "icon": "info", "h2": "This website", "text": ["This website has no cookies, no trackers, no analytics and loads nothing from other servers. Your theme choice (light or dark) is kept only in your own browser. The server hosting the site keeps ordinary access logs, like every web server."] },
+      { "id": "report", "icon": "bell", "h2": "Reporting a security problem", "text": ["Report it privately through [GitHub](url:security) (*Report a vulnerability*). If that does not work, open an issue without details and we will contact you."] }
+    ]
+  },
+  "faq": {
+    "groups": [
+      {
+        "id": "basics",
+        "h2": "General",
+        "items": [
+          { "q": "What is TeamBot?", "a": ["A Windows program that lets a team of AI agents work on your own PC: a chief of staff that hands out work to specialists, such as an SEO agent, a leads agent and an agent for your inbox."] },
+          { "q": "What does alpha mean?", "a": [{ "if": "!integrated", "text": "That every part is built and tested, but the parts are still being joined into one engine. The installed app shows the dashboard and the background service; many screens do not do anything yet. See [what does not work yet](page:features#not-yet)." }, { "if": "integrated", "text": "That everything works, but has not been used by many people yet, and that a few parts have not been tested with real accounts. See [what does not work yet](page:features#not-yet)." }] },
+          { "q": "Does it work on a Mac or Linux?", "a": ["No. TeamBot 5 is made for Windows 10 and 11. The engine is Node.js and could in principle run elsewhere, but we do not test that."] },
+          { "q": "Can I keep TeamBot 4?", "a": ["Yes. TeamBot 5 has its own folder, shortcut and data folder and runs alongside. See [Switching](page:switch)."] }
+        ]
+      },
+      {
+        "id": "ai",
+        "h2": "AI and cost",
+        "items": [
+          { "q": "Which AI do I need?", "a": ["One of these: your Claude Code or Codex subscription, an API key from for example Anthropic, OpenAI, Google or OpenRouter, or a local model with Ollama, LM Studio or llama.cpp. For pushback it helps to have two different providers."] },
+          { "q": "What does it cost?", "a": ["TeamBot itself costs €0. You only pay for your own AI, and you set budgets for that. See [Pricing](page:pricing)."] },
+          { "q": "Does it work without internet?", "a": ["With local models the thinking works without internet. Work that needs the internet (searching, websites, your channels) of course does not."] }
+        ]
+      },
+      {
+        "id": "behaviour",
+        "h2": "How the team works",
+        "items": [
+          { "q": "Why does TeamBot contradict me?", "a": ["Because a team that always says yes does not help you. For decisions about money, reputation or strategy, a critic on another model takes a look. When the data says your idea is weaker, you see that, with the numbers. You decide."] },
+          { "q": "Won't it keep changing everything?", "a": ["No, quite the opposite. A change needs a problem and evidence, is checked, gets a rest period and is measured. When it does not help, it is rolled back. *Nothing needed* is a normal outcome."] },
+          { "q": "What if an agent does something wrong?", "a": ["Risky actions ask for your approval first. Changes have a rollback plan, memory has a log with undo, and Ctrl+Alt+Pause stops everything."] },
+          { "q": "May an agent operate my PC?", "a": ["Only if you switch that on per agent. Then there is always only one agent at a time, only while you are idle, with a red bar at the top and a Stop button. This part has not been tested on a real PC yet."] }
+        ]
+      },
+      {
+        "id": "data",
+        "h2": "Data and phone",
+        "items": [
+          { "q": "Where is my data?", "a": ["In `%USERPROFILE%\\.teambot` on your own PC. See [Security and privacy](page:privacy)."] },
+          { "q": "Can I use it on my phone?", "a": ["Through Telegram, and with push notifications to the iPhone app or your browser. The iPhone app (TestFlight) is still being adapted to TeamBot 5; there is no Android app. Connecting from outside your own network is not built yet."] },
+          { "q": "How do I update?", "a": ["Download the new installer and run it. Your data stays. Automatic updates come once the installer is signed."] }
+        ]
+      }
+    ]
+  },
+  "download": {
+    "card": {
+      "h2": "TeamBot {version}",
+      "lead": "Windows installer, per user, no admin rights.",
+      "file": "File",
+      "version": "Version",
+      "size": "Size",
+      "sizeValue": "about 120 MB",
+      "system": "System",
+      "systemValue": "Windows 10 or 11, 64-bit",
+      "button": "Download {installer}",
+      "sums": "SHA256SUMS.txt",
+      "releaseLine": "From [GitHub Releases](url:release), tag `{tag}`. An alpha: read [what does not work yet](page:features#not-yet) first.",
+      "notYet": "The installer for version {version} has not been published yet. Once it is, it will be on GitHub Releases as `{installer}` with `SHA256SUMS.txt`, under tag `{tag}`.",
+      "releases": "Go to GitHub Releases"
+    },
+    "install": {
+      "h2": "Installing",
+      "lead": "Takes a minute. You do not need admin rights.",
+      "steps": [
+        { "t": "Download the installer", "d": ["Download `{installer}` and check the SHA-256 if you like (see below)."] },
+        { "t": "Open the file", "d": [{ "if": "!signed", "text": "The installer is not signed yet. That is why Windows shows *Windows protected your PC*. Click **More info** and then **Run anyway**." }, { "if": "signed", "text": "Windows checks the signature and starts the installation." }] },
+        { "t": "TeamBot installs itself", "d": ["Only for you, in `%LOCALAPPDATA%\\Programs\\teambot-5`, with the shortcut **TeamBot 5** in the Start menu. TeamBot 4 stays where it is."] },
+        { "t": "First start", "d": ["TeamBot appears in the system tray with a status light, and the dashboard opens. From now on TeamBot starts when you sign in; switch that off with **Start at sign-in** in the tray menu.", { "if": "!integrated", "text": "In this alpha not every part is connected yet; many screens then say that the part is not available yet." }] }
+      ]
+    },
+    "verify": {
+      "h2": "Check your download",
+      "lead": "Every release has a `SHA256SUMS.txt`. This is how you check in PowerShell that your file is exactly that file:",
+      "code": "Get-FileHash .\\{installer} -Algorithm SHA256",
+      "after": ["The result must match the line for `{installer}` in `SHA256SUMS.txt`. If it differs, do not run the file."]
+    },
+    "req": {
+      "h2": "What you need",
+      "points": [
+        "Windows 10 or 11, 64-bit. Tested on Windows 11.",
+        "Edge or Chrome, for your agents' browsers. Edge comes with Windows.",
+        "An AI: your Claude Code or Codex subscription, an API key, or a local model with Ollama, LM Studio or llama.cpp.",
+        "Space for the app, your data and the small search model (about 120 MB, downloaded once)."
+      ]
+    },
+    "update": {
+      "h2": "Updating and removing",
+      "points": [
+        "Updating: download the new installer and run it. Your data in `%USERPROFILE%\\.teambot` stays.",
+        "Automatic updates only come once the installer is signed.",
+        "Remove through Windows Settings › Apps › TeamBot 5. Your data stays until you delete the folder yourself."
+      ]
+    },
+    "source": {
+      "h2": "Build it yourself",
+      "lead": "With Node.js 26 and pnpm 12 you can build and test everything yourself, including the dashboard in demo mode.",
+      "code": "git clone {repo}.git\ncd teambot\ngit checkout {tag}\npnpm install\npnpm test\npnpm --filter @teambot/web dev:mock    # the dashboard with made-up data\npnpm --filter @teambot/desktop dist    # the installer",
+      "after": ["More on [Open source](page:opensource)."]
+    }
+  },
+  "manual": {
+    "toc": "Chapters",
+    "dutchOnly": "The manual is only available in Dutch for now."
+  },
+  "opensource": {
+    "license": {
+      "h2": "The licence",
+      "lead": "Apache-2.0: free to use, change and share, also for business.",
+      "points": [
+        "The full text is in [LICENSE](repo:LICENSE); who wrote which code is in [NOTICE](repo:NOTICE).",
+        "TeamBot 5 uses code from OpenMausBot (Apache-2.0) and designs and logic from Hermes Agent (MIT). Every part lists the files in its `THIRD_PARTY_NOTICES.md`.",
+        "It contains no code from Bloks, OpenBot, OpenClaw or Grok Bot."
+      ]
+    },
+    "parts": {
+      "h2": "How it fits together",
+      "lead": "One repository with separate parts. Every part has its own README and tests.",
+      "colPart": "Part",
+      "colWhat": "What it does",
+      "rows": [
+        ["packages/contracts", "Shared types and the API contract."],
+        ["packages/store", "The database (SQLite) and the event log."],
+        ["packages/engine", "The agent loop: loading skills, tools, steps and evidence."],
+        ["packages/providers", "Models, roles, fallbacks and cost."],
+        ["packages/drivers", "External CLIs: Claude Code, Codex and ACP agents."],
+        ["packages/orchestrator", "Chief of staff, agents, tasks and goals."],
+        ["packages/council", "The decision council and the change ledger."],
+        ["packages/memory", "Memory, search and the nightly tidy-up."],
+        ["packages/skills", "Skills: registry, scanner, router, versions and curator."],
+        ["packages/knowledge", "Following sources and learning from work."],
+        ["packages/automation", "Queue, routines, triggers and the wake task."],
+        ["packages/computer", "Browsers per agent, logins and operating your PC."],
+        ["packages/security", "The gate, approvals, the vault, the log and budgets."],
+        ["packages/mcp", "MCP client and server."],
+        ["packages/gateway", "Telegram, email, devices and notifications."],
+        ["apps/server", "The engine as a service, with the API."],
+        ["apps/web", "The dashboard."],
+        ["apps/desktop", "The Windows app and the installer."],
+        ["evals", "The measuring set with 33 scenarios."]
+      ]
+    },
+    "build": {
+      "h2": "Build and test it yourself",
+      "lead": "You need Node.js 26 and pnpm 12.",
+      "code": "pnpm install\npnpm typecheck\npnpm test\npnpm --filter @teambot/web dev:mock      # dashboard with made-up data\npnpm --filter @teambot/server dev:fake   # engine with made-up data\npnpm --filter @teambot/desktop dist      # TeamBot-Setup-<version>.exe",
+      "after": ["Tests always use a temporary data folder and random ports, so they never touch your real TeamBot."]
+    },
+    "help": {
+      "h2": "Contributing",
+      "lead": "Bug reports, ideas and improvements are welcome.",
+      "points": [
+        "Report a bug or idea through [GitHub Issues](url:issues).",
+        "Read `AGENTS.md` in the repository first: it has the rules for code, texts and tests.",
+        "Texts users see exist in Dutch and English."
+      ]
+    },
+    "site": {
+      "h2": "This website",
+      "lead": "Plain HTML, built with one script without dependencies. No cookies, no trackers.",
+      "code": "pnpm website:build         # builds website/dist\npnpm website:dev           # view it on your own PC\npnpm website:check         # links, accessibility, light and dark, 320 to 1360 px\npnpm website:screenshots   # new screenshots from the dashboard"
+    }
+  },
+  "notfound": {
+    "h": "This page does not exist",
+    "lead": "Maybe the link is old or has a typo. You can carry on here:"
+  }
+}

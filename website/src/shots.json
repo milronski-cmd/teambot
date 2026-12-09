@@ -1,0 +1,17 @@
+{
+  "_uitleg": "Welke schermafbeelding in welk vak staat. Per vak zijn er vier bestanden in src/img: <file>-<nl|en>-<light|dark>.webp. node website/screenshots.mjs maakt ze allemaal opnieuw uit het dashboard in demomodus (verzonnen gegevens). Alt-teksten staan in nl.json/en.json onder shots.<vak>. kind: desktop (hele venster), panel (alleen het inhoudsdeel) of phone.",
+  "slots": {
+    "today": { "file": "today", "kind": "desktop" },
+    "chat": { "file": "chat", "kind": "panel" },
+    "decisions": { "file": "decisions", "kind": "panel" },
+    "changes": { "file": "changes", "kind": "panel" },
+    "runs": { "file": "runs", "kind": "panel" },
+    "team": { "file": "team", "kind": "panel" },
+    "goals": { "file": "goals", "kind": "panel" },
+    "skills": { "file": "skills", "kind": "panel" },
+    "memory": { "file": "memory", "kind": "panel" },
+    "routines": { "file": "routines", "kind": "panel" },
+    "devices": { "file": "devices", "kind": "panel" },
+    "phone": { "file": "phone", "kind": "phone" }
+  }
+}
