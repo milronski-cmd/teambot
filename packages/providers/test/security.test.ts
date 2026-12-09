@@ -1,14 +1,16 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { ChatMessage, RoutingPolicy } from "@teambot/contracts";
 import { InvalidRequestError, MAX_IMAGE_BYTES, isLocalUrl, parseModelRef } from "../src/index.ts";
 import { preparePrompt } from "../src/messages.ts";
 import { gatewayWith, scripted, textParts } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const tempDir = tempDirs("tb-providers-img-");
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "tb-providers-img-"));
+  const root = tempDir();
   const attachments = join(root, "attachments");
   const outside = join(root, "outside");
   mkdirSync(attachments);

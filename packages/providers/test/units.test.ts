@@ -1,5 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { InvalidModelRefError, InvalidRequestError, ModelUnavailableError, costUsd, createModelGateway, isLocalUrl, parseModelRef, priceFor, toolNameFor } from "../src/index.ts";
@@ -7,6 +6,9 @@ import { HealthBook, classifyError, parseDurationMs, retryAfterFrom, windowsFrom
 import { preparePrompt } from "../src/messages.ts";
 import { baseModelOf } from "../src/model-ref.ts";
 import { apiError, fakeEmbedder, user } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const tempDir = tempDirs("tb-providers-");
 
 describe("parseModelRef", () => {
   test("API providers", () => {
@@ -139,7 +141,7 @@ describe("prompt conversion", () => {
   });
 
   test("history with tool calls, results, errors and images", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tb-providers-"));
+    const dir = tempDir();
     const img = join(dir, "shot.png");
     writeFileSync(img, Buffer.from([137, 80, 78, 71]));
     const p = await preparePrompt({

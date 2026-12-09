@@ -1,12 +1,12 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { MockEmbeddingModelV4 } from "ai/test";
 import type { RoutingPolicy } from "@teambot/contracts";
 import { Db } from "@teambot/store";
 import { costUsd, createModelGateway, createTransformersEmbedder, estimateInputTokens, parseModelRef, priceFor } from "../src/index.ts";
 import { apiError, fakeEmbedder, gatewayWith, manualClock, mockEmbedding, scripted, textParts, user, vaultOf } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const tempDir = tempDirs("tb-providers-models-");
 
 const choice = (primary: string, fallback: string[] = []) => ({ primary, fallback, pauseInsteadOfWeakerFallback: false });
 const routing = (roles: RoutingPolicy["roles"]): RoutingPolicy => ({ roles });
@@ -132,7 +132,7 @@ describe("embeddings", () => {
   });
 
   test("the real embedder with downloading off and an empty cache fails at once, without loading transformers.js", async () => {
-    const cacheDir = mkdtempSync(join(tmpdir(), "tb-providers-models-"));
+    const cacheDir = tempDir();
     const embedder = createTransformersEmbedder({ cacheDir, allowDownload: false });
     const started = Date.now();
     await expect(embedder.embed("Xenova/multilingual-e5-small", ["x"], "query")).rejects.toMatchObject({ name: "LocalModelUnavailableError", reason: "download-off" });
