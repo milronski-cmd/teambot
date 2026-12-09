@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Background, Controls, Handle, Position, ReactFlow, type Node, type NodeProps } from "@xyflow/react";
-import { LayoutList, MessageSquare, Network, Sparkles, UserPlus } from "lucide-react";
-import type { AgentDefinition, AgentStatus } from "@teambot/contracts";
+import { Background, Controls, Handle, Position, ReactFlow, useNodesState, type Node, type NodeProps } from "@xyflow/react";
+import { GripVertical, LayoutList, MessageSquare, Network, Package, Pencil, Plus, Sparkles, Trash2, UserPlus, Users } from "lucide-react";
+import { loginUsableBy, newId, type AgentDefinition, type AgentStatus, type Team } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
 import { cn } from "../lib/cn.ts";
-import { orgLayout } from "../lib/org-layout.ts";
+import { canReportTo, orgLayout } from "../lib/org-layout.ts";
 import { AgentAvatar, AgentStateLabel, EmptyState, ErrorState, LoadingRows, OutcomeBadge, PageHeader, SourceLine, TaskStatusBadge, TrustBadge } from "../components/common.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -26,6 +26,11 @@ function AgentNodeView({ data }: NodeProps<AgentNode>) {
   return (
     <>
       <Handle type="target" position={Position.Top} className="!size-1 !min-h-0 !min-w-0 !border-0 !bg-transparent" />
+      {!agent.isChiefOfStaff ? (
+        <span className="drag-handle absolute end-1.5 top-1.5 z-10 cursor-grab rounded p-0.5 text-ink-3 hover:bg-hover active:cursor-grabbing" aria-hidden="true">
+          <GripVertical className="size-3.5" />
+        </span>
+      ) : null}
       <button
         type="button"
         onClick={() => onOpen(agent.id)}
@@ -51,26 +56,65 @@ function AgentNodeView({ data }: NodeProps<AgentNode>) {
 
 const nodeTypes = { agent: AgentNodeView };
 
+const NODE_W = 208;
+const NODE_H = 96;
+
+/** The agent whose card the dragged card was dropped on (most overlap), if any. */
+export function dropTarget(dragged: { id: string; position: { x: number; y: number } }, others: { id: string; position: { x: number; y: number } }[]): string | undefined {
+  let best: { id: string; area: number } | undefined;
+  for (const o of others) {
+    if (o.id === dragged.id) continue;
+    const w = Math.min(dragged.position.x + NODE_W, o.position.x + NODE_W) - Math.max(dragged.position.x, o.position.x);
+    const h = Math.min(dragged.position.y + NODE_H, o.position.y + NODE_H) - Math.max(dragged.position.y, o.position.y);
+    if (w > 0 && h > 0 && (!best || w * h > best.area)) best = { id: o.id, area: w * h };
+  }
+  return best?.id;
+}
+
+/** Org chart; drag a card (by its grip) onto another to change who it reports to. The select in the profile does the same. */
 function OrgChart({ items, onOpen }: { items: { agent: AgentDefinition; status: AgentStatus }[]; onOpen: (id: string) => void }) {
   const { t } = useI18n();
-  const { nodes, edges } = useMemo(() => {
-    const layout = orgLayout(items.map((x) => x.agent));
+  const all = useMemo(() => items.map((x) => x.agent), [items]);
+  const save = useApiMutation("saveAgent", {
+    invalidate: ["listAgents", "today"],
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
+  const layoutNodes = useMemo(() => {
+    const layout = orgLayout(all);
     const nodes: AgentNode[] = items.map(({ agent, status }) => {
       const p = layout.positions.get(agent.id) ?? { x: 0, y: 0 };
-      return { id: agent.id, type: "agent", position: { x: p.x, y: p.y }, data: { agent, status, onOpen }, draggable: false, selectable: false };
+      return { id: agent.id, type: "agent", position: { x: p.x, y: p.y }, data: { agent, status, onOpen }, draggable: !agent.isChiefOfStaff, dragHandle: ".drag-handle", selectable: false };
     });
     const edges = layout.edges.map((e) => ({ id: `${e.source}-${e.target}`, source: e.source, target: e.target, type: "smoothstep" }));
     return { nodes, edges };
-  }, [items, onOpen]);
+  }, [items, all, onOpen]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AgentNode>(layoutNodes.nodes);
+  useEffect(() => setNodes(layoutNodes.nodes), [layoutNodes, setNodes]);
+  const edges = layoutNodes.edges;
   return (
     <div className="h-[560px] overflow-hidden rounded-xl border border-line bg-sunken" role="figure" aria-label={t("team.orgChart")}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
+        onNodeDragStop={(_e, node) => {
+          const target = dropTarget(node, layoutNodes.nodes);
+          setNodes(layoutNodes.nodes);
+          const agent = all.find((a) => a.id === node.id);
+          if (!target || !agent || target === agent.reportsTo) return;
+          const manager = all.find((a) => a.id === target);
+          if (!canReportTo(all, agent.id, target)) {
+            toast({ title: t("team.cannotReport", { name: agent.name, manager: manager?.name ?? target }), tone: "warning" });
+            return;
+          }
+          save.mutate(
+            { params: { id: agent.id }, body: { ...agent, reportsTo: target } },
+            { onSuccess: () => toast({ title: t("team.nowReports", { name: agent.name, manager: manager?.name ?? target }), tone: "success" }) },
+          );
+        }}
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
-        nodesDraggable={false}
         nodesConnectable={false}
         nodesFocusable={false}
         edgesFocusable={false}
@@ -147,7 +191,9 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
   const commit = (patch: Partial<AgentDefinition>) => save.mutate({ params: { id: agent.id }, body: { ...agent, ...patch } });
-  const manager = all.find((a) => a.id === agent.reportsTo);
+  const logins = useApiQuery("logins");
+  const usable = logins.data?.filter((l) => loginUsableBy(l, agent)) ?? [];
+  const managers = all.filter((a) => a.id !== agent.id && canReportTo(all, agent.id, a.id));
   const dirty = autonomy !== String(agent.autonomy) || budget !== (agent.budget.usdPerDay?.toString() ?? "");
   return (
     <div className="space-y-6">
@@ -162,7 +208,26 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
         <Field label={t("team.status")}>
           <AgentStateLabel state={status.state} /> {status.detail ? <span className="text-ink-3">· {status.detail}</span> : null}
         </Field>
-        <Field label={t("team.reportsTo")}>{manager ? manager.name : t("team.nobody")}</Field>
+        <Field label={t("team.reportsTo")}>
+          {agent.isChiefOfStaff ? (
+            t("team.nobody")
+          ) : (
+            <NativeSelect
+              aria-label={t("team.reportsTo")}
+              value={agent.reportsTo ?? ""}
+              onChange={(e) => commit({ reportsTo: e.target.value || undefined })}
+              disabled={save.isPending}
+              className="w-48"
+            >
+              <option value="">{t("team.nobody")}</option>
+              {managers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+        </Field>
         <Field label={t("team.model")}>
           <span className="font-mono text-xs">{agent.model.primary}</span>
           {agent.model.fallback.length ? <span className="block font-mono text-xs text-ink-3">{t("team.fallback")}: {agent.model.fallback.join(", ")}</span> : null}
@@ -180,7 +245,7 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
           </ul>
         </Field>
         <Field label={t("team.pc")}>{t(`pcAccess.${agent.access.pc}`)}</Field>
-        {agent.access.logins.length ? <Field label={t("team.logins")}>{agent.access.logins.join(", ")}</Field> : null}
+        {usable.length ? <Field label={t("team.logins")}>{usable.map((l) => l.label).join(", ")}</Field> : null}
       </dl>
       <div className="space-y-4 rounded-xl border border-line p-4">
         <div className="flex items-center justify-between gap-3">
@@ -218,6 +283,49 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
           {t("common.save")}
         </Button>
       </div>
+      {!agent.isChiefOfStaff ? <DeleteAgent agent={agent} /> : null}
+    </div>
+  );
+}
+
+function DeleteAgent({ agent }: { agent: AgentDefinition }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [confirm, setConfirm] = useState(false);
+  const remove = useApiMutation("deleteAgent", {
+    invalidate: ["listAgents", "today", "logins"],
+    onSuccess: () => {
+      toast({ title: t("team.deleted", { name: agent.name }), tone: "success" });
+      void navigate({ to: "/team" });
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 p-4">
+      <p className="text-[13px] text-ink-2">{t("team.deleteHelp")}</p>
+      <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>
+        <Trash2 aria-hidden="true" />
+        {t("team.delete")}
+      </Button>
+      {confirm ? (
+        <Dialog open onOpenChange={setConfirm}>
+          <DialogContent title={t("team.deleteTitle", { name: agent.name })} description={t("team.deleteBody")} closeLabel={t("common.close")}>
+            <div className="flex justify-end gap-2 p-5">
+              <Button onClick={() => setConfirm(false)}>{t("common.cancel")}</Button>
+              <Button
+                variant="danger"
+                disabled={remove.isPending}
+                onClick={() => {
+                  setConfirm(false);
+                  remove.mutate({ params: { id: agent.id } });
+                }}
+              >
+                {t("team.deleteConfirm")}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
   );
 }
@@ -375,6 +483,14 @@ function CreateAgentDialog({ onClose, onCreated }: { onClose: () => void; onCrea
     },
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
+  const install = useApiMutation("installTemplate", {
+    invalidate: ["listAgents", "today"],
+    onSuccess: (a) => {
+      toast({ title: t("team.created", { name: a.name }), tone: "success" });
+      onCreated(a.id);
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
   return (
     <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
       <DialogContent title={t("team.newAgent")} description={draft ? t("team.reviewDraft") : t("team.describeHelp")} closeLabel={t("common.close")} className="max-w-xl">
@@ -393,18 +509,20 @@ function CreateAgentDialog({ onClose, onCreated }: { onClose: () => void; onCrea
             {templates.data?.length ? (
               <div>
                 <p className="mb-2 text-xs text-ink-3">{t("team.orTemplate")}</p>
-                <div className="flex flex-wrap gap-2">
+                <ul className="grid gap-2 sm:grid-cols-2">
                   {templates.data.map((tpl) => (
-                    <button
-                      key={tpl.slug}
-                      type="button"
-                      onClick={() => setDescription(`${tpl.name}: ${tpl.description}`)}
-                      className="rounded-full border border-line px-3 py-1 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
-                    >
-                      {tpl.name}
-                    </button>
+                    <li key={tpl.slug} className="flex items-start gap-2 rounded-lg border border-line p-3">
+                      <Package className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-medium text-ink">{tpl.name}</p>
+                        <p className="line-clamp-2 text-xs text-ink-3">{tpl.description}</p>
+                      </div>
+                      <Button type="button" size="sm" onClick={() => install.mutate({ params: { slug: tpl.slug }, body: {} })} disabled={install.isPending} aria-label={t("team.installTemplate", { name: tpl.name })}>
+                        {t("team.install")}
+                      </Button>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             ) : null}
             <div className="flex justify-end">
@@ -464,6 +582,139 @@ function CreateAgentDialog({ onClose, onCreated }: { onClose: () => void; onCrea
   );
 }
 
+function TeamDialog({ team, agents, onClose }: { team?: Team; agents: AgentDefinition[]; onClose: () => void }) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<Team>(() => team ?? { id: newId("team"), name: "", description: "", budget: {}, otherTeams: {}, createdAt: new Date().toISOString() });
+  const save = useApiMutation("saveTeam", {
+    invalidate: ["listTeams"],
+    onSuccess: (x) => {
+      toast({ title: t("team.teamSaved", { name: x.name }), tone: "success" });
+      onClose();
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
+      <DialogContent title={team ? t("team.editTeam", { name: team.name }) : t("team.newTeam")} closeLabel={t("common.close")}>
+        <form
+          className="space-y-4 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate({ params: { id: draft.id }, body: { ...draft, name: draft.name.trim() } });
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="team-name">{t("team.name")}</Label>
+            <Input id="team-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="team-desc">{t("team.fieldDescription")}</Label>
+            <Textarea id="team-desc" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} rows={2} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="team-lead">{t("team.lead")}</Label>
+              <NativeSelect id="team-lead" value={draft.leadAgentId ?? ""} onChange={(e) => setDraft({ ...draft, leadAgentId: e.target.value || undefined })}>
+                <option value="">{t("team.nobody")}</option>
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </NativeSelect>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="team-budget">{t("team.budgetPerDay")}</Label>
+              <Input
+                id="team-budget"
+                type="number"
+                min={0}
+                step={0.5}
+                value={draft.budget.usdPerDay ?? ""}
+                onChange={(e) => {
+                  const { usdPerDay: _old, ...rest } = draft.budget;
+                  setDraft({ ...draft, budget: e.target.value === "" ? rest : { ...rest, usdPerDay: Number(e.target.value) } });
+                }}
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={!draft.name.trim() || save.isPending}>{t("common.save")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Teams with their members; an agent moves to another team from here. */
+function TeamsView({ items, onOpen }: { items: { agent: AgentDefinition; status: AgentStatus }[]; onOpen: (id: string) => void }) {
+  const { t, fmt } = useI18n();
+  const teams = useApiQuery("listTeams");
+  const [editing, setEditing] = useState<Team | "new" | null>(null);
+  const all = items.map((x) => x.agent);
+  const move = useApiMutation("saveAgent", {
+    invalidate: ["listAgents"],
+    onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
+  const groups = [...(teams.data ?? []).map((tm) => ({ team: tm as Team | undefined, id: tm.id })), { team: undefined, id: "" }];
+  return (
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => setEditing("new")}>
+          <Plus aria-hidden="true" />
+          {t("team.newTeam")}
+        </Button>
+      </div>
+      {teams.isError ? <ErrorState error={teams.error} onRetry={() => void teams.refetch()} /> : null}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {groups.map(({ team, id }) => {
+          const members = all.filter((a) => (a.teamId ?? "") === id);
+          if (!team && !members.length) return null;
+          return (
+            <section key={id || "none"} className="rounded-xl border border-line bg-surface p-4" aria-label={team?.name ?? t("team.noTeam")}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <Users className="size-4 text-ink-3" aria-hidden="true" />
+                    {team?.name ?? t("team.noTeam")}
+                  </h2>
+                  {team?.description ? <p className="mt-0.5 text-xs text-ink-3">{team.description}</p> : null}
+                  {team?.budget.usdPerDay !== undefined ? <p className="mt-0.5 text-xs text-ink-3">{t("team.teamBudget", { amount: fmt.money(team.budget.usdPerDay) })}</p> : null}
+                </div>
+                {team ? (
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(team)} aria-label={t("team.editTeam", { name: team.name })}>
+                    <Pencil aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+              <ul className="mt-3 space-y-1">
+                {members.map((a) => (
+                  <li key={a.id} className="flex items-center gap-2">
+                    <button type="button" onClick={() => onOpen(a.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-start hover:bg-hover">
+                      <AgentAvatar agent={a} size="sm" />
+                      <span className="truncate text-[13px] text-ink">{a.name}</span>
+                      {team?.leadAgentId === a.id ? <Badge tone="accent">{t("team.lead")}</Badge> : null}
+                    </button>
+                    <NativeSelect
+                      aria-label={t("team.moveTo", { name: a.name })}
+                      value={a.teamId ?? ""}
+                      onChange={(e) => move.mutate({ params: { id: a.id }, body: { ...a, teamId: e.target.value || undefined } })}
+                      className="w-36"
+                    >
+                      <option value="">{t("team.noTeam")}</option>
+                      {teams.data?.map((tm) => <option key={tm.id} value={tm.id}>{tm.name}</option>)}
+                    </NativeSelect>
+                  </li>
+                ))}
+                {!members.length ? <li className="text-xs text-ink-3">{t("team.noMembers")}</li> : null}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+      {editing ? <TeamDialog {...(editing === "new" ? {} : { team: editing })} agents={all} onClose={() => setEditing(null)} /> : null}
+    </div>
+  );
+}
+
 export function TeamScreen() {
   const { t } = useI18n();
   const search = useSearch({ from: "/team" });
@@ -499,6 +750,15 @@ export function TeamScreen() {
                 <LayoutList className="size-4" aria-hidden="true" />
                 {t("team.viewList")}
               </button>
+              <button
+                type="button"
+                aria-pressed={view === "teams"}
+                onClick={() => void navigate({ search: (s) => ({ ...s, view: "teams" }) })}
+                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-ink-3", view === "teams" && "bg-hover text-ink")}
+              >
+                <Users className="size-4" aria-hidden="true" />
+                {t("team.viewTeams")}
+              </button>
             </div>
             <Button variant="primary" onClick={() => void navigate({ search: (s) => ({ ...s, create: true }) })}>
               <UserPlus aria-hidden="true" />
@@ -510,7 +770,7 @@ export function TeamScreen() {
       {agents.isError ? <ErrorState error={agents.error} onRetry={() => void agents.refetch()} /> : null}
       {agents.isLoading ? <LoadingRows rows={4} /> : null}
       {agents.data && !items.length ? <EmptyState title={t("team.empty")} /> : null}
-      {items.length ? (view === "chart" ? <OrgChart items={items} onOpen={open} /> : <AgentTable items={items} onOpen={open} />) : null}
+      {items.length ? (view === "chart" ? <OrgChart items={items} onOpen={open} /> : view === "teams" ? <TeamsView items={items} onOpen={open} /> : <AgentTable items={items} onOpen={open} />) : null}
       {search.agent ? <AgentSheet agentId={search.agent} items={items} onClose={() => void navigate({ search: (s) => ({ ...s, agent: undefined }) })} /> : null}
       {search.create ? (
         <CreateAgentDialog

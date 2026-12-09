@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Moon } from "lucide-react";
-import type { Locale, Routine, Trigger } from "@teambot/contracts";
+import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Loader, Moon, Pencil, Plus, Trash2 } from "lucide-react";
+import { RoutineResult, newId, type Job, type Locale, type Routine, type Trigger } from "@teambot/contracts";
 import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n, type TFn } from "../i18n/i18n.tsx";
 import { Page } from "../app/shell.tsx";
-import { describeCron } from "../lib/cron.ts";
+import { describeCron, parseCron } from "../lib/cron.ts";
 import { cn } from "../lib/cn.ts";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, PageHeader, Section } from "../components/common.tsx";
+import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
-import { Label, NativeSelect } from "../components/ui/input.tsx";
+import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
+import { Input, Label, NativeSelect, Textarea } from "../components/ui/input.tsx";
 import { Switch } from "../components/ui/switch.tsx";
 import { toast } from "../components/toaster.tsx";
 
@@ -129,7 +131,201 @@ function WeekCalendar({ routines }: { routines: Routine[] }) {
   );
 }
 
-function RoutineRow({ r }: { r: Routine }) {
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+type TriggerKind = "cron" | "interval" | "once" | "webhook" | "feed" | "page-change" | "goal-check";
+const TRIGGER_KINDS: TriggerKind[] = ["cron", "interval", "once", "webhook", "feed", "page-change", "goal-check"];
+
+/** A trigger with only the fields the form edits; kinds the form does not offer are kept as they are. */
+function defaultTrigger(kind: TriggerKind, goalId: string | undefined): Trigger {
+  switch (kind) {
+    case "cron":
+      return { kind, expr: "0 9 * * 1-5", tz: "Europe/Amsterdam" };
+    case "interval":
+      return { kind, everyMinutes: 60 };
+    case "once":
+      return { kind, at: new Date(Date.now() + 3600_000).toISOString() };
+    case "webhook":
+      return { kind, path: "" };
+    case "feed":
+      return { kind, url: "" };
+    case "page-change":
+      return { kind, url: "" };
+    case "goal-check":
+      return { kind, goalId: goalId ?? "" };
+  }
+}
+
+/** Local datetime-local value for an ISO time. */
+const localInput = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+export function triggerValid(tr: Trigger): boolean {
+  switch (tr.kind) {
+    case "cron":
+      return parseCron(tr.expr) !== null;
+    case "interval":
+      return Number.isInteger(tr.everyMinutes) && tr.everyMinutes > 0;
+    case "once":
+      return !Number.isNaN(Date.parse(tr.at));
+    case "webhook":
+      return /^[a-z0-9][a-z0-9/_-]*$/i.test(tr.path);
+    case "feed":
+    case "page-change":
+      return /^https?:\/\//.test(tr.url);
+    case "goal-check":
+      return !!tr.goalId;
+    default:
+      return true;
+  }
+}
+
+function RoutineDialog({ routine, onClose }: { routine?: Routine; onClose: () => void }) {
+  const { t, locale } = useI18n();
+  const agents = useApiQuery("listAgents");
+  const goals = useApiQuery("listGoals");
+  const [draft, setDraft] = useState<Routine>(
+    () =>
+      routine ?? {
+        id: newId("rtn"), name: "", instruction: "", trigger: defaultTrigger("cron", undefined), budget: {}, catchUp: "run-once", wakePc: false, quietWhenNothing: true, enabled: true, createdAt: new Date().toISOString(),
+      },
+  );
+  const save = useApiMutation("saveRoutine", {
+    invalidate: ["routines", "calendar", "jobs"],
+    onSuccess: (r) => {
+      toast({ title: t("routines.saved", { name: r.name }), tone: "success" });
+      onClose();
+    },
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
+  const tr = draft.trigger;
+  const setTrigger = (next: Trigger) => setDraft({ ...draft, trigger: next });
+  const editable = (TRIGGER_KINDS as string[]).includes(tr.kind);
+  const valid = draft.name.trim() && (draft.job || (draft.agentId && draft.instruction.trim())) && triggerValid(tr);
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onClose() : undefined)}>
+      <DialogContent title={routine ? t("routines.edit", { name: routine.name }) : t("routines.new")} closeLabel={t("common.close")} className="max-w-xl">
+        <form
+          className="space-y-4 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate({ params: { id: draft.id }, body: { ...draft, name: draft.name.trim(), instruction: draft.instruction.trim() } });
+          }}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="r-name">{t("routines.name")}</Label>
+              <Input id="r-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="r-agent">{t("routines.agent")}</Label>
+              <NativeSelect id="r-agent" value={draft.agentId ?? ""} onChange={(e) => setDraft({ ...draft, agentId: e.target.value || undefined })} disabled={!!draft.job}>
+                <option value="">{draft.job ? t("routines.system") : t("routines.pickAgent")}</option>
+                {agents.data?.map(({ agent }) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+              </NativeSelect>
+            </div>
+          </div>
+          {!draft.job ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-instr">{t("routines.instruction")}</Label>
+              <Textarea id="r-instr" value={draft.instruction} onChange={(e) => setDraft({ ...draft, instruction: e.target.value })} rows={3} placeholder={t("routines.instructionPlaceholder")} />
+            </div>
+          ) : (
+            <p className="text-xs text-ink-3">{t("routines.systemJob", { kind: draft.job.kind })}</p>
+          )}
+          <div className="space-y-1.5">
+            <Label htmlFor="r-kind">{t("routines.when")}</Label>
+            <NativeSelect id="r-kind" value={tr.kind} onChange={(e) => setTrigger(defaultTrigger(e.target.value as TriggerKind, goals.data?.[0]?.id))} disabled={!editable}>
+              {TRIGGER_KINDS.map((k) => <option key={k} value={k}>{t(`triggerKind.${k}`)}</option>)}
+              {!editable ? <option value={tr.kind}>{tr.kind}</option> : null}
+            </NativeSelect>
+          </div>
+          {tr.kind === "cron" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-cron">{t("routines.cron")}</Label>
+              <Input id="r-cron" value={tr.expr} onChange={(e) => setTrigger({ ...tr, expr: e.target.value })} className="font-mono" />
+              <p className="text-xs text-ink-3">{parseCron(tr.expr) ? describeTrigger(tr, t, locale) : t("goals.cronInvalid")}</p>
+            </div>
+          ) : tr.kind === "interval" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-every">{t("routines.everyMinutes")}</Label>
+              <Input id="r-every" type="number" min={1} value={tr.everyMinutes} onChange={(e) => setTrigger({ ...tr, everyMinutes: Math.max(1, Math.round(Number(e.target.value) || 1)) })} className="w-32" />
+            </div>
+          ) : tr.kind === "once" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-at">{t("routines.at")}</Label>
+              <Input id="r-at" type="datetime-local" value={localInput(tr.at)} onChange={(e) => e.target.value && setTrigger({ ...tr, at: new Date(e.target.value).toISOString() })} className="w-60" />
+            </div>
+          ) : tr.kind === "webhook" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-path">{t("routines.hookPath")}</Label>
+              <Input id="r-path" value={tr.path} onChange={(e) => setTrigger({ ...tr, path: e.target.value.trim() })} className="font-mono" placeholder="nieuwe-lead" />
+              <p className="text-xs text-ink-3">{t("routines.hookHelp", { path: tr.path || "…" })}</p>
+            </div>
+          ) : tr.kind === "feed" || tr.kind === "page-change" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-url">URL</Label>
+              <Input id="r-url" type="url" value={tr.url} onChange={(e) => setTrigger({ ...tr, url: e.target.value })} placeholder="https://" />
+            </div>
+          ) : tr.kind === "goal-check" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="r-goal">{t("routines.goal")}</Label>
+              <NativeSelect id="r-goal" value={tr.goalId} onChange={(e) => setTrigger({ ...tr, goalId: e.target.value })}>
+                {goals.data?.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+              </NativeSelect>
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button type="submit" variant="primary" disabled={!valid || save.isPending}>{t("common.save")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const JOB_TONE: Record<Job["status"], BadgeTone> = { queued: "neutral", running: "accent", waiting: "warning", succeeded: "success", failed: "danger", cancelled: "neutral" };
+
+/** What the scheduler actually did: the latest jobs with their result (nothing found / summary / needs you). */
+function JobTimeline({ routines }: { routines: Routine[] }) {
+  const { t, fmt } = useI18n();
+  const jobs = useApiQuery("jobs", { query: { limit: 30 } });
+  return (
+    <Section title={t("routines.jobs")} id="routines-jobs">
+      {jobs.isLoading ? <LoadingRows rows={3} /> : null}
+      {jobs.isError ? <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} /> : null}
+      {jobs.data && !jobs.data.length ? <p className="text-[13px] text-ink-3">{t("routines.noJobs")}</p> : null}
+      <ol className="divide-y divide-line rounded-xl border border-line bg-surface empty:hidden">
+        {jobs.data?.map((j) => {
+          const r = routines.find((x) => x.id === j.routineId);
+          const result = j.result !== undefined ? RoutineResult.safeParse(j.result) : undefined;
+          const Icon = j.status === "failed" ? CircleAlert : j.status === "running" ? Loader : CircleCheck;
+          return (
+            <li key={j.id} className="flex flex-wrap items-start gap-3 px-4 py-2.5">
+              <Icon className={cn("mt-0.5 size-4 shrink-0", j.status === "failed" ? "text-danger-text" : "text-ink-3")} aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] text-ink">
+                  {r?.name ?? j.kind} <span className="text-xs text-ink-3">· {fmt.dateTime(j.finishedAt ?? j.runAt)}</span>
+                </p>
+                {result?.success ? (
+                  <p className="text-xs text-ink-2">{result.data.nothing ? t("routines.nothingFound") : (result.data.summary ?? "")}</p>
+                ) : null}
+                {j.lastError ? <p className="text-xs text-danger-text">{j.lastError}{j.attempts > 1 ? ` · ${t("routines.attempts", { n: j.attempts })}` : ""}</p> : null}
+              </div>
+              {result?.success && result.data.needsYou ? <Badge tone="warning">{t("routines.needsYou")}</Badge> : null}
+              <Badge tone={JOB_TONE[j.status]}>{t(`jobStatus.${j.status}`)}</Badge>
+            </li>
+          );
+        })}
+      </ol>
+    </Section>
+  );
+}
+
+function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
   const { t, fmt, locale } = useI18n();
   const agents = useApiQuery("listAgents");
   const agent = agents.data?.find((x) => x.agent.id === r.agentId)?.agent;
@@ -138,6 +334,11 @@ function RoutineRow({ r }: { r: Routine }) {
     onError: (err) => toast({ title: t("common.actionFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
   });
   const update = (patch: Partial<Routine>) => save.mutate({ params: { id: r.id }, body: { ...r, ...patch } });
+  const remove = useApiMutation("deleteRoutine", {
+    invalidate: ["routines", "calendar"],
+    onSuccess: () => toast({ title: t("routines.deleted", { name: r.name }), tone: "success" }),
+    onError: (err) => toast({ title: t("common.actionFailed"), body: errorText(err), tone: "danger" }),
+  });
   const id = (s: string) => `${r.id}-${s}`;
   return (
     <article className={cn("rounded-xl border border-line bg-surface p-4", !r.enabled && "opacity-70")}>
@@ -163,6 +364,12 @@ function RoutineRow({ r }: { r: Routine }) {
         <div className="flex items-center gap-2">
           <Label htmlFor={id("enabled")} className="text-xs">{t("routines.enabled")}</Label>
           <Switch id={id("enabled")} checked={r.enabled} onCheckedChange={(v) => update({ enabled: v })} disabled={save.isPending} />
+          <Button size="sm" variant="ghost" onClick={onEdit} aria-label={t("routines.edit", { name: r.name })}>
+            <Pencil aria-hidden="true" />
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => remove.mutate({ params: { id: r.id } })} disabled={remove.isPending} aria-label={t("routines.delete", { name: r.name })}>
+            <Trash2 aria-hidden="true" />
+          </Button>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line pt-3">
@@ -190,9 +397,19 @@ function RoutineRow({ r }: { r: Routine }) {
 export function RoutinesScreen() {
   const { t } = useI18n();
   const routines = useApiQuery("routines");
+  const [editing, setEditing] = useState<Routine | "new" | null>(null);
   return (
     <Page wide>
-      <PageHeader title={t("routines.title")} description={t("routines.description")} />
+      <PageHeader
+        title={t("routines.title")}
+        description={t("routines.description")}
+        actions={
+          <Button variant="primary" onClick={() => setEditing("new")}>
+            <Plus aria-hidden="true" />
+            {t("routines.new")}
+          </Button>
+        }
+      />
       {routines.isError ? <ErrorState error={routines.error} onRetry={() => void routines.refetch()} /> : null}
       {routines.isLoading ? <LoadingRows rows={4} /> : null}
       {routines.data ? (
@@ -202,15 +419,17 @@ export function RoutinesScreen() {
             {routines.data.length ? (
               <div className="grid gap-3 lg:grid-cols-2">
                 {routines.data.map((r) => (
-                  <RoutineRow key={r.id} r={r} />
+                  <RoutineRow key={r.id} r={r} onEdit={() => setEditing(r)} />
                 ))}
               </div>
             ) : (
               <EmptyState title={t("routines.empty")} />
             )}
           </Section>
+          <JobTimeline routines={routines.data} />
         </div>
       ) : null}
+      {editing ? <RoutineDialog {...(editing === "new" ? {} : { routine: editing })} onClose={() => setEditing(null)} /> : null}
     </Page>
   );
 }

@@ -88,6 +88,18 @@ describe("httpTransport", () => {
     expect(err).toMatchObject({ kind: "http", status: 404, message: "agent not found" });
   });
 
+  it("reads the v2 error body { error: code, message } into message and code", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "run-not-running", message: "this run is no longer running" }), { status: 409 }));
+    const err = await httpTransport({ fetch: fetch as unknown as typeof globalThis.fetch })({ key: "steer", method: "POST", path: "/runs/r/steer", body: { text: "x" } }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ kind: "http", status: 409, code: "run-not-running", message: "this run is no longer running" });
+  });
+
+  it("sends cookies for the same origin (the local session cookie)", async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
+    await httpTransport({ fetch: fetch as unknown as typeof globalThis.fetch })({ key: "health", method: "GET", path: "/health" });
+    expect(fetch.mock.calls[0]![1]?.credentials).toBe("same-origin");
+  });
+
   it("reports network failures as kind network", async () => {
     const fetch = vi.fn(async () => {
       throw new TypeError("fetch failed");
