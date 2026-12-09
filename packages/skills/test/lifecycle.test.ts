@@ -12,7 +12,7 @@ async function runs(skills: TeamBotSkillService, id: string, n: number, outcome:
     const runId = `run_${prefix}_${i}`;
     const { version } = await skills.load(id, runId);
     seen[version] = (seen[version] ?? 0) + 1;
-    skills.recordOutcome(runId, outcome(version));
+    skills.recordOutcome(runId, outcome(version) ? "succeeded" : "failed");
   }
   return seen;
 }
@@ -139,7 +139,7 @@ describe("install", () => {
   });
 
   it("installs from GitHub pinned to the resolved commit (fake fetch, no network)", async () => {
-    const sha = "a".repeat(40);
+    let sha = "a".repeat(40);
     const files: Record<string, string> = {
       "skills/lead-finder/SKILL.md": "---\nname: lead-finder\ndescription: Find leads in public registers.\n---\n\n# Leads\n",
       "skills/lead-finder/references/kvk.md": "# KvK\n",
@@ -160,9 +160,19 @@ describe("install", () => {
     expect(meta).toMatchObject({ id: "lead-finder", trust: "community", source: { kind: "github", pin: sha, url: "https://github.com/acme/skills/skills/lead-finder" } });
     expect(calls.some((u) => u.includes("skills/other"))).toBe(false);
     expect((await skills.load("lead-finder", "run_g")).references).toEqual(["references/kvk.md"]);
+    // Same commit: nothing is downloaded and no version is added.
+    calls.length = 0;
+    const same = await skills.install({ kind: "github", ref: "acme/skills/skills/lead-finder@main" });
+    expect(same.meta!.version).toBe("1");
+    expect(calls.some((u) => u.includes("raw.githubusercontent.com"))).toBe(false);
+    // A new commit is a new version.
+    sha = "b".repeat(40);
+    files["skills/lead-finder/SKILL.md"] += "\nNew step.\n";
     const again = await skills.install({ kind: "github", ref: "acme/skills/skills/lead-finder@main" });
-    expect(again.meta!.version).toBe("2");
+    expect(again.meta).toMatchObject({ version: "2", source: { pin: sha } });
     skills.update("lead-finder", { pinned: true });
+    expect((await skills.install({ kind: "github", ref: "acme/skills/skills/lead-finder@main" })).meta!.version).toBe("2");
+    sha = "c".repeat(40);
     await expect(skills.install({ kind: "github", ref: "acme/skills/skills/lead-finder@main" })).rejects.toThrow(/pinned/);
   });
 

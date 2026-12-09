@@ -1,8 +1,7 @@
 import type {
-  AgentRegistry, EventBus, Locale, ModelGateway, Notifier, Scheduler, SkillMeta, SkillScanReport, SkillService, ToolGate,
+  AgentRegistry, Clock, EventBus, Locale, ModelGateway, Notifier, Scheduler, SkillMeta, SkillScanReport, SkillService, ToolGate,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import type { ScanReport } from "./scanner.ts";
 import type { VersionStatus } from "./store.ts";
 
 export interface SkillServiceOptions {
@@ -17,6 +16,14 @@ export interface SkillServiceOptions {
   maxEmbedChars: number;
   /** Runs each of shadow and active need before a shadow version is judged. */
   shadowMinRuns: number;
+  /**
+   * A shadow that does worse is rejected once the difference is significant (one-sided two-proportion z-test at
+   * this z), or when both versions reached shadowMaxRuns without the shadow catching up.
+   */
+  shadowRejectZ: number;
+  shadowMaxRuns: number;
+  /** Negative skill_feedback (distinct runs) on a shadow version that stops it early, see feedback(). */
+  shadowStopNegatives: number;
   /** A promoted version is rolled back when its success rate drops this far below the old baseline. */
   regressionMargin: number;
   /** Runs after promotion during which regressions roll back automatically. */
@@ -30,6 +37,12 @@ export interface SkillServiceOptions {
   autoMerge: boolean;
   maxMergesPerRun: number;
   maxSkillBytes: number;
+  /** curate() deletes loads, outcomes, feedback, old scans, rejected versions and settled proposals older than this. */
+  retentionDays: number;
+  /** GitHub repos (owner/repo) whose skills count as official: a "warn" scan does not quarantine them. */
+  trustedRepos: string[];
+  /** Debounce of the folder watcher (watch()). */
+  watchDebounceMs: number;
 }
 
 export const DEFAULT_OPTIONS: SkillServiceOptions = {
@@ -39,6 +52,9 @@ export const DEFAULT_OPTIONS: SkillServiceOptions = {
   chunkChars: 1500,
   maxEmbedChars: 24_000,
   shadowMinRuns: 5,
+  shadowRejectZ: 1.2816,
+  shadowMaxRuns: 30,
+  shadowStopNegatives: 2,
   regressionMargin: 0.15,
   probationRuns: 10,
   archiveAfterDays: 60,
@@ -48,10 +64,15 @@ export const DEFAULT_OPTIONS: SkillServiceOptions = {
   autoMerge: false,
   maxMergesPerRun: 1,
   maxSkillBytes: 64 * 1024,
+  retentionDays: 365,
+  trustedRepos: ["anthropics/skills", "openai/skills", "huggingface/skills"],
+  watchDebounceMs: 500,
 };
 
 export interface SkillServiceDeps {
   db: Db;
+  /** Data home (TEAMBOT_HOME); skills live in <home>/skills. Passed by the composition root. */
+  home: string;
   bus?: EventBus;
   /** Embeddings for the router and duplicate detection; generate() only for opt-in merges. */
   models?: ModelGateway;
@@ -61,17 +82,17 @@ export interface SkillServiceDeps {
   scheduler?: Pick<Scheduler, "routines">;
   /** Needed by curate() to know which skills agents carry. Without it nothing is archived. */
   agents?: Pick<AgentRegistry, "list">;
-  notifier?: Notifier;
-  /** Data home; default TEAMBOT_HOME or ~/.teambot. Skills live in <home>/skills. */
-  home?: string;
-  /** Built-in skills (read-only); default <repo>/skills. */
+  notifier?: Pick<Notifier, "notify">;
+  /** Built-in skills (read-only): `<resourcesDir>/skills`; default the repo's skills/ folder. */
   builtinDir?: string;
   /** Default <repo>/prompts/skills. */
   promptsDir?: string;
-  /** Used by install() for github/url sources; default globalThis.fetch. */
+  /** Used by install() for github/url/skills.sh/ClawHub sources; default globalThis.fetch. */
   fetch?: typeof fetch;
+  /** Optional GitHub token (raises the API limit from 60 to 5000 calls per hour); sent only to GitHub hosts. */
+  githubToken?: () => string | undefined | Promise<string | undefined>;
   locale?: Locale;
-  now?: () => Date;
+  now?: Clock;
   options?: Partial<SkillServiceOptions>;
 }
 
@@ -82,6 +103,8 @@ export interface SkillVersion {
   author: string;
   rationale: string;
   contentHash: string;
+  /** Files besides SKILL.md stored with this version (paths), when the version came from a folder. */
+  files: string[];
   createdAt: string;
   decidedAt?: string;
   note?: string;
@@ -115,45 +138,62 @@ export interface CurationProposal {
   decidedAt?: string;
 }
 
-export interface CreateSkillInput {
-  name: string;
-  description: string;
-  body: string;
-  requiredForTaskTypes?: string[];
-  requiresTools?: string[];
-  triggers?: { should?: string[]; shouldNot?: string[] };
-}
-
 export type MetaPatch = Partial<Pick<SkillMeta, "pinned" | "status" | "requiredForTaskTypes" | "requiresTools">>;
 
+/** One hit of a catalog search (skills.sh, ClawHub); `ref` installs it with install({ kind: "url", ref }). */
+export interface CatalogHit {
+  catalog: "skills.sh" | "clawhub";
+  ref: string;
+  name: string;
+  description: string;
+  installs?: number;
+}
+
+/** A catalog skill tested against an installed one without installing it (see compareCandidate). */
+export interface CandidateReport {
+  ref: string;
+  against: string;
+  scan: SkillScanReport;
+  /** Trigger evals of the installed skill, run with the candidate in its place. */
+  candidate: { passed: number; total: number };
+  current: { passed: number; total: number };
+  /** True when the candidate scans clean, passes at least as many trigger evals and at least one exists. */
+  better: boolean;
+  name?: string;
+  description?: string;
+}
+
 /**
- * SkillService plus what the engine, curator routine and dashboard need around it.
+ * SkillService plus what the composition root, the curator routine and the dashboard need around it.
  */
-// CONTRACT-PROPOSAL: move recordOutcome, readReference, indexText and the version/proposal methods into SkillService.
 export interface TeamBotSkillService extends SkillService {
-  /** Re-reads the skill folders (builtin + TEAMBOT_HOME/skills). Call after files change on disk. */
+  /** Re-reads the skill folders (builtin + TEAMBOT_HOME/skills). Called at start and by watch(). */
   refresh(): void;
-  /** Engine: a run finished. Attributes the result to every skill version loaded in that run. */
-  recordOutcome(runId: string, succeeded: boolean): void;
-  /** Third disclosure level: a file under references/, scripts/, assets/ or templates/. */
-  readReference(skillId: string, relPath: string): Promise<string>;
+  /** Watches both skill folders and calls refresh() after changes (debounced). Returns the stop function. */
+  watch(): () => void;
+  /**
+   * Third disclosure level: a file under references/, scripts/, assets/ or templates/. With runId, the file of the
+   * version that run loaded (a shadow version may ship other files than the active one).
+   */
+  readReference(skillId: string, relPath: string, runId?: string): Promise<string>;
   /** Compact Markdown index (level 1) of the offered skills for the system prompt. */
   indexText(offer: { required: string[]; fixed: string[]; suggested: { skillId: string }[] }): string;
-  loadsForRun(runId: string): { skillId: string; version: string; at: string }[];
   versions(skillId: string): SkillVersion[];
   diff(skillId: string, fromVersion: string, toVersion: string): string;
-  /** User action: makes an old version the active one again (also for pinned skills). */
+  /** Person action: makes an old version (with its files) the active one again, also for pinned skills. */
   restore(skillId: string, version: string): SkillMeta;
-  /** User action: activates a proposed/shadow version immediately. */
+  /** Person action: activates a proposed/shadow version immediately. */
   promote(skillId: string, version: string): SkillMeta;
   update(skillId: string, patch: MetaPatch): SkillMeta;
-  /** Agent-created skill in TEAMBOT_HOME/skills, scanned before it is written. */
-  create(input: CreateSkillInput, actor: string): Promise<{ meta?: SkillMeta; scan: SkillScanReport }>;
-  scan(skillId: string): ScanReport;
+  scan(skillId: string): SkillScanReport;
   evalTriggers(skillId: string): Promise<TriggerEvalReport>;
   proposals(status?: CurationProposal["status"]): CurationProposal[];
   /** Merges two duplicate skills after verification (scan + trigger evals of both). */
   applyMerge(proposalId: string, mergedContent?: string): Promise<{ ok: boolean; reasons: string[]; meta?: SkillMeta }>;
   dismissProposal(proposalId: string): void;
+  /** Searches the skills.sh and ClawHub catalogs (network; failures of one catalog are skipped). */
+  searchCatalog(query: string, limit?: number): Promise<CatalogHit[]>;
+  /** Fetches and scans a catalog/GitHub/URL skill into a staging folder and runs an installed skill's trigger evals on it. */
+  compareCandidate(source: { kind: "github" | "url" | "file"; ref: string }, againstSkillId: string): Promise<CandidateReport>;
   close(): void;
 }
