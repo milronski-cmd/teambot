@@ -1255,6 +1255,15 @@
     "lowerBetter": "lager is beter",
     "noData": "Geen data"
   },
+  "about": {
+    "licenses": "Licenties",
+    "licensesHint": "TeamBot valt onder de Apache-licentie 2.0. De app bevat ook code van anderen, elk onder een eigen licentie.",
+    "open": "Licenties bekijken",
+    "teambot": "TeamBot",
+    "thirdParty": "Code van anderen",
+    "thirdPartyDev": "De lijst met code van anderen hoort bij de geïnstalleerde app. Deze TeamBot draait vanuit de broncode; daar staat de licentie van elk pakket in node_modules.",
+    "electron": "Electron en Chromium leveren hun eigen licenties mee in de installatiemap: LICENSE.electron.txt en LICENSES.chromium.html."
+  },
   "computers": {
     "title": "Computers",
     "description": "De computers van de agents en wie jouw eigen PC bedient. Kijk live mee of stop het meteen.",

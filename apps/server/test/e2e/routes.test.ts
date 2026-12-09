@@ -216,6 +216,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       audit: () => req("/audit?from=0"),
       auditVerify: () => req("/audit/verify"),
       evalsLatest: () => req("/evals/latest"),
+      licenses: () => req("/licenses"),
       pairingCode: () => req("/devices/pairing-code", { json: { purpose: "device" } }),
       pair: async () => {
         // A new pairing code replaces the previous one, so pair with a fresh code.

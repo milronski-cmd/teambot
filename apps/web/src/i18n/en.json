@@ -1255,6 +1255,15 @@
     "lowerBetter": "lower is better",
     "noData": "No data"
   },
+  "about": {
+    "licenses": "Licences",
+    "licensesHint": "TeamBot is licensed under the Apache License 2.0. The app also carries code by others, each under its own licence.",
+    "open": "View licences",
+    "teambot": "TeamBot",
+    "thirdParty": "Third-party code",
+    "thirdPartyDev": "The list of third-party code comes with the installed app. This TeamBot runs from the source code, where each package's licence is in node_modules.",
+    "electron": "Electron and Chromium ship their own licences in the install folder: LICENSE.electron.txt and LICENSES.chromium.html."
+  },
   "computers": {
     "title": "Computers",
     "description": "The agents' computers and who operates your own PC. Watch live or stop it at once.",

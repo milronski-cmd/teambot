@@ -34,6 +34,8 @@ export interface AppDeps {
   startedAt?: number;
   /** TEAMBOT_HOME (GET /evals/latest reads its reports). */
   home?: string;
+  /** prompts/, templates/, skills/ and, in the installed app, licenses/ (GET /licenses). */
+  resourcesDir?: string;
   /** Built dashboard (apps/web/dist); served at / when the folder exists. */
   webDistDir?: string;
   /** Origins allowed for CORS and cookie auth besides the engine's own (the Vite dev server). */
@@ -168,6 +170,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     hookLimiter: createRateLimiter({ max: 120, windowMs: 60_000, now: () => now().getTime() }),
     ...(deps.allowLoopbackBootstrap !== undefined ? { allowLoopbackBootstrap: deps.allowLoopbackBootstrap } : {}),
     ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.resourcesDir ? { resourcesDir: deps.resourcesDir } : {}),
     ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
     ...(deps.network ? { network: deps.network } : {}),
   });

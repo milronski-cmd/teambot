@@ -96,6 +96,7 @@ const INPUTS: Record<ApiKey, unknown> = {
   audit: { query: {} },
   auditVerify: undefined,
   evalsLatest: undefined,
+  licenses: undefined,
   pairingCode: { body: { purpose: "device" } },
   pair: undefined,
   devices: undefined,

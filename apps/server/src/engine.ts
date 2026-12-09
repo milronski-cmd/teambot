@@ -145,6 +145,7 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
       version: opts.version ?? "5.0.0-alpha.0",
       now,
       home: o.home,
+      resourcesDir: o.resourcesDir,
       webDistDir: o.webDistDir,
       shutdownSignal: shutdown.signal,
       extraOrigins: extra.extraOrigins ?? (opts.launchedBy === "dev" ? DEV_ORIGINS : []),
