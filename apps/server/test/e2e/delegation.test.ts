@@ -87,6 +87,9 @@ describe("chat -> task -> delegation -> approval -> evidence (real engine, scrip
   test("the whole flow runs through the real packages and the API", async () => {
     const sse = collectEvents(engine);
     await sse.ready;
+    // The desktop shell's subscription (apps/desktop SHELL_EVENT_TYPES; that package pulls in Electron).
+    const shell = collectEvents(engine, "?types=agent.status,agent.updated,agent.removed,approval.requested,approval.resolved,host.control,notification");
+    await shell.ready;
     const seo = await engine.api<AgentDefinition>("/templates/seo/install", { json: {} });
     expect(seo.slug).toBe("seo");
 
@@ -158,5 +161,21 @@ describe("chat -> task -> delegation -> approval -> evidence (real engine, scrip
     expect(ctx.net.blocked).toEqual([]);
     const notices = sse.events.filter((e): e is Extract<TeamBotEvent, { type: "system" }> => e.type === "system").map((e) => `${e.data.level}: ${e.data.message}`);
     expect(notices.filter((n) => !n.startsWith("info"))).toEqual([]);
+
+    // What the desktop indicator lives on: the agent's states, the approval, and a needs-you notice for it.
+    const seoStates = () => shell.events.filter((e): e is Extract<TeamBotEvent, { type: "agent.status" }> => e.type === "agent.status" && e.agentId === seo.id).map((e) => e.data.state);
+    await waitFor("the specialist back to idle", () => (seoStates().at(-1) === "idle" ? true : undefined));
+    shell.close();
+    expect(seoStates()).toEqual(expect.arrayContaining(["working", "waiting-approval", "idle"]));
+    expect(seoStates().indexOf("waiting-approval")).toBeLessThan(seoStates().lastIndexOf("idle"));
+    const shellAt = (pred: (e: TeamBotEvent) => boolean) => shell.events.findIndex(pred);
+    const requested = shellAt((e) => e.type === "approval.requested" && e.data.id === approval.id);
+    const needsYou = shellAt((e) => e.type === "notification" && e.data.reason === "needs-you" && e.data.title === approval.title);
+    const resolved = shellAt((e) => e.type === "approval.resolved" && e.data.id === approval.id);
+    expect([requested, needsYou, resolved].every((i) => i >= 0)).toBe(true);
+    expect(requested).toBeLessThan(needsYou);
+    expect(needsYou).toBeLessThan(resolved);
+    const shellTypes = new Set(["agent.status", "agent.updated", "agent.removed", "approval.requested", "approval.resolved", "host.control", "notification"]);
+    expect(shell.events.filter((e) => !shellTypes.has(e.type))).toEqual([]);
   }, 90_000);
 });
