@@ -68,13 +68,15 @@ export function fakeEmbed(text: string): number[] {
   return v.map((x) => x / n);
 }
 
-export type GenerateHandler = (req: GenerateRequest, kind: "capture" | "contradiction" | "lessons" | "other", input: string) => unknown;
+export type PromptKind = "capture" | "contradiction" | "lessons" | "consolidate" | "other";
+export type GenerateHandler = (req: GenerateRequest, kind: PromptKind, input: string) => unknown;
 
-export function promptKind(req: GenerateRequest): "capture" | "contradiction" | "lessons" | "other" {
+export function promptKind(req: GenerateRequest): PromptKind {
   const s = req.system ?? "";
   if (s.includes("extract durable memories")) return "capture";
   if (s.includes("compare one NEW memory")) return "contradiction";
   if (s.includes("You review episodes")) return "lessons";
+  if (s.includes("You tidy up one bounded memory file")) return "consolidate";
   return "other";
 }
 
