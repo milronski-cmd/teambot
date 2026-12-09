@@ -86,7 +86,7 @@ pnpm --filter @teambot/desktop start            # Electron op de .ts-bronnen
 pnpm --filter @teambot/desktop smoke            # echte Electron + nep-Engine: lampje, Stop → host/stop, aanwezigheid, afsluiten
 TEAMBOT_SMOKE_KEYS=1 pnpm --filter @teambot/desktop smoke   # ook een echte Ctrl+Alt+Pause (synthetisch) sturen
 pnpm --filter @teambot/desktop pack             # dashboard bouwen + controle + bundel (esbuild) + electron-builder --dir
-pnpm --filter @teambot/desktop dist             # idem + NSIS-setup in apps/desktop/release
+pnpm --filter @teambot/desktop dist             # idem + NSIS-setup: apps/desktop/release/TeamBot-Setup-<versie>.exe
 ```
 
 Omgevingsvariabelen: de contract-`ENV` (`TEAMBOT_HOME`, `TEAMBOT_PORT` standaard `DEFAULT_ENGINE_PORT` = 4848,
@@ -162,6 +162,12 @@ De setup is **niet ondertekend**: SmartScreen toont "onbekende uitgever". Volgen
 niet vanuit dit pakket. Zet nooit `publisherName` zonder echte ondertekening. Er is bewust **geen auto-updater**: een
 nieuwe versie is een nieuwe setup (de per-gebruiker-NSIS sluit de draaiende app en vervangt hem; gegevens in
 `~/.teambot` blijven staan).
+
+Uitbrengen: zet de versie in `apps/desktop/package.json` en push de tag `v<versie>` (bijv. `v5.0.0-alpha.1`).
+`.github/workflows/release.yml` bouwt dan op Windows de setup en publiceert `TeamBot-Setup-<versie>.exe` met
+`SHA256SUMS.txt` als GitHub Release (prerelease zolang de versie alpha of beta bevat; nooit "latest", omdat
+geïnstalleerde TeamBot 4-apps de laatste release van deze repo als update lezen). Met de hand starten op een branch
+is een proefrit: de bestanden worden dan alleen een workflow-artefact.
 
 ## Nog niet gedaan
 
