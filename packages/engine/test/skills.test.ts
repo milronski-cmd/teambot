@@ -41,7 +41,7 @@ describe("skills enforced by the engine", () => {
     const h = harness([say("never")], { skills });
     const run = await h.runtime.run({ agent: makeAgent(), input: "Audit", task: makeTask({ type: "seo-audit" }) });
     expect(run.status).toBe("failed");
-    expect(run.error).toContain('Required skill "seo-audit"');
+    expect(run.error).toContain('required skill "seo-audit"');
     expect(run.report).toMatchObject({ outcome: "stuck", by: "engine" });
     expect(h.model.requests).toHaveLength(0);
   });

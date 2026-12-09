@@ -98,11 +98,11 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
   return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort as () => void));
 }
 
-/** Rejects with TimeoutError when `work` does not settle within `ms`; the timer never keeps the process alive. */
-export function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+/** Rejects with TimeoutError(message) when `work` does not settle within `ms`; the timer never keeps the process alive. */
+export function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TimeoutError(`${what} did not answer within ${ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`}`)), ms);
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
     timer.unref?.();
   });
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));

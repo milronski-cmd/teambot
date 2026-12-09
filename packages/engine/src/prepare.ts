@@ -65,7 +65,7 @@ export async function preparePrompt(ctx: EngineCtx, st: ActiveRun, prompts: Prom
     try {
       offer = await skills.offer(agent, { type: taskType, text: [task?.title, task?.goal, st.input].filter(Boolean).join("\n") });
     } catch (err) {
-      throw new ServiceError("skills-offer-failed", 503, `Could not determine the skills for this run: ${errorMessage(err)}`);
+      throw new ServiceError("skills-offer-failed", 503, ctx.text("skills.offerFailed", { error: errorMessage(err) }));
     }
     st.signal.throwIfAborted();
     for (const skillId of offer.required) {
@@ -74,13 +74,13 @@ export async function preparePrompt(ctx: EngineCtx, st: ActiveRun, prompts: Prom
         const name = skills.get(skillId)?.name ?? skillId;
         volatile.push(prompts.render("skill-required", { name, version: loaded.version, taskType, body: loaded.body.trim() }));
       } catch (err) {
-        throw new ServiceError("required-skill-load-failed", 409, `Required skill "${skillId}" for task type "${taskType}" could not be loaded: ${errorMessage(err)}`);
+        throw new ServiceError("required-skill-load-failed", 409, ctx.text("skills.requiredLoadFailed", { skill: skillId, type: taskType, error: errorMessage(err) }));
       }
     }
     ctx.syncSkills(st);
     if (task) {
       const check = skills.assertRequiredLoaded(taskType, st.run.id);
-      if (!check.ok) throw new ServiceError("required-skills-missing", 409, `Task type "${taskType}" requires skills that are not loaded: ${check.missing.join(", ")}`);
+      if (!check.ok) throw new ServiceError("required-skills-missing", 409, ctx.text("skills.requiredMissing", { type: taskType, skills: check.missing.join(", ") }));
     }
     const required = new Set(offer.required);
     const menu = [...offer.fixed, ...offer.suggested.map((s) => s.skillId)].filter((id, i, all) => !required.has(id) && all.indexOf(id) === i);
@@ -101,7 +101,7 @@ export async function preparePrompt(ctx: EngineCtx, st: ActiveRun, prompts: Prom
       const text = recall.map((r) => r.trim()).filter(Boolean).join("\n\n");
       if (text) volatile.push(prompts.render("memory", { memory: text }));
     } catch (err) {
-      ctx.system(st, "warn", `memory recall failed: ${errorMessage(err)}`);
+      ctx.system(st, "warn", ctx.text("warn.memoryRecall", { error: errorMessage(err) }));
     }
   }
 

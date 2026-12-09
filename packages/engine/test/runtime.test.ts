@@ -265,7 +265,7 @@ describe("loop detection and limits", () => {
 
     expect(n).toBe(3);
     expect(run.status).toBe("stopped");
-    expect(run.error).toContain("loop-detected");
+    expect(run.error).toMatch(/^Stopped: .* was called \d+ times with the same input/);
     expect(run.report).toMatchObject({ outcome: "stuck", by: "engine", reason: "loop-detected" });
     expect(JSON.stringify(lastToolResult(h.model.requests[2] as GenerateRequest))).toContain("same result");
   });
@@ -458,7 +458,7 @@ describe("models", () => {
     const h = harness([modelError("model-unavailable")]);
     const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("model-unavailable");
+    expect(run.error).toContain("No model is available");
     expect(run.report).toMatchObject({ outcome: "stuck", by: "engine" });
   });
 

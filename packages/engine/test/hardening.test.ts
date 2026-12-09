@@ -183,7 +183,7 @@ describe("external CLI hardening", () => {
       .run({ agent: { ...cliAgent(), slug: "../../evil" }, input: "x" })
       .finally(() => (previous === undefined ? delete process.env["TEAMBOT_HOME"] : (process.env["TEAMBOT_HOME"] = previous)));
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("not a valid folder name");
+    expect(run.error).toContain("cannot be used as a folder name");
     expect(d.requests).toHaveLength(0);
   });
 });

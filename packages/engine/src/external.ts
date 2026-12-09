@@ -19,6 +19,7 @@ import { budgetAllows, escalate, noReport } from "./native.ts";
 import { historyAsContext, threadNews, type PreparedPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
 import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
+import { timeoutText } from "./person-text.ts";
 import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage, withTimeout } from "./util.ts";
 
 /** Same rule as AgentDefinition.slug; the slug becomes a folder name under TEAMBOT_HOME. */
@@ -41,7 +42,7 @@ export async function exhaustedWindows(ctx: EngineCtx, driver: ExternalAgentDriv
   if (!driver.usageWindows) return undefined;
   let windows: Awaited<ReturnType<NonNullable<ExternalAgentDriver["usageWindows"]>>>;
   try {
-    windows = await withTimeout(driver.usageWindows(), ctx.limits.driverCheckTimeoutMs, `${driver.label} usage windows`);
+    windows = await withTimeout(driver.usageWindows(), ctx.limits.driverCheckTimeoutMs, timeoutText(ctx, ctx.text("timeout.usageWindows", { label: driver.label }), ctx.limits.driverCheckTimeoutMs));
   } catch {
     return undefined;
   }
@@ -78,7 +79,7 @@ export async function externalLoop(
     st.external.sessionId = sessionId;
     if (sessionKey) store.saveCliSession(agent.id, sessionKey, driver.id, sessionId);
   };
-  if (!deps.workdirFor && !SAFE_SLUG.test(agent.slug)) throw new Error(`Agent slug "${agent.slug}" is not a valid folder name`);
+  if (!deps.workdirFor && !SAFE_SLUG.test(agent.slug)) throw new Error(ctx.text("run.badSlug", { slug: agent.slug }));
   const cwd = deps.workdirFor?.(agent) ?? join(paths.agents(), agent.slug, "work");
   mkdirSync(cwd, { recursive: true });
 
@@ -92,7 +93,7 @@ export async function externalLoop(
     while (true) {
       st.signal.throwIfAborted();
       if (st.modelCalls >= limits.maxSteps) {
-        escalate(st, "max-steps", `Stopped after ${limits.maxSteps} turns without finishing. Needs a decision on how to continue.`);
+        escalate(st, "max-steps", ctx.text("run.maxTurns", { count: limits.maxSteps }));
         return;
       }
       if (!budgetAllows(ctx, st)) return;
@@ -141,12 +142,12 @@ export async function externalLoop(
           return;
         case "limit": {
           const windows = await exhaustedWindows(ctx, driver);
-          const summary = res.error ?? `${driver.label}: subscription usage limit reached`;
+          const summary = res.error ?? ctx.text("run.cliLimit", { label: driver.label });
           st.finish("paused", { report: engineReport("paused", summary, { reason: "usage-limit", ...(windows?.retryAt ? { retryAt: windows.retryAt } : {}) }), error: summary });
           return;
         }
         case "error":
-          throw new Error(`${driver.label}: ${res.error ?? "the agent CLI failed"}`);
+          throw new Error(res.error ? ctx.text("run.cliFailed", { label: driver.label, error: res.error }) : ctx.text("run.cliFailedPlain", { label: driver.label }));
         case "stop":
           break;
       }
@@ -155,14 +156,14 @@ export async function externalLoop(
         input = st.steers.splice(0).join("\n\n");
       } else if (st.task && !st.run.report && st.external.sessionId) {
         if (nudged) {
-          noReport(st);
+          noReport(ctx, st);
           return;
         }
         nudged = true;
         input = prompts.render("report-missing");
         author = ENGINE_NOTE;
       } else {
-        if (st.task && !st.run.report) noReport(st);
+        if (st.task && !st.run.report) noReport(ctx, st);
         st.end ??= { status: "succeeded" };
         return;
       }
@@ -191,11 +192,11 @@ async function runAccess(ctx: EngineCtx, st: ActiveRun, driver: ExternalAgentDri
   if (!mcp) return undefined;
   const pending = mcp.issueRunAccess({ agent: st.agent, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}), signal: st.signal });
   try {
-    return await withTimeout(pending, ctx.limits.mcpAccessTimeoutMs, "TeamBot's MCP server");
+    return await withTimeout(pending, ctx.limits.mcpAccessTimeoutMs, timeoutText(ctx, ctx.text("timeout.mcp"), ctx.limits.mcpAccessTimeoutMs));
   } catch (err) {
     pending.then((late) => late.revoke(), () => {});
     if (st.signal.aborted) throw err;
-    throw new Error(`TeamBot's tools could not be made available to ${driver.label}: ${errorMessage(err)}`);
+    throw new Error(ctx.text("run.toolsUnavailable", { label: driver.label, error: errorMessage(err) }));
   }
 }
 
@@ -290,7 +291,7 @@ class TurnRecorder {
 
   private loop(toolId: string, count: number, sameResult: boolean): void {
     if (this.st.end) return;
-    escalate(this.st, "loop-detected", `Stopped: ${toolId} was called ${count} times with the same input${sameResult ? " and the same result" : ""}. Needs a decision on how to continue.`);
+    escalate(this.st, "loop-detected", this.ctx.text(sameResult ? "run.loopSameResult" : "run.loop", { tool: toolId, count }));
     this.turn.abort("loop-detected");
   }
 
@@ -369,7 +370,7 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
     if (decided.status === "denied") return refuse("person");
     return decided.status === "approved";
   } catch (err) {
-    if (!st.signal.aborted) ctx.system(st, "warn", `approval for ${req.toolId} failed: ${errorMessage(err)}`);
+    if (!st.signal.aborted) ctx.system(st, "warn", ctx.text("warn.approvalFailed", { tool: req.toolId, error: errorMessage(err) }));
     return false;
   }
 }
