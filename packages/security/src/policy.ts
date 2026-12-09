@@ -1,13 +1,25 @@
-import type { ActionKind, AgentDefinition, Capability, Login, PolicyDecision, ToolDescriptor } from "@teambot/contracts";
+import {
+  DEFAULT_POLICY,
+  PLATFORM_TOOLS,
+  loginUsableBy,
+  type ActionKind,
+  type AgentDefinition,
+  type Capability,
+  type Login,
+  type PlatformToolId,
+  type PolicyDecision,
+  type ToolDescriptor,
+} from "@teambot/contracts";
 
 /** Installation-wide policy, merged with each agent's own policy. The strictest decision wins. */
 export interface GlobalPolicy {
   actions?: Partial<Record<ActionKind, PolicyDecision>>;
-  /** Tool patterns nobody may call (same syntax as AgentAccess.tools): the user's "never" list. */
+  /** Tool patterns nobody may call (AgentAccess.tools syntax): Settings.security.denyTools, the person's never-list. */
   denyTools?: string[];
   /**
    * Autonomy as a floor (default on): level 0 (advise only) may only read; level 1 (prepare, user executes)
-   * needs approval for anything but reading. Levels 2 and 3 follow the policy.
+   * needs approval for anything but reading. Levels 2 and 3 follow the policy. "internal" (TeamBot's own journaled
+   * state) is exempt at every level.
    */
   autonomyFloor?: boolean;
 }
@@ -34,7 +46,9 @@ export function actionsOf(tool: Pick<ToolDescriptor, "action" | "capabilities">)
   return [...set];
 }
 
-const DEFAULT_AGENT_DECISION = (a: ActionKind): PolicyDecision => (a === "read" ? "always" : "ask");
+/** Actions that touch something a login guards; at most one such call per login runs at a time. */
+export const writesThroughLogin = (tool: Pick<ToolDescriptor, "action" | "capabilities">): boolean =>
+  actionsOf(tool).some((a) => a !== "read" && a !== "internal");
 
 export interface PolicyVerdict {
   decision: PolicyDecision;
@@ -51,9 +65,9 @@ export function decide(agent: AgentDefinition, tool: Pick<ToolDescriptor, "actio
     reasons.push(`${reason}:${d}`);
   };
   for (const action of actionsOf(tool)) {
-    raise(agent.access?.policy?.[action] ?? DEFAULT_AGENT_DECISION(action), `agent-policy:${action}`);
+    raise(agent.access?.policy?.[action] ?? DEFAULT_POLICY[action], `agent-policy:${action}`);
     raise(global.actions?.[action], `global-policy:${action}`);
-    if (global.autonomyFloor !== false && action !== "read") {
+    if (global.autonomyFloor !== false && action !== "read" && action !== "internal") {
       if (agent.autonomy === 0) raise("never", `autonomy-0:${action}`);
       else if (agent.autonomy === 1) raise("ask", `autonomy-1:${action}`);
     }
@@ -85,26 +99,36 @@ export function accessAllows(patterns: readonly string[], tool: Pick<ToolDescrip
 export const globallyDenied = (global: GlobalPolicy, tool: Pick<ToolDescriptor, "id" | "source">): boolean =>
   (global.denyTools ?? []).some((p) => patternMatches(p.startsWith("!") ? p.slice(1) : p, tool));
 
-/**
- * A login is usable when the login lists the agent or the agent's access lists the login (either side may grant).
- * Logins for a tool match on id or on service (ToolDescriptor.requiresLogin names a service such as
- * "google-search-console").
- */
-export function loginUsableBy(login: Login, agent: AgentDefinition): boolean {
-  return login.allowedAgentIds.includes(agent.id) || (agent.access?.logins ?? []).includes(login.id);
+const isPlatformToolId = (id: string): id is PlatformToolId => Object.hasOwn(PLATFORM_TOOLS, id);
+
+/** The contract entry of a TeamBot platform tool; only core tools can be platform tools. */
+export function platformTool(tool: Pick<ToolDescriptor, "id" | "source">): (typeof PLATFORM_TOOLS)[PlatformToolId] | undefined {
+  return tool.source === "core" && isPlatformToolId(tool.id) ? PLATFORM_TOOLS[tool.id] : undefined;
 }
 
-export function pickLogin(logins: readonly Login[], requires: string, agent: AgentDefinition): Login | undefined {
-  const candidates = logins.filter((l) => (l.service === requires || l.id === requires) && loginUsableBy(l, agent));
-  return candidates.find((l) => l.status === "ok");
+/** Base platform tools are offered whatever access.tools says; everything else needs an access entry. */
+export const toolInAccess = (agent: AgentDefinition, tool: Pick<ToolDescriptor, "id" | "source">): boolean =>
+  platformTool(tool)?.base === true || accessAllows(agent.access?.tools ?? [], tool);
+
+export { loginUsableBy };
+
+/**
+ * Logins that serve a tool: ToolDescriptor.requiresLogin names a service (e.g. "google-search-console") or a login
+ * id. Only logins usable by the agent (contracts loginUsableBy, the OR rule) with status "ok" count.
+ */
+export function usableLogins(logins: readonly Login[], requires: string, agent: AgentDefinition): Login[] {
+  return logins.filter((l) => (l.service === requires || l.id === requires) && l.status === "ok" && loginUsableBy(l, agent));
 }
+
+export const pickLogin = (logins: readonly Login[], requires: string, agent: AgentDefinition): Login | undefined =>
+  usableLogins(logins, requires, agent)[0];
 
 /** Capabilities that carry an external effect for the Rule of Two. */
 const EFFECTS: Capability[] = ["external-change", "messages-people", "costs-money", "system-change"];
 
 /**
- * Rule of Two: within one run, untrusted input + sensitive data + an external effect may not come together without
- * a person's approval. `taint` holds what earlier calls in the same run already brought in.
+ * Rule of Two: within one task (or run), untrusted input + sensitive data + an external effect may not come
+ * together without a person's approval. `taint` holds what earlier calls in the same scope already brought in.
  */
 export function ruleOfTwoViolated(capabilities: readonly Capability[], taint: ReadonlySet<Capability>): boolean {
   const has = (c: Capability): boolean => capabilities.includes(c) || taint.has(c);

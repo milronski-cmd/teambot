@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** Wraps the vault master key for storage on disk. The raw key never goes to a config file. */
@@ -76,7 +76,7 @@ export function fileProtector(): KeyProtector {
 
 export const defaultProtector = (): KeyProtector => (process.platform === "win32" ? dpapiProtector() : fileProtector());
 
-interface KeyFile { v: 1; kind: KeyProtector["kind"]; blob: string; createdAt: string }
+export interface KeyFile { v: 1; kind: KeyProtector["kind"]; blob: string; createdAt: string }
 
 export function readKeyFile(path: string): KeyFile | undefined {
   if (!existsSync(path)) return undefined;
@@ -87,11 +87,34 @@ export function readKeyFile(path: string): KeyFile | undefined {
   return parsed as KeyFile;
 }
 
-export function writeKeyFile(path: string, file: KeyFile): void {
+const errCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | undefined)?.code;
+
+/**
+ * Creates the key file only if none exists; returns false when another process (or vault instance) got there
+ * first, in which case the caller must use that key. Security invariant: an existing key file is never replaced,
+ * because secrets encrypted under it would become unreadable. The file is written in full under a temporary name
+ * and then hard-linked into place, which fails atomically when the target exists; where hard links are not
+ * supported it falls back to exclusive creation (`wx`) of the target itself.
+ */
+export function createKeyFile(path: string, file: KeyFile): boolean {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(dirname(path), 0o700);
+  const text = JSON.stringify(file);
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify(file), { mode: 0o600, flag: "wx" });
-  renameSync(tmp, path);
+  writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+  try {
+    linkSync(tmp, path);
+  } catch (err) {
+    if (errCode(err) === "EEXIST") return false;
+    try {
+      writeFileSync(path, text, { mode: 0o600, flag: "wx" });
+    } catch (inner) {
+      if (errCode(inner) === "EEXIST") return false;
+      throw inner;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   if (process.platform !== "win32") chmodSync(path, 0o600);
+  return true;
 }

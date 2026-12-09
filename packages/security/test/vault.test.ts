@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { nowIso } from "@teambot/contracts";
+import { PROVIDER_KEY_FIELD, ServiceError, errorStatus, nowIso, providerLoginId } from "@teambot/contracts";
 import { Db } from "@teambot/store";
-import { createAuditLog, createVault, dpapiProtector, fileProtector } from "../src/index.ts";
+import { createAuditLog, createKeyFile, createVault, dpapiProtector, fileProtector, readKeyFile } from "../src/index.ts";
 import { makeBus, tempDir } from "./helpers.ts";
 
 const login = (id = "lgn_gsc") => ({ id, label: "Search Console", service: "google-search-console", kind: "oauth" as const, status: "ok" as const, sites: [], allowedAgentIds: [], concurrency: "parallel" as const, createdAt: nowIso() });
@@ -146,4 +146,93 @@ describe("vault audit", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("vault v2", () => {
+  const withDir = async (fn: (dir: string) => Promise<void>) => {
+    const dir = tempDir();
+    try {
+      await fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("never replaces an existing master key file", () => withDir(async (dir) => {
+    const path = join(dir, "master.key");
+    expect(createKeyFile(path, { v: 1, kind: "file", blob: "AAAA", createdAt: nowIso() })).toBe(true);
+    expect(createKeyFile(path, { v: 1, kind: "file", blob: "BBBB", createdAt: nowIso() })).toBe(false);
+    expect(readKeyFile(path)?.blob).toBe("AAAA");
+    expect(readdirSync(dir)).toEqual(["master.key"]);
+  }));
+
+  it("two vaults creating the first key at the same moment end up with one key", () => withDir(async (dir) => {
+    const db = Db.memory();
+    const a = createVault({ db, dir, protector: fileProtector() });
+    const b = createVault({ db, dir, protector: fileProtector() });
+    a.upsertLogin(login("lgn_a"));
+    b.upsertLogin(login("lgn_b"));
+    await Promise.all([a.setSecret("lgn_a", { token: "aaaa-1" }), b.setSecret("lgn_b", { token: "bbbb-2" })]);
+    const c = createVault({ db, dir, protector: fileProtector() });
+    expect(await c.getSecret("lgn_a")).toEqual({ token: "aaaa-1" });
+    expect(await c.getSecret("lgn_b")).toEqual({ token: "bbbb-2" });
+  }));
+
+  it("ensureKey creates the master key once, up front", () => withDir(async (dir) => {
+    const vault = createVault({ db: Db.memory(), dir, protector: fileProtector() });
+    await vault.ensureKey();
+    const first = readFileSync(join(dir, "master.key"), "utf8");
+    await createVault({ db: Db.memory(), dir, protector: fileProtector() }).ensureKey();
+    expect(readFileSync(join(dir, "master.key"), "utf8")).toBe(first);
+  }));
+
+  it("stores provider keys as login provider-<id> with { apiKey }", () => withDir(async (dir) => {
+    const db = Db.memory();
+    const audit = createAuditLog({ db });
+    const vault = createVault({ db, dir, protector: fileProtector(), audit });
+    expect(vault.hasProviderKey("openai")).toBe(false);
+    const l = await vault.setProviderKey("openai", "  sk-test-123456  ", "user");
+    expect(l).toMatchObject({ id: providerLoginId("openai"), kind: "api-key", service: "provider:openai", status: "ok" });
+    expect(await vault.getSecret(providerLoginId("openai"))).toEqual({ [PROVIDER_KEY_FIELD]: "sk-test-123456" });
+    expect(vault.hasProviderKey("openai")).toBe(true);
+    await expect(vault.setSecret(providerLoginId("openai"), { key: "sk-wrong-field" })).rejects.toMatchObject({ status: 400 });
+    await expect(vault.setProviderKey("mistral", "   ")).rejects.toMatchObject({ status: 400 });
+    expect(vault.getLogin(providerLoginId("mistral"))).toBeUndefined();
+    expect(audit.list().map((e) => `${e.actor} ${e.action}`)).toEqual(["user login.created", "user vault.secret.set"]);
+  }));
+
+  it("checks the browser-session layout the computer package reads", () => withDir(async (dir) => {
+    const vault = createVault({ db: Db.memory(), dir, protector: fileProtector() });
+    vault.upsertLogin({ ...login("lgn_site"), kind: "browser-session", sites: ["example.nl"] });
+    await expect(vault.setSecret("lgn_site", { cookie: "sid=1" })).rejects.toMatchObject({ status: 400 });
+    await expect(vault.setSecret("lgn_site", { storageState: "[1,2]" })).rejects.toMatchObject({ status: 400 });
+    const session = { storageState: JSON.stringify({ cookies: [], origins: [] }), savedAt: nowIso(), userAgent: "UA", source: "station" };
+    await vault.setSecret("lgn_site", session);
+    expect(await vault.getSecret("lgn_site")).toEqual(session);
+  }));
+
+  it("answers expected failures with a status for the API", () => withDir(async (dir) => {
+    const vault = createVault({ db: Db.memory(), dir, protector: fileProtector() });
+    await expect(vault.setSecret("lgn_none", { a: "b" })).rejects.toBeInstanceOf(ServiceError);
+    await expect(vault.setSecret("lgn_none", { a: "b" })).rejects.toMatchObject({ status: 404, code: "not-found" });
+    vault.upsertLogin(login());
+    await expect(vault.setSecret("lgn_gsc", { n: 1 as unknown as string })).rejects.toMatchObject({ status: 400 });
+    let err: unknown;
+    try {
+      vault.upsertLogin({ ...login(), kind: "smoke-signal" as never });
+    } catch (e) {
+      err = e;
+    }
+    expect(errorStatus(err)).toBe(400);
+  }));
+
+  it("audits as system:security unless told who acted", () => withDir(async (dir) => {
+    const db = Db.memory();
+    const audit = createAuditLog({ db });
+    const vault = createVault({ db, dir, protector: fileProtector(), audit });
+    vault.upsertLogin(login());
+    vault.upsertLogin({ ...login(), status: "expired" }, "user:dev_phone");
+    await vault.removeLogin("lgn_gsc", "user");
+    expect(audit.list().map((e) => `${e.actor} ${e.action}`)).toEqual(["system:security login.created", "user:dev_phone login.updated", "user login.removed"]);
+  }));
 });

@@ -30,7 +30,7 @@ describe("budget service", () => {
     budget.record(agent.id, usage(0.1));
     const limits = seen.filter((e) => e.type === "budget.limit");
     expect(limits).toHaveLength(1);
-    expect(limits[0]!.data).toMatchObject({ scope: `agent:${agent.id}:day`, limitUsd: 1 });
+    expect(limits[0]!.data).toEqual({ scope: `agent:${agent.id}:day`, unit: "usd", limit: 1, spent: 1.1 });
   });
 
   it("counts team spend and token limits", () => {
@@ -86,5 +86,44 @@ describe("budget announcements", () => {
     budget.record(agent.id, usage(2));
     budget.record(agent.id, usage(1));
     expect(seen.filter((e) => e.type === "budget.limit")).toHaveLength(2);
+  });
+});
+
+describe("budget v2", () => {
+  it("announces token limits too, with scope, unit, limit and spent", () => {
+    const { db, bus, seen } = makeBus();
+    const agent = makeAgent({ budget: { tokensPerDay: 1000, usdPerDay: 5 } });
+    const budget = createBudgetService({ db, events: bus, agents: registry([agent]) });
+    budget.record(agent.id, usage(0.01, 1200));
+    expect(seen.filter((e) => e.type === "budget.limit").map((e) => e.data)).toEqual([{ scope: `agent:${agent.id}:day`, unit: "tokens", limit: 1000, spent: 1200 }]);
+  });
+
+  it("announces once per scope and period, also after a restart", () => {
+    const { db, bus, seen } = makeBus();
+    const agent = makeAgent({ budget: { usdPerDay: 1 } });
+    createBudgetService({ db, events: bus, agents: registry([agent]) }).record(agent.id, usage(2));
+    createBudgetService({ db, events: bus, agents: registry([agent]) }).record(agent.id, usage(1));
+    expect(seen.filter((e) => e.type === "budget.limit")).toHaveLength(1);
+  });
+
+  it("spent without agent or team counts every agent (Today's cost)", () => {
+    const { db } = makeBus();
+    const budget = createBudgetService({ db });
+    budget.record("agt_a", usage(0.5));
+    budget.record("agt_b", usage(0.25));
+    expect(budget.spent({ period: "day" })).toBe(0.75);
+    expect(budget.spent({ agentId: "agt_b", period: "day" })).toBe(0.25);
+  });
+
+  it("prune drops old usage rows but keeps the current month", () => {
+    const { db } = makeBus();
+    let now = new Date(2025, 10, 1, 12, 0);
+    const budget = createBudgetService({ db, now: () => now });
+    budget.record("agt_a", usage(3));
+    now = new Date(2026, 11, 9, 12, 0);
+    budget.record("agt_a", usage(1));
+    expect(budget.prune(new Date(2025, 11, 9).toISOString())).toBe(1);
+    expect(budget.spent({ period: "month" })).toBe(1);
+    expect(budget.usage({ agentId: "agt_a", period: "day" })).toEqual({ usd: 1, tokens: 0 });
   });
 });

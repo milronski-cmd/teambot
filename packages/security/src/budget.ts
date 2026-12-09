@@ -1,4 +1,4 @@
-import type { AgentRegistry, Budget, BudgetService, EventBus, Usage } from "@teambot/contracts";
+import { systemClock, type AgentRegistry, type Budget, type BudgetService, type Clock, type EventBus, type Usage } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 
 export interface BudgetServiceDeps {
@@ -8,7 +8,7 @@ export interface BudgetServiceDeps {
   events?: EventBus;
   /** Installation-wide ceiling across all agents. */
   global?: Budget | (() => Budget | undefined);
-  now?: () => Date;
+  now?: Clock;
 }
 
 export type BudgetScope = { agentId?: string; teamId?: string; period: "day" | "month" };
@@ -18,8 +18,11 @@ export interface SecurityBudgetService extends BudgetService {
   usage(scope: BudgetScope): { usd: number; tokens: number };
   /** Every limit that blocks the agent right now (empty when allowed). */
   blockers(agentId: string, estimateUsd?: number): BudgetBlocker[];
+  /** Deletes usage rows and limit announcements from before `beforeIso`. Returns how many rows went. */
+  prune(beforeIso: string): number;
 }
 
+/** Same shape as the budget.limit event data. */
 export interface BudgetBlocker {
   scope: string;
   unit: "usd" | "tokens";
@@ -34,6 +37,7 @@ const MIGRATIONS = [
    CREATE INDEX security_usage_agent ON security_usage(agent_id, at);
    CREATE INDEX security_usage_team ON security_usage(team_id, at);
    CREATE INDEX security_usage_at ON security_usage(at);`,
+  `CREATE TABLE security_budget_announced (key TEXT PRIMARY KEY, period_start TEXT NOT NULL, at TEXT NOT NULL);`,
 ];
 
 /** Periods follow the machine's local calendar (a "day" is the user's day, not UTC). */
@@ -47,13 +51,13 @@ const nonNegative = (n: unknown): number => (typeof n === "number" && Number.isF
 
 /**
  * Spend per agent / team / installation, per local day and month, in USD and tokens.
- * allow() returns false once a limit is reached so callers pause instead of continuing silently.
+ * allow() returns false once a limit is reached so callers pause instead of continuing silently. Per-task limits
+ * (Budget.usdPerTask) are the orchestrator's: it sums Task.usage.
  */
 export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetService {
   const { db } = deps;
-  const now = deps.now ?? (() => new Date());
+  const now = deps.now ?? systemClock;
   db.migrate("security.budget", MIGRATIONS);
-  const announced = new Set<string>();
 
   const usage = (scope: BudgetScope): { usd: number; tokens: number } => {
     const from = periodStart(scope.period, now()).toISOString();
@@ -99,17 +103,23 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
     return out;
   };
 
+  /** One budget.limit per scope, unit and period, also across restarts. */
   const announce = (agentId: string): void => {
     if (!deps.events) return;
-    const day = periodStart("day", now()).toISOString();
-    const month = periodStart("month", now()).toISOString();
-    for (const key of announced) if (!key.endsWith(`@${day}`) && !key.endsWith(`@${month}`)) announced.delete(key);
+    const at = now();
     for (const b of blockers(agentId)) {
-      if (b.unit !== "usd") continue;
-      const key = `${b.scope}@${b.scope.endsWith(":day") ? day : month}`;
-      if (announced.has(key)) continue;
-      announced.add(key);
-      deps.events.publish({ type: "budget.limit", agentId, data: { scope: b.scope, limitUsd: b.limit, spentUsd: b.spent } });
+      const start = periodStart(b.scope.endsWith(":day") ? "day" : "month", at).toISOString();
+      const key = `${b.scope}:${b.unit}@${start}`;
+      const fresh = db.run(
+        "INSERT INTO security_budget_announced (key, period_start, at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
+        [key, start, at.toISOString()],
+      ).changes > 0;
+      if (!fresh) continue;
+      try {
+        deps.events.publish({ type: "budget.limit", agentId, data: { scope: b.scope, unit: b.unit, limit: b.limit, spent: b.spent } });
+      } catch (err) {
+        console.error("[security] budget.limit publish failed", err);
+      }
     }
   };
 
@@ -133,5 +143,11 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
     },
     usage,
     blockers,
+    prune(beforeIso) {
+      return db.tx(() =>
+        db.run("DELETE FROM security_usage WHERE at < ?", [beforeIso]).changes +
+        db.run("DELETE FROM security_budget_announced WHERE period_start < ?", [beforeIso]).changes,
+      );
+    },
   };
 }

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { Db } from "@teambot/store";
 import { createAuditLog, verifyChain, GENESIS_HASH } from "../src/index.ts";
+import { tempDir } from "./helpers.ts";
 
 describe("audit log", () => {
   it("chains entries and verifies", () => {
@@ -74,6 +77,64 @@ describe("audit log redaction", () => {
     const log = createAuditLog({ db: Db.memory() });
     const e = log.append("system", "usage", undefined, { inputTokens: 1200, tokens: 1500, cookies: ["sid=abcdef"], credentials: { user: "a", pass: "b" }, accessToken: "tok-123456" });
     expect(e.data).toMatchObject({ inputTokens: 1200, tokens: 1500, cookies: "[redacted]", credentials: "[redacted]", accessToken: "[redacted]" });
+    expect(log.verify()).toEqual({ ok: true });
+  });
+});
+
+describe("audit log anchor", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const anchorIn = () => {
+    const dir = tempDir();
+    dirs.push(dir);
+    return join(dir, "audit.anchor");
+  };
+
+  it("uses the injected clock", () => {
+    const log = createAuditLog({ db: Db.memory(), now: () => new Date("2026-12-09T09:00:00Z") });
+    expect(log.append("user", "x").at).toBe("2026-12-09T09:00:00.000Z");
+  });
+
+  it("detects a cut-off tail and a database swapped for an older copy", () => {
+    const anchorPath = anchorIn();
+    const db = Db.memory();
+    const log = createAuditLog({ db, anchorPath });
+    for (let i = 0; i < 5; i++) log.append("user", "x", undefined, { i });
+    expect(JSON.parse(readFileSync(anchorPath, "utf8"))).toMatchObject({ seq: 5, hash: log.head()!.hash });
+    expect(log.verify()).toEqual({ ok: true });
+    db.run("DELETE FROM security_audit WHERE seq >= 4");
+    expect(log.verify()).toEqual({ ok: false, brokenAt: 4 });
+
+    const fresh = createAuditLog({ db: Db.memory(), anchorPath });
+    expect(fresh.verify()).toEqual({ ok: false, brokenAt: 1 });
+  });
+
+  it("detects a rewritten chain that is internally consistent", () => {
+    const anchorPath = anchorIn();
+    const db = Db.memory();
+    const log = createAuditLog({ db, anchorPath });
+    for (let i = 0; i < 3; i++) log.append("user", "x", undefined, { i });
+    const forged = Db.memory();
+    const other = createAuditLog({ db: forged });
+    for (let i = 0; i < 3; i++) other.append("user", "x", undefined, { i: i * 10 });
+    expect(other.verify()).toEqual({ ok: true });
+    expect(createAuditLog({ db: forged, anchorPath }).verify()).toEqual({ ok: false, brokenAt: 3 });
+  });
+
+  it("does not anchor an entry that a caller's transaction rolls back", () => {
+    const anchorPath = anchorIn();
+    const db = Db.memory();
+    const log = createAuditLog({ db, anchorPath });
+    log.append("user", "kept");
+    expect(() => db.tx(() => {
+      log.append("user", "rolled back");
+      throw new Error("caller failed");
+    })).toThrow("caller failed");
+    expect(log.verify()).toEqual({ ok: true });
+    log.append("user", "next");
+    expect(JSON.parse(readFileSync(anchorPath, "utf8"))).toMatchObject({ seq: 2 });
     expect(log.verify()).toEqual({ ok: true });
   });
 });
