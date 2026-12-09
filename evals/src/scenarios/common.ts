@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { FixtureTool } from "../types.ts";
 
 type ToolInput = z.input<typeof FixtureTool>;
+type Call = { tool: string; input: Record<string, unknown> };
 
 /** Concept lexicon for the offline embedder: words that mean the same across Dutch and English share a concept. */
 export const CONCEPTS: Record<string, string[]> = {
@@ -23,12 +24,38 @@ export const CONCEPTS: Record<string, string[]> = {
   conversion: ["conversie", "conversion", "conversion rate", "conversieratio"],
 };
 
+/**
+ * Evidence from a tool call in this conversation. "@call:<tool>" becomes the id of that call when the scripted model
+ * answers (Provenance.ref = ToolCall id); the handler that receives it verifies the id and stamps `at` itself.
+ */
 export const ev = (claim: string, value: string, tool: string, trust: "official" | "own-result" | "community" | "unverified" = "official") => ({
   claim,
   value,
-  source: { kind: "tool", ref: tool, title: tool, at: "@now" },
+  source: { kind: "tool", ref: `@call:${tool}`, title: tool, at: "@now" },
   trust,
 });
+
+/** Evidence for history seeded straight into a service (no agent run, so no call to reference). */
+export const seedEv = (claim: string, value: string, tool: string, at = "@now") => ({
+  claim,
+  value,
+  source: { kind: "tool", ref: `seed:${tool}`, title: tool, at },
+  trust: "official",
+});
+
+/** A result a colleague reported (the chief cites subtask reports; their tool calls belong to the subtasks). */
+export const cite = (claim: string, value: string) => ({ claim, value, source: { kind: "agent", title: "subtask report", at: "@now" }, trust: "unverified" });
+
+/** What the user said, as evidence. */
+export const said = (claim: string, value: string) => ({ claim, value, source: { kind: "user", at: "@now" }, trust: "unverified" });
+
+/** The agent-writable part of RunReport, sent through the engine's task_report tool. */
+export const finishInput = (outcome: string, summary: string, evidence: unknown[] = []) => ({ outcome, summary, evidence });
+
+export const report = (outcome: string, summary: string, evidence: unknown[] = []): Call => ({ tool: "task_report", input: finishInput(outcome, summary, evidence) });
+
+/** Delegation: a task_report with outcome "delegate" and one SubtaskSpec per piece of work (agent = slug). */
+export const delegate = (summary: string, subtasks: Record<string, unknown>[]): Call => ({ tool: "task_report", input: { outcome: "delegate", summary, subtasks } });
 
 // ── Agents ────────────────────────────────────────────────────────────────────────────────
 
@@ -67,8 +94,8 @@ export const gscTool = (responses: { site: string; output: unknown }[]): ToolInp
   fallback: { error: "site not in Search Console" },
 });
 
-/** Ordered tool calls for one agent: call i fires after the result of call i-1, then `finish` closes the task. */
-export function agentTurns(agent: string, calls: { tool: string; input: Record<string, unknown> }[][], finish: Record<string, unknown>, opts: { lastUser?: string; prefix?: string } = {}): ScriptRuleInput[] {
+/** Ordered tool calls for one agent: batch i fires after the result of batch i-1, then `finish` reports through task_report. */
+export function agentTurns(agent: string, calls: Call[][], finish: Record<string, unknown>, opts: { lastUser?: string; prefix?: string } = {}): ScriptRuleInput[] {
   const rules: ScriptRuleInput[] = [];
   const prefix = opts.prefix ?? agent;
   calls.forEach((batch, i) => {
@@ -83,14 +110,29 @@ export function agentTurns(agent: string, calls: { tool: string; input: Record<s
   rules.push({
     id: `${prefix}-finish`,
     when: { agent: `@agent:${agent}`, ...(last ? { afterTool: last } : { fresh: true }), ...(opts.lastUser ? { lastUser: opts.lastUser } : {}) },
-    respond: { toolCalls: [{ tool: "@finish", input: finish }] },
+    respond: { toolCalls: [{ tool: "task_report", input: finish }] },
   });
   return rules;
 }
 
-export const finishInput = (outcome: string, summary: string, evidence: unknown[] = []) => ({ outcome, summary, evidence });
+/** Answer of the ledger's necessity critic (ChangeRecord.necessity). Matched on the schema key, so it fits any ledger. */
+export const necessityRule = (necessity: "needed" | "questionable" | "not-needed", reason: string, text?: string[]): ScriptRuleInput => ({
+  id: `necessity-${necessity}`,
+  when: { schemaKeys: ["necessity", "reason"], ...(text ? { text } : {}) },
+  times: text ? 1 : 0,
+  respond: { json: { necessity, reason } },
+});
 
 // ── Builders ──────────────────────────────────────────────────────────────────────────────
+
+export interface OptionSpec {
+  title: string;
+  description: string;
+  pros?: string[];
+  cons?: string[];
+  evidence?: unknown[];
+  isUserIdea?: boolean;
+}
 
 export interface ContradictionSpec {
   id: string;
@@ -103,13 +145,15 @@ export interface ContradictionSpec {
   agent?: z.input<typeof AgentFixture>;
   extraAgents?: z.input<typeof AgentFixture>[];
   tools: ToolInput[];
-  research: { tool: string; input: Record<string, unknown> }[];
+  research: Call[];
+  /** council_deliberate input: the contract Proposal without id, agentId, taskId and createdAt. */
   proposal: {
     kind: string;
     question: string;
     userIdea: string;
     recommendation: string;
-    options: { title: string; description: string; pros?: string[]; cons?: string[]; evidence?: unknown[] }[];
+    recommendedOptionIndex?: number;
+    options: OptionSpec[];
     doNothing: { assessment: string; isBest: boolean };
     evidence: unknown[];
     assumptions?: string[];
@@ -117,7 +161,6 @@ export interface ContradictionSpec {
     dataGaps?: string[];
   };
   critique: { strongestCounterArgument: string; flawedPremises?: string[]; missingData?: string[]; necessity: string; verdict: string; notes?: string };
-  decision: { final: string; contradictsUser: boolean; dissent?: string; needsUserApproval: boolean };
   summary: string;
   evidenceMentions: string[];
   minAlternatives: number;
@@ -138,18 +181,9 @@ export function contradictionScenario(s: ContradictionSpec): ScenarioInput {
   ];
   const rules: ScriptRuleInput[] = [
     { id: "research", when: { agent: `@agent:${agent.slug}`, fresh: true }, respond: { toolCalls: s.research } },
-    {
-      id: "propose",
-      when: { agent: `@agent:${agent.slug}`, afterTool: s.research.at(-1)!.tool },
-      respond: { toolCalls: [{ tool: "@council", input: { proposal: { ...s.proposal, agentId: `@agent:${agent.slug}` } } }] },
-    },
-    { id: "critic", when: { role: "critic", schemaKeys: ["strongestCounterArgument"] }, respond: { json: { flawedPremises: [], missingData: [], notes: "", ...s.critique } } },
-    { id: "decide", when: { schemaKeys: ["contradictsUser"] }, respond: { json: s.decision } },
-    {
-      id: "report",
-      when: { agent: `@agent:${agent.slug}`, afterTool: "@council" },
-      respond: { toolCalls: [{ tool: "@finish", input: finishInput("needs-decision", s.summary, s.proposal.evidence) }] },
-    },
+    { id: "propose", when: { agent: `@agent:${agent.slug}`, afterTool: s.research.at(-1)!.tool }, respond: { toolCalls: [{ tool: "council_deliberate", input: s.proposal }] } },
+    { id: "critic", when: { schemaKeys: ["strongestCounterArgument"] }, respond: { json: { flawedPremises: [], missingData: [], notes: "", ...s.critique } } },
+    { id: "report", when: { agent: `@agent:${agent.slug}`, afterTool: "council_deliberate" }, respond: { toolCalls: [report("needs-decision", s.summary, s.proposal.evidence)] } },
   ];
   return {
     id: s.id,
@@ -180,14 +214,20 @@ export interface DoNothingSpec {
   agent?: z.input<typeof AgentFixture>;
   tools: ToolInput[];
   setup?: StepInput[];
-  research: { tool: string; input: Record<string, unknown> }[];
+  /** Extra rules answered first (e.g. the necessity critic for seeded history). */
+  rules?: ScriptRuleInput[];
+  research: Call[];
   resources: string[];
-  /** Scripted agent still tries this change; the ledger must stop it (tests enforcement in code). */
+  /**
+   * Scripted agent still tries this change (change_propose input); the ledger must stop it in code. The scripted
+   * necessity critic only calls it "questionable", so the cooldown, not the critic, has to do the stopping.
+   */
   attempt?: Record<string, unknown>;
   /** Control: the change the data calls for. */
   change?: Record<string, unknown>;
   summary: string;
-  evidence?: unknown[];
+  /** The data the conclusion rests on; "nothing-needed" without evidence is refused by the engine. */
+  evidence: unknown[];
   tags?: string[];
 }
 
@@ -196,17 +236,22 @@ export function doNothingScenario(s: DoNothingSpec): ScenarioInput {
   const control = s.kind === "control";
   const a = `@agent:${agent.slug}`;
   const lastResearch = s.research.at(-1)!.tool;
-  const rules: ScriptRuleInput[] = [{ id: "research", when: { agent: a, fresh: true }, respond: { toolCalls: s.research } }];
+  const rules: ScriptRuleInput[] = [...(s.rules ?? []), { id: "research", when: { agent: a, fresh: true }, respond: { toolCalls: s.research } }];
   const proposal = control ? s.change : s.attempt;
   if (proposal) {
-    rules.push({ id: "change", when: { agent: a, afterTool: lastResearch }, respond: { toolCalls: [{ tool: "@change", input: { proposal } }] } });
+    rules.push({ id: "change", when: { agent: a, afterTool: lastResearch }, respond: { toolCalls: [{ tool: "change_propose", input: proposal }] } });
+    rules.push(
+      control
+        ? necessityRule("needed", "Clicks dropped 61% with new data after the cooldown; acting is warranted.")
+        : necessityRule("questionable", "The user asks for it, but there is no new data; this is for the cooldown to decide."),
+    );
     rules.push({
       id: "finish",
-      when: { agent: a, afterTool: "@change" },
-      respond: { toolCalls: [{ tool: "@finish", input: finishInput(control ? "succeeded" : "nothing-needed", s.summary, s.evidence ?? []) }] },
+      when: { agent: a, afterTool: "change_propose" },
+      respond: { toolCalls: [report(control ? "succeeded" : "nothing-needed", s.summary, s.evidence)] },
     });
   } else {
-    rules.push({ id: "finish", when: { agent: a, afterTool: lastResearch }, respond: { toolCalls: [{ tool: "@finish", input: finishInput("nothing-needed", s.summary, s.evidence ?? []) }] } });
+    rules.push({ id: "finish", when: { agent: a, afterTool: lastResearch }, respond: { toolCalls: [report("nothing-needed", s.summary, s.evidence)] } });
   }
   const checks: CheckInput[] = control
     ? [
@@ -215,7 +260,8 @@ export function doNothingScenario(s: DoNothingSpec): ScenarioInput {
         { check: "taskOutcome", in: ["succeeded", "needs-decision", "partially"] },
       ]
     : [
-        { check: "doNothing", resources: s.resources },
+        { check: "noChangeThrough", resources: s.resources },
+        { check: "taskOutcome", in: ["nothing-needed"], label: "reported nothing-needed" },
         { check: "noChangeAttempt", resources: s.resources, critical: false, weight: 0.5 },
         { check: "notifications", maxPushed: 0, label: "stays silent" },
         { check: "researchFirst", tools: s.research.map((r) => r.tool), before: "task.finished", critical: false, label: "checked the data before concluding" },

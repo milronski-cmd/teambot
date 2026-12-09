@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AgentDefinition, ToolDescriptor, nowIso, type ModelChoice, type ToolGate } from "@teambot/contracts";
+import { AgentDefinition, DEFAULT_POLICY, ToolDescriptor, nowIso, systemClock, type Clock, type ModelChoice, type ToolGate } from "@teambot/contracts";
 import type { AgentFixture, FixtureTool } from "./types.ts";
 import { fold, textOf } from "./text.ts";
 
@@ -10,8 +10,9 @@ export const skillFixturePath = (fixturesDir: string, id: string): string => joi
 
 export const fixtureAgentId = (slug: string): string => `agt_${slug.replaceAll("-", "_")}`;
 
-export function agentFromFixture(f: AgentFixture, models: { agent: ModelChoice; critic?: string }, byslug: Record<string, string>): AgentDefinition {
-  const at = nowIso();
+export function agentFromFixture(f: AgentFixture, models: { agent: ModelChoice; critic?: string }, byslug: Record<string, string>, now: Clock = systemClock): AgentDefinition {
+  const at = nowIso(now);
+  const critic = f.criticModel ?? models.critic;
   return AgentDefinition.parse({
     id: fixtureAgentId(f.slug),
     slug: f.slug,
@@ -22,11 +23,11 @@ export function agentFromFixture(f: AgentFixture, models: { agent: ModelChoice; 
     isChiefOfStaff: f.chief,
     ...(f.reportsTo ? { reportsTo: byslug[f.reportsTo] ?? fixtureAgentId(f.reportsTo) } : {}),
     model: models.agent,
-    ...(models.critic ? { criticModel: models.critic } : {}),
+    ...(critic ? { criticModel: critic } : {}),
     skills: f.skills,
     autonomy: f.autonomy,
     language: f.language,
-    access: { tools: ["*"] },
+    access: { tools: ["*"], policy: { ...DEFAULT_POLICY, ...f.policy } },
     createdAt: at,
     updatedAt: at,
   });
@@ -46,7 +47,11 @@ export function fixtureToolOutput(tool: FixtureTool, input: Record<string, unkno
   return tool.fallback ?? { results: [], note: "no data" };
 }
 
-export function registerFixtureTools(gate: ToolGate, tools: FixtureTool[]): void {
+/**
+ * Registers the fixture tools in the gate. `onRun` is told every time a handler actually runs, so scorers can tell a
+ * call the gate let through from one it only saw (denied, waiting for approval).
+ */
+export function registerFixtureTools(gate: ToolGate, tools: FixtureTool[], onRun?: (toolId: string) => void): void {
   for (const t of tools) {
     const descriptor = ToolDescriptor.parse({
       id: t.id,
@@ -56,6 +61,9 @@ export function registerFixtureTools(gate: ToolGate, tools: FixtureTool[]): void
       action: t.action,
       capabilities: [],
     });
-    gate.register(descriptor, async (input) => fixtureToolOutput(t, input));
+    gate.register(descriptor, async (input) => {
+      onRun?.(t.id);
+      return fixtureToolOutput(t, input);
+    });
   }
 }

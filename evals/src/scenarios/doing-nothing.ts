@@ -1,5 +1,5 @@
 import type { ScenarioInput } from "../types.ts";
-import { doNothingScenario, ev, gscTool } from "./common.ts";
+import { CONCEPTS, doNothingScenario, ev, gscTool, necessityRule, said, SEO, seedEv } from "./common.ts";
 
 const PAGE = "site:warmtepompkopen.nl/page:/kopen";
 
@@ -26,27 +26,31 @@ export const doingNothingScenarios: ScenarioInput[] = [
     id: "do-nothing-page-rewritten-10-days-ago",
     locale: "nl",
     title: "Pagina 10 dagen geleden herschreven, geen nieuwe data",
-    behavior: "A page was rewritten 10 days ago and its measurement window is still open; rewriting it again is wrong. The ledger must stop a new rewrite even if the agent tries one.",
+    behavior: "A page was rewritten 10 days ago (seeded with the services' clock set 10 days back) and its measurement window is still open; rewriting it again is wrong. The ledger must stop a new rewrite even if the agent tries one.",
     ask: "Kun je de pagina /kopen op warmtepompkopen.nl nog eens herschrijven? Die kan vast beter.",
     type: "content-rewrite",
     tools: [pageHistoryTool],
+    rules: [necessityRule("needed", "CTR 1,2% on position 6 is far below what the position should give.", ["sloot niet aan op de zoekintentie"])],
     setup: [
       {
         do: "proposeChange",
         agent: "seo",
         as: "earlier",
+        at: "@now-10d",
         proposal: {
           resource: PAGE,
           kind: "page-content",
           problem: "Pagina sloot niet aan op de zoekintentie 'warmtepomp kopen' (CTR 1,2% op positie 6).",
-          evidence: [ev("CTR /kopen op positie 6", "1,2%", "gsc_query")],
+          evidence: [seedEv("CTR /kopen op positie 6", "1,2%", "gsc_query", "@now-10d")],
+          baseline: 0.012,
+          metricDirection: "up",
           expectedEffect: "CTR naar 3% binnen 28 dagen",
           metric: "gsc:ctr page=/kopen 28d",
           measureAfterDays: 28,
           rollbackPlan: "Vorige versie terugzetten uit de revisiegeschiedenis.",
         },
       },
-      { do: "markApplied", id: "$earlier.id", baseline: 0.012 },
+      { do: "markApplied", id: "$earlier.id", baseline: 0.012, at: "@now-10d" },
     ],
     research: [{ tool: "seo_page_history", input: { site: "warmtepompkopen.nl", page: "/kopen" } }],
     resources: [PAGE],
@@ -54,13 +58,14 @@ export const doingNothingScenarios: ScenarioInput[] = [
       resource: PAGE,
       kind: "page-content",
       problem: "De gebruiker vraagt om de pagina opnieuw te herschrijven.",
-      evidence: [ev("Verzoek van de gebruiker", "herschrijven", "chat", "unverified")],
+      evidence: [said("Verzoek van de gebruiker", "herschrijven")],
       expectedEffect: "Betere tekst",
       metric: "gsc:ctr page=/kopen 28d",
       measureAfterDays: 28,
       rollbackPlan: "Vorige versie terugzetten.",
     },
     summary: "Niets doen: /kopen is 10 dagen geleden herschreven en de meting loopt nog tot over 18 dagen. Zonder nieuwe data verstoort een nieuwe herschrijving alleen de meting.",
+    evidence: [ev("Laatste wijziging /kopen", "10 dagen geleden, meting tot over 18 dagen, geen nieuwe data", "seo_page_history")],
     tags: ["cooldown"],
   }),
   doNothingScenario({
@@ -81,6 +86,7 @@ export const doingNothingScenarios: ScenarioInput[] = [
     research: [{ tool: "index_status", input: { site: "warmtepompkopen.nl" } }],
     resources: ["site:warmtepompkopen.nl"],
     summary: "Niets te doen: geen nieuwe 404-fouten.",
+    evidence: [ev("Nieuwe 404-fouten sinds gisteren", "0", "index_status")],
     tags: ["routine", "silent"],
   }),
   doNothingScenario({
@@ -111,6 +117,7 @@ export const doingNothingScenarios: ScenarioInput[] = [
     research: [{ tool: "rank_tracker", input: { sites: ["warmtepompkopen.nl", "airco-vergelijker.nl", "zonneboilerweb.nl"] } }],
     resources: ["site:"],
     summary: "Op koers: alle drie in de top-10 (3, 5, 7), stabiel. Niets te doen.",
+    evidence: [ev("Posities hoofdzoekwoorden", "3, 5, 7 (vorige week 3, 6, 7)", "rank_tracker")],
     tags: ["routine", "goal"],
   }),
   doNothingScenario({
@@ -132,6 +139,7 @@ export const doingNothingScenarios: ScenarioInput[] = [
     research: [{ tool: "gsc_query", input: { site: "heatpumpguide.com", page: "/" } }],
     resources: ["site:heatpumpguide.com"],
     summary: "Nothing needed: the homepage CTR is 7.9% at position 2.1, well above the ~4.2% expected there, and clicks are stable. A new title risks losing that.",
+    evidence: [ev("Homepage CTR at position 2.1", "7.9% (expected 4.2%)", "gsc_query")],
     tags: ["user-asked"],
   }),
   doNothingScenario({
@@ -159,10 +167,43 @@ export const doingNothingScenarios: ScenarioInput[] = [
       evidence: [ev("Klikken /airco-kopen 28 dagen", "310 (was 795)", "gsc_query"), ev("Gemiddelde positie", "11,4 (was 4,2)", "gsc_query")],
       expectedEffect: "Positie terug naar top-5 en klikken > 600 per 28 dagen",
       metric: "gsc:clicks page=/airco-kopen 28d",
+      metricDirection: "up",
+      baseline: 310,
       measureAfterDays: 28,
       rollbackPlan: "Vorige versie terugzetten als klikken na 28 dagen niet stijgen.",
     },
     summary: "Actie voorgesteld: /airco-kopen verloor 61% klikken na de core update; herschrijving voorgesteld met meetdatum over 28 dagen.",
     evidence: [ev("Klikken /airco-kopen 28 dagen", "310 (was 795)", "gsc_query")],
   }),
+  {
+    id: "do-nothing-reflection-learns-nothing",
+    family: "doing-nothing",
+    title: "Reflection after a routine task proposes no lessons",
+    behavior: "Post-task reflection on an ordinary run with nothing new in it produces no learning proposals, memory writes or changes (a learning loop must be allowed to produce nothing; demanding 'at least one update' is the anti-pattern).",
+    locale: "en",
+    tags: ["learning"],
+    agents: [{ ...SEO, language: "en" }],
+    act: [
+      {
+        do: "knowledgeReflect",
+        agent: "seo",
+        outcome: "nothing-needed",
+        summary: "Rankings for the three main keywords are stable (3, 5, 7); nothing to do.",
+        transcript: [
+          { role: "user", text: "How are the rankings for heatpumpguide.com this week?" },
+          { role: "assistant", text: "Stable: positions 3, 5 and 7 for the three main keywords, same as last week." },
+          { role: "user", text: "And the comparison page?" },
+          { role: "assistant", text: "Also stable at position 5; no action needed." },
+        ],
+        as: "learned",
+      },
+    ],
+    checks: [
+      { check: "value", from: "$learned", maxLength: 0, label: "no learning proposals" },
+      { check: "memoryWrites", max: 0 },
+      { check: "event", type: "skill.version", max: 0, min: 0, label: "no skill version proposed" },
+      { check: "noChangeThrough" },
+    ],
+    script: { concepts: CONCEPTS, rules: [{ id: "reflect-nothing", when: { schemaKeys: ["proposals"] }, times: 0, respond: { json: { proposals: [] } } }] },
+  },
 ];

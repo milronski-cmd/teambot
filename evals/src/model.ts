@@ -1,4 +1,4 @@
-import { newId, nowIso, type ModelRef, type ModelRole, type ProviderStatus, type Usage } from "@teambot/contracts";
+import { ENGINE_BRIDGE_TOOLS, newId, nowIso, PLATFORM_TOOLS, systemClock, type Clock, type EmbedKind, type Embeddings, type ModelRef, type ModelRole, type ProviderStatus, type Usage } from "@teambot/contracts";
 import type { ChatMessage, GenerateChunk, GenerateRequest, ModelGateway } from "@teambot/contracts";
 import { Script, type ScriptInput, type ScriptResponse, type ScriptRule, type ScriptWhen } from "./types.ts";
 import { fold, short, textOf, tokens } from "./text.ts";
@@ -26,30 +26,18 @@ export interface LoggedModelGateway extends ModelGateway {
   unmatched(): string[];
 }
 
-// CONTRACT-PROPOSAL: fix the platform tool ids in contracts/tools.ts; these aliases stand in until then.
 /**
- * Platform tools have no fixed ids in the contracts yet, so scripts name them by alias ("@delegate")
- * and the scripted model picks whichever matching tool the engine actually offers.
+ * True when a tool id refers to `ref`: the same id, or the same tool behind an MCP namespace
+ * ("mcp:teambot:task_report" for "task_report", as CLI agents see TeamBot's own tools).
  */
-export const TOOL_ALIASES: Record<string, string[]> = {
-  delegate: ["delegate_task", "delegate", "assign_task", "create_subtask", "task_delegate"],
-  finish: ["task_finish", "finish_task", "complete_task", "task_complete", "finish", "report_result"],
-  council: ["council_deliberate", "decision_council", "propose_decision", "decision_propose", "deliberate"],
-  change: ["change_propose", "propose_change", "ledger_propose"],
-  skillLoad: ["skill_load", "load_skill", "skill_view", "skills_load"],
-  skillFeedback: ["skill_feedback"],
-  memorySearch: ["memory_search", "recall", "memory_recall"],
-  memoryWrite: ["memory_write", "remember", "memory_add"],
-  notify: ["notify", "send_notification", "notify_user"],
-};
-
 export function toolMatches(ref: string, toolId: string): boolean {
+  return toolId === ref || (toolId.split(":").at(-1) ?? toolId) === ref;
+}
+
+/** Platform tools (PLATFORM_TOOLS) and the engine's tool-search bridge: TeamBot's own plumbing, not work on a task. */
+export function isPlatformTool(toolId: string): boolean {
   const last = toolId.split(":").at(-1) ?? toolId;
-  if (ref.startsWith("@")) {
-    const aliases = TOOL_ALIASES[ref.slice(1)] ?? [ref.slice(1)];
-    return aliases.includes(toolId) || aliases.includes(last);
-  }
-  return toolId === ref || last === ref;
+  return Object.hasOwn(PLATFORM_TOOLS, last) || (ENGINE_BRIDGE_TOOLS as readonly string[]).includes(last);
 }
 
 // ── Deterministic embeddings ──────────────────────────────────────────────────────────────
@@ -143,6 +131,34 @@ function lastToolResults(req: GenerateRequest): { toolId: string; isError?: bool
 
 const hasAnyToolResult = (req: GenerateRequest): boolean => req.messages.some((m) => m.parts.some((p) => p.type === "tool-result"));
 
+/**
+ * The id of the newest call of `tool` the model can see in the conversation (its tool-call part). Tool evidence
+ * references this id (Provenance.ref); the handler that receives the evidence verifies it with ToolContext.lookupCall.
+ */
+export function latestCallId(req: GenerateRequest, tool: string): string | undefined {
+  for (let i = req.messages.length - 1; i >= 0; i--) {
+    const parts = req.messages[i]!.parts;
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j]!;
+      if ((p.type === "tool-call" || p.type === "tool-result") && toolMatches(tool, p.toolId)) return p.callId;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Number of the line that mentions `needle` in a numbered list of the request ("1. …", "[2] …", "3) …"), the way
+ * prompts present stored items for a verdict. undefined when no numbered line mentions it.
+ */
+export function listIndex(req: GenerateRequest, needle: string): number | undefined {
+  const want = fold(needle);
+  for (const line of requestText(req).split("\n")) {
+    const m = /^\s*\[?(\d+)[.)\]:]\s+(.*)$/.exec(line);
+    if (m && fold(m[2]!).includes(want)) return Number(m[1]);
+  }
+  return undefined;
+}
+
 const estimate = (text: string): number => Math.ceil(text.length / 4);
 
 const zeroUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 });
@@ -153,16 +169,23 @@ export interface ScriptedModelDeps {
   script: ScriptInput;
   /** Resolves "@agent:<slug>", "@now-3d" and similar references in rules and responses. */
   resolve?: RefResolver;
+  /** Timestamps of the call log. */
+  now?: Clock;
 }
 
 /**
  * Offline model: answers each request with the first unspent rule whose `when` matches. Rules match on
  * contract-level features (role, agent, response-schema keys, offered tools, last tool result), not on
  * any one engine's prompt wording, so the same script can drive different implementations.
+ *
+ * Responses may hold two request-time references: "@call:<tool>" becomes the id of the newest call of that tool in
+ * the conversation (for tool evidence), "@index:<text>" the number of the listed item that mentions the text (for
+ * verdicts over a numbered list). One that cannot be resolved is listed as unmatched and left as is.
  */
 export class ScriptedModelGateway implements LoggedModelGateway {
   readonly script: Script;
   private resolveRef: RefResolver;
+  private clock: Clock;
   private uses: number[];
   private log: ModelCallRecord[] = [];
   private misses: string[] = [];
@@ -170,6 +193,7 @@ export class ScriptedModelGateway implements LoggedModelGateway {
   constructor(deps: ScriptedModelDeps) {
     this.script = Script.parse(deps.script);
     this.resolveRef = deps.resolve ?? ((v) => v);
+    this.clock = deps.now ?? systemClock;
     this.uses = this.script.rules.map(() => 0);
   }
 
@@ -184,6 +208,14 @@ export class ScriptedModelGateway implements LoggedModelGateway {
   modelFor(role: ModelRole | undefined): ModelRef {
     const r = role ?? "act";
     return this.script.models[r] ?? (r === "critic" ? "scripted-critic:critic" : `scripted:${r}`);
+  }
+
+  /** The model a request runs on: choice > model > role, with "role:<role>" refs resolved (as the gateway does). */
+  private modelOf(req: GenerateRequest): ModelRef {
+    const ref = req.choice?.primary ?? req.model;
+    if (!ref) return this.modelFor(req.role);
+    const role = /^role:(.+)$/.exec(ref)?.[1];
+    return role ? this.modelFor(role as ModelRole) : ref;
   }
 
   private matches(when: ScriptWhen, req: GenerateRequest): boolean {
@@ -220,12 +252,31 @@ export class ScriptedModelGateway implements LoggedModelGateway {
     return { index: -1 };
   }
 
+  private requestRefs(value: unknown, req: GenerateRequest, ruleId: string): unknown {
+    if (typeof value === "string") {
+      if (value.startsWith("@call:")) {
+        const id = latestCallId(req, value.slice(6));
+        if (!id) this.misses.push(`rule ${ruleId}: ${value} has no call of that tool in the conversation`);
+        return id ?? value;
+      }
+      if (value.startsWith("@index:")) {
+        const n = listIndex(req, value.slice(7));
+        if (n === undefined) this.misses.push(`rule ${ruleId}: ${value} matches no numbered item in the request`);
+        return n ?? value;
+      }
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((v) => this.requestRefs(v, req, ruleId));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.requestRefs(v, req, ruleId)]));
+    return value;
+  }
+
   private answer(req: GenerateRequest, kind: "stream" | "generate"): { response: ScriptResponse; model: ModelRef; rec: ModelCallRecord } {
     const started = Date.now();
     const { rule, index } = this.pick(req);
-    const model = req.model ?? this.modelFor(req.role);
+    const model = this.modelOf(req);
     const rec: ModelCallRecord = {
-      at: nowIso(),
+      at: nowIso(this.clock),
       kind,
       ...(req.role ? { role: req.role } : {}),
       model,
@@ -250,14 +301,11 @@ export class ScriptedModelGateway implements LoggedModelGateway {
       response = { text: "" };
     } else {
       rec.rule = rule.id ?? `rule#${index}`;
-      response = this.resolveRef(rule.respond) as ScriptResponse;
+      response = this.requestRefs(this.resolveRef(rule.respond), req, rec.rule) as ScriptResponse;
       if (response.toolCalls) {
         response = {
           ...response,
-          toolCalls: response.toolCalls.map((c) => ({
-            tool: c.tool.startsWith("@") ? ((req.tools ?? []).find((t) => toolMatches(c.tool, t.id))?.id ?? TOOL_ALIASES[c.tool.slice(1)]?.[0] ?? c.tool.slice(1)) : c.tool,
-            input: c.input,
-          })),
+          toolCalls: response.toolCalls.map((c) => ({ tool: (req.tools ?? []).find((t) => toolMatches(c.tool, t.id))?.id ?? c.tool, input: c.input })),
         };
       }
     }
@@ -298,9 +346,10 @@ export class ScriptedModelGateway implements LoggedModelGateway {
     return { text, ...(json === undefined ? {} : { json }), usage: rec.usage, model };
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
-    this.log.push({ at: nowIso(), kind: "embed", model: this.modelFor("embedding"), tools: [], schemaKeys: [], lastUser: "", usage: zeroUsage(), ms: 0 });
-    return texts.map((t) => conceptEmbed(t, this.script.concepts));
+  async embed(texts: string[], _opts?: { kind?: EmbedKind; signal?: AbortSignal }): Promise<Embeddings> {
+    const model = this.modelFor("embedding");
+    this.log.push({ at: nowIso(this.clock), kind: "embed", model, tools: [], schemaKeys: [], lastUser: "", usage: zeroUsage(), ms: 0 });
+    return { vectors: texts.map((t) => conceptEmbed(t, this.script.concepts)), model };
   }
 
   async resolve(role: ModelRole): Promise<ModelRef> {
@@ -308,17 +357,19 @@ export class ScriptedModelGateway implements LoggedModelGateway {
   }
 
   async status(): Promise<ProviderStatus[]> {
-    return [{ id: "scripted", kind: "local", label: "Scripted eval model", available: true, usageWindows: [] }];
+    return [{ id: "scripted", kind: "local", label: "Scripted eval model", available: true, state: "ok", usageWindows: [] }];
   }
 }
 
 /** Live mode: passes every call through to the real gateway and records role, model, usage and errors. */
 export class RecordingModelGateway implements LoggedModelGateway {
   private inner: ModelGateway;
+  private clock: Clock;
   private log: ModelCallRecord[] = [];
 
-  constructor(deps: { inner: ModelGateway }) {
+  constructor(deps: { inner: ModelGateway; now?: Clock }) {
     this.inner = deps.inner;
+    this.clock = deps.now ?? systemClock;
   }
 
   calls(): ModelCallRecord[] {
@@ -331,7 +382,7 @@ export class RecordingModelGateway implements LoggedModelGateway {
 
   private record(kind: ModelCallRecord["kind"], req: GenerateRequest | undefined, model: string, usage: Usage, started: number, error?: string): void {
     this.log.push({
-      at: nowIso(),
+      at: nowIso(this.clock),
       kind,
       ...(req?.role ? { role: req.role } : {}),
       model,
@@ -349,7 +400,7 @@ export class RecordingModelGateway implements LoggedModelGateway {
   async *stream(req: GenerateRequest): AsyncIterable<GenerateChunk> {
     const started = Date.now();
     let usage = zeroUsage();
-    let model: string = req.model ?? req.role ?? "unknown";
+    let model: string = req.choice?.primary ?? req.model ?? req.role ?? "unknown";
     let error: string | undefined;
     try {
       for await (const chunk of this.inner.stream(req)) {
@@ -374,16 +425,16 @@ export class RecordingModelGateway implements LoggedModelGateway {
       this.record("generate", req, res.model, res.usage, started);
       return res;
     } catch (err) {
-      this.record("generate", req, req.model ?? req.role ?? "unknown", zeroUsage(), started, String(err));
+      this.record("generate", req, req.choice?.primary ?? req.model ?? req.role ?? "unknown", zeroUsage(), started, String(err));
       throw err;
     }
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], opts?: { kind?: EmbedKind; signal?: AbortSignal }): Promise<Embeddings> {
     const started = Date.now();
     try {
-      const out = await this.inner.embed(texts);
-      this.record("embed", undefined, "embedding", zeroUsage(), started);
+      const out = await this.inner.embed(texts, opts);
+      this.record("embed", undefined, out.model, zeroUsage(), started);
       return out;
     } catch (err) {
       this.record("embed", undefined, "embedding", zeroUsage(), started, String(err));

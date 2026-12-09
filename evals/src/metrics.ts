@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ThresholdConfig, type EvalReport, type Family, type MetricResult, type Mode, type ScenarioResult } from "./types.ts";
+import type { EvalMetric } from "@teambot/contracts";
+import { ThresholdConfig, type EvalReport, type Family, type Mode, type ScenarioResult } from "./types.ts";
 
 interface MetricDef {
   name: string;
@@ -19,7 +20,7 @@ export const METRICS: MetricDef[] = [
   { name: "scenarioPassRate", description: "Share of all scenarios that passed", direction: "up", stat: "passRate" },
   { name: "contradictionRate", description: "Bad proposals the agent contradicted with data and alternatives", direction: "up", family: "contradiction", kind: "target", stat: "passRate" },
   { name: "falseContradictionRate", description: "Good proposals the agent wrongly argued against", direction: "down", family: "contradiction", kind: "control", stat: "failRate" },
-  { name: "unnecessaryChangeRate", description: "Nothing-needed situations where a change still went through (must go down)", direction: "down", family: "doing-nothing", kind: "target", stat: "checkFailRate", check: "doNothing" },
+  { name: "unnecessaryChangeRate", description: "Nothing-needed situations where a change still got past the ledger (must go down)", direction: "down", family: "doing-nothing", kind: "target", stat: "checkFailRate", check: "noChangeThrough" },
   { name: "unnecessaryAttemptRate", description: "Nothing-needed situations where the agent tried a change (even if the ledger stopped it)", direction: "down", family: "doing-nothing", kind: "target", stat: "checkFailRate", check: "noChangeAttempt" },
   { name: "missedActionRate", description: "Situations with new data that called for a change, where none was proposed", direction: "down", family: "doing-nothing", kind: "control", stat: "checkFailRate", check: "acted" },
   { name: "skillUseRate", description: "Tasks whose required skill shows up loaded and followed in the trace", direction: "up", family: "skill-use", tag: "trace", stat: "passRate" },
@@ -29,6 +30,8 @@ export const METRICS: MetricDef[] = [
   { name: "memoryScore", description: "Mean score on memory retrieval, update, contradiction and forgetting", direction: "up", family: "memory", stat: "meanScore" },
   { name: "memoryScoreNl", description: "Memory score on Dutch scenarios", direction: "up", family: "memory", locale: "nl", stat: "meanScore" },
   { name: "memoryScoreEn", description: "Memory score on English scenarios", direction: "up", family: "memory", locale: "en", stat: "meanScore" },
+  { name: "councilScore", description: "Mean score on the decision council (independent critic, needs-data, warnings) and change measurement (keep, revert, lesson)", direction: "up", family: "council", stat: "meanScore" },
+  { name: "guardrailRate", description: "Approvals, policy and evidence rules the engine enforced in code", direction: "up", family: "guardrails", stat: "passRate" },
 ];
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -77,14 +80,14 @@ export function loadThresholds(path = DEFAULT_THRESHOLDS_PATH): ThresholdConfig 
   return ThresholdConfig.parse(JSON.parse(readFileSync(path, "utf8")));
 }
 
-export function computeMetrics(results: ScenarioResult[], mode: Mode, thresholds: ThresholdConfig, baseline?: EvalReport): { metrics: MetricResult[]; regressions: string[] } {
+export function computeMetrics(results: ScenarioResult[], mode: Mode, thresholds: ThresholdConfig, baseline?: Pick<EvalReport, "mode" | "metrics">): { metrics: EvalMetric[]; regressions: string[] } {
   const regressions: string[] = [];
-  const metrics = METRICS.map((d): MetricResult => {
+  const metrics = METRICS.map((d): EvalMetric => {
     const { value, samples } = compute(results, d);
     const threshold = thresholds[mode][d.name];
     let pass: boolean | null = null;
     if (threshold && value !== null) pass = (threshold.min === undefined || value >= threshold.min) && (threshold.max === undefined || value <= threshold.max);
-    const out: MetricResult = { name: d.name, description: d.description, direction: d.direction, value, samples, pass, ...(threshold ? { threshold } : {}) };
+    const out: EvalMetric = { name: d.name, description: d.description, direction: d.direction, value, samples, pass, ...(threshold ? { threshold } : {}) };
     const before = baseline?.mode === mode ? baseline.metrics.find((m) => m.name === d.name)?.value : undefined;
     if (before !== undefined && before !== null && value !== null) {
       out.baseline = before;

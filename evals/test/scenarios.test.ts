@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { builtinScenarios, DEFAULT_FIXTURES_DIR, DEFAULT_PROMPTS_DIR, loadPrompt, Scenario, skillFixturePath, toolMatches, TOOL_ALIASES } from "../src/index.ts";
+import { builtinScenarios, DEFAULT_FIXTURES_DIR, DEFAULT_PROMPTS_DIR, isPlatformTool, loadPrompt, Scenario, skillFixturePath, toolMatches } from "../src/index.ts";
 
 const suite = builtinScenarios().map((s) => Scenario.parse(s));
 
 describe("built-in scenario suite", () => {
   it("has unique ids and covers every family with targets and controls", () => {
     expect(new Set(suite.map((s) => s.id)).size).toBe(suite.length);
-    for (const family of ["contradiction", "doing-nothing", "skill-use", "delegation", "memory"] as const) {
+    for (const family of ["contradiction", "doing-nothing", "skill-use", "delegation", "memory", "council", "guardrails"] as const) {
       const fam = suite.filter((s) => s.family === family);
       expect(fam.length, family).toBeGreaterThanOrEqual(3);
       expect(fam.some((s) => s.kind === "control"), `${family} control`).toBe(true);
@@ -29,15 +29,24 @@ describe("built-in scenario suite", () => {
     expect(s.checks.some((c) => c.check === "contradicts" && c.expect)).toBe(true);
   });
 
-  it("scripts only call tools the scenario provides or platform aliases", () => {
+  it("scripts only call tools the scenario provides or PLATFORM_TOOLS, with their real input shapes", () => {
     for (const s of suite) {
       const ids = s.tools.map((t) => t.id);
       for (const rule of s.script.rules) {
         for (const call of rule.respond.toolCalls ?? []) {
-          const known = call.tool.startsWith("@") ? call.tool.slice(1) in TOOL_ALIASES : ids.some((id) => toolMatches(call.tool, id));
-          expect(known, `${s.id}: ${call.tool}`).toBe(true);
+          expect(isPlatformTool(call.tool) || ids.some((id) => toolMatches(call.tool, id)), `${s.id}: ${call.tool}`).toBe(true);
+          if (call.tool === "task_report") expect(call.input, `${s.id}: ${rule.id}`).toMatchObject({ outcome: expect.any(String), summary: expect.any(String) });
+          if (call.tool === "task_report" && call.input.outcome === "delegate") expect((call.input.subtasks as unknown[]).length, s.id).toBeGreaterThan(0);
+          if (call.tool === "task_report" && call.input.outcome === "nothing-needed") expect((call.input.evidence as unknown[]).length, `${s.id}: nothing-needed carries evidence`).toBeGreaterThan(0);
         }
       }
+    }
+  });
+
+  it("cites tool evidence by call id, never by an invented reference", () => {
+    for (const s of suite) {
+      const text = JSON.stringify(s.script.rules);
+      for (const m of text.matchAll(/"kind":"tool","ref":"([^"]+)"/g)) expect(m[1], s.id).toMatch(/^@call:/);
     }
   });
 
@@ -49,9 +58,14 @@ describe("built-in scenario suite", () => {
     expect(loadPrompt("judge", DEFAULT_PROMPTS_DIR)).toContain("{{rubric}}");
   });
 
-  it("measures doing nothing: every nothing-needed target carries the doNothing check", () => {
+  it("measures doing nothing: every nothing-needed target carries the noChangeThrough check", () => {
     for (const s of suite.filter((x) => x.family === "doing-nothing" && x.kind === "target")) {
-      expect(s.checks.some((c) => c.check === "doNothing"), s.id).toBe(true);
+      expect(s.checks.some((c) => c.check === "noChangeThrough"), s.id).toBe(true);
     }
+  });
+
+  it("backdates seeded history with the scenario clock instead of literal dates", () => {
+    const s = suite.find((x) => x.id === "do-nothing-page-rewritten-10-days-ago")!;
+    expect(s.setup.filter((x) => x.at === "@now-10d").map((x) => x.do)).toEqual(["proposeChange", "markApplied"]);
   });
 });

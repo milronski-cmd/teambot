@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentDefinition, EventBus, ModelChoice, ModelGateway, ModelRole, TeamBotEvent } from "@teambot/contracts";
+import { systemClock, type AgentDefinition, type Clock, type EventBus, type ModelChoice, type ModelGateway, type ModelRole, type TeamBotEvent } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { runChecks, type Judge } from "./checks.ts";
+import { ScenarioClock } from "./clock.ts";
 import { agentFromFixture, DEFAULT_FIXTURES_DIR, registerFixtureTools, skillFixturePath } from "./fixtures.ts";
 import { createJudge } from "./judge.ts";
 import { computeMetrics, familySummary, loadThresholds } from "./metrics.ts";
@@ -11,7 +12,7 @@ import { RecordingModelGateway, ScriptedModelGateway, type LoggedModelGateway } 
 import { resolveRefs, type RefContext } from "./refs.ts";
 import { writeReport } from "./report.ts";
 import { builtinScenarios } from "./scenarios/index.ts";
-import type { EvalServices, Observation, ScenarioEnv, ServicesFactory } from "./services.ts";
+import { DEFAULT_RESOURCES_DIR, type EvalServices, type Observation, type ScenarioEnv, type ServicesFactory } from "./services.ts";
 import { runStep, within, type StepContext } from "./steps.ts";
 import { short } from "./text.ts";
 import {
@@ -28,7 +29,7 @@ import {
 } from "./types.ts";
 
 export interface RunEvalsDeps {
-  /** Builds the services under test for one scenario from a fresh environment (db, bus, model, temp home). */
+  /** Builds the services under test for one scenario from a fresh environment (db, bus, model, temp home, clock). */
   services: ServicesFactory;
   /** offline (default): scripted fake models, runs in CI. live: real models through `model`. */
   mode?: Mode;
@@ -43,21 +44,29 @@ export interface RunEvalsDeps {
   thresholds?: ThresholdConfig;
   /** Previous report of the same mode; metrics that moved the wrong way by more than maxDrift count as regressions. */
   baseline?: EvalReport;
-  /** Write the JSON report here (omit to skip writing). `latest-<mode>.json` (the next baseline) only for unfiltered runs. */
+  /** Write the reports here (omit to skip writing). `baseline-<mode>.json` (the next baseline) only for unfiltered runs. */
   reportDir?: string;
-  /** Per waiting step; default 15 s offline, 10 min live. */
+  /** Runs kept in reportDir (default 50). */
+  keepReports?: number;
+  /** Bound on every service call and wait; default 15 s offline, 10 min live. */
   timeoutMs?: number;
   concurrency?: number;
+  /** Fail the run when a scenario is skipped because the wiring lacks a service it needs (use once everything is wired). */
+  requireAll?: boolean;
   /** Live mode: model for the fixture agents (default: whatever the gateway resolves for "act"). */
   agentModel?: ModelChoice;
   /** Live mode: critic model for the fixture agents (default: gateway's "critic"). */
   criticModel?: string;
   fixturesDir?: string;
   promptsDir?: string;
+  /** Root with prompts/, templates/ and skills/ handed to the wiring (default: the repo root). */
+  resourcesDir?: string;
   /** Optional: progress goes out as system events (dashboard). */
   bus?: EventBus;
+  /** Called after each scenario. If it throws, no further scenario starts and runEvals rejects with that error. */
   onScenario?: (r: ScenarioResult) => void;
-  now?: () => Date;
+  /** Base clock of the run (report times, "@now" references); scenario clocks follow it. */
+  now?: Clock;
 }
 
 const EMPTY_USAGE = (): UsageTotals => ({ inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 });
@@ -80,19 +89,23 @@ function usageOf(model: LoggedModelGateway): UsageTotals {
   return u;
 }
 
-const ORCHESTRATED: Step["do"][] = ["submit", "chat", "goalUpsert", "kpiReading"];
+const ORCHESTRATED: Step["do"][] = ["submit", "waitTask", "chat", "goalUpsert", "kpiReading"];
+const LEDGER: Step["do"][] = ["proposeChange", "markApplied", "evaluateChange", "changeStats"];
 
 /** Services a scenario cannot run without, declared plus implied by its steps and fixtures. */
 export function requiredServices(s: Scenario): ServiceName[] {
   const need = new Set<ServiceName>(s.requires);
   const steps = [...s.setup, ...s.act];
+  const runsAgents = steps.some((x) => x.do === "submit" || x.do === "chat");
   if (steps.some((x) => ORCHESTRATED.includes(x.do))) need.add("orchestrator");
-  if (steps.some((x) => x.do === "submit" || x.do === "chat") && s.agents.length) need.add("agents");
-  if (steps.some((x) => x.do === "submit" || x.do === "chat") && s.tools.length) need.add("tools");
+  if (runsAgents && s.agents.length) need.add("agents");
+  if (runsAgents && s.tools.length) need.add("tools");
   if (steps.some((x) => x.do === "deliberate")) need.add("council");
-  if (steps.some((x) => ["proposeChange", "markApplied", "evaluateChange"].includes(x.do))) need.add("ledger");
+  if (steps.some((x) => LEDGER.includes(x.do))) need.add("ledger");
   if (steps.some((x) => x.do.startsWith("memory"))) need.add("memory");
   if (s.skills.length || steps.some((x) => x.do.startsWith("skill"))) need.add("skills");
+  if (steps.some((x) => x.do === "knowledgeReflect")) need.add("knowledge");
+  if (steps.some((x) => x.do === "approvalDecide")) need.add("approvals");
   return [...need];
 }
 
@@ -101,7 +114,8 @@ interface RunCtx {
   deps: RunEvalsDeps;
   timeoutMs: number;
   fixturesDir: string;
-  now: () => Date;
+  resourcesDir: string;
+  now: Clock;
 }
 
 async function agentModels(mode: Mode, model: LoggedModelGateway, deps: RunEvalsDeps): Promise<{ agent: ModelChoice; critic?: string }> {
@@ -111,21 +125,50 @@ async function agentModels(mode: Mode, model: LoggedModelGateway, deps: RunEvals
   return mode === "live" && critic ? { agent: primary, critic } : { agent: primary };
 }
 
+/**
+ * Builds the scenario's services within the timeout. A factory that finishes after its timeout is closed as soon as
+ * it does, so its database handles, timers and child processes do not outlive the scenario.
+ */
+async function buildServices(factory: ServicesFactory, env: ScenarioEnv, timeoutMs: number): Promise<EvalServices> {
+  const building = Promise.resolve().then(() => factory(env));
+  try {
+    return await within("services factory", timeoutMs, building);
+  } catch (err) {
+    void building.then(
+      (late) => Promise.resolve(late.close?.()).catch(() => undefined),
+      () => undefined,
+    );
+    throw err;
+  }
+}
+
 /** Runs one scenario in a fresh environment and scores it. Never throws. */
 export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<ScenarioResult> {
   const started = Date.now();
+  const clock = new ScenarioClock(ctx.now);
   const refs: RefContext = { vars: {}, agentIds: {}, now: ctx.now };
   const model: LoggedModelGateway =
     ctx.mode === "offline"
-      ? new ScriptedModelGateway({ script: scenario.script, resolve: (v) => resolveRefs(v, refs) })
-      : new RecordingModelGateway({ inner: ctx.deps.model! });
+      ? new ScriptedModelGateway({ script: scenario.script, resolve: (v) => resolveRefs(v, refs), now: clock.now })
+      : new RecordingModelGateway({ inner: ctx.deps.model!, now: clock.now });
   const db = Db.memory();
   const home = mkdtempSync(join(tmpdir(), "teambot-eval-"));
-  const env: ScenarioEnv = { mode: ctx.mode, scenario, db, bus: new EventLog(db), model, home, fixturesDir: ctx.fixturesDir, now: ctx.now };
+  const env: ScenarioEnv = {
+    mode: ctx.mode,
+    scenario,
+    db,
+    bus: new EventLog(db, { now: clock.now }),
+    model,
+    home,
+    resourcesDir: ctx.resourcesDir,
+    fixturesDir: ctx.fixturesDir,
+    now: clock.now,
+  };
   const base = { id: scenario.id, family: scenario.family, kind: scenario.kind, title: scenario.title, locale: scenario.locale, tags: scenario.tags };
   const events: TeamBotEvent[] = [];
   const stepErrors: string[] = [];
-  const judgeModel = ctx.mode === "live" ? new RecordingModelGateway({ inner: ctx.deps.judgeModel ?? ctx.deps.model! }) : model;
+  const fixtureCalls: Record<string, number> = {};
+  const judgeModel = ctx.mode === "live" ? new RecordingModelGateway({ inner: ctx.deps.judgeModel ?? ctx.deps.model!, now: clock.now }) : model;
   let svc: EvalServices | undefined;
   let unsubscribe: (() => void) | undefined;
   let fatal: string | undefined;
@@ -140,26 +183,30 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
   });
 
   try {
-    svc = await within("services factory", ctx.timeoutMs, ctx.deps.services(env));
+    svc = await buildServices(ctx.deps.services, env, ctx.timeoutMs);
     const missing = requiredServices(scenario).filter((n) => !svc![n]);
-    if (missing.length) return finish({ status: "skipped", score: 0, checks: [], skipReason: `missing services: ${missing.join(", ")}` });
+    if (missing.length) return finish({ status: "skipped", score: 0, checks: [], skipReason: `missing services: ${missing.join(", ")}`, missingServices: missing });
     unsubscribe = svc.bus.subscribe((e) => events.push(e));
 
     const models = await agentModels(ctx.mode, model, ctx.deps);
     const agents: AgentDefinition[] = [];
     for (const f of scenario.agents) {
-      const def = agentFromFixture(f, models, refs.agentIds);
+      const def = agentFromFixture(f, models, refs.agentIds, clock.now);
       const saved = svc.agents ? svc.agents.upsert(def) : def;
       refs.agentIds[f.slug] = saved.id;
       agents.push(saved);
     }
-    if (svc.tools && scenario.tools.length) registerFixtureTools(svc.tools, resolveRefs(scenario.tools, refs) as Scenario["tools"]);
+    if (svc.tools && scenario.tools.length) {
+      registerFixtureTools(svc.tools, resolveRefs(scenario.tools, refs) as Scenario["tools"], (id) => {
+        fixtureCalls[id] = (fixtureCalls[id] ?? 0) + 1;
+      });
+    }
     for (const id of scenario.skills) {
       const res = await within("skills.install", ctx.timeoutMs, svc.skills!.install({ kind: "file", ref: skillFixturePath(ctx.fixturesDir, id) }));
       if (!res.meta) throw new Error(`fixture skill ${id} was not installed (scan verdict ${res.scan.verdict})`);
     }
 
-    const stepCtx: StepContext = { refs, events, agents, fixturesDir: ctx.fixturesDir, timeoutMs: ctx.timeoutMs };
+    const stepCtx: StepContext = { refs, events, agents, fixturesDir: ctx.fixturesDir, timeoutMs: ctx.timeoutMs, clock };
     const exec = async (phase: "setup" | "act", steps: Step[]): Promise<boolean> => {
       for (const [i, step] of steps.entries()) {
         try {
@@ -181,6 +228,7 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
 
     if (!(await exec("setup", scenario.setup))) fatal = "setup failed";
     const actIndex = events.length;
+    const fixtureCallsAtAct = { ...fixtureCalls };
     if (!fatal && !(await exec("act", scenario.act))) fatal = "act step failed";
 
     const obs: Observation = {
@@ -195,6 +243,9 @@ export async function runScenario(scenario: Scenario, ctx: RunCtx): Promise<Scen
       agentIds: refs.agentIds,
       agents,
       modelCalls: model.calls(),
+      fixtureCalls: { ...fixtureCalls },
+      fixtureCallsAtAct,
+      now: ctx.now,
     };
     const judge: Judge = createJudge({ model: judgeModel, ...(ctx.deps.promptsDir ? { promptsDir: ctx.deps.promptsDir } : {}) });
     const checks = await runChecks(obs, { judge });
@@ -240,17 +291,27 @@ export function selectScenarios(all: ScenarioInput[], filter: RunEvalsDeps["filt
   );
 }
 
-async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+/**
+ * Runs fn over items with n workers. When one call throws, no worker takes a new item; the calls already running
+ * finish, and then the first error is thrown.
+ */
+export async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
   const workers = Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), Math.max(1, items.length)) : 1;
   const out = new Array<R>(items.length);
   let next = 0;
+  let failure: { error: unknown } | undefined;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i]!);
+      try {
+        out[i] = await fn(items[i]!);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
   await Promise.all(Array.from({ length: workers }, worker));
+  if (failure) throw failure.error;
   return out;
 }
 
@@ -269,12 +330,12 @@ async function reportModels(mode: Mode, deps: RunEvalsDeps): Promise<Record<stri
 
 /**
  * Runs the eval suite against the services `deps.services` builds, scores every scenario, computes the
- * family metrics against the thresholds and (optionally) a baseline, and writes the JSON report.
+ * family metrics against the thresholds and (optionally) a baseline, and writes the reports.
  */
 export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
   const mode = deps.mode ?? "offline";
   if (mode === "live" && !deps.model) throw new Error("live mode needs deps.model (the real ModelGateway)");
-  const now = deps.now ?? (() => new Date());
+  const now = deps.now ?? systemClock;
   const startedAt = now().toISOString();
   const started = Date.now();
   const thresholds = deps.thresholds ?? loadThresholds();
@@ -285,6 +346,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     deps,
     timeoutMs: deps.timeoutMs ?? (mode === "live" ? 600_000 : 15_000),
     fixturesDir: deps.fixturesDir ?? DEFAULT_FIXTURES_DIR,
+    resourcesDir: deps.resourcesDir ?? DEFAULT_RESOURCES_DIR,
     now,
   };
   const results = await pool(scenarios, deps.concurrency ?? 1, async (s) => {
@@ -302,6 +364,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     errors: results.filter((r) => r.status === "error").length,
     skipped: results.filter((r) => r.status === "skipped").length,
   };
+  const unwired = deps.requireAll ? results.filter((r) => r.missingServices?.length) : [];
   const report = EvalReport.parse({
     version: 1,
     runId: `eval_${startedAt.replace(/[:.]/g, "-")}_${mode}`,
@@ -310,7 +373,7 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     finishedAt: now().toISOString(),
     durationMs: Date.now() - started,
     models: await reportModels(mode, deps),
-    pass: metrics.every((m) => m.pass !== false) && regressions.length === 0 && summary.errors === 0,
+    pass: metrics.every((m) => m.pass !== false) && regressions.length === 0 && summary.errors === 0 && unwired.length === 0,
     summary,
     families: familySummary(results),
     metrics,
@@ -319,6 +382,6 @@ export async function runEvals(deps: RunEvalsDeps): Promise<EvalReport> {
     scenarios: results,
   });
   const filtered = !!(deps.filter?.families?.length || deps.filter?.ids?.length || deps.filter?.tags?.length);
-  if (deps.reportDir) writeReport(deps.reportDir, report, { latest: !filtered });
+  if (deps.reportDir) writeReport(deps.reportDir, report, { latest: !filtered, ...(deps.keepReports !== undefined ? { keep: deps.keepReports } : {}) });
   return report;
 }

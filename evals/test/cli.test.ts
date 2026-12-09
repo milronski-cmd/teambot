@@ -29,7 +29,8 @@ describe("cli", () => {
     expect(res.stdout).toMatch(/Report: .*eval_.*_offline\.json/);
     const files = readdirSync(join(home, "reports"));
     expect(files.some((f) => /^eval_.*_offline\.json$/.test(f))).toBe(true);
-    expect(files, "a filtered run is not the next baseline").not.toContain("latest-offline.json");
+    expect(files.some((f) => /^eval_.*_offline\.summary\.json$/.test(f)), "EvalSummary for GET /evals/latest").toBe(true);
+    expect(files, "a filtered run is not the next baseline").not.toContain("baseline-offline.json");
   }, 70_000);
 
   it("rejects an unknown mode instead of silently running offline", () => {
@@ -41,6 +42,14 @@ describe("cli", () => {
     });
     expect(res.status).toBe(2);
     expect(res.stderr).toContain("--mode");
+  }, 40_000);
+
+  it("rejects an unknown family and a bad --keep", () => {
+    for (const args of [["--family", "vibes"], ["--keep", "0"]]) {
+      const res = spawnSync(process.execPath, [join(pkg, "src", "cli.ts"), "--wiring", join(pkg, "test", "support", "wiring.ts"), ...args], { encoding: "utf8", shell: false, windowsHide: true, timeout: 30_000 });
+      expect(res.status, args.join(" ")).toBe(2);
+      expect(res.stderr).toContain(args[0]);
+    }
   }, 40_000);
 
   it("exits with usage when no wiring module is given", () => {
