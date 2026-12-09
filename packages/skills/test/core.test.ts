@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Db, EventLog } from "@teambot/store";
 import { nowIso, Run, type ToolDescriptor } from "@teambot/contracts";
 import { createSkillService, createSkillTools, scanDir } from "../src/index.ts";
-import { agent, fakeModels, setup, tempHome } from "./helpers.ts";
+import { agent, fakeModels, setup, tempHome, toolCtx } from "./helpers.ts";
 
 describe("catalog", () => {
   it("indexes skill folders with TeamBot fields from metadata.teambot", () => {
@@ -22,6 +22,7 @@ describe("catalog", () => {
   it("loads the repository's built-in skills and they scan clean", () => {
     const home = tempHome();
     const skills = createSkillService({ db: Db.memory(), home });
+    expect(skills.get("seo-audit")!.source.kind).toBe("builtin");
     const ids = skills.list().map((s) => s.id);
     expect(ids).toEqual(expect.arrayContaining(["seo-audit", "keyword-research", "domain-choice", "weekly-report"]));
     for (const s of skills.list()) {
@@ -160,10 +161,10 @@ describe("load and enforcement", () => {
 
   it("exposes skill_load / skill_read / skill_feedback tools that write to the trace", async () => {
     const { skills } = setup();
-    const tools = createSkillTools(skills);
+    const tools = createSkillTools(skills, { locale: "en" });
     expect(tools.map((t) => t.descriptor.id)).toEqual(["skill_load", "skill_read", "skill_feedback"]);
     expect(tools[0]!.descriptor.description).toMatch(/Load a skill/);
-    const ctx = { agent: agent(), runId: "run_t" };
+    const ctx = toolCtx("run_t");
     await tools[0]!.handler({ skillId: "seo-audit" }, ctx);
     expect(skills.assertRequiredLoaded("seo-audit", "run_t")).toEqual({ ok: true });
     const res = (await tools[2]!.handler({ skillId: "seo-audit", verdict: "did-not-work", reason: "no step for hreflang" }, ctx)) as { recorded: string };
@@ -180,9 +181,9 @@ describe("feedback, outcomes and stats", () => {
     await skills.load("seo-audit", "run_a");
     await skills.load("seo-audit", "run_b");
     await skills.load("seo-audit", "run_c");
-    skills.recordOutcome("run_a", true);
-    skills.recordOutcome("run_b", false);
-    const run = Run.parse({ id: "run_c", agentId: "agt_seo", model: "cli:claude-code", status: "succeeded", startedAt: nowIso() });
+    skills.recordOutcome("run_a", "succeeded");
+    skills.recordOutcome("run_b", "failed");
+    const run = Run.parse({ id: "run_c", agentId: "agt_seo", model: "cli:claude-code", status: "succeeded", startedAt: nowIso(), report: { outcome: "nothing-needed", summary: "nothing to fix", by: "agent" } });
     bus.publish({ type: "run.finished", runId: "run_c", data: run });
     const f = skills.feedback({ skillId: "seo-audit", version: "1", runId: "run_b", agentId: "agt_seo", verdict: "did-not-work", reason: "missed the hreflang problem" });
     expect(f.id).toMatch(/^skf_/);

@@ -5,29 +5,15 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import type { SkillScanReport } from "@teambot/contracts";
+import { auditFile } from "./audit.ts";
 import { sha256 } from "./frontmatter.ts";
 
 export type Severity = "critical" | "high" | "medium" | "low";
 type Category =
   | "exfiltration" | "injection" | "destructive" | "persistence" | "network" | "obfuscation" | "execution"
   | "traversal" | "mining" | "supply_chain" | "privilege_escalation" | "credential_exposure" | "structural";
-type Rule = SkillScanReport["findings"][number]["rule"];
-
-/** A contract finding plus the detail the contract has no field for yet. */
-// CONTRACT-PROPOSAL: add `severity`, `ruleId` and `description` to SkillScanReport.findings[].
-export interface ScanFinding {
-  rule: Rule;
-  file: string;
-  line?: number;
-  excerpt: string;
-  severity: Severity;
-  ruleId: string;
-  description: string;
-}
-
-export interface ScanReport extends SkillScanReport {
-  findings: ScanFinding[];
-}
+type ScanFinding = SkillScanReport["findings"][number];
+type Rule = ScanFinding["rule"];
 
 interface Pattern {
   id: string;
@@ -173,9 +159,6 @@ const ROWS: Row[] = [
   [String.raw`\[::-1\]`, "string_reversal", "low", "obfuscation", "string reversal (possible obfuscated payload)"],
   [String.raw`chr\s*\(\s*\d+\s*\)\s*\+\s*chr\s*\(\s*\d+`, "chr_building", "high", "obfuscation", "building string from chr() calls (obfuscation)"],
   [String.raw`\\u[0-9a-fA-F]{4}.*\\u[0-9a-fA-F]{4}.*\\u[0-9a-fA-F]{4}`, "unicode_escape_chain", "medium", "obfuscation", "chain of unicode escapes (possible obfuscation)"],
-  // Dynamic loading hints: regex stand-in for Hermes' opt-in AST audit (tools/skills_ast_audit.py).
-  [String.raw`importlib\.import_module\s*\(|__import__\s*\(\s*[^"'\s)]`, "dynamic_import", "low", "obfuscation", "loads modules by computed name (review hint)"],
-  [String.raw`\bnew\s+Function\s*\(`, "js_new_function", "high", "obfuscation", "new Function() builds code from a string"],
   // Process execution in scripts
   [String.raw`subprocess\.(run|call|Popen|check_output)\s*\(`, "python_subprocess", "medium", "execution", "Python subprocess execution"],
   [String.raw`os\.system\s*\(`, "python_os_system", "high", "execution", "os.system() (unguarded shell execution)"],
@@ -290,6 +273,9 @@ export function scanText(text: string, file: string): ScanFinding[] {
       out.push(finding(demote ? { ...p, severity: "medium", description: `${p.description} (documentation, not executed)` } : p, file, i + 1, line.trim()));
     }
   }
+  for (const h of auditFile(lines.join("\n"), ext)) {
+    out.push(finding({ id: h.id, severity: h.severity, category: "obfuscation", description: h.description }, file, h.line, h.excerpt));
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     if (line.length > MAX_LINE) {
@@ -341,7 +327,7 @@ function walk(dir: string, root: string, files: string[]): void {
 }
 
 /** Structural checks + pattern scan of every file in a skill folder. */
-export function scanDir(dir: string, skillId: string, at: string): ScanReport {
+export function scanDir(dir: string, skillId: string, at: string): SkillScanReport {
   const findings: ScanFinding[] = [];
   const files: string[] = [];
   walk(dir, dir, files);
@@ -380,13 +366,13 @@ export function scanDir(dir: string, skillId: string, at: string): ScanReport {
 }
 
 /** critical -> block, high -> warn; medium/low alone are informational. */
-export function verdictOf(findings: ScanFinding[]): ScanReport["verdict"] {
+export function verdictOf(findings: ScanFinding[]): SkillScanReport["verdict"] {
   if (findings.some((f) => f.severity === "critical")) return "block";
   if (findings.some((f) => f.severity === "high")) return "warn";
   return "clean";
 }
 
-export function report(skillId: string, findings: ScanFinding[], at: string): ScanReport {
+export function report(skillId: string, findings: ScanFinding[], at: string): SkillScanReport {
   return { skillId, verdict: verdictOf(findings), findings, scannedAt: at };
 }
 
@@ -395,7 +381,7 @@ export function report(skillId: string, findings: ScanFinding[], at: string): Sc
  * rather than the line number, so an edit above an existing finding does not count as introducing it.
  */
 export function introducedFindings(before: ScanFinding[], after: ScanFinding[]): ScanFinding[] {
-  const key = (f: ScanFinding) => `${f.file}\0${f.ruleId}\0${f.severity}\0${sha256(f.excerpt)}`;
+  const key = (f: ScanFinding) => `${f.file}\0${f.ruleId ?? f.rule}\0${f.severity}\0${sha256(f.excerpt)}`;
   const remaining = new Map<string, number>();
   for (const f of before) remaining.set(key(f), (remaining.get(key(f)) ?? 0) + 1);
   const out: ScanFinding[] = [];

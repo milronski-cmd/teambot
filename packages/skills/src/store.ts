@@ -26,6 +26,14 @@ export const MIGRATIONS = [
      reason TEXT NOT NULL, evidence TEXT NOT NULL, status TEXT NOT NULL, note TEXT,
      created_at TEXT NOT NULL, decided_at TEXT);
    CREATE INDEX skill_proposals_pair ON skill_proposals(kind, pair_key);`,
+  // Support files (references/, scripts/, ...) per version, content-addressed so unchanged files are stored once.
+  `ALTER TABLE skill_versions ADD COLUMN has_files INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE skill_blobs (hash TEXT PRIMARY KEY, content BLOB NOT NULL);
+   CREATE TABLE skill_version_files (
+     skill_id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL,
+     PRIMARY KEY (skill_id, version, path));
+   CREATE INDEX skill_loads_at ON skill_loads(at);
+   CREATE INDEX skill_feedback_run ON skill_feedback(skill_id, version, at);`,
 ];
 
 export type VersionStatus = "active" | "superseded" | "shadow" | "proposed" | "rejected" | "rolled-back" | "replaced";
@@ -41,6 +49,7 @@ export interface VersionRow {
   created_at: string;
   decided_at: string | null;
   note: string | null;
+  has_files: number;
 }
 
 export interface ProposalRow {

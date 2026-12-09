@@ -98,7 +98,7 @@ describe("governance of agent proposals", () => {
 
   it("rejects an oversized proposal without storing it", async () => {
     const { skills } = setup();
-    await skills.proposeVersion("weekly-report", `# Weekly\n\n${"x".repeat(200_000)}`, "huge");
+    await expect(skills.proposeVersion("weekly-report", `# Weekly\n\n${"x".repeat(200_000)}`, "huge")).rejects.toMatchObject({ status: 413, code: "skill-too-large" });
     expect(skills.versions("weekly-report")).toHaveLength(1);
   });
 });
@@ -115,7 +115,7 @@ describe("versions stay consistent", () => {
     expect(skills.versions("lead-finder").map((v) => v.status)).toEqual(["active", "replaced", "superseded"]);
     for (let i = 0; i < 20; i++) {
       await skills.load("lead-finder", `run_u${i}`);
-      skills.recordOutcome(`run_u${i}`, true);
+      skills.recordOutcome(`run_u${i}`, "succeeded");
     }
     expect(readFileSync(join(skills.get("lead-finder")!.path, "SKILL.md"), "utf8")).toContain("(v2)");
   });
@@ -140,7 +140,7 @@ describe("versions stay consistent", () => {
 describe("slim storage", () => {
   it("stores no outcome for a run that loaded no skill", () => {
     const { skills, db } = setup();
-    skills.recordOutcome("run_nothing", true);
+    skills.recordOutcome("run_nothing", "succeeded");
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM skill_run_outcomes")!.n).toBe(0);
   });
 

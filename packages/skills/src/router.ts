@@ -78,16 +78,22 @@ export function lexicalRank(query: string, docs: RankDoc[]): RankResult[] {
   });
 }
 
+/** Vectors of several documents' chunks, all from one embedding model. */
+export interface PassageVectors {
+  model: string;
+  vectors: Map<string, number[][]>;
+}
+
 /**
  * Embedding search over the full skill text: every skill is split into chunks, chunk vectors are cached
- * in SQLite by text hash + model, and a skill scores the best cosine of any of its chunks.
+ * in SQLite by text hash + model, and a skill scores the best cosine of any of its chunks. Queries are embedded
+ * with kind "query" and chunks with kind "passage"; only vectors of the same model are ever compared.
  */
 export class EmbeddingRouter {
   private db: Db;
   private models: ModelGateway | undefined;
   private chunkChars: number;
-  private queryCache = new Map<string, number[]>();
-  private modelKey: string | undefined;
+  private queryCache = new Map<string, { model: string; vector: number[] }>();
 
   constructor(db: Db, models: ModelGateway | undefined, chunkChars: number) {
     this.db = db;
@@ -107,65 +113,86 @@ export class EmbeddingRouter {
     return { results: lexicalRank(query, docs), mode: "lexical" };
   }
 
-  /** Vectors of a document's chunks (cached). Exposed for duplicate detection. */
-  async vectors(doc: RankDoc): Promise<number[][]> {
+  /** Chunk vectors of several documents from one model (cached). Used for duplicate detection. */
+  async passageVectors(docs: RankDoc[]): Promise<PassageVectors> {
     if (!this.models) throw new Error("no embedding model");
-    const map = await this.ensureVectors(this.models, [doc]);
-    return map.get(doc.id) ?? [];
-  }
-
-  private async model(models: ModelGateway): Promise<string> {
-    if (this.modelKey) return this.modelKey;
+    let hint = "";
     try {
-      this.modelKey = await models.resolve("embedding");
-      return this.modelKey;
+      hint = await this.models.resolve("embedding");
     } catch {
-      // Not cached: once the provider is up, vectors must be keyed by the real model.
-      return "default";
+      // No routing answer: nothing cached can be trusted to match, so every chunk is embedded.
     }
+    return this.ensureVectors(this.models, docs, hint);
   }
 
-  private async ensureVectors(models: ModelGateway, docs: RankDoc[]): Promise<Map<string, number[][]>> {
-    const model = await this.model(models);
-    const out = new Map<string, number[][]>();
-    const missing: { docId: string; hash: string; index: number; text: string }[] = [];
-    const plan = docs.map((d) => {
-      const chunks = chunkText(d.text, this.chunkChars);
-      const hash = sha256(d.text);
-      const rows = this.db.all<{ chunk: number; vector: string }>("SELECT chunk, vector FROM skill_embeddings WHERE text_hash = ? AND model = ? ORDER BY chunk", [hash, model]);
-      const vecs: (number[] | undefined)[] = chunks.map(() => undefined);
-      for (const r of rows) if (r.chunk < vecs.length) vecs[r.chunk] = JSON.parse(r.vector) as number[];
-      vecs.forEach((v, i) => {
-        if (!v) missing.push({ docId: d.id, hash, index: i, text: chunks[i] ?? "" });
-      });
-      return { id: d.id, vecs };
-    });
-    for (let i = 0; i < missing.length; i += 64) {
-      const batch = missing.slice(i, i + 64);
-      const vectors = await models.embed(batch.map((m) => m.text));
-      batch.forEach((m, j) => {
-        const v = vectors[j];
-        if (!v) throw new Error("embedding count mismatch");
-        const p = plan.find((x) => x.id === m.docId);
-        if (p) p.vecs[m.index] = v;
-        this.db.run("INSERT OR REPLACE INTO skill_embeddings (text_hash, model, chunk, vector) VALUES (?, ?, ?, ?)", [m.hash, model, m.index, JSON.stringify(v)]);
-      });
-    }
-    for (const p of plan) out.set(p.id, p.vecs.filter((v): v is number[] => Array.isArray(v)));
+  private async queryVector(models: ModelGateway, query: string, fresh: boolean): Promise<{ model: string; vector: number[] }> {
+    const hit = fresh ? undefined : this.queryCache.get(query);
+    if (hit) return hit;
+    const res = await models.embed([query], { kind: "query" });
+    const vector = res.vectors[0];
+    if (!vector) throw new Error("no query embedding");
+    const out = { model: res.model, vector };
+    if (this.queryCache.size > 500) this.queryCache.clear();
+    this.queryCache.set(query, out);
     return out;
   }
 
-  private async embeddingRank(models: ModelGateway, query: string, docs: RankDoc[]): Promise<RankResult[]> {
-    const vectors = await this.ensureVectors(models, docs);
-    let q = this.queryCache.get(query);
-    if (!q) {
-      const [v] = await models.embed([query]);
-      if (!v) throw new Error("no query embedding");
-      q = v;
-      if (this.queryCache.size > 500) this.queryCache.clear();
-      this.queryCache.set(query, q);
+  /**
+   * Cached vectors under `model`, the rest embedded. When the provider answers with another model than the hint,
+   * every chunk is taken from (or embedded with) that model instead, so the returned vectors are never mixed.
+   */
+  private async ensureVectors(models: ModelGateway, docs: RankDoc[], hint: string): Promise<PassageVectors> {
+    const plan = docs.map((d) => ({ id: d.id, hash: sha256(d.text), chunks: chunkText(d.text, this.chunkChars) }));
+    const lookup = (model: string) => {
+      const out = new Map<string, (number[] | undefined)[]>();
+      for (const p of plan) {
+        const vecs: (number[] | undefined)[] = p.chunks.map(() => undefined);
+        if (model) {
+          for (const r of this.db.all<{ chunk: number; vector: string }>("SELECT chunk, vector FROM skill_embeddings WHERE text_hash = ? AND model = ?", [p.hash, model])) {
+            if (r.chunk < vecs.length) vecs[r.chunk] = JSON.parse(r.vector) as number[];
+          }
+        }
+        out.set(p.id, vecs);
+      }
+      return out;
+    };
+    const fill = async (model: string, found: Map<string, (number[] | undefined)[]>): Promise<string> => {
+      const missing: { id: string; hash: string; index: number; text: string }[] = [];
+      for (const p of plan) found.get(p.id)!.forEach((v, i) => !v && missing.push({ id: p.id, hash: p.hash, index: i, text: p.chunks[i] ?? "" }));
+      let used = model;
+      for (let i = 0; i < missing.length; i += 64) {
+        const batch = missing.slice(i, i + 64);
+        const res = await models.embed(batch.map((m) => m.text), { kind: "passage" });
+        if (res.vectors.length !== batch.length) throw new Error("embedding count mismatch");
+        if (used && res.model !== used) return res.model;
+        used = res.model;
+        batch.forEach((m, j) => {
+          found.get(m.id)![m.index] = res.vectors[j];
+          this.db.run("INSERT OR REPLACE INTO skill_embeddings (text_hash, model, chunk, vector) VALUES (?, ?, ?, ?)", [m.hash, used, m.index, JSON.stringify(res.vectors[j])]);
+        });
+      }
+      return used;
+    };
+    let found = lookup(hint);
+    let model = await fill(hint, found);
+    if (model !== hint) {
+      found = lookup(model);
+      const again = await fill(model, found);
+      if (again !== model) throw new Error("embedding model changed during the request");
     }
-    const qv = q;
-    return docs.map((d) => ({ skillId: d.id, score: Math.max(0, ...(vectors.get(d.id) ?? []).map((v) => cosine(qv, v))) }));
+    const vectors = new Map<string, number[][]>();
+    for (const [id, vecs] of found) vectors.set(id, vecs.filter((v): v is number[] => Array.isArray(v)));
+    return { model, vectors };
+  }
+
+  private async embeddingRank(models: ModelGateway, query: string, docs: RankDoc[]): Promise<RankResult[]> {
+    let q = await this.queryVector(models, query, false);
+    const passages = await this.ensureVectors(models, docs, q.model);
+    if (passages.model !== q.model) {
+      q = await this.queryVector(models, query, true);
+      if (q.model !== passages.model) throw new Error("embedding model changed during the request");
+    }
+    const qv = q.vector;
+    return docs.map((d) => ({ skillId: d.id, score: Math.max(0, ...(passages.vectors.get(d.id) ?? []).map((v) => cosine(qv, v))) }));
   }
 }

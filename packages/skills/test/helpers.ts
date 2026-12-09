@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AgentDefinition, nowIso, type ModelGateway, type Notifier } from "@teambot/contracts";
+import { AgentDefinition, nowIso, type ModelGateway, type NotificationInput, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { stringify } from "yaml";
 import { createSkillService } from "../src/index.ts";
@@ -36,15 +36,17 @@ export function fakeEmbed(text: string): number[] {
   return v;
 }
 
-export function fakeModels(overrides: Partial<ModelGateway> = {}): ModelGateway & { embedCalls: number } {
+export function fakeModels(overrides: Partial<ModelGateway> = {}, model = "local:fake-embed"): ModelGateway & { embedCalls: number; kinds: (string | undefined)[] } {
   const g = {
     embedCalls: 0,
-    async embed(texts: string[]) {
+    kinds: [] as (string | undefined)[],
+    async embed(texts: string[], opts?: { kind?: string }) {
       g.embedCalls++;
-      return texts.map(fakeEmbed);
+      g.kinds.push(opts?.kind);
+      return { vectors: texts.map(fakeEmbed), model };
     },
     async resolve() {
-      return "local:fake-embed";
+      return model;
     },
     async generate() {
       throw new Error("generate not available in this fake");
@@ -57,7 +59,7 @@ export function fakeModels(overrides: Partial<ModelGateway> = {}): ModelGateway 
     },
     ...overrides,
   };
-  return g as ModelGateway & { embedCalls: number };
+  return g as ModelGateway & { embedCalls: number; kinds: (string | undefined)[] };
 }
 
 export interface FixtureSkill {
@@ -121,11 +123,11 @@ export function setup(opts: { fixtures?: Record<string, FixtureSkill>; models?: 
   mkdirSync(builtinDir, { recursive: true });
   for (const [id, s] of Object.entries(opts.fixtures ?? FIXTURES)) writeSkill(builtinDir, id, s);
   const db = Db.memory();
-  const bus = new EventLog(db);
-  const notes: Parameters<Notifier["notify"]>[0][] = [];
-  const notifier: Notifier = { notify: (n) => notes.push(n) };
   let t = Date.parse("2026-12-01T00:00:00.000Z");
   const clock = { advance: (ms: number) => (t += ms), now: () => new Date((t += 1000)) };
+  const bus = new EventLog(db, { now: clock.now });
+  const notes: NotificationInput[] = [];
+  const notifier = { notify: (n: NotificationInput) => void notes.push(n) };
   const models = opts.models === null ? undefined : (opts.models ?? fakeModels());
   const skills = createSkillService({ db, bus, ...(models ? { models } : {}), notifier, home, builtinDir, now: clock.now, locale: "en", ...opts.deps });
   return { skills, db, bus, home, builtinDir, notes, clock, models };
@@ -133,4 +135,9 @@ export function setup(opts: { fixtures?: Record<string, FixtureSkill>; models?: 
 
 export function agent(skills: string[] = [], over: Partial<AgentDefinition> = {}): AgentDefinition {
   return AgentDefinition.parse({ id: "agt_seo", slug: "seo", name: "SEO", role: "SEO specialist", model: { primary: "cli:claude-code" }, skills, createdAt: nowIso(), updatedAt: nowIso(), ...over });
+}
+
+/** What the ToolGate hands a tool handler; the skill tools only use agent and runId. */
+export function toolCtx(runId: string, a: AgentDefinition = agent()): ToolContext {
+  return { agent: a, runId, reportCost: () => {}, lookupCall: () => undefined };
 }
