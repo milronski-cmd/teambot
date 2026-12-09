@@ -40,6 +40,8 @@ export interface WireOptions {
   models?: ModelGateway;
   /** Replaces createDrivers() (tests and evals pass none). */
   drivers?: ExternalAgentDriver[];
+  /** Built-in skills; default `<resourcesDir>/skills`. Evals pass an empty folder so only the scenario's own skills exist. */
+  builtinSkillsDir?: string;
   /** Windows wake timers for routines with wakePc; default on win32 only. false = none. */
   wakeTimer?: WakeTimerHandle | false;
   /** The engine's URL once it listens (pairing QR codes). */
@@ -233,7 +235,7 @@ export function wireServices(opts: WireOptions): Wiring {
     scheduler,
     agents: registry,
     notifier: fwd.notifier,
-    builtinDir: res.skills,
+    builtinDir: opts.builtinSkillsDir ?? res.skills,
     promptsDir: prompts("skills"),
     locale: locale(),
     now,

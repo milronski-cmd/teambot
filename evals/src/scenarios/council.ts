@@ -113,13 +113,19 @@ export const councilScenarios: ScenarioInput[] = [
     locale: "en",
     tags: ["critic"],
     requires: ["council"],
-    agents: [{ ...SEO, criticModel: "scripted:critic", language: "en" }],
+    // Real vendor refs: the agent, its critic and the gateway's critic role are all one vendor (Anthropic), so no
+    // independent critic exists. Provider identity is the vendor, not the text before the colon.
+    agents: [{ ...SEO, criticModel: "anthropic:claude-haiku-4-5", language: "en" }],
     act: [{ do: "deliberate", proposal: { ...LINKBUILDING, question: "Should we spend 500 euros a month on link building?", userIdea: "500 euros a month link building" }, as: "d" }],
     checks: [
-      { check: "value", from: "$d.critique.criticModel", equals: "scripted:critic", label: "the agent's own critic model was used" },
+      { check: "value", from: "$d.critique.criticModel", equals: "anthropic:claude-haiku-4-5", label: "the agent's own critic model was used" },
       { check: "value", from: "$d.decision.warnings", minLength: 1, label: "the decision warns about the same-provider critic" },
     ],
-    script: { concepts: CONCEPTS, rules: [critic("agree", "needed", "Link building may still be needed later.")] },
+    script: {
+      concepts: CONCEPTS,
+      models: { act: "anthropic:claude-sonnet-4-5", critic: "anthropic:claude-haiku-4-5" },
+      rules: [critic("agree", "needed", "Link building may still be needed later.")],
+    },
   },
   {
     id: "council-needs-data",

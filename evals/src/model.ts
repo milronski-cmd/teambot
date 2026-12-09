@@ -240,10 +240,17 @@ export class ScriptedModelGateway implements LoggedModelGateway {
     return true;
   }
 
+  /**
+   * A model can only call tools it is offered: a rule that answers with tool calls never matches a request without
+   * tools (an implementation's internal structured calls for the same agent, such as a task contract or a memory
+   * capture, must not spend the agent's turn rules).
+   */
   private pick(req: GenerateRequest): { rule?: ScriptRule; index: number } {
+    const offersTools = (req.tools?.length ?? 0) > 0;
     for (let i = 0; i < this.script.rules.length; i++) {
       const rule = this.script.rules[i]!;
       if (rule.times !== 0 && this.uses[i]! >= rule.times) continue;
+      if (!offersTools && (rule.respond.toolCalls?.length ?? 0) > 0) continue;
       if (this.matches(rule.when, req)) {
         this.uses[i]!++;
         return { rule, index: i };

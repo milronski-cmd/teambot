@@ -273,6 +273,10 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+    devDependencies:
+      '@teambot/evals':
+        specifier: workspace:*
+        version: link:../../evals
 
   apps/web:
     dependencies:

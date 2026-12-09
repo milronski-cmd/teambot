@@ -66,6 +66,12 @@ function traceScenario(s: TraceSpec): ScenarioInput {
 }
 
 /**
+ * Every tool the fixture skills require (`requiresTools`). A skill is hidden from an agent that lacks one of its tools,
+ * so trigger evals give the agent all of them: what is measured is the router, not the tool filter.
+ */
+const SKILL_TOOLS: ScenarioInput["tools"] = [SITE_GSC, INDEX_TOOL, SPEED_TOOL, keywordVolumeTool([]), domainAvailabilityTool([])];
+
+/**
  * Trigger eval for one skill: the router must offer it for its `should` prompts and not for its `shouldNot`
  * prompts. `install` lists the fixture skills (evals/fixtures/skills) the scenario installs first.
  */
@@ -76,6 +82,7 @@ export function triggerScenario(
   should: string[],
   shouldNot: string[],
   install: string[] = ["seo-audit", "domain-research", "meta-copy"],
+  tools: ScenarioInput["tools"] = SKILL_TOOLS,
 ): ScenarioInput {
   const act: StepInput[] = [
     ...should.map((text, i): StepInput => ({ do: "skillOffer", agent: "generalist", text, as: `should${i}` })),
@@ -93,6 +100,7 @@ export function triggerScenario(
     locale,
     tags: ["trigger"],
     agents: [GENERALIST],
+    tools,
     skills: install,
     act,
     checks,

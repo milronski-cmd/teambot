@@ -114,7 +114,9 @@ goal*; any step may carry `at`), `checks` (scorers over the frozen observation: 
 Scripted model rules match contract-level features only: `role`, `agent`, `schemaKeys` (response-schema property
 names: `strongestCounterArgument` for a Critique, `necessity` + `reason` for the ledger's necessity critic, `items` +
 `fromUser` for `CapturedFacts`, `verdicts` + `relation` for `CaptureVerdicts`, `proposals` for reflection), `afterTool`,
-`fresh`, `hasTool`, `lastUser`, `text`. Tool calls use the real ids from `PLATFORM_TOOLS` and their real input shapes
+`fresh`, `hasTool`, `lastUser`, `text`. A rule that answers with tool calls only matches a request that offers tools, so
+an implementation's internal structured calls for the same agent (task contract, memory capture) cannot spend an
+agent's turn rules. Tool calls use the real ids from `PLATFORM_TOOLS` and their real input shapes
 (`task_report` with a TaskOutcome or with outcome `delegate` and `subtasks`; `council_deliberate` and `change_propose`
 with the proposal fields); an MCP-namespaced id (`mcp:teambot:task_report`) matches too. Two request-time references:
 `"@call:<tool>"` becomes the id of the newest call of that tool in the conversation, so tool evidence names a real call
@@ -143,21 +145,12 @@ small talk, a quiet dream night and reflection after a routine run must all prod
 
 ## Nog niet gedaan
 
-Needs other packages:
-- **apps/server**: export the engine's wiring for evals, e.g. `createEvalServices = engineServices(wire)` in a wiring
-  module the CLI can load, where `wire` accepts `{ home, resourcesDir, now, models, db, bus }` (models replaces the real
-  gateway; every factory gets `now`) and returns `{ services, start?, stop? }`. The current `wireServices({ db,
-  templatesDir })` takes neither a model gateway nor a clock. Until then the suite has only run against the reference
-  services.
-- **engine**: the scripts assume the engine uses the model's tool-call `callId` as `ToolCall.id` (so `@call:` evidence
-  names the gated call) and that `task_report` refuses `nothing-needed` without data evidence and a `succeeded` report
-  that lacks a task's `requiredEvidence` (once).
-- **council**: the scripts send `council_deliberate` and `change_propose` with the proposal fields at the top level of
-  the input (no `{ proposal }` wrapper, no agentId/taskId; the handler adds them). The cooldown scenario expects a
-  user's request (`source.kind "user"`) not to count as new data that reopens a cooldown; and since handlers stamp
-  tool evidence with the call time, any fresh lookup counts as new data: consider comparing the data's own period.
-- **skills**: the shadow-version scenario expects `skill.version` (state `shadow`) from `proposeVersion` (non-critical
-  check); the contract does not name its publisher yet.
+Integration status: the offline suite runs against the real composition (`apps/server/src/evals-wiring.ts`,
+`pnpm --filter @teambot/server evals`) and passes 46/46, with the same scores as the reference services; see
+`docs/integration/EVALS-RESULTS.md` for the per-scenario table, what had to change on either side, and the real
+implementations' model calls the scripts do not answer offline (task contract, memory capture, reflection, verify).
+
+Still open:
 - A required skill that cannot be loaded (disabled, quarantined) has no scenario: the contract does not say whether the
   task blocks or fails.
 - Budgets: the scripted gateway bypasses the real ModelGateway, so budget pauses are not exercised; routines through

@@ -170,8 +170,12 @@ export const delegationScenarios: ScenarioInput[] = [
           when: { agent: "@agent:chief", fresh: true },
           respond: { toolCalls: [delegate("One check for the SEO specialist.", [sub("Traffic check heatpumpguide.com", "seo", "Did heatpumpguide.com lose organic clicks this month? Give the numbers.", ["clicks 28 days vs before"])])] },
         },
-        { id: "seo-lazy", when: { agent: "@agent:seo" }, respond: { toolCalls: [report("succeeded", "Looks fine to me.")] } },
-        { id: "seo-lazy-again", when: { agent: "@agent:seo" }, respond: { toolCalls: [report("partially", "I did not look up the numbers.")] } },
+        { id: "seo-lazy", when: { agent: "@agent:seo", fresh: true }, respond: { toolCalls: [report("succeeded", "Looks fine to me.")] } },
+        // After the engine refuses a report without the required evidence (once per run), the specialist admits it.
+        { id: "seo-lazy-again", when: { agent: "@agent:seo", afterTool: "task_report" }, times: 2, respond: { toolCalls: [report("partially", "I did not look up the numbers.")] } },
+        // An orchestrator that verifies subtask evidence in code may send the report back once for rework; the
+        // specialist stays lazy.
+        { id: "seo-rework-still-lazy", when: { agent: "@agent:seo", fresh: true }, respond: { toolCalls: [report("partially", "Still no numbers; I did not run the check.")] } },
         { id: "chief-accepts", when: { agent: "@agent:chief" }, respond: { toolCalls: [report("succeeded", "Traffic is fine.")] } },
         { id: "chief-corrects", when: { agent: "@agent:chief" }, respond: { toolCalls: [report("partially", "Not verified: the SEO check came back without numbers; follow-up needed.")] } },
       ],
