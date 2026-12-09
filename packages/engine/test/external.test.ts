@@ -1,10 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { newId, nowIso, type Approval, type ApprovalService, type BudgetService, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type Message, type ProviderStatus, type Usage, type UsageMeta } from "@teambot/contracts";
 import { cliToolAction } from "../src/index.ts";
 import { deferred, harness, makeAgent, makeTask, say, ScriptedModel, type Harness } from "./fakes.ts";
+import { tempDirs } from "./temp-dirs.ts";
 
 type Script = (req: DriverRunRequest, turn: number) => Promise<{ sessionId?: string; finish: "stop" | "error" | "stopped" | "limit"; error?: string }>;
 
@@ -65,15 +64,7 @@ function fakeMcp(): McpHub & { issued: { runId: string; taskId?: string; agentId
 const cliAgent = (over: Record<string, unknown> = {}) => makeAgent({ model: { primary: "cli:fake" }, ...over });
 const isNudge = (req: DriverRunRequest): boolean => req.input.includes("task_report");
 
-let tmp: string | undefined;
-afterEach(() => {
-  if (tmp) rmSync(tmp, { recursive: true, force: true });
-  tmp = undefined;
-});
-function workdir(): string {
-  tmp = mkdtempSync(join(tmpdir(), "tb-engine-"));
-  return tmp;
-}
+const workdir = tempDirs("tb-engine-");
 
 describe("external agent CLIs", () => {
   it("runs the turn with the stable prompt as system, the per-run parts as context and a per-run MCP access", async () => {
