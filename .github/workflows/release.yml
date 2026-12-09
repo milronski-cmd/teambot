@@ -52,9 +52,10 @@ jobs:
       # allowBuilds and minimumReleaseAge come from pnpm-workspace.yaml; do not override them here.
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm vitest run
       # The installer ships apps/web/dist as resources/web; electron-builder only warns when it is missing.
+      # Built before the tests: the server's route test loads it too.
       - run: pnpm --filter @teambot/web build
+      - run: pnpm vitest run
       - run: pnpm --filter @teambot/desktop dist --publish never
       - name: Check the app and write SHA256SUMS.txt
         env:

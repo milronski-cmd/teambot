@@ -41,8 +41,9 @@ jobs:
       # allowBuilds and minimumReleaseAge come from pnpm-workspace.yaml; do not override them here.
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm vitest run
+      # Before the tests: the server's route test loads the built dashboard (apps/web/dist).
       - run: pnpm --filter @teambot/web build
+      - run: pnpm vitest run
 
   # The installed app runs the engine in Electron's Node (Electron 45: Node 24.23), not the Node 26 used to develop
   # and test. This job runs the engine's suites (server with its e2e tests, and engine) on Node 24 so code that needs
@@ -64,4 +65,5 @@ jobs:
           package-manager-cache: false
       - run: node --version
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @teambot/web build
       - run: pnpm vitest run --project @teambot/server --project @teambot/engine

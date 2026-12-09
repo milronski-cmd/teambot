@@ -2,7 +2,7 @@
 // Driver discovery on Windows, the embedded `serve` / `mcp --embedded --socket` pairing and the driver environment.
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 export const HOST_BUNDLE_ID = "com.teambot.app";
 
@@ -27,8 +27,8 @@ export function findCuaDriver(d: CuaDiscovery = defaults()): string | undefined 
   if (override) return d.exists(override) ? override : undefined;
   const candidates = d.platform === "win32"
     ? [
-        join(d.home, ".cua-driver", "packages", "current", "cua-driver.exe"),
-        join(d.env["LOCALAPPDATA"] ?? join(d.home, "AppData", "Local"), "Programs", "CuaDriver", "cua-driver.exe"),
+        win32.join(d.home, ".cua-driver", "packages", "current", "cua-driver.exe"),
+        win32.join(d.env["LOCALAPPDATA"] ?? win32.join(d.home, "AppData", "Local"), "Programs", "CuaDriver", "cua-driver.exe"),
       ]
     : d.platform === "darwin"
       ? ["/Applications/CuaDriver.app/Contents/MacOS/cua-driver"]

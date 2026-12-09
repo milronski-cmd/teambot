@@ -72,7 +72,8 @@ IF EXIST "%NPM_PREFIX_NPX_CLI_JS%" (\r
 "%NODE_EXE%" "%NPX_CLI_JS%" %*\r
 `;
 
-describe("starting servers without their cmd shim (Windows)", () => {
+// npm cmd shims, PATHEXT and case-insensitive lookups on the real file system: Windows behaviour, tested on Windows.
+describe.runIf(process.platform === "win32")("starting servers without their cmd shim (Windows)", () => {
   it("starts the script of an npm-installed command with Node, keeping the arguments", () => {
     const dir = tempDir();
     const script = write(join(dir, "node_modules", "fs-server", "dist", "index.js"), "");

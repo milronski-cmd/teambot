@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext } from "playwright-core";
@@ -348,7 +348,8 @@ export function ctxFor(a: AgentDefinition, extra: Partial<ToolContext> = {}): To
 }
 
 export function tempHome(): { dir: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "tb-computer-"));
+  // The long form: a Windows temp folder can be an 8.3 short path (C:\Users\RUNNER~1\…) that realpath expands.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "tb-computer-")));
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) };
 }
 
