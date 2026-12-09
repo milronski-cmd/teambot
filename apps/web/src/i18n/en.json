@@ -208,7 +208,8 @@
     "decisionGone": "This decision is no longer available.",
     "openDecision": "View decision",
     "changeGone": "This change no longer exists.",
-    "openChanges": "Open the change log"
+    "openChanges": "Open the change log",
+    "openTask": "View the task"
   },
   "goals": {
     "title": "Goals",

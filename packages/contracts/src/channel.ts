@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common.ts";
+import { TaskOutcome } from "./task.ts";
 
 export const ChannelKind = z.enum(["app", "telegram", "whatsapp", "email", "discord", "slack", "signal", "voice"]);
 export type ChannelKind = z.infer<typeof ChannelKind>;
@@ -124,5 +125,9 @@ export const CardData = {
   proposal: z.object({ decisionId: Id }),
   goal: z.object({ goalId: Id }),
   change: z.object({ changeId: Id }),
+  /** A task started from this thread finished (top-level tasks; the message text is its summary). */
+  "task-result": z.object({ taskId: Id, outcome: TaskOutcome }),
+  /** A task asks the person something; an answer in the same thread lets it continue. */
+  "task-question": z.object({ taskId: Id, options: z.array(z.string()).optional() }),
 } as const;
 export type CardType = keyof typeof CardData;

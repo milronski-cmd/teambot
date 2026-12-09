@@ -208,7 +208,8 @@
     "decisionGone": "Deze beslissing is niet meer beschikbaar.",
     "openDecision": "Bekijk beslissing",
     "changeGone": "Deze wijziging bestaat niet meer.",
-    "openChanges": "Naar het wijzigingslog"
+    "openChanges": "Naar het wijzigingslog",
+    "openTask": "Bekijk de taak"
   },
   "goals": {
     "title": "Doelen",

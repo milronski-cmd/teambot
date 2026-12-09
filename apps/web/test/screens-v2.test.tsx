@@ -238,3 +238,19 @@ describe("Koppelscherm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Koppelen mislukt: unknown or expired pairing code");
   });
 });
+
+describe("Chat cards from the engine", () => {
+  it("shows a finished task and a task question as links and quick answers, not as raw data", async () => {
+    const { user, mock } = renderApp("/chat?thread=thr_rik");
+    const log = await screen.findByRole("log");
+    const at = new Date().toISOString();
+    mock.bus.publish({ type: "message.created", data: { id: "msg_result", threadId: "thr_rik", role: "agent", agentId: "agt_rik", text: "Klaar: titel gepubliceerd.", cards: [{ type: "task-result", data: { taskId: "tsk_compet", outcome: "succeeded" } }], at } });
+    mock.bus.publish({ type: "message.created", data: { id: "msg_question", threadId: "thr_rik", role: "agent", agentId: "agt_rik", text: "Welke markt?", cards: [{ type: "task-question", data: { taskId: "tsk_compet", options: ["Alleen Nederland", "Ook België"] } }], at } });
+    expect(await within(log).findAllByRole("link", { name: "Bekijk de taak" })).toHaveLength(2);
+    expect(within(log).getByText("Gelukt")).toBeInTheDocument();
+    expect(within(log).queryByText("taskId")).not.toBeInTheDocument();
+    await user.click(await within(log).findByRole("button", { name: "Ook België" }));
+    await mock.idle();
+    expect((await mock.api.call("getTask", { params: { id: "tsk_compet" } })).task.status).toBe("running");
+  });
+});

@@ -1,13 +1,16 @@
 import type { z } from "zod";
 import { Link } from "@tanstack/react-router";
 import { CardData, type ChangeRecord, type Message } from "@teambot/contracts";
-import { useApiQuery } from "../api/hooks.ts";
+import { useApiMutation, useApiQuery, useServices } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { ApprovalItem } from "./approval.tsx";
 import { DecisionCard } from "./decision.tsx";
 import { Progress } from "./ui/progress.tsx";
 import { kpiProgress } from "../lib/kpi.ts";
 import { Badge, type BadgeTone } from "./ui/badge.tsx";
+import { Button } from "./ui/button.tsx";
+import { OutcomeBadge } from "./common.tsx";
+import { toast } from "./toaster.tsx";
 
 function TableCard({ data }: { data: z.infer<typeof CardData.table> }) {
   return (
@@ -124,6 +127,45 @@ export function ChangeCard({ changeId }: { changeId: string }) {
   );
 }
 
+function TaskResultCard({ data }: { data: z.infer<(typeof CardData)["task-result"]> }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <OutcomeBadge outcome={data.outcome} />
+      <Link to="/runs" search={{ task: data.taskId }} className="text-[13px] text-accent-text hover:underline">
+        {t("cards.openTask")}
+      </Link>
+    </div>
+  );
+}
+
+/** The options of a task's question as quick answers, while the task still waits for one. */
+function TaskQuestionCard({ data, threadId }: { data: z.infer<(typeof CardData)["task-question"]>; threadId?: string }) {
+  const { t } = useI18n();
+  const { replies } = useServices();
+  const task = useApiQuery("getTask", { params: { id: data.taskId } });
+  const answer = useApiMutation("chat", {
+    invalidate: ["today", "messages", "listTasks"],
+    onSuccess: (res) => replies.bindRun(res.run.id, res.threadId),
+    onError: (err) => toast({ title: t("chat.sendFailed"), body: err instanceof Error ? err.message : "", tone: "danger" }),
+  });
+  const waiting = task.data?.task.status === "waiting-user";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {waiting && threadId
+        ? data.options?.map((o) => (
+            <Button key={o} size="sm" onClick={() => answer.mutate({ body: { text: o, threadId } })} disabled={answer.isPending}>
+              {o}
+            </Button>
+          ))
+        : null}
+      <Link to="/runs" search={{ task: data.taskId }} className="text-[13px] text-accent-text hover:underline">
+        {t("cards.openTask")}
+      </Link>
+    </div>
+  );
+}
+
 function GenericCard({ card }: { card: Message["cards"][number] }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl border border-line p-4 text-[13px]">
@@ -137,7 +179,7 @@ function GenericCard({ card }: { card: Message["cards"][number] }) {
   );
 }
 
-export function MessageCards({ cards }: { cards: Message["cards"] }) {
+export function MessageCards({ cards, threadId }: { cards: Message["cards"]; threadId?: string }) {
   if (!cards.length) return null;
   return (
     <div className="mt-3 space-y-3">
@@ -157,6 +199,12 @@ export function MessageCards({ cards }: { cards: Message["cards"] }) {
         } else if (card.type === "change") {
           const p = CardData.change.safeParse(card.data);
           if (p.success) return <ChangeCard key={i} changeId={p.data.changeId} />;
+        } else if (card.type === "task-result") {
+          const p = CardData["task-result"].safeParse(card.data);
+          if (p.success) return <TaskResultCard key={i} data={p.data} />;
+        } else if (card.type === "task-question") {
+          const p = CardData["task-question"].safeParse(card.data);
+          if (p.success) return <TaskQuestionCard key={i} data={p.data} {...(threadId ? { threadId } : {})} />;
         }
         return <GenericCard key={i} card={card} />;
       })}

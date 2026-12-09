@@ -20,7 +20,7 @@ function UserBubble({ m }: { m: Message }) {
   );
 }
 
-function AgentMessage({ agent, text, cards, streaming, gapped, at }: { agent?: AgentDefinition; text: string; cards?: Message["cards"]; streaming?: boolean; gapped?: boolean; at?: string }) {
+function AgentMessage({ agent, text, cards, streaming, gapped, at, threadId }: { agent?: AgentDefinition; text: string; cards?: Message["cards"]; streaming?: boolean; gapped?: boolean; at?: string; threadId?: string }) {
   const { t, fmt } = useI18n();
   return (
     <div className="flex gap-3">
@@ -38,7 +38,7 @@ function AgentMessage({ agent, text, cards, streaming, gapped, at }: { agent?: A
             {t("chat.gapped")}
           </p>
         ) : null}
-        {cards ? <MessageCards cards={cards} /> : null}
+        {cards ? <MessageCards cards={cards} {...(threadId ? { threadId } : {})} /> : null}
       </div>
     </div>
   );
@@ -67,7 +67,7 @@ function Transcript({ threadId, agents }: { threadId: string; agents: AgentDefin
         ) : m.role === "system" ? (
           <p key={m.id} className="text-center text-xs text-ink-3">{m.text}</p>
         ) : (
-          <AgentMessage key={m.id} agent={m.agentId ? byId.get(m.agentId) : undefined} text={m.text} cards={m.cards} at={m.at} />
+          <AgentMessage key={m.id} agent={m.agentId ? byId.get(m.agentId) : undefined} text={m.text} cards={m.cards} at={m.at} threadId={threadId} />
         ),
       )}
       {live
