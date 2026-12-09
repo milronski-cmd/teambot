@@ -195,6 +195,25 @@ describe("Notifier: quiet unless useful", () => {
     expect(s.devices[0]?.pushToken).toBeUndefined();
   });
 
+  it("sends the test notification now, also at the PC, in quiet hours and with phone pushes off, and reports per device", async () => {
+    const s = setup({ settings: { phone: false, quietHours: "00:00-23:59" } });
+    s.devices.push({ id: "dev_browser", name: "Laptop", platform: "web", pushToken: "{}", pairedAt: "", revoked: false });
+    s.notifier.reportPresence(at(0, false));
+    expect(await s.notifier.testPush()).toEqual([
+      { deviceId: "dev_phone", name: "iPhone", ok: true },
+      { deviceId: "dev_browser", name: "Laptop", ok: false, error: "No push service set up for this device" },
+    ]);
+    expect(s.pushed).toEqual([{ title: "TeamBot test notification", body: expect.any(String), tag: "teambot-test", kind: "test", urgent: false }]);
+    expect(s.events()).toEqual([]);
+  });
+
+  it("a test notification that finds the device token gone removes it and says why", async () => {
+    const s = setup({ result: { ok: false, gone: true, error: "APNs: Unregistered" } });
+    expect(await s.notifier.testPush()).toEqual([{ deviceId: "dev_phone", name: "iPhone", ok: false, error: "APNs: Unregistered" }]);
+    expect(s.devices[0]?.pushToken).toBeUndefined();
+    expect(await s.notifier.testPush()).toEqual([]);
+  });
+
   it("a held needs-you still reaches the phone when the desktop app stops reporting (PC asleep)", async () => {
     const s = setup();
     s.notifier.reportPresence(at(0, false));

@@ -154,8 +154,8 @@ describe("HTTP auth", () => {
     expect((await preflight("https://evil.example")).headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("phones pair with a single-use code, then use their device token from any network", async () => {
-    t = makeApp();
+  it("phones pair with a single-use code, then use their device token from the network once network access is on", async () => {
+    t = makeApp({ networkAccess: () => true });
     const { code } = (await (await t.req(`${P}/devices/pairing-code`, { method: "POST" })).json()) as { code: string };
     const paired = (await (await t.anon(`${P}/devices/pair`, { method: "POST", json: { code: code.toLowerCase(), name: "Telefoon", platform: "ios" } })).json()) as { token: string; device: { id: string } };
     expect(paired.token).toBeTruthy();
@@ -182,7 +182,7 @@ describe("HTTP auth", () => {
   });
 
   it("rate-limits unauthenticated webhook calls per address", async () => {
-    t = makeApp({ remote: "203.0.113.9" });
+    t = makeApp();
     let last = 0;
     for (let i = 0; i < 121; i++) last = (await t.anon(`${P}/hooks/forms/contact`, { method: "POST", json: {} })).status;
     expect(last).toBe(429);

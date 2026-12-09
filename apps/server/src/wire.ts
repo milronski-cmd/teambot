@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  APNS_LOGIN_ID,
   JOB_KIND,
   WAKE_TASK_NAME,
   nowIso,
@@ -44,9 +45,9 @@ export interface WireOptions {
   builtinSkillsDir?: string;
   /** Windows wake timers for routines with wakePc; default on win32 only. false = none. */
   wakeTimer?: WakeTimerHandle | false;
-  /** The engine's URL once it listens (pairing QR codes). */
-  baseUrl?: () => string | undefined;
-  /** Phone push senders; without it the notifier sends no push (Settings has no place for this yet). */
+  /** Addresses phones can reach the engine at, best first (pairing QR codes); none while network access is off. */
+  baseUrl?: () => string | string[] | undefined;
+  /** Phone push senders; default: APNs from Settings.push.apns with the key in the vault (APNS_LOGIN_ID). */
   push?: PushConfig;
   timeZone?: string;
   log?: (line: string) => void;
@@ -147,7 +148,7 @@ export function wireServices(opts: WireOptions): Wiring {
   // 5-6. drivers, models
   // Settings hold no per-driver options yet, so the drivers look their CLIs up on PATH.
   const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now });
-  const models =
+  const models: ModelGateway & { localEmbedding?: Services["embeddings"] } =
     opts.models ??
     f.createModelGateway({
       getRouting: () => ({ roles: settings.get().routing }),
@@ -158,6 +159,7 @@ export function wireServices(opts: WireOptions): Wiring {
       drivers,
       db,
       modelsDir: home.models,
+      allowModelDownload: () => settings.get().embeddings.allowModelDownload,
       // Images may only be read from attachments and the agents' own workspaces.
       imageDirs: () => [home.media, home.computers],
       now,
@@ -321,6 +323,11 @@ export function wireServices(opts: WireOptions): Wiring {
     now,
     ...(opts.baseUrl ? { pairingBaseUrl: opts.baseUrl } : {}),
   });
+  // Read on every push: ids saved in the dashboard and a new key in the vault apply without a restart.
+  const apnsFromSettings = () => {
+    const a = settings.get().push.apns;
+    return a.keyId && a.teamId && a.bundleId ? { loginId: APNS_LOGIN_ID, keyId: a.keyId, teamId: a.teamId, topic: a.bundleId } : undefined;
+  };
   const notifier = f.createNotifier({
     db,
     bus,
@@ -331,7 +338,7 @@ export function wireServices(opts: WireOptions): Wiring {
     timeZone,
     locale,
     now,
-    ...(opts.push ? { push: opts.push } : {}),
+    push: { apns: apnsFromSettings, ...opts.push },
   });
   notifierRef = notifier;
 
@@ -393,6 +400,7 @@ export function wireServices(opts: WireOptions): Wiring {
     gateway,
     notifier,
     toolGate,
+    ...(models.localEmbedding ? { embeddings: models.localEmbedding } : {}),
   };
 
   const ensureSystemRoutines = () => {
@@ -448,6 +456,8 @@ export function wireServices(opts: WireOptions): Wiring {
       await step("mcp.serve", () => mcp.serveTeamBotTools(toolGate));
       await step("gateway.configure", () => gateway.configure(settings.get().channels));
       await step("gateway.start", () => gateway.start());
+      // Allowed and missing: the one-time download starts now, in the background, instead of during a first run.
+      await step("embeddings.apply", () => services.embeddings?.apply());
       await step("orchestrator.start", () => orchestrator.start(), true);
       await step("system routines", ensureSystemRoutines);
       await step("scheduler.start", () => scheduler.start(), true);

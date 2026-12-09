@@ -35,6 +35,34 @@ export const EmbedKind = z.enum(["query", "passage"]);
 export type EmbedKind = z.infer<typeof EmbedKind>;
 
 /**
+ * The local embedding model (skill routing, memory recall) on this PC. Its files come once from the Hugging Face hub,
+ * and only while Settings.embeddings.allowModelDownload is on; without them search uses keywords.
+ * present = in <home>/models; missing = not there and not downloading; failed = the last download or load failed.
+ */
+export const LocalEmbeddingState = z.enum(["present", "missing", "downloading", "failed"]);
+export type LocalEmbeddingState = z.infer<typeof LocalEmbeddingState>;
+
+/** GET /embeddings/model. */
+export const LocalEmbeddingStatus = z.object({
+  /** "transformers:<model>" the embedding role uses; the default local model when the role is routed elsewhere. */
+  model: ModelRef,
+  /** False when the embedding role uses another model (an API or a local server); the download setting then does nothing. */
+  inUse: z.boolean(),
+  /** Settings.embeddings.allowModelDownload as the engine reads it now. */
+  allowDownload: z.boolean(),
+  state: LocalEmbeddingState,
+  /** 0..1 while downloading, once the size is known. */
+  progress: z.number().min(0).max(1).optional(),
+  /** Why the last download or load failed (state "failed"). */
+  error: z.string().optional(),
+  /** Host the model files are downloaded from. Nothing but the request for the files is sent there. */
+  source: z.string(),
+  /** Approximate download size; known for the default model only. */
+  sizeMb: z.number().optional(),
+});
+export type LocalEmbeddingStatus = z.infer<typeof LocalEmbeddingStatus>;
+
+/**
  * Codes of the errors ModelGateway throws. Callers branch on `code` (see modelErrorCode) without importing the
  * providers package. "paused-for-model" carries retryAt and means: pause the work, resume at retryAt (the
  * pauseInsteadOfWeakerFallback rule). "budget-exceeded" means BudgetService.allow refused the call.

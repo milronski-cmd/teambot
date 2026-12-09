@@ -1,4 +1,7 @@
+import { createPrivateKey } from "node:crypto";
 import {
+  APNS_LOGIN_ID,
+  DEVICE_COOKIE,
   Job,
   PROVIDER_KEY_FIELD,
   SESSION_COOKIE,
@@ -14,6 +17,7 @@ import {
 import { allLoopback, isAllowedOrigin, isLoopbackAddress, requestHosts } from "./auth.ts";
 import { readLatestEval } from "./evals-latest.ts";
 import { ApiError, actorOf, badRequest, found, need, notFound, type Principal, type Router } from "./http.ts";
+import type { NetworkAccess } from "./network.ts";
 import type { AvailableServices } from "./services.ts";
 import { resumeAll, stopAll } from "./stop-all.ts";
 import { buildToday } from "./today.ts";
@@ -32,6 +36,7 @@ export interface RouteDeps {
   pairLimiter: { allow(key: string): boolean };
   hookLimiter: { allow(key: string): boolean };
   onShutdownRequest?: () => void;
+  network?: Pick<NetworkAccess, "sync" | "status" | "urls">;
 }
 
 export { actorOf };
@@ -64,6 +69,11 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
 
   // ── System ─────────────────────────────────────────────────────────────────────────────
   r.on("health", () => ({ ok: true, version: d.version, uptimeSec: Math.max(0, Math.round((d.now().getTime() - d.startedAt) / 1000)) }));
+  r.on("hello", ({ query, c }) => {
+    c.header("Cache-Control", "no-store");
+    const proof = query.device && query.nonce ? s.gateway?.helloProof(query.device, query.nonce) : undefined;
+    return { teambot: 5 as const, version: d.version, ...(proof ? { proof } : {}) };
+  });
   // Bootstrap for the dashboard in a plain browser: loopback connection, loopback Host (DNS rebinding) and no
   // foreign Origin. The token is the same one any process of this user can read from TEAMBOT_HOME.
   r.on("session", ({ c }) => {
@@ -86,6 +96,7 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     setTimeout(d.onShutdownRequest, 50).unref?.();
     return ok;
   });
+  r.on("network", () => d.network?.status() ?? { enabled: s.settings?.get().network.enabled ?? false, port: 0, addresses: [] });
   r.on("presence", ({ body }) => {
     s.computer?.reportPresence(body);
     return { where: s.notifier?.reportPresence(body) ?? "unknown" };
@@ -392,8 +403,52 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     return ok;
   });
   r.on("settings", () => withKeyFlags(need(s, "settings").get(), s));
+  r.on("setApnsKey", async ({ body, principal }) => {
+    const key = apnsKey(body.key);
+    const vault = need(s, "vault");
+    const existing = vault.logins().find((l) => l.id === APNS_LOGIN_ID);
+    const at = nowIso(d.now);
+    const by = actorOf(principal);
+    vault.upsertLogin(
+      {
+        id: APNS_LOGIN_ID,
+        label: existing?.label ?? "Apple Push Notifications (APNs)",
+        service: "push:apns",
+        kind: "api-key",
+        sites: [],
+        allowedAgentIds: [],
+        concurrency: "parallel",
+        status: "ok",
+        lastCheckedAt: at,
+        createdAt: existing?.createdAt ?? at,
+      },
+      by,
+    );
+    await vault.setSecret(APNS_LOGIN_ID, { key }, by);
+    return ok;
+  });
+  r.on("pushTest", async () => {
+    const apns = withKeyFlags(need(s, "settings").get(), s).push.apns;
+    const missing: string[] = [...(["keyId", "teamId", "bundleId"] as const).filter((k) => !apns[k]), ...(apns.hasKey ? [] : ["key"])];
+    if (missing.length) throw new ApiError("push-not-configured", 409, `APNs is not set up yet: ${missing.join(", ")} missing`, { missing });
+    const notifier = need(s, "notifier");
+    if (!notifier.testPush) throw new ApiError("not-implemented", 501, "this engine cannot send a test notification");
+    return { results: await notifier.testPush() };
+  });
   r.on("saveSettings", async ({ body }) => {
-    const saved = need(s, "settings").save(body);
+    const store = need(s, "settings");
+    const before = store.get();
+    const saved = store.save(body);
+    const embeddingsChanged = JSON.stringify([before.embeddings, before.routing.embedding]) !== JSON.stringify([saved.embeddings, saved.routing.embedding]);
+    if (s.embeddings && embeddingsChanged) {
+      try {
+        await s.embeddings.apply();
+      } catch (err) {
+        console.warn("[server] applying the embedding settings failed:", err instanceof Error ? err.message : err);
+      }
+    }
+    // Network access goes on or off with the save (listeners opened or closed, phones cut off at once).
+    await d.network?.sync().catch((err: unknown) => console.warn("[server] applying network access failed:", err instanceof Error ? err.message : err));
     if (s.gateway) {
       try {
         await s.gateway.configure(saved.channels);
@@ -404,6 +459,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     }
     return withKeyFlags(saved, s);
   });
+  r.on("embeddingModel", () => need(s, "embeddings").status());
+  r.on("downloadEmbeddingModel", () => need(s, "embeddings").download());
   r.on("mcpServers", () => {
     const mcp = need(s, "mcp");
     const statuses = new Map(mcp.status().map((st) => [st.id, st]));
@@ -434,7 +491,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   // ── Devices & channels ─────────────────────────────────────────────────────────────────
   r.on("pairingCode", ({ body }) => {
     const purpose = body?.purpose ?? "device";
-    return need(s, "gateway").createPairingCode(purpose, body?.role ? { role: body.role } : undefined);
+    const res = need(s, "gateway").createPairingCode(purpose, body?.role ? { role: body.role } : undefined);
+    return purpose === "device" ? { ...res, hosts: qrHosts(res.qrPayload) } : res;
   });
   r.on("pair", ({ c, body }) => {
     const ip = c.get("remoteAddress") ?? "unknown";
@@ -456,6 +514,16 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     if (principal?.kind === "device" && principal.device.id !== params.id) throw new ApiError("forbidden", 403, "a phone can only change its own push token");
     return found(need(s, "gateway").setPushToken(params.id, body.pushToken), "device");
   });
+  // The dashboard on a paired device: the page (same origin, token in a header) gets the device cookie, so its web
+  // view loads pages, assets and live views without a token in a URL. The cookie only reads (see authenticate).
+  r.on("dashboardSession", ({ c, principal }) => {
+    if (principal?.kind !== "device" || principal.via !== "bearer") throw new ApiError("device-only", 403, "only a paired device can open the dashboard this way");
+    if (!sameOrigin(c.req.header("origin"), requestHosts(c)[0])) throw new ApiError("origin-not-allowed", 403, "only a page of this engine may ask for the dashboard cookie");
+    const token = c.req.header("authorization")!.replace(/^Bearer\s+/i, "").trim();
+    c.header("Set-Cookie", `${DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+    c.header("Cache-Control", "no-store");
+    return ok;
+  });
   r.on("pushKey", async () => {
     const publicKey = await s.notifier?.webPushPublicKey();
     return publicKey ? { publicKey } : {};
@@ -470,6 +538,26 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   });
 }
 
+/** The Origin of a page served by this engine under the Host the request went to (no other site, no other port). */
+function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin || !host) return false;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.host === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** The addresses a device pairing QR code carries (`host=`, best first), for people who type them. */
+function qrHosts(qrPayload: string): string[] {
+  try {
+    return new URL(qrPayload).searchParams.getAll("host");
+  } catch {
+    return [];
+  }
+}
+
 function idleStatus(id: string, label: string, disabled: boolean): McpServerStatus {
   return { id, label, state: disabled ? "disabled" : "idle", toolCount: 0, deferred: false, attempts: 0 };
 }
@@ -477,8 +565,25 @@ function idleStatus(id: string, label: string, disabled: boolean): McpServerStat
 /** `hasKey` always reflects the vault, never what a client sent (no vault wired: no keys). */
 export function withKeyFlags(settings: Settings, s: AvailableServices): Settings {
   const prefix = providerLoginId("");
-  const withKey = new Set((s.vault?.logins() ?? []).filter((l) => l.id.startsWith(prefix) && l.kind === "api-key").map((l) => l.id.slice(prefix.length)));
+  const logins = s.vault?.logins() ?? [];
+  const withKey = new Set(logins.filter((l) => l.id.startsWith(prefix) && l.kind === "api-key").map((l) => l.id.slice(prefix.length)));
   const providers = Object.fromEntries(Object.entries(settings.providers).map(([id, p]) => [id, { ...p, hasKey: withKey.has(id) }]));
   for (const id of withKey) if (!providers[id]) providers[id] = { enabled: true, hasKey: true };
-  return { ...settings, providers };
+  const apns = { ...settings.push.apns, hasKey: logins.some((l) => l.id === APNS_LOGIN_ID) };
+  return { ...settings, providers, push: { ...settings.push, apns } };
+}
+
+/** An APNs auth key as Apple hands it out: a PKCS#8 PEM of an EC P-256 private key. Never echoed in errors. */
+function apnsKey(raw: string): string {
+  const pem = raw.trim().replace(/\r\n/g, "\n");
+  if (pem.length > 4096 || !/^-----BEGIN PRIVATE KEY-----\n[\s\S]+\n-----END PRIVATE KEY-----$/.test(pem)) {
+    throw badRequest("invalid-apns-key", "paste the whole AuthKey_….p8 file, with the BEGIN and END lines");
+  }
+  try {
+    const key = createPrivateKey(pem);
+    if (key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1") return `${pem}\n`;
+  } catch {
+    // Same answer as a wrong key type below.
+  }
+  throw badRequest("invalid-apns-key", "this is not an APNs auth key (an EC P-256 private key from developer.apple.com › Keys)");
 }

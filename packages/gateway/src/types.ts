@@ -99,6 +99,8 @@ export interface TeamBotGateway extends ChannelGateway {
     device: Omit<Device, "id" | "pairedAt" | "revoked">,
     opts?: { clientKey?: string },
   ): { device: DeviceView; token: string } | undefined;
+  /** The Hello proof (contracts) for an unrevoked device; undefined for an unknown or revoked id. */
+  helloProof(deviceId: string, nonce: string): string | undefined;
   /** Active devices with their push token (for the Notifier only; never to the API). */
   pushTargets(): Device[];
   /** Delivers to every paired owner on channels that take notifications. Returns how many got it. */
@@ -145,7 +147,19 @@ export interface TeamBotNotifier extends Notifier {
   flushSummary(): Promise<{ count: number; text?: string }>;
   /** Resolves when deliveries started so far are done (tests, shutdown). */
   idle(): Promise<void>;
+  /**
+   * Sends a test notification to every paired device with a push token, now: presence, quiet hours and the phone
+   * setting do not apply (the person asked for it). A token the push service reports gone is removed.
+   */
+  testPush(): Promise<PushTestLine[]>;
   close(): void;
+}
+
+export interface PushTestLine {
+  deviceId: string;
+  name: string;
+  ok: boolean;
+  error?: string;
 }
 
 export interface PushMessage {
@@ -154,7 +168,8 @@ export interface PushMessage {
   link?: string;
   /** Same tag replaces an earlier notification on the device. */
   tag: string;
-  kind: "needs-you" | "important-change" | "approval";
+  /** "test": the dashboard's test notification (no link; a tap just opens the app). */
+  kind: "needs-you" | "important-change" | "approval" | "test";
   approvalId?: string;
   urgent: boolean;
 }

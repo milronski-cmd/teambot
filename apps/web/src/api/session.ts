@@ -1,8 +1,8 @@
-import { API_PREFIX, Api, type DeviceView } from "@teambot/contracts";
+import { API_PREFIX, Api, DEVICE_TOKEN_STORAGE_KEY, type DeviceView } from "@teambot/contracts";
 import { createApiClient, httpTransport } from "./client.ts";
 
 /** Where a paired browser keeps its device token (the local session never needs it: it comes from GET /session). */
-export const DEVICE_TOKEN_KEY = "teambot.token";
+export const DEVICE_TOKEN_KEY = DEVICE_TOKEN_STORAGE_KEY;
 
 export type Credential = { token: string; kind: "session" | "device" };
 

@@ -5,7 +5,10 @@ import type { AvailableServices, Services, ServiceName } from "./services.ts";
 
 export type Principal = { kind: "local"; via: "bearer" | "cookie" | "query" } | { kind: "device"; device: Device; via: "bearer" | "cookie" | "query" };
 
-export type AppEnv = { Variables: { remoteAddress?: string } };
+/** How the remote-access gate let a request in: from this PC, with a paired device's token, or tokenless for pairing. */
+export type Access = "local" | "device" | "pairing";
+
+export type AppEnv = { Variables: { remoteAddress?: string; access?: Access } };
 export type AppContext = Context<AppEnv>;
 
 export type ResponseValidation = "off" | "warn" | "strict";
@@ -27,10 +30,10 @@ export const badRequest = (code: string, message?: string, detail?: unknown): Ap
 export const notFound = (what: string): ApiError => new ApiError("not-found", 404, `${what} not found`, { what });
 
 /** Returns the service or throws 503 so a partly wired engine still serves the rest. */
-export function need<K extends ServiceName>(services: AvailableServices, name: K): Services[K] {
+export function need<K extends ServiceName>(services: AvailableServices, name: K): NonNullable<Services[K]> {
   const s = services[name];
   if (!s) throw new ApiError("service-unavailable", 503, `${name} is not available`, { service: name });
-  return s as Services[K];
+  return s as NonNullable<Services[K]>;
 }
 
 export function found<T>(value: T | undefined, what: string): T {
@@ -71,7 +74,7 @@ export interface RouterOptions {
 }
 
 /** Routes that change nothing, or audit themselves (kill switch, shutdown), or would flood the audit log. */
-const NOT_AUDITED = new Set<Key>(["memorySearch", "draftAgent", "presence", "hook", "stopAll", "resumeAll", "shutdown", "pair"]);
+const NOT_AUDITED = new Set<Key>(["memorySearch", "draftAgent", "presence", "hook", "stopAll", "resumeAll", "shutdown", "pair", "dashboardSession"]);
 
 /** Hono path syntax where the contract's ":param" must span several segments (webhook paths like "github/push"). */
 const HONO_PATHS: Partial<Record<Key, string>> = { hook: "/hooks/:path{.+}" };

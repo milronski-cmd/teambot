@@ -25,6 +25,14 @@ export const WAKE_TASK_NAME = "\\TeamBot\\Wake";
 
 /** Cookie the loopback bootstrap (GET /session) sets for the dashboard; HttpOnly, SameSite=Strict. */
 export const SESSION_COOKIE = "tb_session";
+/**
+ * Cookie with a paired device's token for the dashboard on that device (the iPhone app's web view, a paired browser):
+ * set by POST /devices/dashboard-session, HttpOnly, SameSite=Strict, host-only. Accepted only on GET and HEAD (pages,
+ * assets, streams, reads), so it can never change anything; writes need the Authorization header.
+ */
+export const DEVICE_COOKIE = "tb_device";
+/** localStorage key of a paired device's token in the dashboard (the iPhone app's web view puts it there). */
+export const DEVICE_TOKEN_STORAGE_KEY = "teambot.token";
 /** File in TEAMBOT_HOME with the current local session token (rewritten on every start). */
 export const SESSION_TOKEN_FILE = "session-token";
 

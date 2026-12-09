@@ -1,10 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   AgentDefinition,
   ChangeKind,
   ChangeProposal,
   ChangeRecord,
   Device,
+  HELLO_PROOF_CONTEXT,
   ServiceError,
   newId,
   nowIso,
@@ -35,6 +36,7 @@ import {
   type KnowledgeService,
   type KpiReading,
   type LearningProposal,
+  type LocalEmbeddingStatus,
   type Login,
   type McpServerConfig,
   type McpServerStatus,
@@ -58,7 +60,7 @@ import {
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { buildDemoData, DEMO, type DemoData } from "./demo-data.ts";
-import type { ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault, Services } from "./services.ts";
+import type { LocalEmbeddingService, ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault, Services } from "./services.ts";
 import { createSettingsStore } from "./settings-store.ts";
 import type { ComputerHandle, McpHandle, NotifierHandle, RuntimeHandle } from "./wiring/types.ts";
 
@@ -70,6 +72,8 @@ export interface DevFakesDeps {
   simulate?: boolean;
   /** Milliseconds between simulated steps. */
   stepMs?: number;
+  /** Addresses phones reach the engine at, put into pairing QR codes (network access). */
+  pairingHosts?: () => string[];
 }
 
 export interface DevFakes {
@@ -827,7 +831,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     },
     async close() {},
   };
-  const gateway = createMemoryGateway(data.devices, () => now().getTime(), data.senders);
+  const gateway = createMemoryGateway(data.devices, () => now().getTime(), data.senders, deps.pairingHosts);
   const notifier: NotifierHandle = {
     notify(n) {
       bus.publish({ type: "notification", data: n });
@@ -840,6 +844,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return { count: 0 };
     },
     notifyFromAgent: () => "summary",
+    async testPush() {
+      return gateway.devices().filter((d) => d.hasPush && !d.revoked).map((d) => ({ deviceId: d.id, name: d.name, ok: false, error: "demo: no notifications are sent" }));
+    },
     close() {},
   };
 
@@ -863,6 +870,20 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   };
 
   const settings = createSettingsStore({ db, now });
+  let embeddingState: LocalEmbeddingStatus["state"] = "missing";
+  const embeddings: LocalEmbeddingService = {
+    async status() {
+      const allowDownload = settings.get().embeddings.allowModelDownload;
+      return { model: "transformers:Xenova/multilingual-e5-small", inUse: true, allowDownload, state: embeddingState, source: "huggingface.co", sizeMb: 130 };
+    },
+    async download() {
+      if (!settings.get().embeddings.allowModelDownload) throw new ServiceError("download-off", 409, "downloading the local embedding model is off in Settings");
+      // The demo downloads nothing: the model is simply there.
+      embeddingState = "present";
+      return embeddings.status();
+    },
+    async apply() {},
+  };
   const services: Services = {
     bus,
     settings,
@@ -886,6 +907,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     gateway,
     notifier,
     toolGate,
+    embeddings,
   };
 
   seedEvents(bus, data);
@@ -1008,7 +1030,12 @@ export function createMemoryAudit(now: Clock = systemClock): AuditLog & { append
 }
 
 /** Pairing codes (8 chars, 5 minutes, single use), hashed device tokens and channel settings, in memory. */
-export function createMemoryGateway(initial: Device[] = [], now: () => number = Date.now, initialSenders: ChannelSender[] = []): ServerChannelGateway {
+export function createMemoryGateway(
+  initial: Device[] = [],
+  now: () => number = Date.now,
+  initialSenders: ChannelSender[] = [],
+  pairingHosts: () => string[] = () => [],
+): ServerChannelGateway {
   const devices = new Map(initial.map((d) => [d.id, d]));
   const tokens = new Map<string, string>();
   const codes = new Map<string, number>();
@@ -1034,7 +1061,8 @@ export function createMemoryGateway(initial: Device[] = [], now: () => number = 
       const code = [...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join("");
       const expires = now() + 5 * 60_000;
       codes.set(code, expires);
-      return { code, expiresAt: new Date(expires).toISOString(), qrPayload: `teambot://pair?code=${code}` };
+      const hosts = pairingHosts().map((h) => `&host=${encodeURIComponent(h)}`).join("");
+      return { code, expiresAt: new Date(expires).toISOString(), qrPayload: `teambot://pair?code=${code}${hosts}` };
     },
     redeemPairingCode(code, d) {
       const exp = codes.get(code);
@@ -1063,6 +1091,11 @@ export function createMemoryGateway(initial: Device[] = [], now: () => number = 
       const id = tokens.get(hash(token));
       const d = id ? devices.get(id) : undefined;
       return d && !d.revoked ? d : undefined;
+    },
+    helloProof(deviceId, nonce) {
+      if (!devices.get(deviceId) || devices.get(deviceId)!.revoked) return undefined;
+      const tokenHash = [...tokens].find(([, id]) => id === deviceId)?.[0];
+      return tokenHash ? createHmac("sha256", Buffer.from(tokenHash, "hex")).update(`${HELLO_PROOF_CONTEXT}\n${deviceId}\n${nonce}`).digest("hex") : undefined;
     },
     senders: () => [...senders.values()],
     revokeSender(channel, senderId) {

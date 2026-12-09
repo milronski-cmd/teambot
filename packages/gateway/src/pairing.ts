@@ -1,6 +1,6 @@
 import { Device, DeviceView, newId, type ChannelKind, type ChannelSender, type SenderRole } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import { isPairingCode, newDeviceToken, newPairingCode, normalizePairingCode, sha256 } from "./codes.ts";
+import { helloProof, isPairingCode, newDeviceToken, newPairingCode, normalizePairingCode, sha256 } from "./codes.ts";
 import type { PairingPurpose, StoredSender } from "./types.ts";
 
 export const PAIRING_TTL_MS = 5 * 60_000;
@@ -162,6 +162,12 @@ export class PairingStore {
     const at = this.now().toISOString();
     const done = this.db.run("UPDATE gateway_devices SET revoked = 1, revoked_at = ?, push_token = NULL WHERE id = ? AND revoked = 0", [at, id]).changes > 0;
     return done ? this.view(id) : undefined;
+  }
+
+  /** Hello proof for an unrevoked device, undefined for any other id. */
+  helloProof(id: string, nonce: string): string | undefined {
+    const r = this.db.get<{ token_hash: string }>("SELECT token_hash FROM gateway_devices WHERE id = ? AND revoked = 0", [id]);
+    return r ? helloProof(r.token_hash, id, nonce) : undefined;
   }
 
   verifyToken(token: string): Device | undefined {

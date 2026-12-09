@@ -57,13 +57,24 @@ describe("wireServices", () => {
     expect(fw.deps.get("createAgentRuntime")).toMatchObject({ promptsDir: prompts("engine") });
     expect(fw.deps.get("createOrchestrator")).toMatchObject({ limits: { chatHistory: 0 } });
     expect(fw.deps.get("createDrivers")).toMatchObject({ promptsDir: prompts("drivers") });
-    expect(fw.deps.get("createNotifier")).not.toHaveProperty("push");
   });
 
   it("passes phone push settings through to the notifier", () => {
     fw = fakeFactories();
     wire(fw, { push: { webPush: { subject: "mailto:owner@example.com" } } });
     expect(fw.deps.get("createNotifier")).toMatchObject({ push: { webPush: { subject: "mailto:owner@example.com" } } });
+  });
+
+  it("APNs reads its ids from Settings.push on every send; the key stays in the vault", () => {
+    fw = fakeFactories();
+    const w = wire(fw);
+    const apns = (fw.deps.get("createNotifier") as { push: { apns: () => unknown } }).push.apns;
+    expect(apns()).toBeUndefined();
+    const cur = w.services.settings.get();
+    w.services.settings.save({ ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", hasKey: false } } });
+    expect(apns()).toBeUndefined();
+    w.services.settings.save({ ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } } });
+    expect(apns()).toEqual({ loginId: "push-apns", keyId: "ABC123DEFG", teamId: "TEAM123456", topic: "app.teambot.companion" });
   });
 
   it("models and the gate read the settings on every call", () => {
@@ -75,6 +86,25 @@ describe("wireServices", () => {
     w.services.settings.save({ ...cur, routing: { act: { primary: "anthropic:claude-x", fallback: [], pauseInsteadOfWeakerFallback: false } }, security: { ...cur.security, denyTools: ["shell_exec"] } });
     expect(models.getRouting()).toEqual({ roles: { act: { primary: "anthropic:claude-x", fallback: [], pauseInsteadOfWeakerFallback: false } } });
     expect(gate.policy()).toEqual({ denyTools: ["shell_exec"] });
+  });
+
+  it("the local embedder reads Settings.embeddings.allowModelDownload on every call (off by default) and caches under the home", () => {
+    fw = fakeFactories();
+    const w = wire(fw);
+    const models = fw.deps.get("createModelGateway") as { allowModelDownload: () => boolean; modelsDir: string };
+    expect(models.modelsDir).toBe(join(home, "models"));
+    expect(models.allowModelDownload()).toBe(false);
+    w.services.settings.save({ ...w.services.settings.get(), embeddings: { allowModelDownload: true } });
+    expect(models.allowModelDownload()).toBe(true);
+    expect(w.services.embeddings).toBeDefined();
+  });
+
+  it("without a local embedder (scripted models) there is no embeddings service, and the start does not need one", async () => {
+    fw = fakeFactories();
+    const w = wire(fw, { models: fw.fakes.services.models });
+    expect(w.services.embeddings).toBeUndefined();
+    await w.start();
+    expect(fw.calls).not.toContain("life:embeddings.apply");
   });
 
   it("registers every platform tool in the gate and logs a refused one instead of failing", () => {
@@ -113,7 +143,7 @@ describe("wireServices", () => {
     expect(fw.calls).toEqual([
       "life:runtime.recover", "life:registry.sync", "life:registry.ensureChiefOfStaff", "life:registry.watch", "life:skills.refresh",
       "life:knowledge.syncRoutines", "life:mcp.connectAll", "life:mcp.serveTeamBotTools", "life:gateway.configure", "life:gateway.start",
-      "life:orchestrator.start", "life:scheduler.start",
+      "life:embeddings.apply", "life:orchestrator.start", "life:scheduler.start",
     ]);
     const ids = [...fw.routines.keys()];
     expect(ids).toEqual(SYSTEM_ROUTINES.map((r) => systemRoutineId(r.kind)));

@@ -10,11 +10,13 @@ const at = "2026-12-09T09:30:00.000Z";
 /** One valid request per route; the client validates the input and parses every response against the contract. */
 const INPUTS: Record<ApiKey, unknown> = {
   health: undefined,
+  hello: undefined,
   session: undefined,
   today: undefined,
   stopAll: {},
   resumeAll: {},
   shutdown: {},
+  network: undefined,
   presence: { body: { idleSeconds: 600, locked: false, at } },
   listAgents: undefined,
   getAgent: { params: { id: "agt_sven" } },
@@ -85,6 +87,8 @@ const INPUTS: Record<ApiKey, unknown> = {
   setProviderKey: { params: { id: "google" }, body: { key: "k" } },
   settings: undefined,
   saveSettings: undefined,
+  embeddingModel: undefined,
+  downloadEmbeddingModel: undefined,
   mcpServers: undefined,
   saveMcpServer: { params: { id: "fs" }, body: { id: "fs", label: "Bestanden", transport: { kind: "stdio", command: "npx" }, enabled: true } },
   deleteMcpServer: { params: { id: "bestanden" } },
@@ -97,6 +101,9 @@ const INPUTS: Record<ApiKey, unknown> = {
   devices: undefined,
   revokeDevice: { params: { id: "dev_laptop" } },
   setPushToken: { params: { id: "dev_laptop" }, body: { pushToken: "web-push-subscription" } },
+  dashboardSession: {},
+  setApnsKey: { body: { key: "-----BEGIN PRIVATE KEY-----\nMIGH\n-----END PRIVATE KEY-----" } },
+  pushTest: {},
   pushKey: undefined,
   channels: undefined,
   channelSenders: undefined,
@@ -115,7 +122,9 @@ describe("mock backend routes", () => {
     inputs.saveAgent = { params: { id: "agt_rik" }, body: await api.call("getAgent", { params: { id: "agt_rik" } }) };
     const item = await api.call("memoryItem", { params: { id: "mem_profile" } });
     inputs.memorySave = { params: { id: item.id }, body: { ...item, pinned: true } };
-    inputs.saveSettings = { body: await api.call("settings") };
+    const settings = await api.call("settings");
+    // Saved before setApnsKey and pushTest (table order), so the test notification has what it needs.
+    inputs.saveSettings = { body: { ...settings, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } }, embeddings: { allowModelDownload: true } } };
     const code = await api.call("pairingCode", { body: { purpose: "device" } });
     inputs.pair = { body: { code: code.code, name: "Tablet", platform: "android" } };
     const { run } = await api.call("chat", { body: { text: "Lang verhaal graag" } });

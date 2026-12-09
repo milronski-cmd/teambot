@@ -54,7 +54,7 @@ export function fakeFactories(opts: { failTool?: string; failStart?: string } = 
     })),
     createSecuritySweep: make("createSecuritySweep", () => ({ handler: async () => ({ nothing: true, important: false, needsYou: false }) })),
     createDrivers: make("createDrivers", () => []),
-    createModelGateway: make("createModelGateway", () => s.models),
+    createModelGateway: make("createModelGateway", () => ({ ...s.models, localEmbedding: { ...s.embeddings!, apply: life("embeddings.apply") } })),
     createScheduler: make("createScheduler", () => ({
       ...s.scheduler,
       registerHandler(kind: string, h: JobHandler) {

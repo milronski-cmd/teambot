@@ -12,7 +12,10 @@ the Windows background service.
   - `auth: "local"` accepts only the local session (Bearer or the `tb_session` cookie), never a device token. That
     covers agents, teams, logins, providers, settings, MCP servers, skill install, pairing codes, presence and
     shutdown, so a phone cannot raise an agent's autonomy or change its policy.
-  - `auth: "public"` covers health, pair, session (loopback only) and hooks (routine token).
+  - `auth: "public"` covers health, hello, pair, session (loopback only) and hooks (routine token).
+  - `GET /hello?device=&nonce=` lets the phone check it reached the PC it paired with before its token leaves the
+    phone: the proof is an HMAC keyed with the SHA-256 of the device token (all the engine keeps of it), see `Hello`
+    in the contracts. No proof for an unknown or revoked device.
   - Errors: `{ error: code, message }` with the status from `errorStatus(err)`. 503 means a service is not wired
     (`detail.service`). Unknown errors become `500 { error: "internal" }` and are never echoed.
 - **Live streams (`LiveRoutes`)**
@@ -32,9 +35,30 @@ the Windows background service.
   - Browsers treat every localhost port as the same site, so CORS and cookie auth only allow the engine's own origin
     (Origin host = the loopback Host the request went to) plus `extraOrigins`. When `launchedBy: "dev"`, those
     extra origins are the Vite dev server (`localhost:5173` / `127.0.0.1:5173`).
-  - Phones send `Authorization: Bearer <device token>` from any network. A device may only change or unpair itself.
+  - Phones send `Authorization: Bearer <device token>`. A device may only change or unpair itself.
+  - **Network access** (`Settings.network.enabled`, off by default; `src/network.ts`, `src/remote-access.ts`). Off:
+    the engine listens on `127.0.0.1` only, and the remote-access gate (first middleware, every path) refuses any
+    request that is not from this PC (loopback connection *and* loopback Host) with 403 `network-access-off`, also
+    over a proxy such as Tailscale Serve. On: one extra listener per LAN address (private IPv4, hypervisor adapters
+    skipped) and Tailscale address (100.64.0.0/10) on the same port, re-synced every 30 s and after every settings
+    save (no restart; turning it off closes the listeners and their open connections at once). A request from
+    another host then needs a paired device token in the Authorization header; only `GET /health`, `GET /hello`
+    and `POST /devices/pair` pass without one (401 `unauthenticated` otherwise, also for hooks, the session bootstrap
+    and CORS preflights). Tokenless requests from another host are limited to 60 per minute per address. Tokens in
+    the URL (`?access_token=`) and the session token never work from another host. `GET /network` lists the
+    addresses; the pairing QR code carries them (`host=` per address, LAN first) and the response repeats them in
+    `hosts`.
+  - **Dashboard on a paired device** (`src/dashboard-lock.ts`). The pages and assets go only to this PC and to paired
+    devices. The iPhone app's web view stores the device token in `localStorage["teambot.token"]` before any script
+    runs and loads a page without credentials; another host without the device cookie gets a small sign-in page
+    (401, `no-store`, CSP with only its own hashed script, none of the dashboard's code). Its script trades the
+    token for the `tb_device` cookie with `POST /devices/dashboard-session` (token in the Authorization header,
+    Origin required and equal to the Host; `HttpOnly; SameSite=Strict; Path=/`, host-only) and reloads; a browser
+    without a token can pair there with a code. The device cookie counts only on GET and HEAD (pages, assets, live
+    views, reads), so it can never change anything; writes need the header. A revoked device's cookie stops working
+    at once. The dashboard's live views use the cookie instead of `?access_token=` on a paired device.
   - `POST /devices/pair` is rate-limited per address (10 per 10 min) and passes the address as `clientKey`.
-    Unauthenticated `POST /hooks/*` is limited to 120 per minute per address.
+    Unauthenticated `POST /hooks/*` is limited to 120 per minute per address (from this PC only).
   - JSON bodies with `__proto__` keys are refused (400). The body limit is 1 MB.
 - **Audit:** every successful mutating API call becomes `api.<route>` (actor `user` or `user:<deviceId>`, subject = id).
   Bodies are never logged or echoed (provider keys).
@@ -140,12 +164,13 @@ the Windows background service.
   and a smoke start (`pnpm --filter @teambot/server start`).
 - Driver options (CLI paths) are not in `Settings` yet, so the drivers look their CLIs up on PATH. Needs a contracts
   change.
-- Phone push needs external setup. `wireServices({ push })` passes APNs and Web Push settings to the notifier, but
-  `startEngine` passes none, because `Settings` has no place for them yet (contracts change). Also needed: the APNs
-  `.p8` key in the vault, and a Web Push contact (`subject`). Until then the notifier sends no push and
-  `GET /devices/push-key` returns no `publicKey`.
-- HTTPS and remote access for phones outside the home network (plan: Tailscale or Cloudflare Tunnel). The server binds
-  to `127.0.0.1`; `--host 0.0.0.0` exposes it on the LAN for device tokens only.
+- APNs push is set up in Settings › Devices (Key ID, Team ID, bundle id in `Settings.push.apns`; the `.p8` key via
+  `PUT /push/apns-key` straight into the vault, login `push-apns`; `POST /push/test` sends a test notification).
+  The ids are read on every send, so no restart is needed. Web Push still has no place in `Settings` (it needs a
+  contact `subject`), so `GET /devices/push-key` returns no `publicKey` unless `wireServices({ push })` gets one.
+- HTTPS for phones: network access is plain HTTP on the LAN and Tailscale addresses. Outside the home network the
+  phone needs Tailscale (or Tailscale Serve / an own tunnel for https). `--host 0.0.0.0` still binds every address,
+  but other hosts get in only while network access is on.
 - Multi-user Windows PCs: the loopback bootstrap hands the session token to any local user who can reach
   127.0.0.1. Turn it off (`allowLoopbackBootstrap: false`) and let the desktop shell read the token file instead.
 - The installed service runs `node src/main.ts` from the repo; the packaged desktop build needs its own entry path.

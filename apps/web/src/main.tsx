@@ -12,7 +12,7 @@ async function start() {
   const history = location.protocol === "file:" ? "hash" : "browser";
   if (import.meta.env.VITE_MOCK === "1") {
     const { createMockBackend } = await import("./mock/backend.ts");
-    const mock = createMockBackend({ latencyMs: 150, streamDelayMs: 45, ambient: true });
+    const mock = createMockBackend({ latencyMs: 150, streamDelayMs: 45, ambient: true, downloadStepMs: 1200 });
     createDashboard({ api: mock.api, events: mock.events, demo: true, history }).mount(el);
     return;
   }
@@ -38,7 +38,8 @@ async function start() {
   };
   const api = createApiClient({ transport });
   const events = createSseEvents({ baseUrl, token });
-  const liveUrl = (path: string) => streamUrl(baseUrl, path, credential.token);
+  // A paired device's page came with the device cookie, which also opens the live views: no token in the URL.
+  const liveUrl = (path: string) => streamUrl(baseUrl, path, credential.kind === "session" ? credential.token : undefined);
   createDashboard({ api, events, history, liveUrl }).mount(el);
 }
 

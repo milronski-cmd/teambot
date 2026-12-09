@@ -21,6 +21,7 @@ import {
   type ChangeRecord,
   type HostControl,
   type LearningProposal,
+  type LocalEmbeddingStatus,
   type MemoryJournalEntry,
   type Message,
   type Presence,
@@ -46,6 +47,8 @@ export interface MockBackendDeps {
   streamDelayMs?: number;
   /** Small periodic status changes so the dashboard looks alive. Default false. */
   ambient?: boolean;
+  /** Duration of each quarter of the simulated embedding model download in ms. Default 0 (next macrotask). */
+  downloadStepMs?: number;
 }
 
 export interface MockBackend {
@@ -103,6 +106,28 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
   const pairingCodes = new Map<string, { expiresAt: string; purpose: "device" | "channel-sender" }>();
   let halted = false;
   let ambientTimer: ReturnType<typeof setInterval> | undefined;
+  let embedding: Pick<LocalEmbeddingStatus, "state" | "progress"> = { state: "missing" };
+  const embeddingStatus = (): LocalEmbeddingStatus => ({
+    model: "transformers:Xenova/multilingual-e5-small",
+    inUse: true,
+    allowDownload: s.settings.embeddings.allowModelDownload,
+    ...embedding,
+    source: "huggingface.co",
+    sizeMb: 130,
+  });
+  /** The demo "downloads" in four steps; switching the setting off midway leaves the model missing. */
+  const startEmbeddingDownload = () => {
+    if (embedding.state === "downloading" || embedding.state === "present") return;
+    embedding = { state: "downloading", progress: 0 };
+    const p = (async () => {
+      for (const progress of [0.25, 0.5, 0.75, 1]) {
+        await wait(deps.downloadStepMs ?? 0);
+        if (embedding.state !== "downloading") return;
+        embedding = progress < 1 ? { state: "downloading", progress } : { state: "present" };
+      }
+    })().finally(() => pending.delete(p));
+    pending.add(p);
+  };
 
   let auditLog: AuditEntry[] | undefined;
   const auditChain = async (): Promise<AuditEntry[]> => {
@@ -248,8 +273,18 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
     return out;
   };
 
+  const networkStatus = () => {
+    const enabled = s.settings.network.enabled;
+    const addresses = [
+      { address: "192.168.1.20", kind: "lan" as const, url: "http://192.168.1.20:4848", listening: true },
+      { address: "100.101.102.103", kind: "tailscale" as const, url: "http://100.101.102.103:4848", listening: true },
+    ];
+    return { enabled, port: 4848, addresses: enabled ? addresses : [] };
+  };
+
   const handlers: Record<ApiKey, Handler> = {
     health: () => ({ ok: true, version: "5.0.0-mock", uptimeSec: 3600 }),
+    hello: () => ({ teambot: 5 as const, version: "5.0.0-mock" }),
     session: () => ({ token: "mock-session" }),
     today: () => ({
       waitingForYou: s.approvals.filter((a) => a.status === "pending"),
@@ -298,6 +333,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       return { ok: true };
     },
     shutdown: () => ({ ok: true }),
+    network: () => networkStatus(),
     presence: (req) => {
       const p = body<Presence>(req);
       return { where: p.locked || p.idleSeconds > 300 ? "away" : "pc" };
@@ -847,8 +883,21 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
         }
       }
       s.providers = s.providers.filter((x) => x.kind !== "api" || !s.settings.providers[x.id]?.compatible || next.providers[x.id]);
+      next.push.apns.hasKey = s.settings.push.apns.hasKey;
+      const download = next.embeddings.allowModelDownload;
+      if (download !== s.settings.embeddings.allowModelDownload) {
+        if (download) startEmbeddingDownload();
+        else if (embedding.state === "downloading") embedding = { state: "missing" };
+      }
       s.settings = next;
       return s.settings;
+    },
+    embeddingModel: () => embeddingStatus(),
+    downloadEmbeddingModel: (req) => {
+      if (!s.settings.embeddings.allowModelDownload) throw fail(req.key, 409, "download-off", "downloading the local embedding model is off in Settings");
+      if (embedding.state === "failed") embedding = { state: "missing" };
+      startEmbeddingDownload();
+      return embeddingStatus();
     },
     mcpServers: () => s.mcp,
     saveMcpServer: (req) => {
@@ -903,7 +952,8 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       const code = Array.from(bytes, (b) => PAIRING_ALPHABET[b % PAIRING_ALPHABET.length]).join("");
       const expiresAt = new Date(now().getTime() + 5 * 60_000).toISOString();
       pairingCodes.set(code, { expiresAt, purpose: opts?.purpose ?? "device" });
-      return { code, expiresAt, qrPayload: `teambot://pair?host=127.0.0.1&code=${code}` };
+      const hosts = networkStatus().addresses.filter((a) => a.listening).map((a) => a.url);
+      return { code, expiresAt, qrPayload: `teambot://pair?code=${code}${hosts.map((h) => `&host=${encodeURIComponent(h)}`).join("")}`, hosts };
     },
     pair: (req) => {
       const b = body<{ code: string; name: string; platform: DeviceView["platform"]; pushToken?: string }>(req);
@@ -928,6 +978,19 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       if (!d) throw notFound(req.key, "device");
       d.hasPush = !!body<{ pushToken?: string }>(req).pushToken;
       return d;
+    },
+    dashboardSession: () => ({ ok: true }),
+    setApnsKey: (req) => {
+      const key = body<{ key: string }>(req).key.trim();
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----") || !key.endsWith("-----END PRIVATE KEY-----")) throw fail(req.key, 400, "invalid-apns-key", "this is not an APNs auth key");
+      s.settings.push.apns.hasKey = true;
+      return { ok: true };
+    },
+    pushTest: (req) => {
+      const a = s.settings.push.apns;
+      const missing = [...(["keyId", "teamId", "bundleId"] as const).filter((k) => !a[k]), ...(a.hasKey ? [] : ["key"])];
+      if (missing.length) throw fail(req.key, 409, "push-not-configured", `APNs is not set up yet: ${missing.join(", ")} missing`);
+      return { results: s.devices.filter((d) => d.hasPush && !d.revoked).map((d) => ({ deviceId: d.id, name: d.name, ok: true })) };
     },
     pushKey: () => ({}),
     channels: () => channelStatus(),

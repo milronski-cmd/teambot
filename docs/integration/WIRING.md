@@ -18,7 +18,7 @@ small object whose methods call the real service once it is set. Nothing calls a
 | 3 | vault | `createVault` | dir `home/vault`, events, audit. Creates the master key once. |
 | 4 | budget | `createBudgetService` | events, agents = `fwd.registry` |
 | 5 | drivers | `createDrivers` | per-driver options from settings (CLI paths) |
-| 6 | models | `createModelGateway` | getRouting/getProviders = settings getters (`routing`, `providers`), getSecret = `vault.getSecret(providerLoginId(id))`, events, budget, drivers (for `status()`), now |
+| 6 | models | `createModelGateway` | getRouting/getProviders = settings getters (`routing`, `providers`), getSecret = `vault.getSecret(providerLoginId(id))`, events, budget, drivers (for `status()`), modelsDir `home/models`, allowModelDownload = `settings.embeddings.allowModelDownload` getter, now. Its `localEmbedding` is `services.embeddings` (GET /embeddings/model) |
 | 7 | scheduler | `createScheduler` | bus, notifier = `fwd.notifier`, orchestrator = `fwd.orchestrator` (submit, getTask, cancel), goals = `fwd.goals`, wake timer (`createWindowsWakeTimer`), promptsDir |
 | 8 | approvals | `createApprovalService` | events, audit, scheduler (signals `waitKey.approval`) |
 | 9 | registry | `createAgentRegistry` | events, models (draftAgent), agentsDir `home/agents`, templatesDir `resources/templates/agents`; set `fwd.registry` |
@@ -71,6 +71,8 @@ Then register:
 3. `registry.sync()` (agent files), `skills.refresh()`.
 4. `mcp.connectAll(gate)` (never throws; servers connect in the background) and `mcp.serveTeamBotTools(gate)`.
 5. `gateway.configure(settings.channels)` then `gateway.start()`.
+   Then `embeddings.apply()`: with downloading allowed and the local embedding model missing, its one-time download
+   starts in the background (never awaited). PUT /settings calls it again when `embeddings` or `routing.embedding` changed.
 6. `orchestrator.start()` (recovers open tasks: re-enqueues `task.run` for tasks whose run was interrupted).
 7. `scheduler.start()` - last, so every handler is registered and every forwarded dep is set before a job runs.
 8. HTTP listen on `127.0.0.1:<port>`, write the session token file, serve the dashboard.

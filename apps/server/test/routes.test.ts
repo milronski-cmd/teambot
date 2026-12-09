@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,8 @@ import { Api, type ApiRoutes } from "@teambot/contracts";
 import { createApp } from "../src/app.ts";
 import { DEMO, DEMO_HOOK_TOKEN } from "../src/demo-data.ts";
 import { makeApp, pairPhone, TOKEN, type TestApp } from "./helpers.ts";
+
+const P8 = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
 
 let t: TestApp;
 const dirs: string[] = [];
@@ -36,12 +39,16 @@ describe("contract coverage", () => {
     const team = d.teams[0]!;
     const settings = (await (await t.req(`${P}/settings`)).json()) as object;
     const runningRun = d.runs.find((r) => r.run.status === "running")!.run;
+    const phone = await pairPhone(t);
 
     const calls: Record<keyof ApiRoutes, () => Promise<Response>> = {
       health: () => t.anon(`${P}/health`),
       session: () => t.anon(`${P}/session`),
       today: () => t.req(`${P}/today`),
       presence: () => t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 12, locked: false } }),
+      network: () => t.req(`${P}/network`),
+      hello: () => t.anon(`${P}/hello?device=dev_demo_iphone&nonce=0123456789abcdef`),
+      dashboardSession: () => t.anon(`${P}/devices/dashboard-session`, { method: "POST", headers: { authorization: `Bearer ${phone.token}`, origin: "http://127.0.0.1:4848" } }),
       listAgents: () => t.req(`${P}/agents`),
       getAgent: () => t.req(`${P}/agents/${agent.slug}`),
       draftAgent: () => t.req(`${P}/agents/draft`, { method: "POST", json: { description: "Iemand die elke week mijn agenda opruimt" } }),
@@ -113,7 +120,9 @@ describe("contract coverage", () => {
       providers: () => t.req(`${P}/providers`),
       setProviderKey: () => t.req(`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-not-a-real-key" } }),
       settings: () => t.req(`${P}/settings`),
-      saveSettings: () => t.req(`${P}/settings`, { method: "PUT", json: { ...settings, theme: "dark" } }),
+      saveSettings: () => t.req(`${P}/settings`, { method: "PUT", json: { ...settings, theme: "dark", embeddings: { allowModelDownload: true } } }),
+      embeddingModel: () => t.req(`${P}/embeddings/model`),
+      downloadEmbeddingModel: () => t.req(`${P}/embeddings/model/download`, { method: "POST" }),
       mcpServers: () => t.req(`${P}/mcp/servers`),
       saveMcpServer: () => t.req(`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }),
       mcpSignIn: () => t.req(`${P}/mcp/servers/files/auth`, { method: "POST" }),
@@ -128,6 +137,12 @@ describe("contract coverage", () => {
       },
       devices: () => t.req(`${P}/devices`),
       setPushToken: () => t.req(`${P}/devices/dev_demo_iphone/push-token`, { method: "PUT", json: { pushToken: "a".repeat(64) } }),
+      setApnsKey: () => t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: P8 } }),
+      pushTest: async () => {
+        const cur = (await (await t.req(`${P}/settings`)).json()) as object;
+        await t.req(`${P}/settings`, { method: "PUT", json: { ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion" } } } });
+        return t.req(`${P}/push/test`, { method: "POST" });
+      },
       pushKey: () => t.req(`${P}/devices/push-key`),
       revokeDevice: () => t.req(`${P}/devices/dev_demo_iphone`, { method: "DELETE" }),
       channels: () => t.req(`${P}/channels`),
@@ -166,6 +181,7 @@ describe("auth from the contract", () => {
       [`${P}/agents/${agent.id}`, { method: "DELETE" }],
       [`${P}/settings`, { method: "PUT", json: {} }],
       [`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-1234567890" } }],
+      [`${P}/embeddings/model/download`, { method: "POST" }],
       [`${P}/logins/lgn_demo_wp/secret`, { method: "PUT", json: { secret: { a: "b" } } }],
       [`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }],
       [`${P}/skills/install`, { method: "POST", json: { kind: "github", ref: "a/b" } }],
@@ -361,6 +377,74 @@ describe("route behaviour", () => {
     expect(status.map((c) => c.kind)).toContain("telegram");
   });
 
+  it("setApnsKey keeps the .p8 key in the vault only; the settings show hasKey, never the key", async () => {
+    t = makeApp();
+    const bad = [
+      "not a key",
+      generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+      generateKeyPairSync("ec", { namedCurve: "secp384r1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+      "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+    ];
+    for (const key of bad) {
+      const res = await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key } });
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      expect(text).toContain("invalid-apns-key");
+      expect(text).not.toContain(key.replace(/-----[A-Z ]+-----/g, "").trim().slice(0, 12));
+    }
+    const before = (await (await t.req(`${P}/settings`)).json()) as { push: { apns: { hasKey: boolean } } };
+    expect(before.push.apns.hasKey).toBe(false);
+    expect((await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: `  ${P8.replace(/\n/g, "\r\n")}  ` } })).status).toBe(200);
+    expect(await t.fakes.services.vault.getSecret("push-apns")).toEqual({ key: P8 });
+    expect(t.fakes.services.vault.logins().find((l) => l.id === "push-apns")).toMatchObject({ kind: "api-key", allowedAgentIds: [] });
+    const after = await (await t.req(`${P}/settings`)).text();
+    expect(JSON.parse(after)).toMatchObject({ push: { apns: { hasKey: true } } });
+    expect(after).not.toContain("PRIVATE KEY");
+    const saved = (await (await t.req(`${P}/settings`, { method: "PUT", json: { ...JSON.parse(after), push: { apns: { keyId: "ABC123DEFG", hasKey: false } } } })).json()) as { push: { apns: object } };
+    expect(saved.push.apns).toEqual({ keyId: "ABC123DEFG", hasKey: true });
+    const wrongId = await t.req(`${P}/settings`, { method: "PUT", json: { ...JSON.parse(after), push: { apns: { keyId: "abc", hasKey: false } } } });
+    expect(wrongId.status).toBe(400);
+  });
+
+  it("pushTest says what is missing, then sends through the notifier; a phone may not use either push route", async () => {
+    t = makeApp();
+    const missing = await t.req(`${P}/push/test`, { method: "POST" });
+    expect(missing.status).toBe(409);
+    expect(await missing.json()).toMatchObject({ error: "push-not-configured", detail: { missing: ["keyId", "teamId", "bundleId", "key"] } });
+    const cur = (await (await t.req(`${P}/settings`)).json()) as object;
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion" } } } });
+    expect(await (await t.req(`${P}/push/test`, { method: "POST" })).json()).toMatchObject({ detail: { missing: ["key"] } });
+    await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: P8 } });
+    const results = [{ deviceId: "dev_demo_iphone", name: "iPhone", ok: true }];
+    const testPush = vi.fn(async () => results);
+    t.fakes.services.notifier.testPush = testPush;
+    const sent = await t.req(`${P}/push/test`, { method: "POST" });
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toEqual({ results });
+    expect(testPush).toHaveBeenCalledOnce();
+
+    const { token } = await pairPhone(t);
+    const phone = { authorization: `Bearer ${token}` };
+    expect((await t.anon(`${P}/push/test`, { method: "POST", headers: phone })).status).toBe(403);
+    expect((await t.anon(`${P}/push/apns-key`, { method: "PUT", headers: phone, json: { key: P8 } })).status).toBe(403);
+    expect(testPush).toHaveBeenCalledOnce();
+  });
+
+  it("saveSettings applies a changed embedding download setting at once, and only when it changed", async () => {
+    t = makeApp();
+    const apply = vi.spyOn(t.fakes.services.embeddings!, "apply");
+    const s = (await (await t.req(`${P}/settings`)).json()) as { embeddings: { allowModelDownload: boolean } };
+    expect(s.embeddings).toEqual({ allowModelDownload: false });
+    expect(await (await t.req(`${P}/embeddings/model`)).json()).toMatchObject({ allowDownload: false, state: "missing" });
+    expect((await t.req(`${P}/embeddings/model/download`, { method: "POST" })).status).toBe(409);
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...s, theme: "dark" } });
+    expect(apply).not.toHaveBeenCalled();
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...s, embeddings: { allowModelDownload: true } } });
+    expect(apply).toHaveBeenCalledOnce();
+    expect(await (await t.req(`${P}/embeddings/model`)).json()).toMatchObject({ allowDownload: true });
+    expect(await (await t.req(`${P}/embeddings/model/download`, { method: "POST" })).json()).toMatchObject({ state: "present" });
+  });
+
   it("presence goes to the notifier and the computer and answers where the person is", async () => {
     t = makeApp();
     const computer = vi.spyOn(t.fakes.services.computer, "reportPresence");
@@ -444,7 +528,7 @@ describe("route behaviour", () => {
   });
 
   it("pair passes the caller as clientKey and answers 400 for a wrong code", async () => {
-    t = makeApp({ remote: "192.168.1.20" });
+    t = makeApp({ remote: "192.168.1.20", networkAccess: () => true });
     const redeem = vi.spyOn(t.fakes.services.gateway, "redeemPairingCode");
     const res = await t.anon(`${P}/devices/pair`, { method: "POST", json: { code: "abcd2345", name: "Telefoon", platform: "ios" } });
     expect(res.status).toBe(400);

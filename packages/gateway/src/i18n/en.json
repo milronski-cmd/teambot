@@ -34,5 +34,8 @@
   "email.noCredentials": "No user name and password in vault login {loginId}.",
   "email.imapError": "IMAP: {error}",
   "notify.agentTitle": "{agent}: {title}",
-  "summary.sent": "Daily summary sent ({count})."
+  "summary.sent": "Daily summary sent ({count}).",
+  "push.testTitle": "TeamBot test notification",
+  "push.testBody": "Push notifications work: TeamBot on your PC can reach you here.",
+  "push.noSender": "No push service set up for this device"
 }

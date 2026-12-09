@@ -971,6 +971,24 @@
     "customNeedsKey": "Needs an API key",
     "customModels": "Use its models as {id}:<model>."
   },
+  "localModel": {
+    "title": "Local search model",
+    "allow": "Allow downloading the search model",
+    "hint": "Downloads the search model for skills and memory ({model}, about {size} MB) once from Hugging Face ({source}); none of your data goes there.",
+    "hintNoSize": "Downloads the search model for skills and memory ({model}) once from Hugging Face ({source}); none of your data goes there.",
+    "state": {
+      "present": "On this PC",
+      "missing": "Not downloaded",
+      "downloading": "Downloading",
+      "failed": "Download failed"
+    },
+    "progressLabel": "Download progress",
+    "failedReason": "Reason: {error}",
+    "keywords": "Without this model, skills and memory are found by keywords.",
+    "notInUse": "Search now runs on {model}, so this setting does nothing right now.",
+    "retry": "Try again",
+    "downloadNow": "Download now"
+  },
   "providerKind": {
     "api": "API",
     "cli": "CLI subscription",
@@ -1003,7 +1021,49 @@
     "revoked": "Device unpaired",
     "revokedBadge": "Unpaired",
     "push": "Push notifications",
-    "pairedNow": "{name} is paired"
+    "pairedNow": "{name} is paired",
+    "addresses": "Address of your PC:"
+  },
+  "network": {
+    "title": "Network access",
+    "toggle": "Reachable for your iPhone",
+    "toggleHint": "TeamBot then also listens on your PC's address in your home network and on Tailscale. Only paired devices get in, and settings can only be changed on this PC itself. Off: only this PC can reach TeamBot.",
+    "firewallTitle": "Windows asks for permission",
+    "firewall": "The first time you turn this on, Windows Defender Firewall asks whether TeamBot (Node.js) may use your network. Choose Private networks only, not Public networks. That only works when Windows knows your home network as private: if it is set to Public, first set it to Private in Settings › Network & internet › Wi-Fi or Ethernet › Network profile type. Clicked Cancel, or your iPhone cannot reach your PC afterwards? Allow TeamBot in Windows Security › Firewall & network protection › Allow an app through firewall.",
+    "addresses": "Addresses TeamBot listens on",
+    "kind": {
+      "lan": "Home network",
+      "tailscale": "Tailscale"
+    },
+    "listening": "Listening",
+    "notListening": "Failed ({error})",
+    "noAddresses": "No network address found. Is your PC connected to Wi-Fi or a network cable, or is Tailscale on? TeamBot checks again every half minute.",
+    "offForPairing": "Network access is off: your iPhone cannot reach your PC, and the QR code holds no address.",
+    "turnOn": "Turn on network access",
+    "turnedOn": "Network access is on",
+    "turnedOff": "Network access is off"
+  },
+  "push": {
+    "title": "Push notifications on your iPhone",
+    "intro": "TeamBot sends notifications to the iPhone app through Apple (APNs). Create a key with Apple Push Notifications service on developer.apple.com under Certificates, Identifiers & Profiles › Keys, then enter its Key ID, your Team ID and the app's bundle id here. A notification only opens the app; you always approve in the app itself.",
+    "keyId": "Key ID",
+    "teamId": "Team ID",
+    "bundleId": "App bundle id",
+    "idsHint": "Key ID and Team ID are 10 characters each (letters and digits).",
+    "saved": "Push settings saved",
+    "key": "APNs key (.p8)",
+    "keyHint": "The AuthKey_….p8 file you download from Apple. It goes encrypted into the vault on this PC and is not shown anywhere after that.",
+    "keyStored": "In the vault",
+    "noKey": "No key yet",
+    "chooseKey": "Choose key…",
+    "replaceKey": "Replace key…",
+    "keySaved": "APNs key saved in the vault",
+    "test": "Send test notification",
+    "notReady": "First enter Key ID, Team ID and bundle id, and choose the key.",
+    "results": "Test notification result",
+    "sent": "Sent",
+    "notSent": "Not sent: {error}",
+    "noDevices": "No paired device has notifications on. Allow notifications in the TeamBot app on your iPhone and try again."
   },
   "channels": {
     "title": "Chat channels",

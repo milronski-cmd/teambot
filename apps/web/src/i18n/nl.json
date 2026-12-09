@@ -971,6 +971,24 @@
     "customNeedsKey": "Heeft een API-sleutel nodig",
     "customModels": "Modellen gebruik je als {id}:<model>."
   },
+  "localModel": {
+    "title": "Lokaal zoekmodel",
+    "allow": "Zoekmodel downloaden toestaan",
+    "hint": "Downloadt één keer het zoekmodel voor skills en geheugen ({model}, ongeveer {size} MB) van Hugging Face ({source}); er gaan geen gegevens van jou naartoe.",
+    "hintNoSize": "Downloadt één keer het zoekmodel voor skills en geheugen ({model}) van Hugging Face ({source}); er gaan geen gegevens van jou naartoe.",
+    "state": {
+      "present": "Staat op deze pc",
+      "missing": "Niet gedownload",
+      "downloading": "Wordt gedownload",
+      "failed": "Downloaden mislukt"
+    },
+    "progressLabel": "Voortgang van de download",
+    "failedReason": "Reden: {error}",
+    "keywords": "Zonder dit model zoeken skills en geheugen op trefwoorden.",
+    "notInUse": "Zoeken loopt nu via {model}, dus deze instelling doet nu niets.",
+    "retry": "Opnieuw proberen",
+    "downloadNow": "Nu downloaden"
+  },
   "providerKind": {
     "api": "API",
     "cli": "CLI-abonnement",
@@ -1003,7 +1021,49 @@
     "revoked": "Apparaat ontkoppeld",
     "revokedBadge": "Ontkoppeld",
     "push": "Pushmeldingen",
-    "pairedNow": "{name} is gekoppeld"
+    "pairedNow": "{name} is gekoppeld",
+    "addresses": "Adres van je pc:"
+  },
+  "network": {
+    "title": "Netwerktoegang",
+    "toggle": "Bereikbaar voor je iPhone",
+    "toggleHint": "TeamBot luistert dan ook op het adres van je pc in je thuisnetwerk en op Tailscale. Alleen gekoppelde apparaten komen erin, en instellingen wijzigen kan alleen op deze pc zelf. Uit: alleen deze pc kan TeamBot bereiken.",
+    "firewallTitle": "Windows vraagt om toestemming",
+    "firewall": "De eerste keer dat je dit aanzet, vraagt Windows Defender Firewall of TeamBot (Node.js) je netwerk mag gebruiken. Kies dan alleen Privénetwerken, niet Openbare netwerken. Dat werkt alleen als Windows je thuisnetwerk als privé kent: staat het op Openbaar, zet het dan eerst op Privé via Instellingen › Netwerk en internet › Wi-Fi of Ethernet › Type netwerkprofiel. Klikte je op Annuleren, of kan je iPhone je pc daarna niet bereiken? Sta TeamBot toe via Windows-beveiliging › Firewall- en netwerkbeveiliging › Een app toestaan via firewall.",
+    "addresses": "Adressen waarop TeamBot luistert",
+    "kind": {
+      "lan": "Thuisnetwerk",
+      "tailscale": "Tailscale"
+    },
+    "listening": "Luistert",
+    "notListening": "Lukt niet ({error})",
+    "noAddresses": "Geen netwerkadres gevonden. Is je pc verbonden met wifi of een netwerkkabel, of staat Tailscale aan? TeamBot kijkt elke halve minuut opnieuw.",
+    "offForPairing": "Netwerktoegang staat uit: je iPhone kan je pc niet bereiken en de QR-code bevat geen adres.",
+    "turnOn": "Netwerktoegang aanzetten",
+    "turnedOn": "Netwerktoegang staat aan",
+    "turnedOff": "Netwerktoegang staat uit"
+  },
+  "push": {
+    "title": "Pushmeldingen op je iPhone",
+    "intro": "TeamBot stuurt meldingen naar de iPhone-app via Apple (APNs). Maak daarvoor op developer.apple.com bij Certificates, Identifiers & Profiles › Keys een sleutel met Apple Push Notifications service aan, en vul hier de Key ID, je Team ID en de bundle-id van de app in. Een melding opent alleen de app; goedkeuren doe je altijd in de app zelf.",
+    "keyId": "Key ID",
+    "teamId": "Team ID",
+    "bundleId": "Bundle-id van de app",
+    "idsHint": "Key ID en Team ID zijn elk 10 tekens (letters en cijfers).",
+    "saved": "Push-instellingen opgeslagen",
+    "key": "APNs-sleutel (.p8)",
+    "keyHint": "Het bestand AuthKey_….p8 dat je bij Apple downloadt. Het gaat versleuteld in de kluis op deze pc en is daarna nergens meer te zien.",
+    "keyStored": "In de kluis",
+    "noKey": "Nog geen sleutel",
+    "chooseKey": "Sleutel kiezen…",
+    "replaceKey": "Sleutel vervangen…",
+    "keySaved": "APNs-sleutel opgeslagen in de kluis",
+    "test": "Testmelding sturen",
+    "notReady": "Vul eerst Key ID, Team ID en bundle-id in en kies de sleutel.",
+    "results": "Resultaat van de testmelding",
+    "sent": "Verstuurd",
+    "notSent": "Niet verstuurd: {error}",
+    "noDevices": "Geen gekoppeld apparaat met meldingen aan. Sta meldingen toe in de TeamBot-app op je iPhone en probeer het opnieuw."
   },
   "channels": {
     "title": "Chatkanalen",

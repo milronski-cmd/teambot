@@ -28,6 +28,7 @@ import type {
   Orchestrator,
   OutboundMessage,
   ProviderSettings,
+  PushTestResult,
   Scheduler,
   Settings,
   SkillService,
@@ -39,7 +40,7 @@ import type {
   Vault,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import type { ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault } from "../services.ts";
+import type { LocalEmbeddingService, ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault } from "../services.ts";
 
 /**
  * The factories of the platform packages, typed structurally with what the composition root passes and calls.
@@ -87,6 +88,7 @@ export type NotifierHandle = Notifier & {
     notice: { title: string; body?: string; reason: "info" | "important-change"; priority?: "low" | "normal" | "high" },
     ctx?: { runId?: string; taskId?: string },
   ): "alert" | "summary" | "duplicate" | "rate-limited";
+  testPush?(): Promise<PushTestResult["results"]>;
   close(): void;
 };
 export type GatewayHandle = ServerChannelGateway & {
@@ -96,8 +98,10 @@ export type GatewayHandle = ServerChannelGateway & {
 };
 export type WakeTimerHandle = { set(at: Date): Promise<void>; clear(): Promise<void> };
 /** Phone push (gateway): APNs key and VAPID key pair live in the vault under these logins. */
+type ApnsConfig = { loginId: string; keyId?: string; teamId?: string; topic?: string; environment?: "production" | "sandbox" };
 export type PushConfig = {
-  apns?: { loginId: string; keyId?: string; teamId?: string; topic?: string; environment?: "production" | "sandbox" };
+  /** A getter is read on every send (Settings.push.apns, saved in the dashboard). */
+  apns?: ApnsConfig | (() => ApnsConfig | undefined);
   webPush?: { subject: string; loginId?: string; extraHosts?: string[] };
 };
 
@@ -134,9 +138,10 @@ export interface PackageFactories {
     drivers?: readonly ExternalAgentDriver[];
     db?: Db;
     modelsDir?: string;
+    allowModelDownload?: () => boolean;
     imageDirs?: () => readonly string[];
     now?: Clock;
-  }): ModelGateway;
+  }): ModelGateway & { localEmbedding?: LocalEmbeddingService };
   // @teambot/automation
   createScheduler(d: {
     db: Db;
@@ -255,7 +260,7 @@ export interface PackageFactories {
     approvals?: Pick<ApprovalService, "decide">;
     audit?: Pick<AuditLog, "append">;
     channels?: ChannelSettings;
-    pairingBaseUrl?: () => string | undefined;
+    pairingBaseUrl?: () => string | string[] | undefined;
     locale?: () => Locale;
     mediaDir?: string;
     promptsDir?: string;

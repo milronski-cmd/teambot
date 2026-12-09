@@ -10,6 +10,7 @@ import { createApp } from "./app.ts";
 import { createSessionToken } from "./auth.ts";
 import { createDevFakes } from "./dev-fakes.ts";
 import { acquireLock } from "./lock.ts";
+import { createNetworkAccess, listenOn, type NetworkAccess, type PhoneAddress } from "./network.ts";
 import { defaultDirs, homePaths } from "./paths.ts";
 import type { AvailableServices, Services } from "./services.ts";
 import { loadPackageFactories, wireServices, type PackageFactories, type WireOptions } from "./wire.ts";
@@ -51,9 +52,12 @@ export interface EngineExtras {
   log?: (line: string) => void;
   /** Called after POST /system/shutdown stopped the engine (the CLI exits then). */
   onStopped?: () => void;
+  /** This PC's addresses for phones (default: from the network interfaces); tests use loopback aliases. */
+  networkAddresses?: () => PhoneAddress[];
 }
 
 const DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+const NETWORK_SYNC_MS = 30_000;
 
 /** The contract entry point (system.ts StartEngine). */
 export const startEngine: StartEngine = (opts) => startEngineWith(opts);
@@ -81,7 +85,7 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
   let db: Db | undefined;
   const closers: (() => unknown)[] = [];
   let services: AvailableServices;
-  const base = { url: undefined as string | undefined };
+  const net: { access?: NetworkAccess } = {};
   const cleanup = async () => {
     for (const c of closers.splice(0).reverse()) {
       try {
@@ -98,13 +102,13 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
     if (extra.services) {
       services = extra.services;
     } else if (opts.fake) {
-      const fakes = createDevFakes({ now });
+      const fakes = createDevFakes({ now, pairingHosts: () => net.access?.urls() ?? [] });
       services = fakes.services;
       closers.push(fakes.close);
     } else {
       db = new Db(homePaths(o.home).db);
       const factories = extra.factories ?? (await loadPackageFactories());
-      const wiring = wireServices({ ...extra.wire, db, home: o.home, resourcesDir: o.resourcesDir, factories, now, log, baseUrl: () => base.url });
+      const wiring = wireServices({ ...extra.wire, db, home: o.home, resourcesDir: o.resourcesDir, factories, now, log, baseUrl: () => net.access?.urls() ?? [] });
       services = wiring.services;
       closers.push(() => wiring.stop());
       await extra.onWired?.(wiring.services);
@@ -119,9 +123,22 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
   let stop: () => Promise<void> = async () => {};
   let app: ReturnType<typeof createApp>;
   let token: string;
+  const listening = { port: 0 };
+  const networkEnabled = () => services.settings?.get().network.enabled === true;
+  const network = createNetworkAccess({
+    enabled: networkEnabled,
+    port: () => listening.port,
+    listen: (host, port) => listenOn((req, env) => app.fetch(req, env), host, port),
+    mainHost: o.host,
+    log,
+    ...(extra.networkAddresses ? { addresses: extra.networkAddresses } : {}),
+  });
+  net.access = network;
   try {
     token = createSessionToken({ home: o.home }).token;
     app = createApp({
+      networkAccess: networkEnabled,
+      network,
       services,
       sessionToken: token,
       version: opts.version ?? "5.0.0-alpha.0",
@@ -154,14 +171,20 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
   const port = (server.address() as AddressInfo).port;
   lock.update({ port });
   const url = `http://${o.host.includes(":") ? `[${o.host}]` : o.host}:${port}`;
-  base.url = url;
   log(`[engine] listening on ${url} (launched by ${opts.launchedBy}${opts.fake ? ", demo data" : ""})`);
+  listening.port = port;
+  await network.sync();
+  // Addresses change (DHCP, another Wi-Fi, Tailscale starting after logon): follow them while network access is on.
+  const followAddresses = setInterval(() => void network.sync(), NETWORK_SYNC_MS);
+  followAddresses.unref();
 
   let stopping: Promise<void> | undefined;
   stop = () =>
     (stopping ??= (async () => {
       // 1. HTTP and open streams first, so nothing new arrives while the services stop.
       shutdown.abort();
+      clearInterval(followAddresses);
+      await network.close();
       await closeHttp(server);
       // 2-6. services in reverse start order, then the db and the lock.
       await cleanup();

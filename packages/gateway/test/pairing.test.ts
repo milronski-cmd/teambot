@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { errorStatus, type EventOf } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
@@ -41,6 +42,20 @@ describe("pairing codes", () => {
     expect([...c.code].every((ch) => CODE_ALPHABET.includes(ch))).toBe(true);
     expect(Date.parse(c.expiresAt) - Date.parse("2026-12-08T12:00:00Z")).toBe(5 * 60_000);
     expect(c.qrPayload).toBe(`teambot://pair?code=${c.code}&host=${encodeURIComponent("http://192.168.1.20:4748")}`);
+  });
+
+  it("carry every address of the PC as its own host, best first, never loopback and none when there is none", () => {
+    let hosts: string[] = ["http://192.168.1.20:4848", "http://127.0.0.1:4848", "http://100.101.102.103:4848", "http://localhost:4848"];
+    const gw = createChannelGateway({ db: Db.memory(), log: quietLog, pairingBaseUrl: () => hosts });
+    const c = gw.createPairingCode("device");
+    const url = new URL(c.qrPayload);
+    expect(url.protocol).toBe("teambot:");
+    expect(url.searchParams.get("code")).toBe(c.code);
+    expect(url.searchParams.getAll("host")).toEqual(["http://192.168.1.20:4848", "http://100.101.102.103:4848"]);
+    hosts = ["http://127.0.0.1:4848"];
+    expect(gw.createPairingCode("device").qrPayload).toMatch(/^teambot:\/\/pair\?code=[A-Z0-9]{8}$/);
+    hosts = ["http://10.0.0.1:1", "http://10.0.0.2:1", "http://10.0.0.3:1", "http://10.0.0.4:1", "http://10.0.0.5:1"];
+    expect(new URL(gw.createPairingCode("device").qrPayload).searchParams.getAll("host")).toHaveLength(4);
   });
 
   it("are single use and stored only as a hash", () => {
@@ -151,6 +166,21 @@ describe("devices", () => {
     ]);
     gw.revokeDevice(device.id);
     expect(pairing()).toHaveLength(2);
+  });
+
+  it("prove to the phone that this engine paired it, without the token travelling, until revoked", () => {
+    const { gw } = setup();
+    const { device, token } = gw.redeemPairingCode(gw.createPairingCode("device").code, iphone)!;
+    // What the iPhone app computes from the token it holds (contracts: Hello).
+    const expected = (nonce: string) =>
+      createHmac("sha256", createHash("sha256").update(token).digest()).update(`teambot-hello-v1\n${device.id}\n${nonce}`).digest("hex");
+    const nonce = "Zq3_n0nce-0123456789";
+    expect(gw.helloProof(device.id, nonce)).toBe(expected(nonce));
+    expect(gw.helloProof(device.id, "another-nonce-123456")).toBe(expected("another-nonce-123456"));
+    expect(gw.helloProof(device.id, nonce)).not.toContain(token);
+    expect(gw.helloProof("dev_unknown", nonce)).toBeUndefined();
+    gw.revokeDevice(device.id);
+    expect(gw.helloProof(device.id, nonce)).toBeUndefined();
   });
 
   it("updates lastSeenAt on use, at most once a minute", () => {

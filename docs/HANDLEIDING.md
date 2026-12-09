@@ -182,8 +182,13 @@ per maand zijn. Bij de grens pauzeert het werk en krijg je een melding.
 
 ### Het zoekmodel
 
-Voor het geheugen gebruikt TeamBot een klein model dat op je eigen pc draait (ongeveer 120 MB). Het wordt de eerste
-keer van Hugging Face gedownload en daarna bewaard in `%USERPROFILE%\.teambot\models`.
+Voor skills en het geheugen gebruikt TeamBot een klein zoekmodel dat op je eigen pc draait. Het moet één keer van
+Hugging Face (huggingface.co) worden gedownload, ongeveer 130 MB, en staat daarna in `%USERPROFILE%\.teambot\models`.
+Dat downloaden staat standaard **uit**: Hugging Face is geen AI-aanbieder die jij gekozen hebt. Zet het aan onder
+**Instellingen › Modellen › Lokaal zoekmodel › Zoekmodel downloaden toestaan**. Daar zie je ook of het model er al
+is, hoe ver de download is en waarom hij mislukte. Er gaat alleen een verzoek om de modelbestanden naartoe, geen
+gegevens van jou, en je hoeft TeamBot niet opnieuw te starten. Zonder het model zoeken skills en geheugen op
+trefwoorden: dat werkt meteen, maar vindt minder (een Nederlandse vraag vindt dan bijvoorbeeld geen Engelse skill).
 
 ## 6. Je team: agents en de chief of staff
 
@@ -497,7 +502,8 @@ Alles staat in `%USERPROFILE%\.teambot` (een andere map kan met de omgevingsvari
 | `logs` | `engine.log` en `desktop.log`. |
 
 Er is geen TeamBot-server en geen telemetrie. Wat er wel naar buiten gaat: wat een agent aan je AI-aanbieder vraagt
-(niets bij een lokaal model), wat een agent op internet doet, berichten via je kanalen en pushmeldingen. Meer op de
+(niets bij een lokaal model), wat een agent op internet doet, berichten via je kanalen, pushmeldingen en, alleen als
+je het aanzet, één keer de download van het zoekmodel van Hugging Face (zonder gegevens van jou). Meer op de
 pagina *Veiligheid* van de website.
 
 ## 18. Wat nog niet kan

@@ -10,7 +10,7 @@ import { Goal, KpiReading } from "./goal.ts";
 import { KnowledgeItem, LearningAction, LearningProposal, Watcher } from "./knowledge.ts";
 import { McpServerConfig, McpServerStatus } from "./mcp.ts";
 import { MemoryHit, MemoryItem, MemoryJournalEntry, MemorySearch } from "./memory.ts";
-import { ModelChoice, ModelRole, ProviderSettings, ProviderStatus } from "./provider.ts";
+import { LocalEmbeddingStatus, ModelChoice, ModelRole, ProviderSettings, ProviderStatus } from "./provider.ts";
 import { Job, Routine } from "./routine.ts";
 import { SkillAction, SkillMeta, SkillScanReport, SkillStats } from "./skills.ts";
 import { Presence, Where } from "./system.ts";
@@ -21,8 +21,19 @@ import { Approval, AuditEntry } from "./tools.ts";
  * HTTP API, served by apps/server under /api/v1. Shared by the dashboard, desktop app, iPhone app
  * and channels. Auth: loopback requests from the desktop shell carry a local session token (Bearer, or the
  * SESSION_COOKIE set by GET /session); phones use a device token from pairing (Authorization: Bearer <token>).
- * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, pair,
- * session (loopback only) and hooks (own token).
+ * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, hello,
+ * pair, session (loopback only) and hooks (own token).
+ *
+ * Other hosts (Settings.network): with network access off the engine listens on loopback only and refuses every
+ * request that is not from this PC (loopback connection and loopback Host), 403 "network-access-off". With it on,
+ * the engine also listens on the PC's LAN and Tailscale addresses (GET /network); a request from another host
+ * needs a paired device token in the Authorization header, except GET /health, GET /hello and POST /devices/pair,
+ * which the pairing flow needs (401 "unauthenticated" otherwise; 429 "rate-limited" for too many tokenless
+ * requests). The session token never works from another host, and a token in the URL (?access_token=) is never
+ * accepted from one.
+ * The dashboard (the web app's pages and assets) goes to this PC and to paired devices only: a device's web view
+ * trades its token for DEVICE_COOKIE with POST /devices/dashboard-session (same origin); without it another host
+ * gets a small sign-in page (401) that holds none of the dashboard.
  * Expected failures answer { error: <code>, message } with the status of the ServiceError (see common.ts).
  * Streams (events SSE, live views) are in LiveRoutes, not in this JSON table.
  */
@@ -41,6 +52,47 @@ type Route = {
 
 const r = <R extends Route>(route: R) => route;
 const ok = z.object({ ok: z.literal(true) });
+
+/**
+ * Apple Push Notification service for the iPhone app (Settings.push.apns). The .p8 key itself is never in the
+ * settings: PUT /push/apns-key puts it in the vault (login APNS_LOGIN_ID, secret { key }). The engine pushes once
+ * keyId, teamId, bundleId and the key are there; the device token's "sandbox:" prefix picks Apple's sandbox host.
+ */
+export const ApnsSettings = z.object({
+  /** Key ID of the APNs auth key (developer.apple.com › Keys), 10 characters. */
+  keyId: z.string().regex(/^[A-Z0-9]{10}$/).optional(),
+  /** Apple Developer Team ID, 10 characters. */
+  teamId: z.string().regex(/^[A-Z0-9]{10}$/).optional(),
+  /** The iPhone app's bundle id, the APNs topic (the app's default is app.teambot.companion). */
+  bundleId: z.string().max(155).regex(/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/).optional(),
+  /** Whether the vault holds the .p8 key; set by the server, ignored on save. */
+  hasKey: z.boolean().default(false),
+});
+export type ApnsSettings = z.infer<typeof ApnsSettings>;
+
+/** Vault login of the APNs .p8 key (secret { key: <PEM> }), written by PUT /push/apns-key, read only by the gateway. */
+export const APNS_LOGIN_ID = "push-apns";
+
+/** POST /push/test: one line per paired device with notifications. A device whose token is gone loses it. */
+export const PushTestResult = z.object({
+  results: z.array(z.object({ deviceId: Id, name: z.string(), ok: z.boolean(), error: z.string().optional() })),
+});
+export type PushTestResult = z.infer<typeof PushTestResult>;
+
+/**
+ * GET /hello: "is this the PC I paired with?", asked before the device token leaves the phone. With `device` (the
+ * device id from pairing) and `nonce` (16-128 random [A-Za-z0-9_-]) the engine proves it knows that device's token,
+ * without the token travelling:
+ *   proof = hex(HMAC-SHA256(key: SHA-256(device token) as 32 raw bytes, message: "teambot-hello-v1\n" + device + "\n" + nonce))
+ * No proof: this engine has no such device (never paired here, or revoked). Do not send the token there.
+ */
+export const HELLO_PROOF_CONTEXT = "teambot-hello-v1";
+export const Hello = z.object({
+  teambot: z.literal(5),
+  version: z.string(),
+  proof: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+export type Hello = z.infer<typeof Hello>;
 
 /** "Today" screen: what waits for you, goal progress, what agents do now, today's cost. */
 export const TodaySummary = z.object({
@@ -66,8 +118,43 @@ export const Settings = z.object({
   /** The person's "never" list: tool patterns no agent may call (AgentAccess.tools syntax). */
   security: z.object({ denyTools: z.array(z.string()).default([]) }).prefault({}),
   pcAccessHotkey: z.string().default("Ctrl+Alt+Pause"),
+  /**
+   * Network access for the phone app; off by default. On: the engine also listens on this PC's LAN and Tailscale
+   * addresses (see the auth notes above). Applied when saved, no restart.
+   */
+  network: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+  /** Phone push. Only identifiers here; the APNs key is in the vault (PUT /push/apns-key). */
+  push: z.object({ apns: ApnsSettings.prefault({}) }).prefault({}),
+  /**
+   * Local embeddings (LocalEmbeddingStatus). allowModelDownload: the engine may download the local embedding model
+   * once from the Hugging Face hub. Off by default: AI providers the person configured are the only outside services.
+   * Off, a model already in <home>/models is still used. Read on every use, so a change applies without a restart.
+   */
+  embeddings: z.object({ allowModelDownload: z.boolean().default(false) }).prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
+
+/** One address of this PC that phones can use (GET /network). */
+export const NetworkAddress = z.object({
+  /** IPv4 address: a private LAN range or Tailscale (100.64.0.0/10). */
+  address: z.string(),
+  kind: z.enum(["lan", "tailscale"]),
+  /** http://<address>:<port>, as the pairing QR code carries it. */
+  url: z.string(),
+  /** The engine listens here now. */
+  listening: z.boolean(),
+  /** Why it does not listen here (error code of the last attempt). */
+  error: z.string().optional(),
+});
+export type NetworkAddress = z.infer<typeof NetworkAddress>;
+
+/** GET /network: whether other hosts can reach the engine, and where. Addresses only while network access is on. */
+export const NetworkStatus = z.object({
+  enabled: z.boolean(),
+  port: z.number().int().nonnegative(),
+  addresses: z.array(NetworkAddress),
+});
+export type NetworkStatus = z.infer<typeof NetworkStatus>;
 
 /** Kill switch result (POST /stop-all). Best effort per item; one failure never stops the rest. */
 export const StopAllResult = z.object({
@@ -113,6 +200,14 @@ const idParam = z.object({ id: Id });
 
 export const Api = {
   health: r({ method: "GET", path: "/health", auth: "public", response: z.object({ ok: z.boolean(), version: z.string(), uptimeSec: z.number() }) }),
+  /** Public like health, also from other hosts while network access is on; see Hello for the proof. */
+  hello: r({
+    method: "GET",
+    path: "/hello",
+    auth: "public",
+    query: z.object({ device: Id.max(100).optional(), nonce: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional() }),
+    response: Hello,
+  }),
   /** Loopback-only bootstrap for the desktop shell and the local dashboard; also sets SESSION_COOKIE. */
   session: r({ method: "GET", path: "/session", auth: "public", response: z.object({ token: z.string() }) }),
   today: r({ method: "GET", path: "/today", response: TodaySummary }),
@@ -123,6 +218,8 @@ export const Api = {
   resumeAll: r({ method: "POST", path: "/resume-all", response: ok }),
   /** Graceful engine shutdown (desktop shell "Quit"). */
   shutdown: r({ method: "POST", path: "/system/shutdown", auth: "local", response: ok }),
+  /** Network access state and the addresses phones can use (Settings.network). */
+  network: r({ method: "GET", path: "/network", response: NetworkStatus }),
   presence: r({ method: "POST", path: "/presence", auth: "local", body: Presence, response: z.object({ where: Where }) }),
 
   listAgents: r({ method: "GET", path: "/agents", response: z.array(z.object({ agent: AgentDefinition, status: AgentStatus })) }),
@@ -236,6 +333,10 @@ export const Api = {
   setProviderKey: r({ method: "PUT", path: "/providers/:id/key", params: idParam, auth: "local", body: z.object({ key: z.string() }), response: ok }),
   settings: r({ method: "GET", path: "/settings", response: Settings }),
   saveSettings: r({ method: "PUT", path: "/settings", auth: "local", body: Settings, response: Settings }),
+  /** The local embedding model: present, missing, downloading (poll it) or failed. */
+  embeddingModel: r({ method: "GET", path: "/embeddings/model", response: LocalEmbeddingStatus }),
+  /** Starts (or retries) the one-time download now; 409 "download-off" while Settings.embeddings.allowModelDownload is off. */
+  downloadEmbeddingModel: r({ method: "POST", path: "/embeddings/model/download", auth: "local", response: LocalEmbeddingStatus }),
   mcpServers: r({ method: "GET", path: "/mcp/servers", response: z.array(z.object({ config: McpServerConfig, status: McpServerStatus })) }),
   saveMcpServer: r({ method: "PUT", path: "/mcp/servers/:id", params: idParam, auth: "local", body: McpServerConfig, response: McpServerStatus }),
   deleteMcpServer: r({ method: "DELETE", path: "/mcp/servers/:id", params: idParam, auth: "local", response: ok }),
@@ -248,13 +349,31 @@ export const Api = {
   pairingCode: r({
     method: "POST", path: "/devices/pairing-code", auth: "local",
     body: z.object({ purpose: z.enum(["device", "channel-sender"]).default("device"), role: z.enum(["owner", "member"]).optional() }).optional(),
-    response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string() }),
+    /**
+     * qrPayload of a device code: `teambot://pair?code=<code>&host=<url>&host=<url>…`, one `host` per address of this
+     * PC that listens for phones (LAN first, then Tailscale; GET /network), none while network access is off. The
+     * iPhone app pairs with the first. `hosts` repeats them for people who type the address.
+     */
+    response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string(), hosts: z.array(z.string()).optional() }),
   }),
   pair: r({ method: "POST", path: "/devices/pair", auth: "public", body: z.object({ code: z.string(), name: z.string(), platform: DeviceView.shape.platform, pushToken: z.string().optional() }), response: z.object({ device: DeviceView, token: z.string() }) }),
   devices: r({ method: "GET", path: "/devices", response: z.array(DeviceView) }),
   revokeDevice: r({ method: "DELETE", path: "/devices/:id", params: idParam, response: ok }),
   /** A paired phone renews its own push token (APNs rotation, Web Push resubscribe); undefined removes it. */
   setPushToken: r({ method: "PUT", path: "/devices/:id/push-token", params: idParam, body: z.object({ pushToken: z.string().optional() }), response: DeviceView }),
+  /**
+   * The dashboard on a paired device: sends the device token in the Authorization header from a page of the same
+   * origin (Origin header required and equal to the Host) and gets DEVICE_COOKIE back, so the web view can load the
+   * dashboard's pages, assets and live views without a token in any URL. Device tokens only (403 otherwise).
+   */
+  dashboardSession: r({ method: "POST", path: "/devices/dashboard-session", response: ok }),
+  /** Stores the APNs .p8 key (PEM, EC P-256) in the vault; never readable through the API (Settings shows hasKey). */
+  setApnsKey: r({ method: "PUT", path: "/push/apns-key", auth: "local", body: z.object({ key: z.string() }), response: ok }),
+  /**
+   * Sends a test notification to every paired device with notifications, now (quiet hours and presence do not
+   * apply). 409 "push-not-configured" (detail.missing) while APNs lacks an id or the key.
+   */
+  pushTest: r({ method: "POST", path: "/push/test", auth: "local", response: PushTestResult }),
   /** VAPID public key for Web Push subscriptions; absent when Web Push is not configured. */
   pushKey: r({ method: "GET", path: "/devices/push-key", response: z.object({ publicKey: z.string().optional() }) }),
   channels: r({ method: "GET", path: "/channels", response: z.array(ChannelStatus) }),

@@ -59,6 +59,8 @@ export const BUILTIN_PROVIDERS: Readonly<Record<string, BuiltinProvider>> = {
 };
 
 export const DEFAULT_EMBEDDING_MODEL: ModelRef = "transformers:Xenova/multilingual-e5-small";
+/** Download size of DEFAULT_EMBEDDING_MODEL at dtype q8 (weights plus tokenizer). */
+export const DEFAULT_EMBEDDING_MODEL_MB = 130;
 
 /** Prefixes with a fixed meaning; a custom provider id cannot take them over. */
 const RESERVED = new Set(["cli", "acp", "transformers", "openai-compatible", "role"]);

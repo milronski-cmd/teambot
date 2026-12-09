@@ -27,5 +27,13 @@
   "dreamSummary": "Memory: {merged} merged, {promoted} promoted, {expired} expired, {lessons} lessons learned",
   "curateSummary": "Skills: {merged} merged, {archived} archived, {proposals} proposals",
   "loginsNeedYou": "These logins need you: {list}",
-  "installedStartup": "Background service installed through your Startup folder (Task Scheduler was not allowed): TeamBot starts when you log in ({path})."
+  "installedStartup": "Background service installed through your Startup folder (Task Scheduler was not allowed): TeamBot starts when you log in ({path}).",
+  "dashboardLock.checking": "Checking whether this device is paired…",
+  "dashboardLock.notPaired": "This dashboard is only for devices paired with TeamBot on this PC. Open it in the TeamBot app on your iPhone, or pair this browser with a code from Settings › Devices on your PC.",
+  "dashboardLock.failed": "This device could not open the dashboard. Pair it again with a new code from your PC.",
+  "dashboardLock.wrongCode": "This code is wrong or has expired. Make a new code on your PC.",
+  "dashboardLock.tooMany": "Too many attempts. Wait a few minutes, then try again.",
+  "dashboardLock.code": "Pairing code",
+  "dashboardLock.pair": "Pair",
+  "dashboardLock.browserName": "Browser"
 }

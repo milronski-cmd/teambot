@@ -13,12 +13,14 @@ import type {
   DeviceView,
   EventBus,
   KnowledgeService,
+  LocalEmbeddingStatus,
   Login,
   McpHub,
   MemoryService,
   ModelGateway,
   Notifier,
   Orchestrator,
+  PushTestResult,
   Scheduler,
   Settings,
   SkillService,
@@ -47,10 +49,23 @@ export type ServerToolGate = ToolGate & {
   resumeAll(opts?: By): void;
 };
 
+/** The local embedding model and its one-time download (ProvidersModelGateway.localEmbedding). */
+export interface LocalEmbeddingService {
+  status(): Promise<LocalEmbeddingStatus>;
+  download(): Promise<LocalEmbeddingStatus>;
+  /** Applies Settings.embeddings: starts a missing model's download when allowed, aborts a running one when not. */
+  apply(): Promise<void>;
+}
+
 export type ServerChannelGateway = ChannelGateway & {
   /** clientKey: per-client attempt limit inside the gateway (the remote address); ServiceError 429 when exceeded. */
   redeemPairingCode(code: string, device: Omit<Device, "id" | "pairedAt" | "revoked">, opts?: { clientKey?: string }): { device: DeviceView; token: string } | undefined;
+  /** GET /hello: proves this engine paired `deviceId` (see Hello in the contracts). */
+  helloProof(deviceId: string, nonce: string): string | undefined;
 };
+
+/** The contract Notifier plus the dashboard's test notification (the gateway's notifier has it). */
+export type ServerNotifier = Notifier & { testPush?(): Promise<PushTestResult["results"]> };
 
 /**
  * Every service the HTTP server talks to: the contract interfaces of the packages (wired in wire.ts, or the
@@ -78,8 +93,10 @@ export interface Services {
   computer: ComputerService;
   mcp: McpHub;
   gateway: ServerChannelGateway;
-  notifier: Notifier;
+  notifier: ServerNotifier;
   toolGate: ServerToolGate;
+  /** Absent when the ModelGateway has no local embedder (evals pass scripted models). */
+  embeddings?: LocalEmbeddingService;
 }
 
 export type ServiceName = keyof Services;

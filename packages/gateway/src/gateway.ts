@@ -58,8 +58,11 @@ export interface ChannelGatewayDeps {
   channelOptions?: ChannelOptions;
   /** Extra or custom adapters (other channels, fakes). A custom adapter wins over the settings for its channel. */
   adapters?: (GatewayAdapter | ChannelAdapter)[];
-  /** Address the phone reaches the engine at, put into the device QR payload. */
-  pairingBaseUrl?: string | (() => string | undefined);
+  /**
+   * Addresses the phone reaches the engine at, best first, put into the device QR payload as one `host=` each (the
+   * iPhone app pairs with the first one). Loopback addresses are left out: on a phone they are the phone itself.
+   */
+  pairingBaseUrl?: string | string[] | (() => string | string[] | undefined);
   locale?: () => Locale;
   /** Where channel attachments are saved. Default <TEAMBOT_HOME>/gateway/media. */
   mediaDir?: string;
@@ -104,6 +107,17 @@ const APPROVAL_ACTION = /^approval:(.+):(approve|deny)$/;
 const DEVICE_FAILS_PER_CLIENT = 10;
 const DEVICE_FAILS_ALL = 100;
 const DEVICE_FAILS_WINDOW_MS = 5 * 60_000;
+/** A QR code with more than a few addresses gets dense; the first one is what the app pairs with. */
+const MAX_QR_HOSTS = 4;
+
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const h = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`).hostname.toLowerCase();
+    return h === "localhost" || h.endsWith(".localhost") || h === "[::1]" || /^127\./.test(h);
+  } catch {
+    return true;
+  }
+}
 
 export const approvalActions = (t: Translate, approvalId: string) => [
   { id: `approval:${approvalId}:approve`, label: t("approval.approve") },
@@ -507,7 +521,10 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     return [...out.values()];
   }
 
-  const baseUrl = () => (typeof deps.pairingBaseUrl === "function" ? deps.pairingBaseUrl() : deps.pairingBaseUrl);
+  const pairingHosts = (): string[] => {
+    const raw = typeof deps.pairingBaseUrl === "function" ? deps.pairingBaseUrl() : deps.pairingBaseUrl;
+    return (Array.isArray(raw) ? raw : raw ? [raw] : []).filter((u) => !isLoopbackUrl(u)).slice(0, MAX_QR_HOSTS);
+  };
 
   const gateway: TeamBotGateway = {
     adapters: () => allAdapters().map((a) => a.kind),
@@ -530,8 +547,7 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
       const { code, expiresAt } = store.createCode(purpose, opts?.role ?? "owner");
       let qrPayload: string;
       if (purpose === "device") {
-        const base = baseUrl();
-        qrPayload = `teambot://pair?code=${code}${base ? `&host=${encodeURIComponent(base)}` : ""}`;
+        qrPayload = `teambot://pair?code=${code}${pairingHosts().map((h) => `&host=${encodeURIComponent(h)}`).join("")}`;
       } else {
         const telegram = adapterOf("telegram");
         qrPayload = (telegram && isLive(telegram) ? telegram.pairingLink?.(code) : undefined) ?? `teambot://pair-channel?code=${code}`;
@@ -567,6 +583,8 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
     },
 
     verifyDeviceToken: (token) => store.verifyToken(token),
+
+    helloProof: (deviceId, nonce) => store.helloProof(deviceId, nonce),
 
     setPushToken(id, token) {
       const device = store.device(id);

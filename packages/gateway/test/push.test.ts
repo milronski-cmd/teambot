@@ -3,7 +3,7 @@ import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Device } from "@teambot/contracts";
-import { createApnsSender, createWebPushSender, decryptPayload, encryptPayload, generateVapidKeys, vapidAuthorization, type PushMessage } from "../src/index.ts";
+import { createApnsSender, createWebPushSender, decryptPayload, encryptPayload, generateVapidKeys, vapidAuthorization, type ApnsConfig, type PushMessage } from "../src/index.ts";
 import { fakeVault } from "./helpers.ts";
 
 const msg: PushMessage = { title: "Goedkeuring nodig", body: "Pagina publiceren?", tag: "apr-1", kind: "approval", approvalId: "apr_1", urgent: false };
@@ -140,7 +140,34 @@ describe("APNs", () => {
     expect(req.headers["apns-collapse-id"]).toBe("apr-1");
     const jwt = String(req.headers.authorization).replace(/^bearer /, "");
     expect(verifyEs256(jwt, publicKey)).toMatchObject({ alg: "ES256", kid: "ABC123DEFG", iss: "TEAM123456" });
-    expect(JSON.parse(req.body)).toMatchObject({ aps: { alert: { title: "Goedkeuring nodig", body: "Pagina publiceren?" }, category: "TEAMBOT_APPROVAL" }, approvalId: "apr_1" });
+    // What the iPhone app routes on (AppRoute.from(userInfo:)): approvalId, link, kind. No category: no actions.
+    expect(JSON.parse(req.body)).toEqual({
+      aps: { alert: { title: "Goedkeuring nodig", body: "Pagina publiceren?" }, sound: "default", "thread-id": "apr-1", "interruption-level": "active" },
+      kind: "approval",
+      approvalId: "apr_1",
+    });
+  });
+
+  it("reads the ids and the vault key on every send, so a change in Settings applies without a restart", async () => {
+    const apple = await fakeApns(() => ({ status: 200 }));
+    const vault = fakeVault();
+    let config: ApnsConfig | undefined;
+    const sender = createApnsSender({ vault, config: () => config });
+    expect(await sender.send(device, msg)).toEqual({ ok: false, gone: false, error: "APNs not configured" });
+    config = { loginId: "push-apns", keyId: "ABC123DEFG", teamId: "TEAM123456", topic: "app.teambot.companion", origin: apple.origin };
+    expect(await sender.configured()).toBe(false);
+    vault.secrets.set("push-apns", { key: p8 });
+    expect(await sender.send(device, msg)).toEqual({ ok: true });
+    expect(await sender.send(device, msg)).toEqual({ ok: true });
+    const [first, second] = apple.seen;
+    expect(second!.headers.authorization).toBe(first!.headers.authorization);
+
+    config = { ...config, keyId: "ZZZ999YYYX", topic: "app.example.other" };
+    expect(await sender.send(device, msg)).toEqual({ ok: true });
+    const third = apple.seen[2]!;
+    expect(third.headers["apns-topic"]).toBe("app.example.other");
+    expect(verifyEs256(String(third.headers.authorization).replace(/^bearer /, ""), publicKey)).toMatchObject({ kid: "ZZZ999YYYX" });
+    sender.close();
   });
 
   it("reports a gone device token and refreshes an expired provider token", async () => {
