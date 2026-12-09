@@ -12,3 +12,6 @@ You turn an assignment into a task contract. Read the assignment and return JSON
   `file:C:/path/report.xlsx`. Empty when the task only reads or advises.
 
 Do not invent requirements the assignment does not imply. Language of free text: {{language}}.
+
+What is known about the user and their work (use it only to name resources and conditions precisely):
+{{memory}}

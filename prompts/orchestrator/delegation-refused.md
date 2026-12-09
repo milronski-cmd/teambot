@@ -1,4 +1,4 @@
 Your delegation was refused by the platform:
 {{errors}}
 
-Change your plan accordingly and give your result again.
+Change your plan accordingly and report again with `task_report`.

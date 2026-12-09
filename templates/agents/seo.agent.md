@@ -7,7 +7,7 @@ language: nl
 autonomy: 1
 skills: []
 access:
-  tools: ["*"]
+  tools: ["*", "!task_create"]
   pc: none
   mayContact:
     agents: ["chief-of-staff"]
