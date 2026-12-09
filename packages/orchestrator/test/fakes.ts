@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,6 +25,7 @@ import {
   type Usage,
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
+import { afterAll } from "vitest";
 
 export class WaitSignal extends Error {
   readonly on: string;
@@ -335,8 +336,16 @@ export function createFakeModels(answer: (req: GenerateRequest) => unknown) {
   return models;
 }
 
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** A temp dir that is removed after the tests of the file that imports this module (each test file gets its own). */
 export function tempHome(): string {
-  return mkdtempSync(join(tmpdir(), "tb5-orch-"));
+  const dir = mkdtempSync(join(tmpdir(), "tb5-orch-"));
+  made.push(dir);
+  return dir;
 }
 
 export function newDb() {
