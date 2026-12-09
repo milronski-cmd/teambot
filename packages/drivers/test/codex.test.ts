@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
-import { codexMcpConfig, codexWindows, createCodexDriver } from "../src/codex.ts";
-import type { ManagedDriver } from "../src/types.ts";
-import { alive, nodeLaunch, readLog, request, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
+import { codexMcpConfig, codexWindows, createCodexDriver, supportsMcpStartup } from "../src/codex.ts";
+import { teamBotMount } from "../src/shared.ts";
+import type { ExternalAgentDriver } from "../src/types.ts";
+import { alive, nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
-const drivers: ManagedDriver[] = [];
+const drivers: ExternalAgentDriver[] = [];
 afterEach(async () => {
   await Promise.all(drivers.splice(0).map((d) => d.close()));
 });
@@ -67,6 +68,75 @@ describe("codex driver", () => {
     await driver.run(r.req);
     expect(readLog(log).find((e) => e.kind === "approval")!.answer).toEqual({ decision: "decline" });
     expect(r.events.find((e) => e.type === "tool-result")).toMatchObject({ isError: true });
+  });
+
+  it("routes a request for extra sandbox permissions to onPermission", async () => {
+    const { driver, log } = make();
+    const ok = request({ input: "[perms]" });
+    await driver.run(ok.req);
+    expect(ok.permissions).toEqual([{
+      toolId: "codex:permissions",
+      input: { permissions: { network: { enabled: true } }, reason: "needs network" },
+      description: 'Requested permissions: {"network":{"enabled":true}}\nneeds network',
+    }]);
+    await driver.run(request({ input: "[perms]", onPermission: async () => false }).req);
+    expect(readLog(log).filter((e) => e.kind === "approval").map((e) => e.answer)).toEqual([
+      { permissions: { network: { enabled: true } }, scope: "turn" },
+      { permissions: {}, scope: "turn" },
+    ]);
+  });
+
+  it("pre-approves TeamBot's MCP tools without asking", async () => {
+    const { driver, log } = make();
+    const r = request({ input: "[mcpask]" });
+    await driver.run(r.req);
+    expect(r.permissions).toHaveLength(0);
+    expect(readLog(log).find((e) => e.kind === "approval")!.answer).toEqual({ action: "accept", content: {} });
+  });
+
+  it("waits for TeamBot's MCP server to start before sending the turn", async () => {
+    const { driver, log } = make({ FAKE_MCP_SLOW: "300" });
+    expect((await driver.run(request().req)).finish).toBe("stop");
+    const entries = readLog(log);
+    const ready = entries.findIndex((e) => e.kind === "mcp-startup" && e.name === "teambot" && e.status === "ready");
+    const turn = entries.findIndex((e) => e.kind === "in" && e.msg.method === "turn/start");
+    expect(ready).toBeGreaterThanOrEqual(0);
+    expect(ready).toBeLessThan(turn);
+  });
+
+  it("warns and still runs when TeamBot's MCP server fails to start", async () => {
+    const bus = new EventLog(Db.memory());
+    const { driver } = make({ FAKE_MCP_FAIL: "teambot" }, { bus });
+    expect((await driver.run(request().req)).finish).toBe("stop");
+    expect(bus.since(0).some((e) => e.type === "system" && e.data.message.includes("spawn ENOENT"))).toBe(true);
+  });
+
+  it("does not wait longer than mcpStartupTimeoutMs for an MCP server that never reports", async () => {
+    const { driver } = make({ FAKE_MCP_SLOW: "5000" }, { codex: { mcpStartupTimeoutMs: 200 } });
+    const started = Date.now();
+    expect((await driver.run(request().req)).finish).toBe("stop");
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it("counts usage reported before the turn/start response", async () => {
+    const { driver } = make({ FAKE_USAGE_EARLY: "1" });
+    const r = request();
+    const res = await driver.run(r.req);
+    expect(res.usage).toEqual({ inputTokens: 160, outputTokens: 30, cachedInputTokens: 100, costUsd: 0 });
+    expect(r.usageSum()).toEqual(res.usage);
+  });
+
+  it("delivers changed instructions again when turn/start was refused", async () => {
+    const { driver, log } = make();
+    const first = await driver.run(request().req);
+    const changed = { resumeSessionId: first.sessionId!, system: "Changed instructions" };
+    expect((await driver.run(request({ ...changed, input: "[reject]" }).req)).finish).toBe("error");
+    await driver.run(request(changed).req);
+    const texts = inbound(log, "turn/start").map((p) => p.input[0].text as string);
+    expect(texts[1]).toContain("<updated-instructions>");
+    expect(texts[2]).toContain("<updated-instructions>");
+    await driver.run(request(changed).req);
+    expect(inbound(log, "turn/start")[3].input[0].text).toBe("hello");
   });
 
   it("maps MCP tool calls and plans", async () => {
@@ -180,10 +250,17 @@ describe("codex driver", () => {
     expect(await make({ FAKE_LOGGED_IN: "0" }).driver.available()).toMatchObject({ ok: true, loggedIn: false });
   });
 
-  it("builds config for http servers and parses windows", () => {
-    const { config } = codexMcpConfig([{ id: "remote.tools", label: "r", enabled: true, transport: { kind: "http", url: "http://127.0.0.1:9/mcp", headers: { Authorization: "Bearer t" } } }, { ...teambotMcp, id: "off", enabled: false }], false);
-    expect(config).toEqual({ "mcp_servers.remote_tools.url": "http://127.0.0.1:9/mcp", "mcp_servers.remote_tools.http_headers": { Authorization: "Bearer t" } });
+  it("builds config for TeamBot's server alone and parses windows", () => {
+    expect(codexMcpConfig(teamBotMount([teambotHttp, teambotMcp], { http: true }))).toEqual({
+      "mcp_servers.teambot.url": "http://127.0.0.1:4849/mcp",
+      "mcp_servers.teambot.http_headers": { authorization: "Bearer tok-123" },
+      "mcp_servers.teambot.default_tools_approval_mode": "approve",
+    });
+    expect(codexMcpConfig(teamBotMount([{ ...teambotMcp, id: "other" }], { http: true }))).toEqual({});
     expect(codexWindows({ primary: { usedPercent: 150, windowDurationMins: 60 } })).toEqual([{ name: "60m", usedFraction: 1 }]);
     expect(codexWindows(null)).toEqual([]);
+    expect(supportsMcpStartup("codex_cli_rs/0.116.2 (Windows 11)")).toBe(false);
+    expect(supportsMcpStartup("codex_cli_rs/0.117.0")).toBe(true);
+    expect(supportsMcpStartup(undefined)).toBe(true);
   });
 });

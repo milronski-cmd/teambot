@@ -1,37 +1,23 @@
-import type { DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
+import type { Clock, DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { Env, Launch } from "./proc.ts";
 
 export type UsageWindow = ProviderStatus["usageWindows"][number];
 export type DriverRunResult = Awaited<ReturnType<ExternalAgentDriver["run"]>>;
-export type { DriverRunRequest, McpServerConfig, Usage };
-
-// CONTRACT-PROPOSAL: add `context?: string[]` to DriverRunRequest. Per-turn context (memory recall, task contract,
-// current date) changes every turn; mixed into `system` it breaks the CLI's prompt cache on every turn (OpenMausBot
-// #5295/#7540). Drivers put it in the user message, after the stable system prompt and tools.
-export interface DriverRunRequestWithContext extends DriverRunRequest {
-  context?: string[];
-  // CONTRACT-PROPOSAL: add `onSession?(sessionId)` to DriverRunRequest. steer(sessionId) needs the id while the turn
-  // runs, but run() only returns it at the end; drivers call this as soon as the CLI confirms its session.
-  onSession?: (sessionId: string) => void;
-}
-
-// CONTRACT-PROPOSAL: add `close(): Promise<void>` to ExternalAgentDriver so the composition root can stop warm CLI
-// processes (kept alive between turns for the prompt cache) on shutdown.
-export interface ManagedDriver extends ExternalAgentDriver {
-  close(): Promise<void>;
-}
+export type { DriverRunRequest, ExternalAgentDriver, McpServerConfig, Usage };
 
 /** Shared by every driver factory. All optional. */
 export interface CommonDeps {
-  /** Persists each CLI session's stable prefix and the last usage windows. Without it they live in memory. */
+  /** Persists each CLI session's stable prefix, cost snapshots and the last usage windows. Without it they live in memory. */
   db?: Db;
-  /** Receives "system" warnings (an MCP server a CLI could not start, a CLI that exited unexpectedly). */
+  /** Receives "system" warnings (an MCP server a CLI could not start, a session that could not be resumed). */
   bus?: EventBus;
   /** Base environment for the CLIs (default process.env). Provider API keys are removed unless kept on purpose. */
   env?: Env;
-  /** Folder with the driver prompts (default: <repo>/prompts/drivers). */
+  /** Folder with the driver prompts (default: <repo>/prompts/drivers; packaged builds pass <resources>/prompts/drivers). */
   promptsDir?: string;
+  /** Clock for stored and compared times (session pruning, usage-window cache). Default systemClock. */
+  now?: Clock;
 }
 
 interface CliOptions {
@@ -43,9 +29,9 @@ interface CliOptions {
   env?: Record<string, string>;
   /** Extra arguments after the driver's own. */
   extraArgs?: string[];
-  /** Pre-approve the tools of the MCP servers in the run request: they are TeamBot's tools, already checked by the
-   * ToolGate, so asking again in the CLI would ask the user twice. Default true. */
-  trustMcpServers?: boolean;
+  /** Mount TeamBot's MCP server over HTTP when the request has an HTTP entry. Default true; false uses the stdio entry.
+   * ACP agents get HTTP only when they also advertise HTTP MCP in `initialize`. */
+  mcpHttp?: boolean;
   /** How long a stop waits for the CLI to end its turn before the process tree is killed. Default 5000. */
   stopGraceMs?: number;
 }
@@ -61,7 +47,7 @@ export interface ClaudeCodeOptions extends CliOptions {
   keepAliveMs?: number;
   /** At most this many idle warm processes; the longest idle is closed first. Default 4. */
   maxWarmProcesses?: number;
-  /** After a result with an unanswered steer, how long a silent CLI is given to start the steer's turn. Default 2000. */
+  /** After a result while a steer is outstanding, how long a silent CLI is given to start the steer's turn. Default 2000. */
   steerSettleMs?: number;
 }
 
@@ -73,6 +59,8 @@ export interface CodexOptions extends CliOptions {
   useApiKey?: boolean;
   /** How long usageWindows() reuses a rate-limit reading. Default 60000. */
   usageCacheMs?: number;
+  /** Longest wait for TeamBot's MCP server to finish starting before the first turn is sent. Default 30000. */
+  mcpStartupTimeoutMs?: number;
 }
 
 export interface AcpAgentConfig extends CliOptions {

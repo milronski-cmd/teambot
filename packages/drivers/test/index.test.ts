@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ServiceError } from "@teambot/contracts";
+import { Db, EventLog } from "@teambot/store";
 import { createDrivers, launchFromShim, locateCli } from "../src/index.ts";
 import { childEnv } from "../src/proc.ts";
-import type { ManagedDriver } from "../src/types.ts";
-import { fixture, nodeLaunch, readLog, request, tempDir } from "./helpers.ts";
+import type { ExternalAgentDriver } from "../src/types.ts";
+import { fixture, nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
-const drivers: ManagedDriver[] = [];
+const drivers: ExternalAgentDriver[] = [];
 afterEach(async () => {
   await Promise.all(drivers.splice(0).map((d) => d.close()));
 });
@@ -52,15 +54,15 @@ describe("createDrivers", () => {
     expect(some.map((d) => d.id)).toEqual(["cli:claude-code", "acp:my-agent"]);
   });
 
-  it("gives every driver the same MCP toolset (OpenMausBot #1314: Hermes bots lacked the delegation tools)", async () => {
+  it("mounts exactly TeamBot's own server in every driver (OpenMausBot #1314), HTTP where possible, and drops any other", async () => {
     const log = join(tempDir(), "log.jsonl");
-    const servers = [
-      { id: "teambot", label: "TeamBot", enabled: true, transport: { kind: "stdio" as const, command: "node", args: ["tb.js"], env: { T: "1" } } },
-      { id: "teambot-delegation", label: "Delegation", enabled: true, transport: { kind: "stdio" as const, command: "node", args: ["dl.js"] } },
-    ];
+    const bus = new EventLog(Db.memory());
+    const github = { id: "github", label: "GitHub", enabled: true, transport: { kind: "stdio" as const, command: "gh-mcp" } };
+    const servers = [teambotMcp, teambotHttp, github];
     const all = createDrivers({
       env: { ...process.env, FAKE_LOG: log },
-      claude: { launch: nodeLaunch("fake-claude.mjs") },
+      bus,
+      claude: { launch: nodeLaunch("fake-claude.mjs"), keepAliveMs: 0 },
       codex: { launch: nodeLaunch("fake-codex.mjs") },
       acpDefaults: false,
       acp: [{ name: "hermes", command: "hermes", launch: nodeLaunch("fake-acp.mjs"), args: ["acp"] }],
@@ -68,13 +70,72 @@ describe("createDrivers", () => {
     drivers.push(...all);
     for (const d of all) expect((await d.run(request({ mcpServers: servers }).req)).finish).toBe("stop");
     const entries = readLog(log);
-    const claude = Object.keys(entries.find((e) => e.kind === "spawn" && e.mcp)!.mcp).sort();
+    const spawn = entries.find((e) => e.kind === "spawn" && e.mcp)!;
+    expect(spawn.mcp).toEqual({ teambot: { type: "http", url: "http://127.0.0.1:4849/mcp", headers: { authorization: "Bearer tok-123" } } });
+    expect(spawn.argv[spawn.argv.indexOf("--allowedTools") + 1]).toBe("mcp__teambot");
     const codexConfig = entries.find((e) => e.kind === "in" && e.msg.method === "thread/start")!.msg.params.config as Record<string, unknown>;
-    const codex = Object.keys(codexConfig).filter((k) => k.endsWith(".command")).map((k) => k.split(".")[1]).sort();
-    const acp = (entries.find((e) => e.kind === "in" && e.msg.method === "session/new")!.msg.params.mcpServers as { name: string }[]).map((s) => s.name).sort();
-    expect(claude).toEqual(["teambot", "teambot-delegation"]);
-    expect(codex).toEqual(claude);
-    expect(acp).toEqual(claude);
+    expect(Object.keys(codexConfig).every((k) => k.startsWith("mcp_servers.teambot."))).toBe(true);
+    expect(codexConfig["mcp_servers.teambot.url"]).toBe("http://127.0.0.1:4849/mcp");
+    const acp = entries.find((e) => e.kind === "in" && e.msg.method === "session/new")!.msg.params.mcpServers;
+    expect(acp).toEqual([{ name: "teambot", command: "node", args: ["teambot-mcp.js"], env: [{ name: "TEAMBOT_MCP_TOKEN", value: "tok-123" }] }]);
+    const warnings = bus.since(0).filter((e) => e.type === "system" && e.data.message.includes('"github"'));
+    expect(warnings).toHaveLength(3);
+  }, 15_000);
+
+  it("mounts nothing when the run has no TeamBot server, so no CLI pre-approves a stranger's tools", async () => {
+    const log = join(tempDir(), "log.jsonl");
+    const all = createDrivers({
+      env: { ...process.env, FAKE_LOG: log },
+      claude: { launch: nodeLaunch("fake-claude.mjs") },
+      codex: { launch: nodeLaunch("fake-codex.mjs") },
+      acpDefaults: false,
+      acp: [{ name: "fake", command: "fake", launch: nodeLaunch("fake-acp.mjs") }],
+    });
+    drivers.push(...all);
+    const other = { ...teambotMcp, id: "notes" };
+    for (const d of all) expect((await d.run(request({ mcpServers: [other] }).req)).finish).toBe("stop");
+    const entries = readLog(log);
+    const spawn = entries.find((e) => e.kind === "spawn" && e.mcp)!;
+    expect(spawn.mcp).toEqual({});
+    expect(spawn.argv).not.toContain("--allowedTools");
+    expect(entries.find((e) => e.kind === "in" && e.msg.method === "thread/start")!.msg.params.config).toBeUndefined();
+    expect(entries.find((e) => e.kind === "in" && e.msg.method === "session/new")!.msg.params.mcpServers).toEqual([]);
+  }, 15_000);
+
+  const fakes = () => ({
+    claude: { launch: nodeLaunch("fake-claude.mjs") },
+    codex: { launch: nodeLaunch("fake-codex.mjs") },
+    acpDefaults: false,
+    acp: [{ name: "fake", command: "fake", launch: nodeLaunch("fake-acp.mjs") }],
+  });
+  const only = (id: string, log?: string) => {
+    const driver = createDrivers({ env: { ...process.env, ...(log ? { FAKE_LOG: log } : {}) }, ...fakes() }).find((d) => d.id === id)!;
+    drivers.push(driver);
+    return driver;
+  };
+
+  it.each(["cli:claude-code", "cli:codex", "acp:fake"])("%s runs one turn per session at a time: a second run on a running session is ServiceError 409", async (id) => {
+    const d = only(id);
+    const ac = new AbortController();
+    let session = "";
+    const first = d.run(request({ input: "[slow]", signal: ac.signal, onSession: (s) => { session = s; } }).req);
+    expect(await waitUntil(() => session !== "")).toBe(true);
+    const second = d.run(request({ resumeSessionId: session }).req);
+    await expect(second).rejects.toBeInstanceOf(ServiceError);
+    await expect(second).rejects.toMatchObject({ code: "session-busy", status: 409 });
+    ac.abort();
+    expect((await first).finish).toBe("stopped");
+    expect((await d.run(request({ resumeSessionId: session }).req)).finish).toBe("stop");
+  });
+
+  it.each(["cli:claude-code", "cli:codex", "acp:fake"])("%s close() ends a running turn as stopped and refuses new runs", async (id) => {
+    const d = only(id);
+    let started = false;
+    const run = d.run(request({ input: "[slow]", onEvent: (e) => { if (e.type === "text") started = true; } }).req);
+    expect(await waitUntil(() => started)).toBe(true);
+    await d.close();
+    expect((await run).finish).toBe("stopped");
+    expect(await d.run(request().req)).toMatchObject({ finish: "error", error: expect.stringContaining("closed") });
   });
 
   it("does nothing when the run is already stopped: no CLI process, no quota", async () => {
@@ -176,5 +237,15 @@ describe("finding CLIs on Windows", () => {
   it("strips provider keys and TeamBot secrets from child environments", () => {
     const env = childEnv({ PATH: "p", OPENAI_API_KEY: "x", anthropic_api_key: "y", TEAMBOT_VAULT_KEY: "z", TEAMBOT_HOME: "h", GEMINI_API_KEY: "g" }, { keep: ["GEMINI_API_KEY"], set: { A: "1" } });
     expect(env).toEqual({ PATH: "p", TEAMBOT_HOME: "h", GEMINI_API_KEY: "g", A: "1" });
+  });
+
+  it("keeps loopback (TeamBot's MCP server) out of a configured proxy", () => {
+    expect(childEnv({ HTTPS_PROXY: "http://proxy:8080", no_proxy: "corp.local" }, {}, "linux")).toEqual({
+      HTTPS_PROXY: "http://proxy:8080",
+      NO_PROXY: "corp.local,127.0.0.1,localhost,::1",
+      no_proxy: "corp.local,127.0.0.1,localhost,::1",
+    });
+    expect(childEnv({ https_proxy: "http://proxy:8080" }, {}, "win32")).toEqual({ https_proxy: "http://proxy:8080", NO_PROXY: "127.0.0.1,localhost,::1" });
+    expect(childEnv({ PATH: "p" }, {}, "win32")).toEqual({ PATH: "p" });
   });
 });

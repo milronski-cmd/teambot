@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AgentDefinition, nowIso, type DriverEvent, type McpServerConfig } from "@teambot/contracts";
-import type { DriverRunRequestWithContext } from "../src/types.ts";
+import type { DriverRunRequest } from "../src/types.ts";
 
 export const fixture = (name: string): string => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -35,10 +35,18 @@ export const teambotMcp: McpServerConfig = {
   enabled: true,
 };
 
-export function request(over: Partial<DriverRunRequestWithContext> = {}) {
+/** The same server as an HTTP entry, as McpHub.issueRunAccess returns it next to the stdio one. */
+export const teambotHttp: McpServerConfig = {
+  id: "teambot",
+  label: "TeamBot",
+  transport: { kind: "http", url: "http://127.0.0.1:4849/mcp", headers: { authorization: "Bearer tok-123" } },
+  enabled: true,
+};
+
+export function request(over: Partial<DriverRunRequest> = {}) {
   const events: DriverEvent[] = [];
   const permissions: { toolId: string; input: Record<string, unknown>; description: string }[] = [];
-  const req: DriverRunRequestWithContext = {
+  const req: DriverRunRequest = {
     agent,
     input: "hello",
     system: "You are a careful tester.",

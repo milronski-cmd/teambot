@@ -1,5 +1,6 @@
 // Fake `codex app-server` speaking JSON-RPC over stdio, for tests. Never calls a model.
-// Scenario keywords in the turn input: [tool] [edit] [mcp] [plan] [limit] [slow] [steer] [crash]
+// Scenario keywords in the turn input: [tool] [edit] [mcp] [mcpask] [perms] [plan] [limit] [slow] [steer] [crash] [reject]
+// Like codex-cli >= 0.117 it reports each configured MCP server's startup after its reply to thread/start and thread/resume.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -34,6 +35,17 @@ const request = (method, params) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function reportMcpStartup(config) {
+  const names = [...new Set(Object.keys(config ?? {}).map((k) => /^mcp_servers\.([^.]+)\./.exec(k)?.[1]).filter(Boolean))];
+  for (const name of names) notify("mcpServer/startupStatus/updated", { name, status: "starting" });
+  await sleep(Number(process.env.FAKE_MCP_SLOW ?? 0));
+  for (const name of names) {
+    const failed = process.env.FAKE_MCP_FAIL === name;
+    log({ kind: "mcp-startup", name, status: failed ? "failed" : "ready" });
+    notify("mcpServer/startupStatus/updated", { name, status: failed ? "failed" : "ready", ...(failed ? { error: "spawn ENOENT" } : {}) });
+  }
+}
+
 async function runTurn(threadId, turnId, text) {
   const base = { threadId, turnId };
   notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
@@ -60,6 +72,17 @@ async function runTurn(threadId, turnId, text) {
     const answer = await request("item/fileChange/requestApproval", { ...base, itemId: "fc1", reason: "write a.txt" });
     log({ kind: "approval", answer });
     notify("item/completed", { ...base, item: { ...item, status: answer.decision === "accept" ? "completed" : "declined" } });
+  }
+  if (text.includes("[perms]")) {
+    const answer = await request("item/permissions/requestApproval", { ...base, itemId: "p1", reason: "needs network", permissions: { network: { enabled: true }, fileSystem: null } });
+    log({ kind: "approval", answer });
+  }
+  if (text.includes("[mcpask]")) {
+    const answer = await request("mcpServer/elicitation/request", {
+      ...base, serverName: "teambot", message: 'Allow the teambot MCP server to run tool "memory_search"?',
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_params: { query: "x" } },
+    });
+    log({ kind: "approval", answer });
   }
   if (text.includes("[mcp]")) {
     const item = { type: "mcpToolCall", id: "mcp1", server: "teambot", tool: "memory_search", arguments: { query: "x" }, status: "inProgress" };
@@ -115,15 +138,23 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       threads.add(id);
       // Usage the process carried in before this turn must not count.
       notify("thread/tokenUsage/updated", { threadId: id, tokenUsage: { total, last: total } });
-      return reply({ thread: { id }, model: msg.params.model ?? "gpt-fake" });
+      reply({ thread: { id }, model: msg.params.model ?? "gpt-fake" });
+      return reportMcpStartup(msg.params.config);
     }
     case "thread/resume":
-      if (!threads.has(msg.params.threadId)) return fail(-32600, `thread not found: ${msg.params.threadId}`);
-      return reply({ thread: { id: msg.params.threadId } });
+      if (!threads.has(msg.params.threadId) && !String(msg.params.threadId).startsWith("thread-")) return fail(-32600, `thread not found: ${msg.params.threadId}`);
+      reply({ thread: { id: msg.params.threadId } });
+      return reportMcpStartup(msg.params.config);
     case "turn/start": {
       const turnId = `turn-${++turnSeq}`;
+      const input = msg.params.input.map((i) => i.text ?? "").join("");
+      if (input.includes("[reject]")) return fail(-32600, "input rejected");
+      if (process.env.FAKE_USAGE_EARLY === "1") {
+        total = { ...total, inputTokens: total.inputTokens + 40 };
+        notify("thread/tokenUsage/updated", { threadId: msg.params.threadId, turnId, tokenUsage: { total, last: { inputTokens: 40, outputTokens: 0, cachedInputTokens: 0 } } });
+      }
       reply({ turn: { id: turnId, status: "inProgress", items: [] } });
-      void runTurn(msg.params.threadId, turnId, msg.params.input.map((i) => i.text ?? "").join(""));
+      void runTurn(msg.params.threadId, turnId, input);
       return;
     }
     case "turn/interrupt":

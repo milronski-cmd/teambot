@@ -1,6 +1,7 @@
 // Fake `claude` CLI speaking the stream-json protocol, for tests. Never calls a model.
-// Scenario keywords in the user message: [tool] [mcp] [todo] [limit] [slow] [steer] [crash] [ask]
-import { appendFileSync, readFileSync } from "node:fs";
+// Scenario keywords in the user message: [tool] [mcp] [todo] [limit] [slow] [steer] [crash] [ask] [subagent] [reject]
+// total_cost_usd is the process's running total; with --resume it restores the session's last total (as the CLI does).
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const argv = process.argv.slice(2);
@@ -24,6 +25,10 @@ const sessionId = flag("--resume") ?? flag("--session-id") ?? "fake-session";
 const mcpFile = flag("--mcp-config");
 const mcp = mcpFile ? JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers : {};
 log({ kind: "spawn", pid: process.pid, argv, mcp, env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null, SECRET: process.env.SECRET ?? null } });
+
+const costFile = process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.cost.json` : undefined;
+const costs = costFile && existsSync(costFile) ? JSON.parse(readFileSync(costFile, "utf8")) : {};
+const cost = (flag("--resume") && costs[sessionId]) || { total: 0, model: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } };
 
 let initSent = false;
 let pendingPermission = null;
@@ -56,7 +61,20 @@ function toolUse(name, input) {
 }
 
 function result(extra = {}) {
-  out({ type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.01, usage, ...base(), ...extra });
+  cost.total = Math.round((cost.total + 0.01) * 1e6) / 1e6;
+  cost.model.inputTokens += usage.input_tokens;
+  cost.model.outputTokens += usage.output_tokens;
+  cost.model.cacheReadInputTokens += usage.cache_read_input_tokens;
+  cost.model.cacheCreationInputTokens += usage.cache_creation_input_tokens;
+  if (costFile) {
+    const all = existsSync(costFile) ? JSON.parse(readFileSync(costFile, "utf8")) : {};
+    all[sessionId] = cost;
+    writeFileSync(costFile, JSON.stringify(all));
+  }
+  out({
+    type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: cost.total,
+    modelUsage: { "claude-fake": { ...cost.model, costUSD: cost.total } }, usage, ...base(), ...extra,
+  });
 }
 
 function askPermission(tool_name, input, tool_use_id) {
@@ -66,6 +84,10 @@ function askPermission(tool_name, input, tool_use_id) {
 }
 
 async function turn(text) {
+  if (text.includes("[reject]")) {
+    out({ type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 500 overloaded", usage: { input_tokens: 0, output_tokens: 0 }, ...base() });
+    return;
+  }
   if (!initSent) {
     initSent = true;
     out({
@@ -99,8 +121,19 @@ async function turn(text) {
   }
   if (text.includes("[mcp]")) {
     const id = toolUse("mcp__teambot__memory_search", { query: "x" });
+    if (process.env.FAKE_ASK_MCP === "1") log({ kind: "permission", tool: "mcp__teambot__memory_search", answer: await askPermission("mcp__teambot__memory_search", { query: "x" }, id) });
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: "found" }] }] }, ...base() });
     assistantText("searched");
+    result();
+    return;
+  }
+  if (text.includes("[subagent]")) {
+    const task = toolUse("Task", { description: "look around", prompt: "list files" });
+    const sub = { session_id: sessionId, parent_tool_use_id: task };
+    out({ type: "assistant", message: { id: "msg_sub1", role: "assistant", content: [{ type: "text", text: "SUBAGENT TEXT" }, { type: "tool_use", id: "toolu_sub1", name: "Bash", input: { command: "ls" } }], usage: { input_tokens: 7, output_tokens: 3 } }, ...sub });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_sub1", content: "a.txt" }] }, ...sub });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: task, content: "found a.txt" }] }, ...base() });
+    assistantText("done");
     result();
     return;
   }
@@ -124,6 +157,15 @@ async function turn(text) {
     out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "first " } }, ...base() });
     const steer = await Promise.race([new Promise((r) => { steerWaiter = r; }), sleep(3000).then(() => null)]);
     steerWaiter = null;
+    if (steer && process.env.FAKE_STEER_MODE === "echo-first") {
+      out({ type: "user", message: steer.message, isReplay: true, uuid: steer.uuid, ...base() });
+      assistantText("first done", false);
+      result();
+      await sleep(50);
+      assistantText(`after steer: ${steer.message.content[0].text}`);
+      result();
+      return;
+    }
     if (steer && process.env.FAKE_STEER_MODE === "next-turn") {
       assistantText("first done", false);
       result();
@@ -152,8 +194,9 @@ async function pump() {
   busy = true;
   while (queue.length) {
     const msg = queue.shift();
-    out({ type: "user", message: msg.message, isReplay: true, uuid: msg.uuid, ...base() });
-    await turn(msg.message.content.map((c) => c.text ?? "").join(""));
+    const text = msg.message.content.map((c) => c.text ?? "").join("");
+    if (!text.includes("[reject]")) out({ type: "user", message: msg.message, isReplay: true, uuid: msg.uuid, ...base() });
+    await turn(text);
   }
   busy = false;
 }

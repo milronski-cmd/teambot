@@ -2,15 +2,15 @@ import { acpDriver, KNOWN_ACP_AGENTS } from "./acp.ts";
 import { claudeDriver } from "./claude.ts";
 import { codexDriver } from "./codex.ts";
 import { makeShared } from "./shared.ts";
-import type { AcpAgentConfig, DriversDeps, ManagedDriver } from "./types.ts";
+import type { AcpAgentConfig, DriversDeps, ExternalAgentDriver } from "./types.ts";
 
 /**
  * All external agent drivers: Claude Code ("cli:claude-code"), Codex ("cli:codex") and the ACP agents ("acp:<name>").
  * Every driver is returned whether or not its CLI is installed; available() says which ones can run.
  */
-export function createDrivers(deps: DriversDeps = {}): ManagedDriver[] {
+export function createDrivers(deps: DriversDeps = {}): ExternalAgentDriver[] {
   const shared = makeShared(deps);
-  const out: ManagedDriver[] = [];
+  const out: ExternalAgentDriver[] = [];
   if (deps.claude !== false) out.push(claudeDriver(shared, deps.claude ?? {}));
   if (deps.codex !== false) out.push(codexDriver(shared, deps.codex ?? {}));
   const agents = new Map<string, AcpAgentConfig>();
@@ -24,6 +24,4 @@ export { createClaudeCodeDriver, claudeToolId, CLAUDE_DRIVER_ID, type ClaudeDriv
 export { createCodexDriver, codexWindows, CODEX_DRIVER_ID, type CodexDriverDeps } from "./codex.ts";
 export { createAcpDriver, KNOWN_ACP_AGENTS, type AcpDriverDeps } from "./acp.ts";
 export { locateCli, launchFromShim, type Launch } from "./proc.ts";
-export type {
-  AcpAgentConfig, ClaudeCodeOptions, CodexOptions, CommonDeps, DriverRunRequestWithContext, DriversDeps, ManagedDriver, UsageWindow,
-} from "./types.ts";
+export type { AcpAgentConfig, ClaudeCodeOptions, CodexOptions, CommonDeps, DriversDeps, UsageWindow } from "./types.ts";
