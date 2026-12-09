@@ -4,12 +4,15 @@
 // sample site of a fictitious heat-pump lead-gen company in a temp folder, and drives the chief of staff through the
 // HTTP API. Nothing real is touched: the site, the Search Console export and the publish tool are local fixtures.
 //
-//   node apps/server/test/e2e/praktijk/praktijktest.ts --out <dir> [--model haiku] [--max-turns 30] [--max-side 25]
+//   node apps/server/test/e2e/praktijk/praktijktest.ts --out <dir> [--model haiku] [--max-turns 30] [--max-side 25] [--keep-home]
+//
+// The temp home and sample site are removed when the script ends (--keep-home keeps them for inspection); without
+// --out the results stay in <temp>/tb5-praktijk-*/out.
 //
 // Agent turns run on "cli:claude-code/<model>". Routing names only act and plan, as a subscription-only setup does: the
 // side roles run through the same CLI's one-shot generate (cheap on its small model, critic on act's model), counted
 // and capped here. --dry stops after the setup checks without any model call. Approvals follow the rules in decide().
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +30,7 @@ import { bootEngine, collectEvents, guardNetwork, type Engine, type FixtureTool 
 const { values } = parseArgs({
   options: {
     out: { type: "string" }, model: { type: "string" }, "max-turns": { type: "string" }, "max-side": { type: "string" },
-    dry: { type: "boolean" }, "side-check": { type: "boolean" },
+    dry: { type: "boolean" }, "side-check": { type: "boolean" }, "keep-home": { type: "boolean" },
   },
 });
 const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -40,6 +43,17 @@ const MAX_TURNS = Number(values["max-turns"] ?? 30);
 const MAX_SIDE = Number(values["max-side"] ?? 25);
 mkdirSync(HOME, { recursive: true });
 mkdirSync(OUT, { recursive: true });
+const KEEP_HOME = values["keep-home"] === true;
+process.on("exit", () => {
+  if (KEEP_HOME) return;
+  const outInRoot = resolve(OUT).startsWith(resolve(ROOT));
+  try {
+    if (outInRoot) for (const dir of [HOME, SITE_DIR]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    else rmSync(ROOT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (err) {
+    console.error(`could not remove the temp home ${ROOT}: ${String(err)}`);
+  }
+});
 process.env.TEAMBOT_HOME = HOME;
 
 const t0 = Date.now();
@@ -596,5 +610,5 @@ cpSync(SITE_DIR, join(OUT, "site-after"), { recursive: true });
 writeFileSync(join(OUT, "engine-logs.txt"), e.logs.join("\n"));
 save("summary.json", summary);
 log(`done in ${summary.totalSeconds as number} s; cli turns ${counts.cliTurns} (~${counts.cliApiMessages} API messages), side calls ${sideCalls.length}; out: ${OUT}`);
-log(`home kept for inspection: ${HOME} (files: ${readdirSync(HOME).join(", ")})`);
+log(KEEP_HOME ? `home kept for inspection: ${HOME} (files: ${readdirSync(HOME).join(", ")})` : "temp home and sample site are removed at exit (--keep-home keeps them)");
 process.exit(0);
