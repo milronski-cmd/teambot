@@ -15,7 +15,7 @@ import {
 } from "@teambot/contracts";
 import { paths } from "@teambot/store";
 import { budgetAllows, escalate, noReport } from "./native.ts";
-import { historyAsContext, type PreparedPrompt } from "./prepare.ts";
+import { historyAsContext, threadNews, type PreparedPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
 import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
 import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage, withTimeout } from "./util.ts";
@@ -84,7 +84,7 @@ export async function externalLoop(
   const access = await runAccess(ctx, st, driver);
   try {
     let input = st.input;
-    const history = resume ? undefined : historyAsContext(st.history, prompts);
+    const history = resume ? threadNews(ctx, st, prompts) : historyAsContext(st.history, prompts);
     let context: string[] | undefined = [...(history ? [history] : []), ...prompt.volatile];
     let nudged = false;
 

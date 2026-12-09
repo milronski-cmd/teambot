@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { newId, nowIso, type Approval, type ApprovalService, type BudgetService, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type ProviderStatus, type Usage } from "@teambot/contracts";
+import { newId, nowIso, type Approval, type ApprovalService, type BudgetService, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type Message, type ProviderStatus, type Usage } from "@teambot/contracts";
 import { cliToolAction } from "../src/index.ts";
 import { deferred, harness, makeAgent, makeTask, say, ScriptedModel, type Harness } from "./fakes.ts";
 
@@ -149,6 +149,27 @@ describe("external agent CLIs", () => {
     await started.done;
     expect(driver.steered).toEqual([["sess_new", "Focus on the prices page"]]);
     expect(driver.requests).toHaveLength(1);
+  });
+
+  it("tells a resumed thread session what was posted since its last reply, such as a task result", async () => {
+    const msgs: Message[] = [];
+    const post = (role: Message["role"], text: string, extra: Partial<Message> = {}): Message => ({ id: newId("msg"), threadId: "thr_1", role, text, cards: [], at: nowIso(), ...extra });
+    const driver = new FakeDriver(async (_req, turn) => ({ sessionId: `sess_${turn}`, finish: "stop" }));
+    const h = harness([], { drivers: [driver], threads: { messages: () => msgs } as never, workdirFor: () => workdir() });
+    const agent = cliAgent();
+    msgs.push(post("user", "Fix the ISDE page"));
+    const first = await h.runtime.run({ agent, input: "Fix the ISDE page", threadId: "thr_1" });
+    msgs.push(post("agent", "I started a task for the SEO specialist; it is running.", { agentId: agent.id, runId: first.id }));
+    msgs.push(post("agent", "Stuck: web-fetch was refused.", { agentId: "agt_spec", cards: [{ type: "task-result", data: { taskId: "tsk_1", outcome: "failed" } }] }));
+    msgs.push(post("user", "Is the SEO task done?"));
+    await h.runtime.run({ agent, input: "Is the SEO task done?", threadId: "thr_1" });
+    expect(driver.requests[1]?.resumeSessionId).toBe("sess_0");
+    const context = driver.requests[1]?.context?.join("\n") ?? "";
+    expect(context).toContain("New in this conversation");
+    expect(context).toContain("Colleague agt_spec (result of task tsk_1: failed): Stuck: web-fetch was refused.");
+    expect(context).not.toContain("it is running");
+    expect(context).not.toContain("Is the SEO task done?");
+    expect(context).not.toContain("Fix the ISDE page");
   });
 
   it("resumes the CLI session per thread and gives a fresh session the thread history as context", async () => {
