@@ -29,6 +29,6 @@
   "change.settings": "change the settings of {resource}",
   "change.code": "change the code of {resource}",
   "change.other": "change {resource}",
-  "killSwitch.stopped": "Everything stopped. Running tool calls stopped: {calls}. Approval requests withdrawn: {approvals}. New tool calls wait until you resume.",
+  "killSwitch.stopped": "Tool calls are halted. Running calls stopped: {calls}. Approval requests withdrawn: {approvals}. New calls wait until you resume.",
   "killSwitch.released": "The agents may work again: tool calls are allowed again."
 }

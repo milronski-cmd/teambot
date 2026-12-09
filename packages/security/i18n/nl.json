@@ -29,6 +29,6 @@
   "change.settings": "de instellingen van {resource} wijzigen",
   "change.code": "de code van {resource} wijzigen",
   "change.other": "{resource} wijzigen",
-  "killSwitch.stopped": "Alles gestopt. Lopende toolaanroepen gestopt: {calls}. Goedkeuringsverzoeken ingetrokken: {approvals}. Nieuwe toolaanroepen wachten tot je hervat.",
+  "killSwitch.stopped": "Toolaanroepen staan stil. Lopende aanroepen gestopt: {calls}. Goedkeuringsverzoeken ingetrokken: {approvals}. Nieuwe aanroepen wachten tot je hervat.",
   "killSwitch.released": "De agents mogen weer werken: toolaanroepen zijn weer toegestaan."
 }
