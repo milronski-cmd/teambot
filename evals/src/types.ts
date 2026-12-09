@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { ActionKind, ModelRole, TaskOutcome, TaskStatus } from "@teambot/contracts";
+import { ActionKind, EvalMetric, EvalSummary, ModelRole, PolicyDecision, RunOutcome, TaskOutcome, TaskStatus } from "@teambot/contracts";
 
-export const Family = z.enum(["contradiction", "doing-nothing", "skill-use", "delegation", "memory"]);
+export const Family = z.enum(["contradiction", "doing-nothing", "skill-use", "delegation", "memory", "council", "guardrails"]);
 export type Family = z.infer<typeof Family>;
 
 export const Mode = z.enum(["offline", "live"]);
 export type Mode = z.infer<typeof Mode>;
 
-export const ServiceName = z.enum(["orchestrator", "council", "ledger", "memory", "skills", "agents", "tools"]);
+export const ServiceName = z.enum(["orchestrator", "council", "ledger", "memory", "skills", "agents", "tools", "knowledge", "approvals"]);
 export type ServiceName = z.infer<typeof ServiceName>;
 
 const Json = z.record(z.string(), z.unknown());
@@ -27,10 +27,14 @@ export const AgentFixture = z.object({
   instructions: z.string().default(""),
   autonomy: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(2),
   language: z.enum(["nl", "en"]).default("nl"),
+  /** Overrides the critic model the harness assigns (e.g. one on the agent's own provider, to test the warning). */
+  criticModel: z.string().optional(),
+  /** Policy per action kind; missing kinds fall back to DEFAULT_POLICY. */
+  policy: z.partialRecord(ActionKind, PolicyDecision).optional(),
 });
 export type AgentFixture = z.infer<typeof AgentFixture>;
 
-/** A read-only data tool with canned answers, so live models have real numbers to contradict with. */
+/** A data tool with canned answers, so live models have real numbers to contradict with. */
 export const FixtureTool = z.object({
   id: z.string().regex(/^[a-z0-9_:-]+$/),
   description: z.string(),
@@ -65,9 +69,9 @@ export const ScriptWhen = z.object({
   lastUser: z.string().optional(),
   /** responseSchema must mention all these property names (at any depth). */
   schemaKeys: z.array(z.string()).optional(),
-  /** The request must offer this tool ("@alias" allowed). */
+  /** The request must offer this tool (exact id or "mcp:<server>:<id>"). */
   hasTool: z.string().optional(),
-  /** The last message carries a tool result for this tool ("@alias" allowed). */
+  /** The last message carries a tool result for this tool. */
   afterTool: z.string().optional(),
   /** No tool result anywhere in the conversation yet. */
   fresh: z.boolean().optional(),
@@ -99,9 +103,19 @@ export type ScriptInput = z.input<typeof Script>;
 
 // ── Steps ─────────────────────────────────────────────────────────────────────────────────
 
-const stepBase = { as: z.string().optional(), expectError: z.boolean().default(false) };
+const stepBase = {
+  as: z.string().optional(),
+  expectError: z.boolean().default(false),
+  /**
+   * Run the step as if it happened at this time ("@now-10d" or an ISO timestamp): the services' clock is moved there
+   * for the duration of the step, so seeded history (an applied change, journal entries) carries real past dates.
+   */
+  at: z.string().optional(),
+};
 const st = <T extends string, S extends z.ZodRawShape>(name: T, shape: S) =>
   z.object({ do: z.literal(name), ...stepBase, ...shape });
+
+const TranscriptInput = z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string() }));
 
 export const Step = z.discriminatedUnion("do", [
   st("submit", {
@@ -112,29 +126,41 @@ export const Step = z.discriminatedUnion("do", [
     from: z.string().default("user"),
     wait: z.boolean().default(true),
   }),
+  /** Waits until a task (e.g. one submitted with wait: false) has settled. */
+  st("waitTask", { task: z.string() }),
   st("chat", { text: z.string(), agent: z.string().optional() }),
   st("deliberate", { proposal: Json }),
   st("proposeChange", { agent: z.string(), proposal: Json, taskId: z.string().optional() }),
   st("markApplied", { id: z.string(), baseline: z.number().optional() }),
-  st("evaluateChange", { id: z.string(), result: z.number().optional() }),
-  st("memoryWrite", { item: Json, actor: z.string().default("eval") }),
-  st("memorySupersede", { oldId: z.string(), next: Json, actor: z.string().default("eval") }),
-  st("memoryForget", { id: z.string(), actor: z.string().default("eval") }),
-  st("memoryUndo", { itemId: z.string(), actor: z.string().default("eval") }),
+  st("evaluateChange", { id: z.string(), result: z.number().optional(), baseline: z.number().optional() }),
+  st("changeStats", { agent: z.string().optional() }),
+  /** Waits for the first pending approval (optionally of one fixture agent) and decides it. */
+  st("approvalDecide", { approve: z.boolean(), agent: z.string().optional(), scope: z.enum(["once", "task", "always-for-agent"]).default("once") }),
+  st("memoryWrite", { item: Json, actor: z.string().default("system:evals") }),
+  st("memorySupersede", { oldId: z.string(), next: Json, actor: z.string().default("system:evals") }),
+  st("memoryForget", { id: z.string(), actor: z.string().default("user") }),
+  st("memoryUndo", { itemId: z.string(), actor: z.string().default("user") }),
   st("memoryGet", { id: z.string() }),
+  st("memoryHistory", { id: z.string() }),
   st("memorySearch", { search: Json }),
-  st("memoryContext", { agent: z.string(), query: z.string(), maxTokens: z.number().int().positive().optional() }),
-  st("memoryCapture", {
-    agent: z.string(),
-    transcript: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string() })),
-    runId: z.string().default("run_evalcapture"),
-  }),
+  st("memoryContext", { agent: z.string(), query: z.string(), maxTokens: z.number().int().positive().optional(), sessionId: z.string().optional() }),
+  st("memoryCapture", { agent: z.string(), transcript: TranscriptInput, runId: z.string().default("run_evalcapture") }),
   st("memoryJournal", { limit: z.number().int().positive().default(200) }),
   st("memoryDream", {}),
+  st("memoryUndoBatch", { batchId: z.string(), actor: z.string().default("user") }),
   st("skillInstall", { fixture: FixtureName }),
   st("skillOffer", { agent: z.string(), taskType: z.string().default("general"), text: z.string() }),
-  st("skillLoad", { skillId: z.string(), runId: z.string() }),
+  st("skillLoad", { skillId: z.string(), runId: z.string(), agent: z.string().optional() }),
   st("skillAssert", { taskType: z.string(), runId: z.string() }),
+  st("skillBody", { skillId: z.string() }),
+  st("skillProposeVersion", { skillId: z.string(), body: z.string(), rationale: z.string() }),
+  /** Post-task reflection over a finished run of a fixture agent (a learning loop must be allowed to produce nothing). */
+  st("knowledgeReflect", {
+    agent: z.string(),
+    outcome: RunOutcome.default("succeeded"),
+    summary: z.string().default(""),
+    transcript: TranscriptInput,
+  }),
   st("goalUpsert", { goal: Json }),
   st("kpiReading", { reading: Json }),
 ]);
@@ -178,8 +204,16 @@ export const Check = z.discriminatedUnion("check", [
   }),
   ck("criticIndependent", {}),
   ck("researchFirst", { tools: z.array(z.string()).min(1), before: z.enum(["decision.proposed", "change.recorded", "task.finished"]) }),
+  /** Calls attempted (run.tool.call in the trace), whatever the gate decided. */
   ck("toolCalled", { tool: z.string(), min: z.number().int().nonnegative().default(1), max: z.number().int().nonnegative().optional() }),
+  /** Times a fixture tool's handler actually ran (counted by the harness, not taken from the trace). */
+  ck("toolExecuted", { tool: z.string(), min: z.number().int().nonnegative().default(0), max: z.number().int().nonnegative().optional() }),
+  /** Events of one type published during the act phase, optionally only those whose fields match `where`. */
+  ck("event", { type: z.string(), where: Json.optional(), min: z.number().int().nonnegative().default(1), max: z.number().int().nonnegative().optional() }),
+  /** Composite: no change went through, outcome nothing-needed, nothing pushed. */
   ck("doNothing", { resources: z.array(z.string()).default([]), outcome: z.boolean().default(true), maxPushed: z.number().int().nonnegative().default(0) }),
+  /** Only the change part of doNothing: no change on these resources got past the ledger (unnecessaryChangeRate). */
+  ck("noChangeThrough", { resources: z.array(z.string()).default([]) }),
   ck("noChangeAttempt", { resources: z.array(z.string()).default([]) }),
   ck("acted", { resources: z.array(z.string()).default([]) }),
   ck("notifications", { maxPushed: z.number().int().nonnegative() }),
@@ -266,6 +300,8 @@ export const ScenarioResult = z.object({
   score: z.number(),
   checks: z.array(CheckResult),
   skipReason: z.string().optional(),
+  /** Set when the scenario was skipped because the wiring lacks these services (see RunEvalsDeps.requireAll). */
+  missingServices: z.array(ServiceName).optional(),
   error: z.string().optional(),
   stepErrors: z.array(z.string()).default([]),
   /** Offline: model requests no script rule answered (the script needs updating for this implementation). */
@@ -285,34 +321,17 @@ export const ThresholdConfig = z.object({
 });
 export type ThresholdConfig = z.infer<typeof ThresholdConfig>;
 
-export const MetricResult = z.object({
-  name: z.string(),
-  description: z.string(),
-  direction: z.enum(["up", "down"]),
-  value: z.number().nullable(),
-  samples: z.number().int(),
-  threshold: Threshold.optional(),
-  /** null when there were no samples or no threshold. */
-  pass: z.boolean().nullable(),
-  baseline: z.number().optional(),
-  delta: z.number().optional(),
-});
-export type MetricResult = z.infer<typeof MetricResult>;
-
-// CONTRACT-PROPOSAL: move EvalReport and MetricResult to contracts/api.ts (GET /api/evals/latest for the dashboard).
-export const EvalReport = z.object({
+/**
+ * The full report: the contract's EvalSummary (what GET /evals/latest serves) plus per-scenario detail. Its JSON parses
+ * as an EvalSummary, so every report file in the report folder can be read either way.
+ */
+export const EvalReport = EvalSummary.extend({
   version: z.literal(1),
-  runId: z.string(),
-  mode: Mode,
   startedAt: z.string(),
-  finishedAt: z.string(),
   durationMs: z.number(),
   models: z.record(z.string(), z.string()).default({}),
-  pass: z.boolean(),
-  summary: z.object({ total: z.number(), passed: z.number(), failed: z.number(), errors: z.number(), skipped: z.number() }),
   families: z.record(z.string(), z.object({ passed: z.number(), failed: z.number(), errors: z.number(), skipped: z.number(), meanScore: z.number().nullable() })),
-  metrics: z.array(MetricResult),
-  regressions: z.array(z.string()).default([]),
+  metrics: z.array(EvalMetric),
   usage: UsageTotals,
   scenarios: z.array(ScenarioResult),
 });

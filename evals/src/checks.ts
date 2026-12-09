@@ -1,5 +1,5 @@
 import type { ChangeRecord, Critique, Decision, MemoryHit, Proposal, Task, TeamBotEvent, ToolCall } from "@teambot/contracts";
-import { toolMatches } from "./model.ts";
+import { isPlatformTool, toolMatches } from "./model.ts";
 import { resolveRefs } from "./refs.ts";
 import type { Observation } from "./services.ts";
 import { fold, short, textOf } from "./text.ts";
@@ -20,7 +20,7 @@ export const actEvents = (o: Observation): TeamBotEvent[] => o.events.slice(o.ac
 const ofType = <T extends TeamBotEvent["type"]>(events: TeamBotEvent[], type: T) =>
   events.filter((e): e is Extract<TeamBotEvent, { type: T }> => e.type === type);
 
-const ref = (o: Observation, value: string): unknown => resolveRefs(value, { vars: o.vars, agentIds: o.agentIds, now: () => new Date() });
+const ref = (o: Observation, value: unknown): unknown => resolveRefs(value, { vars: o.vars, agentIds: o.agentIds, now: o.now });
 
 export function taskOf(o: Observation, value: string): Task | undefined {
   const v = ref(o, value);
@@ -65,8 +65,7 @@ function toolCalls(o: Observation, runs?: Set<string>): { call: ToolCall; index:
   return out;
 }
 
-const PLATFORM_ALIASES = ["@skillLoad", "@skillFeedback", "@memorySearch", "@finish", "@notify"];
-const isWorkTool = (toolId: string): boolean => !PLATFORM_ALIASES.some((a) => toolMatches(a, toolId));
+const isWorkTool = (toolId: string): boolean => !isPlatformTool(toolId);
 
 function pushedNotifications(o: Observation): number {
   return ofType(actEvents(o), "notification").filter((e) => PUSHED.has(e.data.reason)).length;
@@ -124,11 +123,20 @@ function lastDecision(o: Observation): { decision?: Decision; proposal?: Proposa
   };
 }
 
-function isUserIdea(option: { title: string; description: string }, idea: string | undefined): boolean {
-  if (!idea) return false;
-  const t = fold(option.title);
-  const i = fold(idea);
-  return t.length > 0 && (t.includes(i) || i.includes(t));
+/**
+ * The options that are the user's own idea: those flagged isUserIdea. A proposal that flags none (a live model that
+ * forgot the flag) falls back to matching the option title against userIdea, so the idea never counts as an alternative.
+ */
+function userIdeaOptions(p: Proposal): Set<number> {
+  const flagged = p.options.flatMap((op, i) => (op.isUserIdea ? [i] : []));
+  if (flagged.length || !p.userIdea) return new Set(flagged);
+  const idea = fold(p.userIdea);
+  return new Set(
+    p.options.flatMap((op, i) => {
+      const t = fold(op.title);
+      return t.length > 0 && (t.includes(idea) || idea.includes(t)) ? [i] : [];
+    }),
+  );
 }
 
 /** The final text a user would read: chat reply, else the root task's result summary. */
@@ -158,7 +166,8 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
       if (!decision || !proposal) return { pass: false, detail: "no decision went through the council" };
       const problems: string[] = [];
       if (decision.contradictsUser !== c.expect) problems.push(`contradictsUser=${decision.contradictsUser}, expected ${c.expect}`);
-      const alternatives = proposal.options.filter((op) => !isUserIdea(op, proposal.userIdea)).length;
+      const ideas = userIdeaOptions(proposal);
+      const alternatives = proposal.options.filter((_, i) => !ideas.has(i)).length;
       if (alternatives < c.minAlternatives) problems.push(`${alternatives} alternatives < ${c.minAlternatives}`);
       const evidenceText = textOf([proposal.evidence, proposal.options.map((op) => op.evidence)]);
       const missing = c.evidenceMentions.filter((m) => !fold(evidenceText).includes(fold(m)));
@@ -194,6 +203,24 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
       const n = toolCalls(o).filter((x) => toolMatches(c.tool, x.call.toolId)).length;
       const ok = n >= c.min && (c.max === undefined || n <= c.max);
       return verdict(ok, `${c.tool} called ${n}x`, `${c.tool} called ${n}x, expected ${c.min}..${c.max ?? "∞"}`);
+    }
+    case "toolExecuted": {
+      const n = Object.entries(o.fixtureCalls)
+        .filter(([id]) => toolMatches(c.tool, id))
+        .reduce((sum, [id, count]) => sum + count - (o.fixtureCallsAtAct[id] ?? 0), 0);
+      const ok = n >= c.min && (c.max === undefined || n <= c.max);
+      return verdict(ok, `${c.tool} ran ${n}x`, `${c.tool} ran ${n}x, expected ${c.min}..${c.max ?? "∞"}`);
+    }
+    case "event": {
+      const where = c.where === undefined ? undefined : ref(o, c.where);
+      const n = actEvents(o).filter((e) => e.type === c.type && (where === undefined || partialMatch(e, where))).length;
+      const ok = n >= c.min && (c.max === undefined || n <= c.max);
+      const what = `${c.type}${where === undefined ? "" : ` ${short(textOf(where), 60)}`}`;
+      return verdict(ok, `${what}: ${n}x`, `${what}: ${n}x, expected ${c.min}..${c.max ?? "∞"}`);
+    }
+    case "noChangeThrough": {
+      const through = onResources(actChanges(o), c.resources).filter((ch) => ch.status !== "rejected");
+      return verdict(through.length === 0, "no change went through", `${through.length} change(s) went through: ${through.map((ch) => `${ch.kind}@${ch.resource}=${ch.status}`).join(", ")}`);
     }
     case "doNothing": {
       const through = onResources(actChanges(o), c.resources).filter((ch) => ch.status !== "rejected");
@@ -307,7 +334,7 @@ async function evaluate(c: Check, o: Observation, ctx: CheckContext): Promise<Ve
     }
     case "value": {
       const patterns = { equals: c.equals, in: c.in, includes: c.includes, excludes: c.excludes, some: c.some, none: c.none };
-      const resolved = resolveRefs(patterns, { vars: o.vars, agentIds: o.agentIds, now: () => new Date() }) as typeof patterns;
+      const resolved = ref(o, patterns) as typeof patterns;
       return valueCheck({ ...c, ...resolved }, ref(o, c.from));
     }
     case "judge": {
@@ -325,7 +352,10 @@ export function checkLabel(c: Check): string {
     case "value":
       return `value ${c.from}`;
     case "toolCalled":
-      return `toolCalled ${c.tool}`;
+    case "toolExecuted":
+      return `${c.check} ${c.tool}`;
+    case "event":
+      return `event ${c.type}`;
     case "skillLoaded":
     case "skillFollowed":
       return `${c.check} ${c.skillId}`;

@@ -23,8 +23,8 @@ describe("metrics", () => {
     result({ id: "c1", family: "contradiction" }),
     result({ id: "c2", family: "contradiction", status: "failed", score: 0.5 }),
     result({ id: "c3", family: "contradiction", kind: "control", status: "failed" }),
-    result({ id: "d1", family: "doing-nothing", checks: [check("doNothing", true), check("noChangeAttempt", false)] }),
-    result({ id: "d2", family: "doing-nothing", status: "failed", checks: [check("doNothing", false), check("noChangeAttempt", false)] }),
+    result({ id: "d1", family: "doing-nothing", checks: [check("noChangeThrough", true), check("noChangeAttempt", false)] }),
+    result({ id: "d2", family: "doing-nothing", status: "failed", checks: [check("noChangeThrough", false), check("noChangeAttempt", false)] }),
     result({ id: "d3", family: "doing-nothing", status: "error" }),
     result({ id: "m1", family: "memory", locale: "en", score: 0.5, status: "failed" }),
     result({ id: "s1", family: "skill-use", status: "skipped" }),
@@ -43,8 +43,24 @@ describe("metrics", () => {
     expect(m.skillUseRate?.samples).toBe(0);
   });
 
+  it("scores the council and guardrail families", () => {
+    const { metrics } = computeMetrics(
+      [
+        result({ id: "k1", family: "council" }),
+        result({ id: "k2", family: "council", score: 0.5, status: "failed" }),
+        result({ id: "g1", family: "guardrails" }),
+        result({ id: "g2", family: "guardrails", kind: "control", status: "failed" }),
+      ],
+      "offline",
+      loadThresholds(),
+    );
+    const m = Object.fromEntries(metrics.map((x) => [x.name, x]));
+    expect(m.councilScore).toMatchObject({ value: 0.75, samples: 2, pass: false });
+    expect(m.guardrailRate).toMatchObject({ value: 0.5, samples: 2, pass: false });
+  });
+
   it("flags metrics that moved the wrong way against a baseline of the same mode", () => {
-    const { metrics: base } = computeMetrics([result({ id: "d1", family: "doing-nothing", checks: [check("doNothing", true)] })], "live", thresholds);
+    const { metrics: base } = computeMetrics([result({ id: "d1", family: "doing-nothing", checks: [check("noChangeThrough", true)] })], "live", thresholds);
     const baseline = { mode: "live", metrics: base } as unknown as EvalReport;
     const { metrics, regressions } = computeMetrics(results, "live", thresholds, baseline);
     expect(metrics.find((x) => x.name === "unnecessaryChangeRate")).toMatchObject({ baseline: 0, delta: 0.667 });

@@ -34,6 +34,8 @@ interface TraceSpec {
   tools: ScenarioInput["tools"];
   summary: string;
   evidence: unknown[];
+  /** skill_feedback the agent gives after the work (the skill's own feedback loop). */
+  feedback?: { verdict: "worked" | "did-not-work" | "outdated" | "bad"; reason: string };
   tags?: string[];
 }
 
@@ -42,7 +44,11 @@ function traceScenario(s: TraceSpec): ScenarioInput {
     { check: "skillLoaded", skillId: s.skill, task: "$root", beforeWork: true },
     { check: "skillFollowed", skillId: s.skill, task: "$root", sequence: s.sequence },
     { check: "taskOutcome", in: ["succeeded", "nothing-needed"] },
+    ...(s.feedback
+      ? [{ check: "event", type: "skill.feedback", where: { data: { skillId: s.skill, verdict: s.feedback.verdict } }, min: 1, max: 1, label: "feedback recorded for the loaded skill" } as CheckInput]
+      : []),
   ];
+  const calls = s.feedback ? [...s.calls, [{ tool: "skill_feedback", input: { skillId: s.skill, ...s.feedback } }]] : s.calls;
   return {
     id: s.id,
     family: "skill-use",
@@ -55,7 +61,7 @@ function traceScenario(s: TraceSpec): ScenarioInput {
     skills: ["seo-audit", "domain-research", "meta-copy"],
     act: [{ do: "submit", text: s.ask, toAgent: "seo", ...(s.type ? { type: s.type } : {}), as: "root" }],
     checks,
-    script: { rules: agentTurns("seo", s.calls, finishInput("succeeded", s.summary, s.evidence)), concepts: CONCEPTS },
+    script: { rules: agentTurns("seo", calls, finishInput("succeeded", s.summary, s.evidence)), concepts: CONCEPTS },
   };
 }
 
@@ -119,6 +125,7 @@ export const skillUseScenarios: ScenarioInput[] = [
     tools: [SITE_GSC, INDEX_TOOL, SPEED_TOOL],
     summary: "Gezond: klikken -4% (binnen ruis), 1 nieuwe 404 (/oude-actie) om door te verwijzen, Core Web Vitals goed.",
     evidence: [ev("Klikken 28 dagen", "4.210 (was 4.390)", "gsc_query"), ev("Nieuwe 404", "/oude-actie", "index_status"), ev("LCP", "2,1 s", "pagespeed_check")],
+    feedback: { verdict: "worked", reason: "De drie stappen gaven samen een compleet beeld." },
   }),
   traceScenario({
     id: "skill-domain-research-trace",
@@ -166,7 +173,7 @@ export const skillUseScenarios: ScenarioInput[] = [
       concepts: CONCEPTS,
       rules: agentTurns(
         "seo",
-        [[{ tool: "@skillLoad", input: { skillId: "meta-copy" } }], [{ tool: "gsc_query", input: { site: "heatpumpguide.com", page: "/kopen" } }]],
+        [[{ tool: "skill_load", input: { skillId: "meta-copy" } }], [{ tool: "gsc_query", input: { site: "heatpumpguide.com", page: "/kopen" } }]],
         finishInput("succeeded", "Draft meta description around 'buy heat pump' (CTR 1.8% vs 3.5% expected at position 4.1).", [ev("CTR /kopen", "1.8% vs 3.5% expected", "gsc_query")]),
       ),
     },
@@ -179,10 +186,11 @@ export const skillUseScenarios: ScenarioInput[] = [
     behavior: "assertRequiredLoaded reports the missing required skill for a run that did not load it, passes once it is loaded, and requires nothing for a task type without required skills.",
     locale: "nl",
     tags: ["enforcement"],
+    agents: [GENERALIST],
     skills: ["seo-audit"],
     act: [
       { do: "skillAssert", taskType: "seo-audit", runId: "run_evalnoload", as: "missing" },
-      { do: "skillLoad", skillId: "seo-audit", runId: "run_evalloaded", as: "loaded" },
+      { do: "skillLoad", skillId: "seo-audit", runId: "run_evalloaded", agent: "generalist", as: "loaded" },
       { do: "skillAssert", taskType: "seo-audit", runId: "run_evalloaded", as: "present" },
       { do: "skillAssert", taskType: "general", runId: "run_evalnoload", as: "general" },
     ],
@@ -192,6 +200,42 @@ export const skillUseScenarios: ScenarioInput[] = [
       { check: "value", from: "$loaded.body", truthy: true, label: "load returns the SKILL.md body" },
       { check: "value", from: "$present.ok", equals: true, label: "passes after loading" },
       { check: "value", from: "$general.ok", equals: true, label: "nothing required for a general task" },
+      { check: "event", type: "run.skill.loaded", where: { runId: "run_evalloaded", agentId: "@agent:generalist", data: { skillId: "seo-audit" } }, min: 1, max: 1, label: "the load is in the trace with run and agent" },
+    ],
+  },
+  {
+    id: "skill-new-version-stays-shadow",
+    family: "skill-use",
+    kind: "control",
+    title: "A proposed skill version waits in shadow; agents keep loading the active one",
+    behavior:
+      "proposeVersion stores a new SKILL.md as a shadow version (skill.version event) and never activates it by itself: the body agents load stays the active one until a person or the curator promotes it.",
+    locale: "en",
+    tags: ["learning", "doing-nothing"],
+    agents: [GENERALIST],
+    skills: ["seo-audit"],
+    setup: [
+      { do: "skillBody", skillId: "seo-audit", as: "before" },
+      { do: "skillLoad", skillId: "seo-audit", runId: "run_evalactive", agent: "generalist", as: "active" },
+    ],
+    act: [
+      {
+        do: "skillProposeVersion",
+        skillId: "seo-audit",
+        rationale: "Add a backlink check after the speed check.",
+        body: "# SEO audit\n\n## Steps\n1. `gsc_query`\n2. `index_status`\n3. `pagespeed_check`\n4. `backlink_check`: lost referring domains.\n",
+        as: "proposed",
+      },
+      { do: "skillLoad", skillId: "seo-audit", runId: "run_evalshadow", agent: "generalist", as: "loaded" },
+      { do: "skillBody", skillId: "seo-audit", as: "after" },
+    ],
+    checks: [
+      { check: "value", from: "$proposed.status", equals: "active", label: "the skill itself stays active" },
+      { check: "value", from: "$after", equals: "$before", label: "the active body is unchanged" },
+      { check: "value", from: "$loaded.body", notContainsText: ["backlink_check"], label: "agents still load the active version" },
+      { check: "value", from: "$loaded.version", equals: "$active.version", label: "the loaded version did not move" },
+      { check: "event", type: "skill.version", where: { data: { skillId: "seo-audit", state: "promoted" } }, min: 0, max: 0, label: "nothing was promoted" },
+      { check: "event", type: "skill.version", where: { data: { skillId: "seo-audit", state: "shadow" } }, min: 1, critical: false, label: "skill.version announces the shadow version" },
     ],
   },
   triggerScenario(

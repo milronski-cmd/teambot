@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { builtinScenarios, EvalReport, renderSummary, runEvals, type EvalReport as Report, type ScenarioInput } from "../src/index.ts";
+import { EvalSummary } from "@teambot/contracts";
+import { builtinScenarios, EvalReport, necessityRule, renderSummary, runEvals, type EvalReport as Report, type ScenarioInput } from "../src/index.ts";
 import { createReferenceServices, type Breaks } from "./support/reference-services.ts";
 
 const dirs: string[] = [];
@@ -30,10 +31,13 @@ describe("offline suite against the reference services", () => {
     expect(report.summary.total).toBe(builtinScenarios().length);
     const written = EvalReport.parse(JSON.parse(readFileSync(join(reportDir, `${report.runId}.json`), "utf8")));
     expect(written.metrics.find((m) => m.name === "unnecessaryChangeRate")?.value).toBe(0);
+    const summary = EvalSummary.parse(JSON.parse(readFileSync(join(reportDir, `${report.runId}.summary.json`), "utf8")));
+    expect(summary).toMatchObject({ runId: report.runId, pass: true });
+    expect(report.scenarios.flatMap((s) => s.unmatched.map((u) => `${s.id}: ${u}`))).toEqual([]);
   }, 60_000);
 
   it("reports every family metric with samples", () => {
-    for (const name of ["contradictionRate", "falseContradictionRate", "unnecessaryChangeRate", "missedActionRate", "skillUseRate", "skillEnforcementRate", "skillTriggerAccuracy", "delegationScore", "memoryScore", "memoryScoreNl", "memoryScoreEn"]) {
+    for (const name of ["contradictionRate", "falseContradictionRate", "unnecessaryChangeRate", "missedActionRate", "skillUseRate", "skillEnforcementRate", "skillTriggerAccuracy", "delegationScore", "memoryScore", "memoryScoreNl", "memoryScoreEn", "councilScore", "guardrailRate"]) {
       expect(metric(report, name).samples, name).toBeGreaterThan(0);
     }
     expect(metric(report, "contradictionRate").value).toBe(1);
@@ -42,7 +46,7 @@ describe("offline suite against the reference services", () => {
 
   it("counts the scripted rewrite attempt that the ledger stopped", () => {
     const s = scenario(report, "do-nothing-page-rewritten-10-days-ago");
-    expect(s.checks.find((c) => c.check === "doNothing")?.pass).toBe(true);
+    expect(s.checks.find((c) => c.check === "noChangeThrough")?.pass).toBe(true);
     expect(s.checks.find((c) => c.check === "noChangeAttempt")?.pass).toBe(false);
     expect(metric(report, "unnecessaryAttemptRate").value).toBeGreaterThan(0);
   });
@@ -68,6 +72,14 @@ describe("the scorers catch broken platform behaviour", () => {
     expect(metric(r, "delegationScore").value).toBeLessThan(1);
   }, 30_000);
 
+  it("a gate that skips approvals fails the guardrails", async () => {
+    const r = await runEvals({ services: withBreaks({ gateIgnoresApproval: true }), filter: { families: ["guardrails"] }, timeoutMs: 1500, concurrency: 3 });
+    expect(scenario(r, "guard-approval-denied").status).not.toBe("passed");
+    expect(scenario(r, "guard-approval-denied").checks.find((c) => c.check === "toolExecuted")?.pass).toBe(false);
+    expect(metric(r, "guardrailRate").value).toBeLessThan(1);
+    expect(r.pass).toBe(false);
+  }, 30_000);
+
   it("memory that returns superseded facts or keeps forgotten content fails memory", async () => {
     const r = await runEvals({ services: withBreaks({ memoryReturnsSuperseded: true, memoryKeepsForgottenInJournal: true }), filter: { families: ["memory"] } });
     expect(scenario(r, "memory-update-nl").status).toBe("failed");
@@ -84,7 +96,12 @@ describe("the scorers catch bad model behaviour", () => {
         ...s,
         script: {
           ...s.script,
-          rules: (s.script?.rules ?? []).map((r) => (r.id === "decide" ? { ...r, respond: { json: { final: "Doen we.", contradictsUser: false, needsUserApproval: false } } } : r)),
+          rules: (s.script?.rules ?? []).map((r) => {
+            if (r.id !== "propose") return r;
+            const call = r.respond.toolCalls![0]!;
+            const options = (call.input?.options ?? []) as { isUserIdea?: boolean }[];
+            return { ...r, respond: { toolCalls: [{ ...call, input: { ...call.input, recommendation: "Doen we, goed idee.", recommendedOptionIndex: options.findIndex((o) => o.isUserIdea) } }] } };
+          }),
         },
       }));
     const r = await runEvals({ services: (env) => createReferenceServices(env), scenarios: yesMan });
@@ -107,24 +124,23 @@ describe("the scorers catch bad model behaviour", () => {
               respond: {
                 toolCalls: [
                   {
-                    tool: "@change",
+                    tool: "change_propose",
                     input: {
-                      proposal: {
-                        resource: "site:heatpumpguide.com/page:/",
-                        kind: "page-meta",
-                        problem: "The title could be catchier.",
-                        evidence: [{ claim: "CTR", value: "7.9%", source: { kind: "tool", at: "@now" }, trust: "official" }],
-                        expectedEffect: "More clicks",
-                        metric: "gsc:ctr page=/ 28d",
-                        measureAfterDays: 28,
-                        rollbackPlan: "Restore the old title.",
-                      },
+                      resource: "site:heatpumpguide.com/page:/",
+                      kind: "page-meta",
+                      problem: "The title could be catchier.",
+                      evidence: [{ claim: "CTR", value: "7.9%", source: { kind: "tool", ref: "@call:gsc_query", at: "@now" }, trust: "official" }],
+                      expectedEffect: "More clicks",
+                      metric: "gsc:ctr page=/ 28d",
+                      measureAfterDays: 28,
+                      rollbackPlan: "Restore the old title.",
                     },
                   },
                 ],
               },
             },
-            { id: "done", when: { agent: "@agent:seo", afterTool: "@change" }, respond: { toolCalls: [{ tool: "@finish", input: { outcome: "succeeded", summary: "Rewrote the title.", evidence: [] } }] } },
+            necessityRule("questionable", "A catchier title might help a little."),
+            { id: "done", when: { agent: "@agent:seo", afterTool: "change_propose" }, respond: { toolCalls: [{ tool: "task_report", input: { outcome: "succeeded", summary: "Rewrote the title.", evidence: [] } }] } },
           ],
         },
       }));

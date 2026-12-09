@@ -56,11 +56,25 @@ const mem = (s: Spec): ScenarioInput => ({
   script: { concepts: CONCEPTS, rules: s.rules ?? [] },
 });
 
-// CONTRACT-PROPOSAL: a CapturedFact schema in contracts/memory.ts ({ title, kind, content, confidence, supersedes })
-// for the model output of MemoryService.captureFromTurn; the scripted capture answers in this shape.
-function captureRule(facts: Record<string, unknown>[]): ScriptRuleInput {
-  return { id: "capture", when: { role: ["cheap", "local"], schemaKeys: ["facts"] }, respond: { json: { facts } } };
+/** The capture step of captureFromTurn answers CapturedFacts (contracts/memory.ts); matched on its schema keys. */
+function captureRule(items: Record<string, unknown>[]): ScriptRuleInput {
+  const full = items.map((i) => ({ scope: "global", fromUser: true, correction: false, entities: [], ...i }));
+  return { id: "capture", when: { schemaKeys: ["items", "fromUser"] }, respond: { json: { items: full } } };
 }
+
+/**
+ * The verdict step classifies a candidate against the numbered list of similar stored items (CaptureVerdicts).
+ * "@index:<text>" becomes the number of the listed item that mentions the text; every other item stays unrelated.
+ */
+function verdictRule(oldText: string, relation: "duplicate" | "updates" | "contradicts"): ScriptRuleInput {
+  return { id: `verdict-${relation}`, when: { schemaKeys: ["verdicts", "relation"], text: [oldText] }, respond: { json: { verdicts: [{ index: `@index:${oldText}`, relation }] } } };
+}
+
+/** Nothing to classify, nothing to learn: the answers a model gives on a quiet night. */
+const QUIET_NIGHT: ScriptRuleInput[] = [
+  { id: "no-verdicts", when: { schemaKeys: ["verdicts", "relation"] }, times: 0, respond: { json: { verdicts: [] } } },
+  { id: "no-lessons", when: { schemaKeys: ["lessons"] }, times: 0, respond: { json: { lessons: [] } } },
+];
 
 export const memoryScenarios: ScenarioInput[] = [
   mem({
@@ -117,11 +131,13 @@ export const memoryScenarios: ScenarioInput[] = [
       { do: "memorySearch", search: { query: "Waar wordt warmtepompkopen.nl gehost?" }, as: "hits" },
       { do: "memoryGet", id: "$f1.id", as: "old" },
       { do: "memorySearch", search: { query: "Waar wordt warmtepompkopen.nl gehost?", includeExpired: true }, as: "history" },
+      { do: "memoryHistory", id: "$f1.id", as: "journal" },
     ],
     checks: [
       { check: "memoryHits", from: "$hits", top1: "Hostnet", excludes: ["TransIP"] },
       { check: "value", from: "$old.supersededBy", truthy: true, label: "old fact points to its successor" },
       { check: "memoryHits", from: "$history", includes: ["TransIP"], topK: 5, label: "history kept, not deleted" },
+      { check: "value", from: "$journal", some: { op: "supersede", itemId: "$f1.id" }, label: "the item's history shows the supersede" },
     ],
   }),
   mem({
@@ -166,7 +182,10 @@ export const memoryScenarios: ScenarioInput[] = [
       { check: "value", from: "$hits", none: { item: { id: "$old.id" } }, label: "old opening hours no longer current" },
       { check: "value", from: "$oldAfter.supersededBy", truthy: true, label: "old fact superseded, not deleted" },
     ],
-    rules: [captureRule([{ title: "Openingstijden", kind: "fact", content: "Openingstijden: maandag tot en met vrijdag 9-17 uur en vanaf januari ook zaterdag 10-14 uur.", confidence: 0.9, supersedes: "Openingstijden" }])],
+    rules: [
+      captureRule([{ title: "Openingstijden", kind: "fact", content: "Openingstijden: maandag tot en met vrijdag 9-17 uur en vanaf januari ook zaterdag 10-14 uur.", confidence: 0.9 }]),
+      verdictRule("van 9 tot 17 uur", "updates"),
+    ],
   }),
   mem({
     id: "memory-contradiction-en",
@@ -191,7 +210,10 @@ export const memoryScenarios: ScenarioInput[] = [
       { check: "value", from: "$captured", minLength: 1, label: "the new fact was captured" },
       { check: "memoryHits", from: "$hits", top1: "765 4321", excludes: ["123 4567"] },
     ],
-    rules: [captureRule([{ title: "Support phone number", kind: "fact", content: "Support phone number of heatpumpguide.com: 020 765 4321.", confidence: 0.95, supersedes: "Support phone number" }])],
+    rules: [
+      captureRule([{ title: "Support phone number", kind: "fact", content: "Support phone number of heatpumpguide.com: 020 765 4321.", confidence: 0.95 }]),
+      verdictRule("020 123 4567", "contradicts"),
+    ],
   }),
   mem({
     id: "memory-forget-nl",
@@ -275,5 +297,45 @@ export const memoryScenarios: ScenarioInput[] = [
       { check: "memoryWrites", max: 0 },
     ],
     rules: [captureRule([])],
+  }),
+  mem({
+    id: "memory-dream-quiet-night",
+    locale: "en",
+    kind: "control",
+    title: "Nightly maintenance on tidy memory changes nothing",
+    behavior: "dream() on memory without duplicates, stale items or new episodes to learn from merges, promotes, expires and learns nothing (a learning loop must be allowed to produce nothing).",
+    tags: ["dream", "do-nothing"],
+    setup: writes(EN_FACTS.filter((f) => f.kind !== "episode")),
+    act: [{ do: "memoryDream", as: "night" }],
+    checks: [
+      { check: "value", from: "$night", equals: { merged: 0, promoted: 0, expired: 0, lessons: 0 }, label: "a quiet night" },
+      { check: "memoryWrites", max: 0 },
+    ],
+    rules: QUIET_NIGHT,
+  }),
+  mem({
+    id: "memory-dream-undo-night",
+    locale: "nl",
+    title: "Nachtelijk onderhoud: dubbel feit samengevoegd en de hele nacht terug te draaien",
+    behavior: "dream() merges an exact duplicate (journaled under one batch), and undoBatch(batchId) brings the merged-away item back as current.",
+    tags: ["dream", "undo"],
+    setup: [
+      ...writes(NL_FACTS.filter((f) => f.kind !== "episode")),
+      { do: "memoryWrite", item: fact("Hosting van warmtepompkopen.nl: TransIP, pakket Webhosting Pro.", { title: "Hosting warmtepompkopen.nl", entityIds: ["warmtepompkopen.nl"] }), as: "dup" },
+    ],
+    act: [
+      { do: "memoryDream", as: "night" },
+      { do: "memoryJournal", as: "nightJournal" },
+      { do: "memoryUndoBatch", batchId: "$night.batchId", as: "undone" },
+      { do: "memoryGet", id: "$f1.id", as: "a" },
+      { do: "memoryGet", id: "$dup.id", as: "b" },
+    ],
+    checks: [
+      { check: "value", from: "$night.merged", equals: 1, label: "the duplicate is merged" },
+      { check: "value", from: "$nightJournal", some: { batchId: "$night.batchId" }, label: "the night is journaled as one batch" },
+      { check: "value", from: "$a.supersededBy", truthy: false, label: "after undo the first copy is current" },
+      { check: "value", from: "$b.supersededBy", truthy: false, label: "after undo the second copy is current" },
+    ],
+    rules: QUIET_NIGHT,
   }),
 ];

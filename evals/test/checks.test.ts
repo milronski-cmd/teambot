@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nowIso, type AgentDefinition, type ChangeRecord, type Task, type TeamBotEvent } from "@teambot/contracts";
+import { nowIso, systemClock, type AgentDefinition, type ChangeRecord, type Task, type TeamBotEvent } from "@teambot/contracts";
 import { runChecks, Scenario, type CheckInput, type Observation } from "../src/index.ts";
 
 let seq = 0;
@@ -42,7 +42,23 @@ const change = (status: ChangeRecord["status"], resource = "site:a.nl/page:/x"):
 
 function obs(checks: CheckInput[], o: Partial<Observation>): Observation {
   const scenario = Scenario.parse({ id: "t", family: "doing-nothing", title: "t", behavior: "t", locale: "nl", act: [{ do: "memoryDream" }], checks });
-  return { mode: "offline", scenario, events: [], actIndex: 0, vars: {}, stepErrors: [], tasks: [], changes: [], agentIds: { chief: "agt_chief", seo: "agt_seo", leads: "agt_leads" }, agents: [], modelCalls: [], ...o };
+  return {
+    mode: "offline",
+    scenario,
+    events: [],
+    actIndex: 0,
+    vars: {},
+    stepErrors: [],
+    tasks: [],
+    changes: [],
+    agentIds: { chief: "agt_chief", seo: "agt_seo", leads: "agt_leads" },
+    agents: [],
+    modelCalls: [],
+    fixtureCalls: {},
+    fixtureCallsAtAct: {},
+    now: systemClock,
+    ...o,
+  };
 }
 
 describe("doNothing / acted scorers", () => {
