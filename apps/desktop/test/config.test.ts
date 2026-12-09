@@ -39,7 +39,8 @@ describe("i18n", () => {
 
   it("translates with variables and falls back to English, then the key", () => {
     const t = createTranslator({ locale: "nl" });
-    expect(t("status.working", { count: 2 })).toBe("2 agent(s) aan het werk");
+    expect(t("status.working", { count: 2 })).toBe("2 agents aan het werk");
+    expect(t("status.working", { count: 1 })).toBe("1 agent aan het werk");
     expect(t("missing.key")).toBe("missing.key");
     const partial = createTranslator({ locale: "nl", read: (p) => (p.endsWith("nl.json") ? "{}" : JSON.stringify({ "a.b": "English" })) });
     expect(partial("a.b")).toBe("English");

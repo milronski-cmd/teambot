@@ -11,7 +11,10 @@ export function pickLocale(preferred: string | undefined): DesktopLocale {
   return preferred?.toLowerCase().startsWith("nl") ? "nl" : "en";
 }
 
-/** Loads i18n/<locale>.json with English as fallback; unknown keys render as the key itself. */
+/**
+ * Loads i18n/<locale>.json with English as fallback; unknown keys render as the key itself. A numeric `count` picks
+ * "<key>_one" or "<key>_other" when the table has them.
+ */
 export function createTranslator(deps: { locale: DesktopLocale; dir?: string; read?: (path: string) => string }): Translate {
   const dir = deps.dir ?? defaultI18nDir();
   const read = deps.read ?? ((p: string) => readFileSync(p, "utf8"));
@@ -25,7 +28,8 @@ export function createTranslator(deps: { locale: DesktopLocale; dir?: string; re
   const fallback = load("en");
   const table = deps.locale === "en" ? fallback : { ...fallback, ...load(deps.locale) };
   return (key, vars) => {
-    const text = table[key] ?? key;
+    const form = typeof vars?.count === "number" ? `${key}_${vars.count === 1 ? "one" : "other"}` : undefined;
+    const text = (form !== undefined ? table[form] : undefined) ?? table[key] ?? key;
     if (!vars) return text;
     return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m));
   };

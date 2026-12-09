@@ -16,7 +16,7 @@ describe("createStopAll", () => {
     await expect(stop()).resolves.toEqual({ kind: "stopped", result: okResult });
     expect(onStopped).toHaveBeenCalledWith({ kind: "stopped", result: okResult });
     expect(kill).not.toHaveBeenCalled();
-    expect(notices[0]).toEqual({ title: "Alle agents gestopt", body: "2 run(s) gestopt, 1 taak/taken gepauzeerd. Via het TeamBot-icoon laat je agents weer werken.", urgent: false });
+    expect(notices[0]).toEqual({ title: "Alle agents gestopt", body: "Gestopte runs: 2. Gepauzeerde taken: 1. Via het TeamBot-icoon laat je de agents weer werken.", urgent: false });
   });
 
   it("kills its own engine (without restart) when the engine does not answer", async () => {

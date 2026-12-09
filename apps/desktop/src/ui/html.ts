@@ -17,12 +17,12 @@ export function placeholderPage(input: { title: string; body: string; action?: {
 <title>${escapeHtml(input.title)}</title><style>
 :root{color-scheme:light dark}body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;display:grid;place-items:center;height:100vh;background:Canvas;color:CanvasText}
 main{max-width:34rem;padding:2rem}h1{font-size:1.35rem;margin:0 0 .5rem}p{margin:.5rem 0;opacity:.85;white-space:pre-wrap;overflow-wrap:anywhere}
-.btn{display:inline-block;margin-top:.75rem;padding:.45rem 1rem;border-radius:.4rem;background:#2563eb;color:#fff;text-decoration:none}
+.btn{display:inline-block;margin-top:.75rem;padding:.45rem 1rem;border-radius:.5rem;background:#00706d;color:#fff;font-weight:600;text-decoration:none}
 </style></head><body><main><h1>${escapeHtml(input.title)}</h1><p>${escapeHtml(input.body)}</p>${action}</main></body></html>`;
 }
 
-/** Red while an agent has mouse and keyboard, amber while it waits for the user to be idle. */
-export const INDICATOR_COLORS = { operate: "#b91c1c", waiting: "#b45309" } as const;
+/** Red while an agent has mouse and keyboard, amber while it waits for the user to be idle (dashboard danger and warning, dark enough for white text). */
+export const INDICATOR_COLORS = { operate: "#cc3430", waiting: "#a05600" } as const;
 
 export function indicatorPage(input: { text: string; stop: string; hint?: string; lang: string; tone?: keyof typeof INDICATOR_COLORS }): string {
   const hint = input.hint ? `<span class="hint">${escapeHtml(input.hint)}</span>` : "";
