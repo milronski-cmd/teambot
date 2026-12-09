@@ -150,7 +150,8 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 /**
  * Removes one session TeamBot created and will not resume: <sessionId>.jsonl and its <sessionId> folder in the project
- * folder of `cwd`, and that project folder when nothing else is left in it. Nothing else is touched.
+ * folder of `cwd`, and that project folder when it holds no files, only empty folders (Claude Code leaves an empty
+ * memory/ there). Nothing else is touched.
  */
 export function forgetClaudeSession(sessionId: string, cwd: string, env: Env): void {
   if (!SESSION_ID.test(sessionId)) return;
@@ -159,8 +160,20 @@ export function forgetClaudeSession(sessionId: string, cwd: string, env: Env): v
   rmSync(join(dir, `${sessionId}.jsonl`), { force: true });
   rmSync(join(dir, sessionId), { recursive: true, force: true });
   try {
-    if (readdirSync(dir).length === 0) rmdirSync(dir);
+    if (onlyFolders(dir)) removeFolders(dir);
   } catch {
     // another process wrote to the folder meanwhile: it stays
   }
+}
+
+/** True when `dir` holds no files and no links at any depth. */
+function onlyFolders(dir: string, depth = 0): boolean {
+  if (depth > 8) return false;
+  return readdirSync(dir, { withFileTypes: true }).every((e) => e.isDirectory() && onlyFolders(join(dir, e.name), depth + 1));
+}
+
+/** Bottom-up rmdir, which fails (and so keeps the folder) if a file appeared since onlyFolders looked. */
+function removeFolders(dir: string): void {
+  for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) removeFolders(join(dir, e.name));
+  rmdirSync(dir);
 }
