@@ -35,5 +35,11 @@
   "dashboardLock.tooMany": "Te veel pogingen. Wacht een paar minuten en probeer het dan opnieuw.",
   "dashboardLock.code": "Koppelcode",
   "dashboardLock.pair": "Koppelen",
-  "dashboardLock.browserName": "Browser"
+  "dashboardLock.browserName": "Browser",
+  "stopAll.done": "Alles gestopt. Runs gestopt: {runs}. Taken gepauzeerd: {tasks}. Computers vrijgegeven: {computers}.",
+  "stopAll.slow": "na {ms} ms nog niet gestopt",
+  "resumeAll.done": "De agents mogen weer werken; gepauzeerde taken blijven gepauzeerd tot je ze hervat.",
+  "remote.networkOff": "Netwerktoegang staat uit op deze pc.",
+  "remote.rateLimited": "Te veel verzoeken; wacht een minuut.",
+  "remote.pairFirst": "Koppel dit apparaat eerst aan TeamBot."
 }

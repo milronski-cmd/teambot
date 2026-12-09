@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { API_PREFIX, Api, type Device } from "@teambot/contracts";
 import { DEVICE_COOKIE, isLocalRequest, isSafeMethod, readCookie, requestHosts } from "./auth.ts";
 import type { AppEnv } from "./http.ts";
+import { requestedLocale, translatorFor, type Locale } from "./i18n.ts";
 
 export interface RemoteGateDeps {
   /** Settings.network.enabled: off refuses every request that is not from this PC. */
@@ -12,6 +13,8 @@ export interface RemoteGateDeps {
   anonLimiter: { allow(key: string): boolean };
   /** Answer to a page request from another host without a device (the dashboard's sign-in page). */
   lockedPage?: (c: Context<AppEnv>) => Response | Promise<Response>;
+  /** Settings.locale: the language of a refusal when the device asks for neither Dutch nor English. */
+  locale?: () => Locale;
 }
 
 /** What a phone needs before it has a device token: find the engine and pair. */
@@ -19,8 +22,9 @@ const PAIRING_ROUTES = new Set([`GET ${API_PREFIX}${Api.health.path}`, `GET ${AP
 
 const isApiPath = (path: string) => path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
 
-function refuse(c: Context<AppEnv>, api: boolean, status: 401 | 403 | 429, code: string, message: string): Response {
+function refuse(c: Context<AppEnv>, d: RemoteGateDeps, api: boolean, status: 401 | 403 | 429, code: string, key: string): Response {
   c.header("Cache-Control", "no-store");
+  const message = translatorFor(requestedLocale(c.req.header("accept-language")) ?? d.locale?.() ?? "nl")(key);
   return api ? c.json({ error: code, message }, status) : c.text(message, status);
 }
 
@@ -51,17 +55,17 @@ export function remoteGate(d: RemoteGateDeps): MiddlewareHandler<AppEnv> {
       return next();
     }
     const api = isApiPath(c.req.path);
-    if (!d.networkAccess()) return refuse(c, api, 403, "network-access-off", "network access is off on this PC");
+    if (!d.networkAccess()) return refuse(c, d, api, 403, "network-access-off", "remote.networkOff");
     if (deviceOf(c, d.verifyDeviceToken)) {
       c.set("access", "device");
       return next();
     }
-    if (!d.anonLimiter.allow(remote ?? "unknown")) return refuse(c, api, 429, "rate-limited", "too many requests, wait a minute");
+    if (!d.anonLimiter.allow(remote ?? "unknown")) return refuse(c, d, api, 429, "rate-limited", "remote.rateLimited");
     if (PAIRING_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
       c.set("access", "pairing");
       return next();
     }
     if (!api && (c.req.method === "GET" || c.req.method === "HEAD") && d.lockedPage) return d.lockedPage(c);
-    return refuse(c, api, 401, "unauthenticated", "pair this device with TeamBot first");
+    return refuse(c, d, api, 401, "unauthenticated", "remote.pairFirst");
   };
 }

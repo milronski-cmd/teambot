@@ -15,6 +15,7 @@ import {
   requestHosts,
 } from "./auth.ts";
 import { dashboardLockPage } from "./dashboard-lock.ts";
+import type { Locale } from "./i18n.ts";
 import { ApiError, Router, actorOf, errorResponse, need, parseWith, type AppEnv, type Authenticate, type Principal, type ResponseValidation } from "./http.ts";
 import { mjpegResponse } from "./mjpeg.ts";
 import type { NetworkAccess } from "./network.ts";
@@ -61,6 +62,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const now = deps.now ?? systemClock;
   const remote = deps.remoteAddress ?? defaultRemoteAddress;
+  const personLocale = (): Locale => {
+    try {
+      return s.settings?.get().locale ?? "nl";
+    } catch {
+      return "nl";
+    }
+  };
   const extraOrigins = deps.extraOrigins ?? [];
   const streamOpts: EventStreamOptions = { ...DEFAULT_STREAM_OPTIONS, ...deps.stream };
   if (deps.shutdownSignal) streamOpts.shutdownSignal = deps.shutdownSignal;
@@ -76,7 +84,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     remoteAddress: remote,
     anonLimiter: createRateLimiter({ max: 60, windowMs: 60_000, now: () => now().getTime() }),
     ...(verifyDeviceToken ? { verifyDeviceToken } : {}),
-    ...(web ? { lockedPage: dashboardLockPage } : {}),
+    ...(web ? { lockedPage: dashboardLockPage(personLocale) } : {}),
+    locale: personLocale,
   }));
 
   app.use(`${API_PREFIX}/*`, cors({

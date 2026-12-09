@@ -35,5 +35,11 @@
   "dashboardLock.tooMany": "Too many attempts. Wait a few minutes, then try again.",
   "dashboardLock.code": "Pairing code",
   "dashboardLock.pair": "Pair",
-  "dashboardLock.browserName": "Browser"
+  "dashboardLock.browserName": "Browser",
+  "stopAll.done": "Everything stopped. Runs stopped: {runs}. Tasks paused: {tasks}. Computers released: {computers}.",
+  "stopAll.slow": "still not stopped after {ms} ms",
+  "resumeAll.done": "The agents may work again; paused tasks stay paused until you resume them.",
+  "remote.networkOff": "Network access is off on this PC.",
+  "remote.rateLimited": "Too many requests; wait a minute.",
+  "remote.pairFirst": "Pair this device with TeamBot first."
 }

@@ -250,7 +250,7 @@ describe("kill switch", () => {
     const s = { ...fakes.services, scheduler: { ...fakes.services.scheduler, stop: () => new Promise<void>(() => {}) } };
     const r = await stopAll(s, "user", { schedulerWaitMs: 20 });
     expect(r.schedulerStopped).toBe(false);
-    expect(r.errors).toEqual([{ target: "scheduler", error: "still stopping after 20 ms" }]);
+    expect(r.errors).toEqual([{ target: "scheduler", error: "na 20 ms nog niet gestopt" }]);
     expect(r.pausedTasks.length).toBe(3);
   });
 });
