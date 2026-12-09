@@ -221,7 +221,7 @@
     "description": "What your team wants to achieve and how it is going.",
     "notMeasured": "Not measured yet",
     "empty": "No goals yet",
-    "emptyBody": "Tell your chief of staff what you want to achieve; it will turn it into a measurable goal.",
+    "emptyBody": "Click New goal and choose what it is measured by, for example clicks from Search Console or leads per week.",
     "trend": "Trend of {name}",
     "sinceBaseline": "{delta} since start ({baseline})",
     "lowerIsBetter": "Lower is better",

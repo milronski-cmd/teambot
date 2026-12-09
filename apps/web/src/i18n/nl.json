@@ -221,7 +221,7 @@
     "description": "Wat je team wil bereiken en hoe het ervoor staat.",
     "notMeasured": "Nog niet gemeten",
     "empty": "Nog geen doelen",
-    "emptyBody": "Vertel de chef-staf wat je wilt bereiken; die maakt er een meetbaar doel van.",
+    "emptyBody": "Klik op Nieuw doel en kies waaraan je het afmeet, bijvoorbeeld klikken uit Search Console of aanvragen per week.",
     "trend": "Verloop van {name}",
     "sinceBaseline": "{delta} sinds start ({baseline})",
     "lowerIsBetter": "Lager is beter",
