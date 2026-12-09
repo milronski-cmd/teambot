@@ -1112,6 +1112,74 @@ describe("agent tools", () => {
     expect(texts.at(-1)).toBe("Audit klaar: 3 problemen.");
   });
 
+  it("turns the chief's brief into conditions the owner can meet: no tool call ids, the later measurement apart (run 2)", async () => {
+    const brief = [
+      "change_propose ingediend met bewijs (callIds tcl_bc5585ad4eed4aea80aa en tcl_20c2eae9da0c4313b66b), meetmoment en terugdraaiplan",
+      "title en meta description van /warmtepomp-kosten/ aangepast en live geverifieerd",
+      "Meting na 4 weken: CTR en klikken van /warmtepomp-kosten/ tegenover nulmeting 1,2%, met callId",
+    ];
+    let created: { taskId: string; doneWhen: string[] } | undefined;
+    const verified: string[][] = [];
+    const s = setup(
+      async (req, _n, run) => {
+        if (!req.task && req.agent.isChiefOfStaff) {
+          const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+          created = (await tool.handler({ text: "Verbeter de zoekweergave van /warmtepomp-kosten/ (bron: tcl_bc5585ad4eed4aea80aa).", toAgent: "seo", doneWhen: brief }, toolCtx(req.agent, run.id))) as never;
+          return { text: "Taak gemaakt." };
+        }
+        return done("Titel en description staan live.", [ev("Nieuwe titel live", "tool", { value: "200 OK" })]);
+      },
+      {
+        models: (req) => {
+          if (req.system?.includes("task contract")) {
+            // A cheap model that copies the brief as it is, the way Haiku did in run 2.
+            return {
+              title: "Zoekweergave /warmtepomp-kosten/",
+              type: "general",
+              doneWhen: brief,
+              requiredEvidence: ["GSC-export callId tcl_bc5585ad4eed4aea80aa met CTR 1,2%", "Meting na 4 weken: CTR in GSC, met callId"],
+              resources: [],
+            };
+          }
+          const sent = JSON.parse((req.messages[0]!.parts[0] as { text: string }).text) as { doneWhen: string[] };
+          verified.push(sent.doneWhen);
+          const impossible = sent.doneWhen.filter((d) => /tcl_|na 4 weken/.test(d));
+          return impossible.length ? { verdict: "fail", missing: impossible, reason: "niet aangetoond" } : { verdict: "pass", missing: [], reason: "ok" };
+        },
+      },
+    );
+    await s.orch.chat({ text: "Verbeter wat echt verbetering nodig heeft." });
+    await tick(10);
+    await s.scheduler.idle();
+    const task = s.orch.getTask(created!.taskId)!;
+    const classify = s.models!.calls.find((c) => c.system?.includes("task contract"))!;
+    expect((classify.messages[0]!.parts[0] as { text: string }).text).toContain("- Meting na 4 weken: CTR en klikken");
+    expect(task.doneWhen).toEqual(["change_propose ingediend met bewijs, meetmoment en terugdraaiplan", "title en meta description van /warmtepomp-kosten/ aangepast en live geverifieerd"]);
+    expect(task.requiredEvidence).toEqual(["GSC-export met CTR 1,2%"]);
+    expect(created!.doneWhen).toEqual(task.doneWhen);
+    expect(s.orch.state(task.id).understanding?.later).toEqual(["Meting na 4 weken: CTR en klikken van /warmtepomp-kosten/ tegenover nulmeting 1,2%, met callId", "Meting na 4 weken: CTR in GSC, met callId"]);
+    const turn = s.runtime.calls.find((c) => c.task?.id === task.id)!;
+    expect(ctx(turn)).toContain("## Measured later, not part of this task");
+    expect(ctx(turn)).toContain("- Meting na 4 weken: CTR in GSC, met callId");
+    expect(task.status).toBe("done");
+    expect(task.result?.outcome).toBe("succeeded");
+    expect(s.runtime.calls.filter((c) => c.task?.id === task.id)).toHaveLength(1);
+    expect(verified.flat().some((d) => /tcl_|na 4 weken/.test(d))).toBe(false);
+  });
+
+  it("without a classifier the chief's conditions are still cleaned, and a person's own conditions stay as given", async () => {
+    const s = setup(() => done());
+    const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+    const { threadId } = await s.orch.chat({ text: "Hoi" });
+    const run = [...s.runtime.runs.values()].find((r) => r.threadId === threadId)!;
+    const made = (await tool.handler({ text: "Audit", toAgent: "seo", doneWhen: ["Audit met bewijs (callId tcl_20c2eae9da0c4313b66b)", "CTR gemeten 28 dagen na de wijziging"] }, toolCtx(s.chief, run.id))) as { taskId: string };
+    expect(s.orch.getTask(made.taskId)?.doneWhen).toEqual(["Audit met bewijs"]);
+    expect(s.orch.state(made.taskId).understanding?.later).toEqual(["CTR gemeten 28 dagen na de wijziging"]);
+    const own = await s.orch.submit({ text: "Meet de CTR", toAgentId: s.seo.id, doneWhen: ["CTR na 4 weken gemeten"], attachments: [] }, "user");
+    expect(own.doneWhen).toEqual(["CTR na 4 weken gemeten"]);
+    await s.scheduler.idle();
+  });
+
   it("a task that finishes before the chat turn that created it still reports below that turn's reply", async () => {
     let release!: () => void;
     const hold = new Promise<void>((r) => (release = r));

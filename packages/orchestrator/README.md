@@ -92,7 +92,12 @@ Extras: `start({ watchdogMs })`, `stop()`, `recover()`, `sweep()`, `claim(taskId
 1. **understand** (in `submit`): cheap model with a response schema and the user's memory recall → title, type,
    doneWhen, requiredEvidence, workAlone, resources (= `Task.claims`). Without a model, "do it yourself / without
    colleagues" is recognised by an nl/en pattern (`understand.workAlonePattern`). Assignment fields win. Goal-review
-   tasks are understood in code (no model call). Owner = `toAgentId` or the chief of staff.
+   tasks are understood in code (no model call). Owner = `toAgentId` or the chief of staff. The known task types are
+   listed in the prompt, not as a schema enum, so an unknown type becomes `general` and the rest of the answer stays.
+   Conditions are for this task only (`forTask()`): tool call and run ids (`tcl_…`, `run_…`) are cut out, and a check
+   after the task ends ("CTR na 4 weken", nl/en `understand.laterPattern`, or the model's `later`) moves to
+   `Understanding.later`, shown to the agent as "measured later"; the change ledger measures applied changes. The
+   chief's `task_create` doneWhen are proposals the classifier rewrites, not given conditions.
 2. The task is a durable job (`enqueue("tasks", "task.run", { taskId, gen }, { agentId, runAt })`). The handler is
    re-entrant: it reads task + private state from the DB and continues at `task.step`. `gen` is bumped on every
    enqueue, pause and cancel; a job with an older `gen` exits at once. Pause and cancel also `scheduler.cancel()` the

@@ -41,5 +41,6 @@
   "chat.failed": "Het antwoord is mislukt: {{error}}",
   "chat.paused": "Gepauzeerd voor het antwoord: {{error}}",
   "chat.stopped": "Gestopt voor het antwoord.",
-  "understand.workAlonePattern": "\\b(doe (het|dit|dat) zelf|(doe|regel) (het|dit|dat) alleen|zelf (doen|uitvoeren|afhandelen)|zonder (je |jouw |andere )?(collega'?s|anderen|hulp)|niet (delegeren|uitbesteden|doorgeven|doorschuiven)|geen collega'?s (inschakelen|erbij))\\b"
+  "understand.workAlonePattern": "\\b(doe (het|dit|dat) zelf|(doe|regel) (het|dit|dat) alleen|zelf (doen|uitvoeren|afhandelen)|zonder (je |jouw |andere )?(collega'?s|anderen|hulp)|niet (delegeren|uitbesteden|doorgeven|doorschuiven)|geen collega'?s (inschakelen|erbij))\\b",
+  "understand.laterPattern": "\\bna\\s+(\\d+|een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|twaalf)\\s+(dag|dagen|week|weken|maand|maanden)\\b|\\b(\\d+|een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|twaalf)\\s+(dag|dagen|week|weken|maand|maanden)\\s+(na|later)\\b"
 }

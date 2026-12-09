@@ -134,6 +134,11 @@ export interface SubmitOptions {
   /** Skip the cheap classification (subtasks the chief already specified). */
   understanding?: Understanding;
   /**
+   * Done-when conditions the assigning agent proposed (task_create). Unlike Assignment.doneWhen they are not taken as
+   * given: the classifier rewrites them into conditions the owner can meet within the task.
+   */
+  proposedDoneWhen?: string[];
+  /**
    * The run that creates the task (task_create passes its own). When that run is a chat turn still running, the task's
    * own posts in the thread wait for the turn's reply, so the thread reads in created order with fast models too.
    */
@@ -190,6 +195,26 @@ const firstLine = (text: string, max = 80) => {
   const line = text.trim().split(/\r?\n/)[0] ?? "";
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 };
+
+/** Ids of tool calls and runs ("tcl_…", "run_…"), with a label before them ("callId", "call ids:") and lists of them. */
+const RUN_REF_ID = String.raw`\b(?:tcl|run)_[0-9a-z]{8,}\b`;
+const RUN_REF_LIST = String.raw`(?:\b(?:call|tool|run)[\s_-]?ids?\b\s*:?\s*)?${RUN_REF_ID}(?:\s*(?:,|&|/|\ben\b|\band\b|\bof\b|\bor\b)\s*${RUN_REF_ID})*`;
+const RUN_REFS_IN_PARENS = new RegExp(String.raw`\(\s*${RUN_REF_LIST}\s*\)`, "giu");
+const RUN_REFS = new RegExp(RUN_REF_LIST, "giu");
+
+/** A condition without references to tool calls or runs; the text around them is tidied. */
+function withoutRunRefs(item: string): string {
+  return item
+    .replace(RUN_REFS_IN_PARENS, " ")
+    .replace(RUN_REFS, " ")
+    .replace(/\(\s*[,;:]?\s*\)/g, "")
+    .replace(/\(\s*[,;:]?\s*/g, "(")
+    .replace(/\s+([,.;:)])/g, "$1")
+    .replace(/([,;:])(?=[,;:.)])/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s,;:]+$/, "")
+    .trim();
+}
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -502,14 +527,45 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.workAlonePattern"), "iu").test(text));
   }
 
+  const measuredLater = (item: string) => (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.laterPattern"), "iu").test(item));
+
+  /**
+   * Conditions the owner can meet within the task. Tool call and run ids are cut out (they belong to another turn, and
+   * evidence must come from the owner's own calls), and a check that can only happen after the task ends (an effect
+   * weeks after a change) moves to `later`: the change ledger measures a change at its measurement date.
+   */
+  function forTask(u: Understanding): Understanding {
+    const later = [...u.later];
+    const keep = (items: string[]) =>
+      items.flatMap((raw) => {
+        const item = withoutRunRefs(raw);
+        if (item.length < 3) return [];
+        if (measuredLater(item)) {
+          if (!later.includes(item)) later.push(item);
+          return [];
+        }
+        return [item];
+      });
+    const doneWhen = keep(u.doneWhen);
+    const requiredEvidence = keep(u.requiredEvidence);
+    const deliverables = keep(u.deliverables);
+    return { ...u, doneWhen, requiredEvidence, deliverables, later: later.map(withoutRunRefs).filter((x) => x.length >= 3).slice(0, 8) };
+  }
+
   // ── understand ───────────────────────────────────────────────────────────────────────
-  async function understand(a: Assignment, owner: AgentDefinition): Promise<{ u: Understanding; usage?: Usage }> {
-    let u = Understanding.parse({
-      title: firstLine(a.text) || t(personLocale(), "task.untitled"),
-      type: a.type ?? "general",
-      doneWhen: a.doneWhen ?? [],
-      workAlone: asksToWorkAlone(a.text),
-    });
+  /**
+   * The task contract of an assignment. Assignment.doneWhen (the person's, or the engine's own tasks) is taken as given;
+   * conditions an agent proposed (task_create) are rewritten by the classifier and checked by forTask() like its own.
+   */
+  async function understand(a: Assignment, owner: AgentDefinition, proposed: string[] = []): Promise<{ u: Understanding; usage?: Usage }> {
+    let u = forTask(
+      Understanding.parse({
+        title: firstLine(a.text) || t(personLocale(), "task.untitled"),
+        type: a.type ?? "general",
+        doneWhen: proposed.slice(0, 8),
+        workAlone: asksToWorkAlone(a.text),
+      }),
+    );
     let usage: Usage | undefined;
     if (deps.models) {
       let memory: string[] = [];
@@ -529,14 +585,14 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         const res = await deps.models.generate({
           role: limits.classifyRole,
           system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-", types: types || "-" }),
-          messages: [{ role: "user", parts: [{ type: "text", text: a.text }] }],
+          messages: [{ role: "user", parts: [{ type: "text", text: proposed.length ? `${a.text}\n\n${p().render("understand-proposed", { conditions: proposed.map((c) => `- ${c}`).join("\n") })}` : a.text }] }],
           responseSchema: schema,
           temperature: 0,
           agentId: owner.id,
         });
         usage = res.usage;
         const parsed = Understanding.safeParse(cutToSize(res.json ?? parseStructured(res.text, AnyObject)));
-        if (parsed.success) u = withDeliverables({ ...parsed.data, type: taskType(parsed.data.type, known) });
+        if (parsed.success) u = withDeliverables(forTask({ ...parsed.data, type: taskType(parsed.data.type, known) }));
       } catch (err) {
         events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
       }
@@ -615,7 +671,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(personLocale(), "task.noAgent"));
     if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(personLocale(), "task.noAgent"));
     const review = a.type === "goal-review" && a.goalId ? goalReviewUnderstanding(a.goalId, owner) : undefined;
-    const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner);
+    const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner, opts.proposedDoneWhen);
     const task = store.tx(() => insertTask({ a, owner, from, u, usage }));
     if (a.threadId) holdPostsBehindReply(task.id, opts.createdInRun);
     announce(task);
@@ -688,6 +744,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       }),
       p().render("turn-report", { delegation: delegate ? "yes" : "no", types: [...(knownTypes()?.map((k) => k.type) ?? []), GENERAL].map((k) => `\`${k}\``).join(", ") }),
     ];
+    if (st.understanding?.later.length) ctx.push(p().render("measured-later", { items: st.understanding.later.map((x) => `- ${x}`).join("\n") }));
     if (goalReview) ctx.push(p().render("goal-review-context", { review: JSON.stringify(goalReview, null, 2) }));
     if (st.turns.length) ctx.push(p().render("earlier-turns", { count: st.turns.at(-1)?.turn ?? st.turns.length, turns: st.turns.map(renderTurn).join("\n") }));
     if (st.refused.length) ctx.push(p().render("refused-tools", { tools: st.refused.map((r) => `- ${r.toolId}: ${r.error || r.by}`).join("\n") }));
@@ -753,14 +810,16 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           }),
           owner: agent,
           from: task.ownerAgentId,
-          u: Understanding.parse({
-            title: spec.title.slice(0, 120),
-            type: taskType(spec.type),
-            doneWhen: spec.doneWhen.slice(0, 8),
-            requiredEvidence: spec.requiredEvidence.slice(0, 8),
-            workAlone: !isLead(agent),
-            resources: spec.claims.slice(0, 10),
-          }),
+          u: forTask(
+            Understanding.parse({
+              title: spec.title.slice(0, 120),
+              type: taskType(spec.type),
+              doneWhen: spec.doneWhen.slice(0, 8),
+              requiredEvidence: spec.requiredEvidence.slice(0, 8),
+              workAlone: !isLead(agent),
+              resources: spec.claims.slice(0, 10),
+            }),
+          ),
           state: { origin: { parentTaskId: task.id, round: d.round, index } },
         });
         const pst = store.state(task.id);

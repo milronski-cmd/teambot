@@ -8,6 +8,8 @@ export const defaultTemplatesDir = (): string => fileURLToPath(new URL("../../..
 
 export type PromptName =
   | "understand"
+  | "understand-proposed"
+  | "measured-later"
   | "task-contract"
   | "turn-report"
   | "chief-of-staff"

@@ -41,5 +41,6 @@
   "chat.failed": "The answer failed: {{error}}",
   "chat.paused": "Paused before answering: {{error}}",
   "chat.stopped": "Stopped before answering.",
-  "understand.workAlonePattern": "\\b(do (it|this|that) (yourself|alone|on your own)|by yourself|on your own|without (involving |asking )?(your |any )?(colleagues|others|help)|(don'?t|do not|never) (delegate|hand (it|this|that) off|involve (others|colleagues)))\\b"
+  "understand.workAlonePattern": "\\b(do (it|this|that) (yourself|alone|on your own)|by yourself|on your own|without (involving |asking )?(your |any )?(colleagues|others|help)|(don'?t|do not|never) (delegate|hand (it|this|that) off|involve (others|colleagues)))\\b",
+  "understand.laterPattern": "\\bafter\\s+(\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\\s+(days?|weeks?|months?)\\b|\\b(\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\\s+(days?|weeks?|months?)\\s+(after|later|from now)\\b"
 }
