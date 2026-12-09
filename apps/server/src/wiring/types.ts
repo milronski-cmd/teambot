@@ -255,7 +255,7 @@ export interface PackageFactories {
     approvals?: Pick<ApprovalService, "decide">;
     audit?: Pick<AuditLog, "append">;
     channels?: ChannelSettings;
-    pairingBaseUrl?: () => string | undefined;
+    pairingBaseUrl?: () => string | string[] | undefined;
     locale?: () => Locale;
     mediaDir?: string;
     promptsDir?: string;

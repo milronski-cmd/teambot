@@ -997,7 +997,27 @@
     "revoked": "Apparaat ontkoppeld",
     "revokedBadge": "Ontkoppeld",
     "push": "Pushmeldingen",
-    "pairedNow": "{name} is gekoppeld"
+    "pairedNow": "{name} is gekoppeld",
+    "addresses": "Adres van je pc:"
+  },
+  "network": {
+    "title": "Netwerktoegang",
+    "toggle": "Bereikbaar voor je iPhone",
+    "toggleHint": "TeamBot luistert dan ook op het adres van je pc in je thuisnetwerk en op Tailscale. Alleen gekoppelde apparaten komen erin, en instellingen wijzigen kan alleen op deze pc zelf. Uit: alleen deze pc kan TeamBot bereiken.",
+    "firewallTitle": "Windows vraagt om toestemming",
+    "firewall": "De eerste keer dat je dit aanzet, vraagt Windows Defender Firewall of TeamBot (Node.js) je netwerk mag gebruiken. Kies dan alleen Privénetwerken, niet Openbare netwerken. Klikte je op Annuleren, of kan je iPhone je pc daarna niet bereiken? Sta TeamBot toe via Windows-beveiliging › Firewall- en netwerkbeveiliging › Een app toestaan via firewall.",
+    "addresses": "Adressen waarop TeamBot luistert",
+    "kind": {
+      "lan": "Thuisnetwerk",
+      "tailscale": "Tailscale"
+    },
+    "listening": "Luistert",
+    "notListening": "Lukt niet ({error})",
+    "noAddresses": "Geen netwerkadres gevonden. Is je pc verbonden met wifi of een netwerkkabel, of staat Tailscale aan? TeamBot kijkt elke halve minuut opnieuw.",
+    "offForPairing": "Netwerktoegang staat uit: je iPhone kan je pc niet bereiken en de QR-code bevat geen adres.",
+    "turnOn": "Netwerktoegang aanzetten",
+    "turnedOn": "Netwerktoegang staat aan",
+    "turnedOff": "Netwerktoegang staat uit"
   },
   "channels": {
     "title": "Chatkanalen",

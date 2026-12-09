@@ -15,6 +15,7 @@ const INPUTS: Record<ApiKey, unknown> = {
   stopAll: {},
   resumeAll: {},
   shutdown: {},
+  network: undefined,
   presence: { body: { idleSeconds: 600, locked: false, at } },
   listAgents: undefined,
   getAgent: { params: { id: "agt_sven" } },

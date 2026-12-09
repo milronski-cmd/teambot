@@ -51,6 +51,14 @@ export function allLoopback(hosts: string[]): boolean {
   return hosts.length > 0 && hosts.every(isLoopbackHost);
 }
 
+/**
+ * From this PC itself: a loopback connection under a loopback host name. Anything else is another host, also a
+ * loopback connection with a foreign Host (DNS rebinding, or a proxy such as Tailscale Serve forwarding a phone).
+ */
+export function isLocalRequest(remoteAddress: string | undefined, hosts: string[]): boolean {
+  return isLoopbackAddress(remoteAddress) && allLoopback(hosts);
+}
+
 /** Host header (if any) plus the URL host, which node-server takes from an absolute request target. */
 export function requestHosts(c: Context): string[] {
   const out: string[] = [];

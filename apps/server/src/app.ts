@@ -6,7 +6,6 @@ import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { API_PREFIX, Api, LiveRoutes, systemClock, type ApiRoutes, type Clock } from "@teambot/contracts";
 import {
-  allLoopback,
   authenticate,
   createRateLimiter,
   createStreamLimiter,
@@ -17,6 +16,8 @@ import {
 } from "./auth.ts";
 import { ApiError, Router, actorOf, errorResponse, need, parseWith, type AppEnv, type Authenticate, type Principal, type ResponseValidation } from "./http.ts";
 import { mjpegResponse } from "./mjpeg.ts";
+import type { NetworkAccess } from "./network.ts";
+import { remoteGate } from "./remote-access.ts";
 import { registerRoutes } from "./routes.ts";
 import type { AvailableServices } from "./services.ts";
 import { DEFAULT_STREAM_OPTIONS, eventStream, type EventStreamOptions } from "./sse.ts";
@@ -48,6 +49,10 @@ export interface AppDeps {
   onShutdownRequest?: () => void;
   remoteAddress?: (c: Context) => string | undefined;
   maxBodyBytes?: number;
+  /** Settings.network.enabled; default read from the settings service (off without one). */
+  networkAccess?: () => boolean;
+  /** The extra listeners for phones (engine.ts); GET /network and the pairing QR read it, saving settings syncs it. */
+  network?: Pick<NetworkAccess, "sync" | "status" | "urls">;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -59,9 +64,17 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const streamOpts: EventStreamOptions = { ...DEFAULT_STREAM_OPTIONS, ...deps.stream };
   if (deps.shutdownSignal) streamOpts.shutdownSignal = deps.shutdownSignal;
   const streams = createStreamLimiter(deps.maxStreamsPerPrincipal ?? 16);
+  const verifyDeviceToken = s.gateway ? (t: string) => s.gateway!.verifyDeviceToken(t) : undefined;
 
   app.onError((err, c) => errorResponse(c, err));
   app.notFound((c) => c.json({ error: "not-found", message: "no such route" }, 404));
+
+  app.use("*", remoteGate({
+    networkAccess: deps.networkAccess ?? (() => s.settings?.get().network.enabled === true),
+    remoteAddress: remote,
+    anonLimiter: createRateLimiter({ max: 60, windowMs: 60_000, now: () => now().getTime() }),
+    ...(verifyDeviceToken ? { verifyDeviceToken } : {}),
+  }));
 
   app.use(`${API_PREFIX}/*`, cors({
     origin: (origin, c) => (isAllowedOrigin(origin, requestHosts(c)[0], extraOrigins) ? origin : null),
@@ -71,14 +84,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     maxAge: 600,
   }));
   app.use(`${API_PREFIX}/*`, bodyLimit({ maxSize: deps.maxBodyBytes ?? 1024 * 1024, onError: (c) => c.json({ error: "body-too-large", message: "the request body is too large" }, 413) }));
-  app.use(`${API_PREFIX}/*`, async (c, next) => {
-    c.set("remoteAddress", remote(c));
-    return next();
-  });
 
   const authn: Authenticate = (c, opts) => {
     const res = authenticate(
-      { sessionToken: deps.sessionToken, extraOrigins, ...(s.gateway ? { verifyDeviceToken: (t: string) => s.gateway!.verifyDeviceToken(t) } : {}) },
+      { sessionToken: deps.sessionToken, extraOrigins, ...(verifyDeviceToken ? { verifyDeviceToken } : {}) },
       {
         authorization: c.req.header("authorization"),
         cookie: c.req.header("cookie"),
@@ -147,6 +156,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     ...(deps.allowLoopbackBootstrap !== undefined ? { allowLoopbackBootstrap: deps.allowLoopbackBootstrap } : {}),
     ...(deps.home ? { home: deps.home } : {}),
     ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
+    ...(deps.network ? { network: deps.network } : {}),
   });
   const missing = (Object.keys(Api) as (keyof ApiRoutes)[]).filter((k) => !router.registered.has(k));
   if (missing.length > 0) throw new Error(`contract routes without handler: ${missing.join(", ")}`);
@@ -158,8 +168,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 /** Static dashboard + SPA fallback; API paths never fall through to index.html. */
 function mountWeb(app: Hono<AppEnv>, root: string): void {
   const index = () => readFileSync(join(root, "index.html"), "utf8");
-  // Same DNS-rebinding guard as the API: the dashboard is only served under a loopback host name.
-  app.use("*", async (c, next) => (allLoopback(requestHosts(c)) ? next() : c.text("forbidden", 403)));
+  // Only to this PC (loopback, under a loopback host name: DNS rebinding) or a paired device (remoteGate).
+  app.use("*", async (c, next) => (c.get("access") === "local" || c.get("access") === "device" ? next() : c.text("forbidden", 403)));
   app.use("*", serveStatic({ root }));
   app.get("*", (c) => {
     if (c.req.path.startsWith("/api/")) return c.json({ error: "not-found", message: "no such route" }, 404);

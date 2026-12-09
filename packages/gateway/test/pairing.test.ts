@@ -43,6 +43,20 @@ describe("pairing codes", () => {
     expect(c.qrPayload).toBe(`teambot://pair?code=${c.code}&host=${encodeURIComponent("http://192.168.1.20:4748")}`);
   });
 
+  it("carry every address of the PC as its own host, best first, never loopback and none when there is none", () => {
+    let hosts: string[] = ["http://192.168.1.20:4848", "http://127.0.0.1:4848", "http://100.101.102.103:4848", "http://localhost:4848"];
+    const gw = createChannelGateway({ db: Db.memory(), log: quietLog, pairingBaseUrl: () => hosts });
+    const c = gw.createPairingCode("device");
+    const url = new URL(c.qrPayload);
+    expect(url.protocol).toBe("teambot:");
+    expect(url.searchParams.get("code")).toBe(c.code);
+    expect(url.searchParams.getAll("host")).toEqual(["http://192.168.1.20:4848", "http://100.101.102.103:4848"]);
+    hosts = ["http://127.0.0.1:4848"];
+    expect(gw.createPairingCode("device").qrPayload).toMatch(/^teambot:\/\/pair\?code=[A-Z0-9]{8}$/);
+    hosts = ["http://10.0.0.1:1", "http://10.0.0.2:1", "http://10.0.0.3:1", "http://10.0.0.4:1", "http://10.0.0.5:1"];
+    expect(new URL(gw.createPairingCode("device").qrPayload).searchParams.getAll("host")).toHaveLength(4);
+  });
+
   it("are single use and stored only as a hash", () => {
     const { gw, db } = setup();
     const { code } = gw.createPairingCode("device");

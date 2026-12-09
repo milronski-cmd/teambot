@@ -23,6 +23,13 @@ import { Approval, AuditEntry } from "./tools.ts";
  * SESSION_COOKIE set by GET /session); phones use a device token from pairing (Authorization: Bearer <token>).
  * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, pair,
  * session (loopback only) and hooks (own token).
+ *
+ * Other hosts (Settings.network): with network access off the engine listens on loopback only and refuses every
+ * request that is not from this PC (loopback connection and loopback Host), 403 "network-access-off". With it on,
+ * the engine also listens on the PC's LAN and Tailscale addresses (GET /network); a request from another host
+ * needs a paired device token in the Authorization header, except GET /health and POST /devices/pair, which the
+ * pairing flow needs (401 "unauthenticated" otherwise; 429 "rate-limited" for too many tokenless requests). The
+ * session token never works from another host, and a token in the URL (?access_token=) is never accepted from one.
  * Expected failures answer { error: <code>, message } with the status of the ServiceError (see common.ts).
  * Streams (events SSE, live views) are in LiveRoutes, not in this JSON table.
  */
@@ -66,8 +73,35 @@ export const Settings = z.object({
   /** The person's "never" list: tool patterns no agent may call (AgentAccess.tools syntax). */
   security: z.object({ denyTools: z.array(z.string()).default([]) }).prefault({}),
   pcAccessHotkey: z.string().default("Ctrl+Alt+Pause"),
+  /**
+   * Network access for the phone app; off by default. On: the engine also listens on this PC's LAN and Tailscale
+   * addresses (see the auth notes above). Applied when saved, no restart.
+   */
+  network: z.object({ enabled: z.boolean().default(false) }).prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
+
+/** One address of this PC that phones can use (GET /network). */
+export const NetworkAddress = z.object({
+  /** IPv4 address: a private LAN range or Tailscale (100.64.0.0/10). */
+  address: z.string(),
+  kind: z.enum(["lan", "tailscale"]),
+  /** http://<address>:<port>, as the pairing QR code carries it. */
+  url: z.string(),
+  /** The engine listens here now. */
+  listening: z.boolean(),
+  /** Why it does not listen here (error code of the last attempt). */
+  error: z.string().optional(),
+});
+export type NetworkAddress = z.infer<typeof NetworkAddress>;
+
+/** GET /network: whether other hosts can reach the engine, and where. Addresses only while network access is on. */
+export const NetworkStatus = z.object({
+  enabled: z.boolean(),
+  port: z.number().int().nonnegative(),
+  addresses: z.array(NetworkAddress),
+});
+export type NetworkStatus = z.infer<typeof NetworkStatus>;
 
 /** Kill switch result (POST /stop-all). Best effort per item; one failure never stops the rest. */
 export const StopAllResult = z.object({
@@ -123,6 +157,8 @@ export const Api = {
   resumeAll: r({ method: "POST", path: "/resume-all", response: ok }),
   /** Graceful engine shutdown (desktop shell "Quit"). */
   shutdown: r({ method: "POST", path: "/system/shutdown", auth: "local", response: ok }),
+  /** Network access state and the addresses phones can use (Settings.network). */
+  network: r({ method: "GET", path: "/network", response: NetworkStatus }),
   presence: r({ method: "POST", path: "/presence", auth: "local", body: Presence, response: z.object({ where: Where }) }),
 
   listAgents: r({ method: "GET", path: "/agents", response: z.array(z.object({ agent: AgentDefinition, status: AgentStatus })) }),
@@ -248,7 +284,12 @@ export const Api = {
   pairingCode: r({
     method: "POST", path: "/devices/pairing-code", auth: "local",
     body: z.object({ purpose: z.enum(["device", "channel-sender"]).default("device"), role: z.enum(["owner", "member"]).optional() }).optional(),
-    response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string() }),
+    /**
+     * qrPayload of a device code: `teambot://pair?code=<code>&host=<url>&host=<url>…`, one `host` per address of this
+     * PC that listens for phones (LAN first, then Tailscale; GET /network), none while network access is off. The
+     * iPhone app pairs with the first. `hosts` repeats them for people who type the address.
+     */
+    response: z.object({ code: z.string(), expiresAt: z.string(), qrPayload: z.string(), hosts: z.array(z.string()).optional() }),
   }),
   pair: r({ method: "POST", path: "/devices/pair", auth: "public", body: z.object({ code: z.string(), name: z.string(), platform: DeviceView.shape.platform, pushToken: z.string().optional() }), response: z.object({ device: DeviceView, token: z.string() }) }),
   devices: r({ method: "GET", path: "/devices", response: z.array(DeviceView) }),

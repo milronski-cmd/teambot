@@ -120,6 +120,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       session: () => req("/session", { anon: true }),
       today: () => req("/today"),
       presence: () => req("/presence", { json: { idleSeconds: 3, locked: false } }),
+      network: () => req("/network"),
       listAgents: () => req("/agents"),
       getAgent: () => req(`/agents/${seo.id}`),
       draftAgent: () => req("/agents/draft", { json: { description: "Iemand die elke week mijn agenda opruimt" } }),

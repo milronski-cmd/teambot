@@ -247,6 +247,15 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
     return out;
   };
 
+  const networkStatus = () => {
+    const enabled = s.settings.network.enabled;
+    const addresses = [
+      { address: "192.168.1.20", kind: "lan" as const, url: "http://192.168.1.20:4848", listening: true },
+      { address: "100.101.102.103", kind: "tailscale" as const, url: "http://100.101.102.103:4848", listening: true },
+    ];
+    return { enabled, port: 4848, addresses: enabled ? addresses : [] };
+  };
+
   const handlers: Record<ApiKey, Handler> = {
     health: () => ({ ok: true, version: "5.0.0-mock", uptimeSec: 3600 }),
     session: () => ({ token: "mock-session" }),
@@ -297,6 +306,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       return { ok: true };
     },
     shutdown: () => ({ ok: true }),
+    network: () => networkStatus(),
     presence: (req) => {
       const p = body<Presence>(req);
       return { where: p.locked || p.idleSeconds > 300 ? "away" : "pc" };
@@ -900,7 +910,8 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       const code = Array.from(bytes, (b) => PAIRING_ALPHABET[b % PAIRING_ALPHABET.length]).join("");
       const expiresAt = new Date(now().getTime() + 5 * 60_000).toISOString();
       pairingCodes.set(code, { expiresAt, purpose: opts?.purpose ?? "device" });
-      return { code, expiresAt, qrPayload: `teambot://pair?host=127.0.0.1&code=${code}` };
+      const hosts = networkStatus().addresses.filter((a) => a.listening).map((a) => a.url);
+      return { code, expiresAt, qrPayload: `teambot://pair?code=${code}${hosts.map((h) => `&host=${encodeURIComponent(h)}`).join("")}`, hosts };
     },
     pair: (req) => {
       const b = body<{ code: string; name: string; platform: DeviceView["platform"]; pushToken?: string }>(req);

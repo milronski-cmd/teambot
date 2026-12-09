@@ -14,6 +14,7 @@ import {
 import { allLoopback, isAllowedOrigin, isLoopbackAddress, requestHosts } from "./auth.ts";
 import { readLatestEval } from "./evals-latest.ts";
 import { ApiError, actorOf, badRequest, found, need, notFound, type Principal, type Router } from "./http.ts";
+import type { NetworkAccess } from "./network.ts";
 import type { AvailableServices } from "./services.ts";
 import { resumeAll, stopAll } from "./stop-all.ts";
 import { buildToday } from "./today.ts";
@@ -32,6 +33,7 @@ export interface RouteDeps {
   pairLimiter: { allow(key: string): boolean };
   hookLimiter: { allow(key: string): boolean };
   onShutdownRequest?: () => void;
+  network?: Pick<NetworkAccess, "sync" | "status" | "urls">;
 }
 
 export { actorOf };
@@ -86,6 +88,7 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     setTimeout(d.onShutdownRequest, 50).unref?.();
     return ok;
   });
+  r.on("network", () => d.network?.status() ?? { enabled: s.settings?.get().network.enabled ?? false, port: 0, addresses: [] });
   r.on("presence", ({ body }) => {
     s.computer?.reportPresence(body);
     return { where: s.notifier?.reportPresence(body) ?? "unknown" };
@@ -394,6 +397,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   r.on("settings", () => withKeyFlags(need(s, "settings").get(), s));
   r.on("saveSettings", async ({ body }) => {
     const saved = need(s, "settings").save(body);
+    // Network access goes on or off with the save (listeners opened or closed, phones cut off at once).
+    await d.network?.sync().catch((err: unknown) => console.warn("[server] applying network access failed:", err instanceof Error ? err.message : err));
     if (s.gateway) {
       try {
         await s.gateway.configure(saved.channels);
@@ -434,7 +439,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   // ── Devices & channels ─────────────────────────────────────────────────────────────────
   r.on("pairingCode", ({ body }) => {
     const purpose = body?.purpose ?? "device";
-    return need(s, "gateway").createPairingCode(purpose, body?.role ? { role: body.role } : undefined);
+    const res = need(s, "gateway").createPairingCode(purpose, body?.role ? { role: body.role } : undefined);
+    return purpose === "device" ? { ...res, hosts: qrHosts(res.qrPayload) } : res;
   });
   r.on("pair", ({ c, body }) => {
     const ip = c.get("remoteAddress") ?? "unknown";
@@ -468,6 +474,15 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     g.revokeSender(params.channel, params.senderId);
     return ok;
   });
+}
+
+/** The addresses a device pairing QR code carries (`host=`, best first), for people who type them. */
+function qrHosts(qrPayload: string): string[] {
+  try {
+    return new URL(qrPayload).searchParams.getAll("host");
+  } catch {
+    return [];
+  }
 }
 
 function idleStatus(id: string, label: string, disabled: boolean): McpServerStatus {

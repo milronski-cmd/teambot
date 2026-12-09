@@ -70,6 +70,8 @@ export interface DevFakesDeps {
   simulate?: boolean;
   /** Milliseconds between simulated steps. */
   stepMs?: number;
+  /** Addresses phones reach the engine at, put into pairing QR codes (network access). */
+  pairingHosts?: () => string[];
 }
 
 export interface DevFakes {
@@ -827,7 +829,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     },
     async close() {},
   };
-  const gateway = createMemoryGateway(data.devices, () => now().getTime(), data.senders);
+  const gateway = createMemoryGateway(data.devices, () => now().getTime(), data.senders, deps.pairingHosts);
   const notifier: NotifierHandle = {
     notify(n) {
       bus.publish({ type: "notification", data: n });
@@ -1008,7 +1010,12 @@ export function createMemoryAudit(now: Clock = systemClock): AuditLog & { append
 }
 
 /** Pairing codes (8 chars, 5 minutes, single use), hashed device tokens and channel settings, in memory. */
-export function createMemoryGateway(initial: Device[] = [], now: () => number = Date.now, initialSenders: ChannelSender[] = []): ServerChannelGateway {
+export function createMemoryGateway(
+  initial: Device[] = [],
+  now: () => number = Date.now,
+  initialSenders: ChannelSender[] = [],
+  pairingHosts: () => string[] = () => [],
+): ServerChannelGateway {
   const devices = new Map(initial.map((d) => [d.id, d]));
   const tokens = new Map<string, string>();
   const codes = new Map<string, number>();
@@ -1034,7 +1041,8 @@ export function createMemoryGateway(initial: Device[] = [], now: () => number = 
       const code = [...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join("");
       const expires = now() + 5 * 60_000;
       codes.set(code, expires);
-      return { code, expiresAt: new Date(expires).toISOString(), qrPayload: `teambot://pair?code=${code}` };
+      const hosts = pairingHosts().map((h) => `&host=${encodeURIComponent(h)}`).join("");
+      return { code, expiresAt: new Date(expires).toISOString(), qrPayload: `teambot://pair?code=${code}${hosts}` };
     },
     redeemPairingCode(code, d) {
       const exp = codes.get(code);

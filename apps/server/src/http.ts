@@ -5,7 +5,10 @@ import type { AvailableServices, Services, ServiceName } from "./services.ts";
 
 export type Principal = { kind: "local"; via: "bearer" | "cookie" | "query" } | { kind: "device"; device: Device; via: "bearer" | "cookie" | "query" };
 
-export type AppEnv = { Variables: { remoteAddress?: string } };
+/** How the remote-access gate let a request in: from this PC, with a paired device's token, or tokenless for pairing. */
+export type Access = "local" | "device" | "pairing";
+
+export type AppEnv = { Variables: { remoteAddress?: string; access?: Access } };
 export type AppContext = Context<AppEnv>;
 
 export type ResponseValidation = "off" | "warn" | "strict";

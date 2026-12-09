@@ -44,8 +44,8 @@ export interface WireOptions {
   builtinSkillsDir?: string;
   /** Windows wake timers for routines with wakePc; default on win32 only. false = none. */
   wakeTimer?: WakeTimerHandle | false;
-  /** The engine's URL once it listens (pairing QR codes). */
-  baseUrl?: () => string | undefined;
+  /** Addresses phones can reach the engine at, best first (pairing QR codes); none while network access is off. */
+  baseUrl?: () => string | string[] | undefined;
   /** Phone push senders; without it the notifier sends no push (Settings has no place for this yet). */
   push?: PushConfig;
   timeZone?: string;

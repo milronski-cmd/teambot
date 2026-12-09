@@ -32,9 +32,21 @@ the Windows background service.
   - Browsers treat every localhost port as the same site, so CORS and cookie auth only allow the engine's own origin
     (Origin host = the loopback Host the request went to) plus `extraOrigins`. When `launchedBy: "dev"`, those
     extra origins are the Vite dev server (`localhost:5173` / `127.0.0.1:5173`).
-  - Phones send `Authorization: Bearer <device token>` from any network. A device may only change or unpair itself.
+  - Phones send `Authorization: Bearer <device token>`. A device may only change or unpair itself.
+  - **Network access** (`Settings.network.enabled`, off by default; `src/network.ts`, `src/remote-access.ts`). Off:
+    the engine listens on `127.0.0.1` only, and the remote-access gate (first middleware, every path) refuses any
+    request that is not from this PC (loopback connection *and* loopback Host) with 403 `network-access-off`, also
+    over a proxy such as Tailscale Serve. On: one extra listener per LAN address (private IPv4, hypervisor adapters
+    skipped) and Tailscale address (100.64.0.0/10) on the same port, re-synced every 30 s and after every settings
+    save (no restart; turning it off closes the listeners and their open connections at once). A request from
+    another host then needs a paired device token in the Authorization header; only `GET /health` and
+    `POST /devices/pair` pass without one (401 `unauthenticated` otherwise, also for hooks, the session bootstrap
+    and CORS preflights). Tokenless requests from another host are limited to 60 per minute per address. Tokens in
+    the URL (`?access_token=`) and the session token never work from another host. `GET /network` lists the
+    addresses; the pairing QR code carries them (`host=` per address, LAN first) and the response repeats them in
+    `hosts`.
   - `POST /devices/pair` is rate-limited per address (10 per 10 min) and passes the address as `clientKey`.
-    Unauthenticated `POST /hooks/*` is limited to 120 per minute per address.
+    Unauthenticated `POST /hooks/*` is limited to 120 per minute per address (from this PC only).
   - JSON bodies with `__proto__` keys are refused (400). The body limit is 1 MB.
 - **Audit:** every successful mutating API call becomes `api.<route>` (actor `user` or `user:<deviceId>`, subject = id).
   Bodies are never logged or echoed (provider keys).
@@ -144,8 +156,9 @@ the Windows background service.
   `startEngine` passes none, because `Settings` has no place for them yet (contracts change). Also needed: the APNs
   `.p8` key in the vault, and a Web Push contact (`subject`). Until then the notifier sends no push and
   `GET /devices/push-key` returns no `publicKey`.
-- HTTPS and remote access for phones outside the home network (plan: Tailscale or Cloudflare Tunnel). The server binds
-  to `127.0.0.1`; `--host 0.0.0.0` exposes it on the LAN for device tokens only.
+- HTTPS for phones: network access is plain HTTP on the LAN and Tailscale addresses. Outside the home network the
+  phone needs Tailscale (or Tailscale Serve / an own tunnel for https). `--host 0.0.0.0` still binds every address,
+  but other hosts get in only while network access is on.
 - Multi-user Windows PCs: the loopback bootstrap hands the session token to any local user who can reach
   127.0.0.1. Turn it off (`allowLoopbackBootstrap: false`) and let the desktop shell read the token file instead.
 - The installed service runs `node src/main.ts` from the repo; the packaged desktop build needs its own entry path.

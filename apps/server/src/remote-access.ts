@@ -1,0 +1,63 @@
+import type { Context, MiddlewareHandler } from "hono";
+import { API_PREFIX, Api, type Device } from "@teambot/contracts";
+import { isLocalRequest, requestHosts } from "./auth.ts";
+import type { AppEnv } from "./http.ts";
+
+export interface RemoteGateDeps {
+  /** Settings.network.enabled: off refuses every request that is not from this PC. */
+  networkAccess: () => boolean;
+  remoteAddress: (c: Context) => string | undefined;
+  verifyDeviceToken?: (token: string) => Device | undefined;
+  /** Tokenless requests from other hosts (the pairing routes and refused requests), per address. */
+  anonLimiter: { allow(key: string): boolean };
+  /** Answer to a page request from another host without a device (the dashboard's sign-in page). */
+  lockedPage?: (c: Context<AppEnv>) => Response | Promise<Response>;
+}
+
+/** What a phone needs before it has a device token: find the engine and pair. */
+const PAIRING_ROUTES = new Set([`GET ${API_PREFIX}${Api.health.path}`, `POST ${API_PREFIX}${Api.pair.path}`]);
+
+const isApiPath = (path: string) => path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
+
+function refuse(c: Context<AppEnv>, api: boolean, status: 401 | 403 | 429, code: string, message: string): Response {
+  c.header("Cache-Control", "no-store");
+  return api ? c.json({ error: code, message }, status) : c.text(message, status);
+}
+
+/** A paired device's token, only from the Authorization header: tokens in URLs end up in logs. */
+function deviceOf(c: Context<AppEnv>, verify: RemoteGateDeps["verifyDeviceToken"]): Device | undefined {
+  const bearer = c.req.header("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!bearer || !verify) return undefined;
+  const device = verify(bearer);
+  return device && !device.revoked ? device : undefined;
+}
+
+/**
+ * The first middleware of the app, for every path (API, streams and dashboard). Requests from this PC pass
+ * unchanged. Requests from other hosts are refused while network access is off; with it on they need a paired
+ * device token, except the pairing routes. Route auth (authenticate) still applies after this: a device token
+ * never opens a "local" route, and the session token never works from another host.
+ */
+export function remoteGate(d: RemoteGateDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const remote = d.remoteAddress(c);
+    c.set("remoteAddress", remote);
+    if (isLocalRequest(remote, requestHosts(c))) {
+      c.set("access", "local");
+      return next();
+    }
+    const api = isApiPath(c.req.path);
+    if (!d.networkAccess()) return refuse(c, api, 403, "network-access-off", "network access is off on this PC");
+    if (deviceOf(c, d.verifyDeviceToken)) {
+      c.set("access", "device");
+      return next();
+    }
+    if (!d.anonLimiter.allow(remote ?? "unknown")) return refuse(c, api, 429, "rate-limited", "too many requests, wait a minute");
+    if (PAIRING_ROUTES.has(`${c.req.method} ${c.req.path}`)) {
+      c.set("access", "pairing");
+      return next();
+    }
+    if (!api && (c.req.method === "GET" || c.req.method === "HEAD") && d.lockedPage) return d.lockedPage(c);
+    return refuse(c, api, 401, "unauthenticated", "pair this device with TeamBot first");
+  };
+}

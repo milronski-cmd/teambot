@@ -42,6 +42,7 @@ describe("contract coverage", () => {
       session: () => t.anon(`${P}/session`),
       today: () => t.req(`${P}/today`),
       presence: () => t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 12, locked: false } }),
+      network: () => t.req(`${P}/network`),
       listAgents: () => t.req(`${P}/agents`),
       getAgent: () => t.req(`${P}/agents/${agent.slug}`),
       draftAgent: () => t.req(`${P}/agents/draft`, { method: "POST", json: { description: "Iemand die elke week mijn agenda opruimt" } }),
@@ -444,7 +445,7 @@ describe("route behaviour", () => {
   });
 
   it("pair passes the caller as clientKey and answers 400 for a wrong code", async () => {
-    t = makeApp({ remote: "192.168.1.20" });
+    t = makeApp({ remote: "192.168.1.20", networkAccess: () => true });
     const redeem = vi.spyOn(t.fakes.services.gateway, "redeemPairingCode");
     const res = await t.anon(`${P}/devices/pair`, { method: "POST", json: { code: "abcd2345", name: "Telefoon", platform: "ios" } });
     expect(res.status).toBe(400);

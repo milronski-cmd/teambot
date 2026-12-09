@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.
 import { toast } from "../components/toaster.tsx";
 import { ChannelsTab, McpTab } from "./settings-integrations.tsx";
 import { QualityTab, SecurityTab } from "./settings-security.tsx";
+import { NetworkAccessSection, NetworkOffNote, displayHost } from "./settings-phone.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -385,12 +386,15 @@ export function Pairing({ purpose = "device" }: { purpose?: "device" | "channel-
   });
   if (!data || left === 0) {
     return (
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={() => code.mutate({ body: { purpose } })} disabled={code.isPending}>
-          <Smartphone aria-hidden="true" />
-          {data ? t("devices.newCode") : purpose === "device" ? t("devices.pair") : t("channels.pairSender")}
-        </Button>
-        {data ? <span className="text-xs text-ink-3">{t("devices.expired")}</span> : null}
+      <div className="space-y-3">
+        {purpose === "device" ? <NetworkOffNote /> : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="primary" onClick={() => code.mutate({ body: { purpose } })} disabled={code.isPending}>
+            <Smartphone aria-hidden="true" />
+            {data ? t("devices.newCode") : purpose === "device" ? t("devices.pair") : t("channels.pairSender")}
+          </Button>
+          {data ? <span className="text-xs text-ink-3">{t("devices.expired")}</span> : null}
+        </div>
       </div>
     );
   }
@@ -406,15 +410,21 @@ export function Pairing({ purpose = "device" }: { purpose?: "device" | "channel-
         <p className="tabular text-xs text-ink-3" role="timer">
           {t("devices.expiresIn", { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` })}
         </p>
+        {purpose === "device" && data.hosts?.length ? (
+          <p className="text-xs text-ink-3">
+            {t("devices.addresses")} <span className="font-mono text-ink-2">{data.hosts.map(displayHost).join(" · ")}</span>
+          </p>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={() => code.reset()}>{t("common.cancel")}</Button>
       </div>
+      {purpose === "device" ? <div className="basis-full"><NetworkOffNote /></div> : null}
     </div>
   );
 }
 
 const PLATFORM_ICON: Record<DeviceView["platform"], typeof Smartphone> = { ios: Smartphone, android: Smartphone, web: Laptop, desktop: Monitor };
 
-function DevicesTab() {
+function DevicesTab({ settings }: { settings: Settings }) {
   const { t, fmt } = useI18n();
   const devices = useApiQuery("devices");
   const revoke = useApiMutation("revokeDevice", {
@@ -424,6 +434,9 @@ function DevicesTab() {
   });
   return (
     <div className="space-y-10">
+      <Section title={t("network.title")} id="network">
+        <NetworkAccessSection settings={settings} />
+      </Section>
       <Section title={t("devices.pairTitle")} id="pair">
         <Pairing />
       </Section>
@@ -503,7 +516,7 @@ export function SettingsScreen() {
             <ProvidersTab settings={settings.data} />
           </TabsContent>
           <TabsContent value="devices">
-            <DevicesTab />
+            <DevicesTab settings={settings.data} />
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsTab settings={settings.data} />

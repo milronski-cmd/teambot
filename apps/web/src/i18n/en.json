@@ -997,7 +997,27 @@
     "revoked": "Device unpaired",
     "revokedBadge": "Unpaired",
     "push": "Push notifications",
-    "pairedNow": "{name} is paired"
+    "pairedNow": "{name} is paired",
+    "addresses": "Address of your PC:"
+  },
+  "network": {
+    "title": "Network access",
+    "toggle": "Reachable for your iPhone",
+    "toggleHint": "TeamBot then also listens on your PC's address in your home network and on Tailscale. Only paired devices get in, and settings can only be changed on this PC itself. Off: only this PC can reach TeamBot.",
+    "firewallTitle": "Windows asks for permission",
+    "firewall": "The first time you turn this on, Windows Defender Firewall asks whether TeamBot (Node.js) may use your network. Choose Private networks only, not Public networks. Clicked Cancel, or your iPhone cannot reach your PC afterwards? Allow TeamBot in Windows Security › Firewall & network protection › Allow an app through firewall.",
+    "addresses": "Addresses TeamBot listens on",
+    "kind": {
+      "lan": "Home network",
+      "tailscale": "Tailscale"
+    },
+    "listening": "Listening",
+    "notListening": "Failed ({error})",
+    "noAddresses": "No network address found. Is your PC connected to Wi-Fi or a network cable, or is Tailscale on? TeamBot checks again every half minute.",
+    "offForPairing": "Network access is off: your iPhone cannot reach your PC, and the QR code holds no address.",
+    "turnOn": "Turn on network access",
+    "turnedOn": "Network access is on",
+    "turnedOff": "Network access is off"
   },
   "channels": {
     "title": "Chat channels",
