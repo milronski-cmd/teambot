@@ -15,11 +15,26 @@ export interface TrayLike {
 
 export interface TrayActions {
   open(): void;
+  /** Kill switch (POST /stop-all). */
   stopAll(): void;
+  /** Lift the kill switch (POST /resume-all). */
+  resumeAll(): void;
+  /** Emergency stop of PC control (POST /host/stop), same as the stop hotkey. */
+  stopPc(): void;
   restartEngine(): void;
   openLogs(): void;
   quit(): void;
   setOpenAtLogin?(on: boolean): void;
+  setKeepAwake?(on: boolean): void;
+}
+
+/** Shell-side facts the menu shows next to the status view. */
+export interface TrayExtras {
+  /** The shell's own stop-all succeeded and was not lifted yet: offer resume. */
+  halted: boolean;
+  /** Undefined when a login item is not available (unpackaged dev run). */
+  openAtLogin: boolean | undefined;
+  keepAwake: boolean;
 }
 
 export interface TrayDeps {
@@ -30,12 +45,13 @@ export interface TrayDeps {
   addRepresentation?: (image: NativeImage, png: Buffer, scaleFactor: number) => void;
   t: Translate;
   actions: TrayActions;
-  /** Undefined when a login item is not available (unpackaged dev run). */
-  openAtLogin?: () => boolean | undefined;
+  extras: () => TrayExtras;
 }
 
 export interface TrayController {
   update(view: StatusView, hotkey: HotkeyStatus): void;
+  /** Rebuild menu and tooltip with the last view even if nothing in it changed (language switch, extras). */
+  refresh(): void;
   destroy(): void;
 }
 
@@ -47,18 +63,23 @@ export function trayTooltip(t: Translate, view: StatusView): string {
   return text.length > TOOLTIP_MAX ? `${text.slice(0, TOOLTIP_MAX - 1)}…` : text;
 }
 
-export function trayMenuTemplate(input: { t: Translate; view: StatusView; hotkey: HotkeyStatus; actions: TrayActions; openAtLogin: boolean | undefined }): MenuItemConstructorOptions[] {
-  const { t, view, hotkey, actions } = input;
+export function trayMenuTemplate(input: { t: Translate; view: StatusView; hotkey: HotkeyStatus; actions: TrayActions; extras: TrayExtras }): MenuItemConstructorOptions[] {
+  const { t, view, hotkey, actions, extras } = input;
+  const running = view.engine.kind === "running";
   const items: MenuItemConstructorOptions[] = [
     { label: view.line, enabled: false },
     { type: "separator" },
     { label: t("tray.open"), click: () => actions.open() },
-    {
-      label: hotkey.active ? t("tray.stopAll", { hotkey: hotkey.hotkey }) : t("tray.stopAllNoHotkey"),
-      click: () => actions.stopAll(),
-      enabled: view.engine.kind === "running",
-    },
   ];
+  if (view.pc.active) {
+    items.push({
+      label: hotkey.active ? t("tray.stopPc", { hotkey: hotkey.hotkey }) : t("tray.stopPcNoHotkey"),
+      click: () => actions.stopPc(),
+      enabled: running,
+    });
+  }
+  items.push({ label: t("tray.stopAll"), click: () => actions.stopAll(), enabled: running });
+  if (extras.halted) items.push({ label: t("tray.resumeAll"), click: () => actions.resumeAll(), enabled: running });
   if (!hotkey.active && hotkey.hotkey) {
     items.push({ label: t("tray.hotkeyUnavailable", { hotkey: hotkey.hotkey, reason: hotkeyProblemText(t, hotkey) }), enabled: false });
   }
@@ -66,9 +87,14 @@ export function trayMenuTemplate(input: { t: Translate; view: StatusView; hotkey
   if (view.engine.kind === "failed" || view.engine.kind === "stopped" || view.ownEngine) {
     items.push({ label: t("tray.restartEngine"), click: () => actions.restartEngine() });
   }
-  if (input.openAtLogin !== undefined && actions.setOpenAtLogin) {
+  if (extras.openAtLogin !== undefined && actions.setOpenAtLogin) {
     const set = actions.setOpenAtLogin;
-    items.push({ label: t("tray.openAtLogin"), type: "checkbox", checked: input.openAtLogin, click: () => set(!input.openAtLogin) });
+    const on = extras.openAtLogin;
+    items.push({ label: t("tray.openAtLogin"), type: "checkbox", checked: on, click: () => set(!on) });
+  }
+  if (actions.setKeepAwake) {
+    const set = actions.setKeepAwake;
+    items.push({ label: t("tray.keepAwake"), type: "checkbox", checked: extras.keepAwake, click: () => set(!extras.keepAwake) });
   }
   items.push({ label: t("tray.openLogs"), click: () => actions.openLogs() });
   items.push({ type: "separator" });
@@ -92,9 +118,11 @@ export function createTrayController(deps: TrayDeps): TrayController {
   let tray: TrayLike | undefined;
   let level: TrayLevel | undefined;
   let lastMenu = "";
+  let last: { view: StatusView; hotkey: HotkeyStatus } | undefined;
 
-  return {
+  const ctl: TrayController = {
     update(view, hotkey) {
+      last = { view, hotkey };
       if (!tray || tray.isDestroyed()) {
         tray = deps.createTray(image(view.level));
         level = view.level;
@@ -104,16 +132,21 @@ export function createTrayController(deps: TrayDeps): TrayController {
         tray.setImage(image(view.level));
         level = view.level;
       }
-      const openAtLogin = deps.openAtLogin?.();
-      const key = JSON.stringify([view.line, view.engine.kind, view.ownEngine, hotkey, openAtLogin]);
+      const extras = deps.extras();
+      const key = JSON.stringify([view.line, view.engine.kind, view.ownEngine, view.pc.active, hotkey, extras]);
       if (key === lastMenu) return;
       lastMenu = key;
       tray.setToolTip(trayTooltip(deps.t, view));
-      tray.setContextMenu(deps.buildMenu(trayMenuTemplate({ t: deps.t, view, hotkey, actions: deps.actions, openAtLogin })));
+      tray.setContextMenu(deps.buildMenu(trayMenuTemplate({ t: deps.t, view, hotkey, actions: deps.actions, extras })));
+    },
+    refresh() {
+      lastMenu = "";
+      if (last) ctl.update(last.view, last.hotkey);
     },
     destroy() {
       if (tray && !tray.isDestroyed()) tray.destroy();
       tray = undefined;
     },
   };
+  return ctl;
 }

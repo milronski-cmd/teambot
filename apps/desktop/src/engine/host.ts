@@ -1,84 +1,54 @@
+import { ENV, type EngineHandle, type EngineStartOptions, type EngineStartResult, type StartEngine } from "@teambot/contracts";
+import { DESKTOP_ENV } from "../config.ts";
 import { errorText } from "../log.ts";
 
-/**
- * What the engine host passes to the server's start function.
- * CONTRACT-PROPOSAL: apps/server exports `startEngine(opts: EngineStartOptions): Promise<EngineHandle>` from its
- * package entry, so the desktop shell, the Scheduled Task and `pnpm dev` start the same composition root.
- */
-export interface EngineStartOptions {
-  home: string;
-  host: string;
-  port: number;
-  /** Built dashboard (apps/web/dist, or resources/web in the installed app). */
-  webDistDir?: string;
-  /** Root holding prompts/ and templates/ in the installed app (CONTRACT-PROPOSAL: TEAMBOT_RESOURCES_DIR). */
-  resourcesDir?: string;
-  version?: string;
-  /** Aborted when the shell asks the engine to stop. */
-  signal: AbortSignal;
-  /** Tells the server it runs under the desktop shell (no tray of its own, shutdown via the shell). */
-  launchedBy: "desktop";
-}
+/** Shell -> engine host channel (utilityProcess env), next to the contract ENV the engine itself honours. */
+export const HOST_ENV = {
+  engineModule: DESKTOP_ENV.engineModule,
+  host: "TEAMBOT_HOST",
+  version: "TEAMBOT_VERSION",
+} as const;
 
-export interface EngineHandle {
-  url?: string;
-  close?(): unknown;
-  stop?(): unknown;
-}
+export const DEFAULT_ENGINE_MODULE = "@teambot/server";
 
-export type EngineStart = (opts: EngineStartOptions) => unknown;
-
-/**
- * What a start function resolved to: a handle, a wrapped one ({ ok: true, engine }), or a refusal
- * ({ ok: false, reason }, e.g. "already-running" or "port-in-use"), which must not count as started.
- */
-export function unwrapStartResult(result: unknown): { handle?: EngineHandle } | { refused: string } {
-  if (!result || typeof result !== "object") return {};
-  const r = result as { ok?: unknown; reason?: unknown; port?: unknown; engine?: unknown };
-  if (r.ok === false) {
-    const reason = typeof r.reason === "string" ? r.reason : "refused";
-    return { refused: `engine refused to start: ${reason}${typeof r.port === "number" ? ` (port ${r.port})` : ""}` };
-  }
-  if (r.ok === true && r.engine && typeof r.engine === "object") return { handle: r.engine as EngineHandle };
-  return { handle: result as EngineHandle };
-}
-
-export const START_EXPORTS = ["startEngine", "start", "main"] as const;
+export type EngineRefusal = Extract<EngineStartResult, { ok: false }>["reason"];
 
 export type HostToShell =
-  | { type: "engine.loaded"; module: string; start: string | null; exports: string[] }
-  | { type: "engine.started"; via: string; url?: string }
-  | { type: "engine.failed"; error: string };
+  | { type: "engine.started"; url: string; port: number }
+  | { type: "engine.failed"; error: string; reason?: EngineRefusal; port?: number };
 
 export type ShellToHost = { type: "engine.stop" };
 
 export function isHostMessage(m: unknown): m is HostToShell {
-  return typeof m === "object" && m !== null && typeof (m as { type?: unknown }).type === "string"
-    && ["engine.loaded", "engine.started", "engine.failed"].includes((m as { type: string }).type);
+  return typeof m === "object" && m !== null && ["engine.started", "engine.failed"].includes((m as { type?: unknown }).type as string);
 }
 
-/** The adapter: whichever of startEngine / start / main / default the server module exports. */
-export function pickStart(mod: Record<string, unknown>): { name: string; fn: EngineStart } | undefined {
-  for (const name of START_EXPORTS) {
-    const fn = mod[name];
-    if (typeof fn === "function") return { name, fn: fn as EngineStart };
+/** The server module's `startEngine` (contracts StartEngine), or undefined when it exports none. */
+export function startFunction(mod: Record<string, unknown>): StartEngine | undefined {
+  return typeof mod["startEngine"] === "function" ? (mod["startEngine"] as StartEngine) : undefined;
+}
+
+/** The module is loaded at run time, so its result is checked against EngineStartResult before it is trusted. */
+export function checkStartResult(value: unknown): EngineStartResult | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const r = value as { ok?: unknown; reason?: unknown; port?: unknown; engine?: { url?: unknown; port?: unknown; stop?: unknown } };
+  if (r.ok === true && r.engine && typeof r.engine === "object" && typeof r.engine.stop === "function" && typeof r.engine.url === "string") {
+    return { ok: true, engine: r.engine as EngineHandle };
   }
-  if (typeof mod["default"] === "function") return { name: "default", fn: mod["default"] as EngineStart };
+  if (r.ok === false && (r.reason === "already-running" || r.reason === "port-in-use")) {
+    return typeof r.port === "number" ? { ok: false, reason: r.reason, port: r.port } : { ok: false, reason: r.reason };
+  }
   return undefined;
 }
 
 export function startOptionsFromEnv(env: Record<string, string | undefined>, signal: AbortSignal): EngineStartOptions {
-  const port = Number(env["TEAMBOT_PORT"]);
-  const opts: EngineStartOptions = {
-    home: env["TEAMBOT_HOME"] ?? "",
-    host: env["TEAMBOT_HOST"] ?? "127.0.0.1",
-    port: Number.isInteger(port) && port > 0 ? port : 0,
-    signal,
-    launchedBy: "desktop",
-  };
-  if (env["TEAMBOT_WEB_DIST"]) opts.webDistDir = env["TEAMBOT_WEB_DIST"];
-  if (env["TEAMBOT_RESOURCES_DIR"]) opts.resourcesDir = env["TEAMBOT_RESOURCES_DIR"];
-  if (env["TEAMBOT_VERSION"]) opts.version = env["TEAMBOT_VERSION"];
+  const opts: EngineStartOptions = { launchedBy: "desktop", signal, host: env[HOST_ENV.host] ?? "127.0.0.1" };
+  if (env[ENV.home]) opts.home = env[ENV.home];
+  const port = Number(env[ENV.port]);
+  if (env[ENV.port] !== undefined && Number.isInteger(port) && port >= 0 && port < 65536) opts.port = port;
+  if (env[ENV.webDist]) opts.webDistDir = env[ENV.webDist];
+  if (env[ENV.resourcesDir]) opts.resourcesDir = env[ENV.resourcesDir];
+  if (env[HOST_ENV.version]) opts.version = env[HOST_ENV.version];
   return opts;
 }
 
@@ -95,26 +65,33 @@ export interface EngineHostDeps {
   stopTimeoutMs?: number;
 }
 
-/** Runs inside the Electron utilityProcess: loads the server module, starts it and stops it on request. */
+/**
+ * Runs inside the Electron utilityProcess: loads the server module, calls its `startEngine`, and on engine.stop
+ * aborts the signal, waits for `handle.stop()` (database closed) and exits. The shell sends engine.stop right after
+ * POST /system/shutdown, so a shutdown the engine already started is joined, not repeated.
+ */
 export async function runEngineHost(deps: EngineHostDeps): Promise<void> {
-  const spec = deps.env["TEAMBOT_ENGINE_MODULE"] ?? "@teambot/server";
+  const spec = deps.env[HOST_ENV.engineModule] ?? DEFAULT_ENGINE_MODULE;
   const ctl = new AbortController();
   let handle: EngineHandle | undefined;
   let stopping = false;
+  const post = (m: HostToShell) => deps.port.postMessage(m);
+
+  const stopHandle = async () => {
+    if (!handle) return;
+    const timeout = new Promise((resolve) => setTimeout(resolve, deps.stopTimeoutMs ?? 6_000).unref?.());
+    try {
+      await Promise.race([handle.stop(), timeout]);
+    } catch {
+      // exiting anyway
+    }
+  };
 
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     ctl.abort();
-    const close = handle?.close ?? handle?.stop;
-    if (close) {
-      const timeout = new Promise((resolve) => setTimeout(resolve, deps.stopTimeoutMs ?? 5_000).unref?.());
-      try {
-        await Promise.race([Promise.resolve(close.call(handle)), timeout]);
-      } catch {
-        // exiting anyway
-      }
-    }
+    await stopHandle();
     deps.exit(0);
   };
 
@@ -127,27 +104,37 @@ export async function runEngineHost(deps: EngineHostDeps): Promise<void> {
   try {
     mod = await deps.importModule(spec);
   } catch (err) {
-    deps.port.postMessage({ type: "engine.failed", error: `cannot load ${spec}: ${errorText(err)}` } satisfies HostToShell);
+    post({ type: "engine.failed", error: `cannot load ${spec}: ${errorText(err)}` });
     deps.exit(1);
     return;
   }
-  const start = pickStart(mod);
-  deps.port.postMessage({ type: "engine.loaded", module: spec, start: start?.name ?? null, exports: Object.keys(mod).sort() } satisfies HostToShell);
-  if (!start || stopping) return;
+  const start = startFunction(mod);
+  if (!start) {
+    post({ type: "engine.failed", error: `${spec} exports no startEngine (exports: ${Object.keys(mod).sort().join(", ") || "none"})` });
+    deps.exit(1);
+    return;
+  }
+  if (stopping) return;
   try {
-    const result = unwrapStartResult(await start.fn(startOptionsFromEnv(deps.env, ctl.signal)));
-    if ("refused" in result) {
-      deps.port.postMessage({ type: "engine.failed", error: result.refused } satisfies HostToShell);
+    const raw: unknown = await start(startOptionsFromEnv(deps.env, ctl.signal));
+    const result = checkStartResult(raw);
+    if (!result) {
+      post({ type: "engine.failed", error: `${spec} startEngine returned no EngineStartResult` });
       deps.exit(1);
       return;
     }
-    handle = result.handle;
-    const msg: HostToShell = { type: "engine.started", via: start.name };
-    if (typeof handle?.url === "string") msg.url = handle.url;
-    deps.port.postMessage(msg);
-    if (stopping) await (handle?.close ?? handle?.stop)?.call(handle);
+    if (!result.ok) {
+      const failed: HostToShell = { type: "engine.failed", error: `engine refused to start: ${result.reason}${result.port !== undefined ? ` (port ${result.port})` : ""}`, reason: result.reason };
+      if (result.port !== undefined) failed.port = result.port;
+      post(failed);
+      deps.exit(1);
+      return;
+    }
+    handle = result.engine;
+    post({ type: "engine.started", url: handle.url, port: handle.port });
+    if (stopping) await stopHandle();
   } catch (err) {
-    deps.port.postMessage({ type: "engine.failed", error: errorText(err) } satisfies HostToShell);
+    post({ type: "engine.failed", error: errorText(err) });
     deps.exit(1);
   }
 }

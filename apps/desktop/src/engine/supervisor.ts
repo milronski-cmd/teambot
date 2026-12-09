@@ -1,7 +1,7 @@
 // Adapted from OpenMausBot electron/server-supervisor.mjs (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 import { errorText, silentLog, type Log } from "../log.ts";
 import type { EngineClient } from "./client.ts";
-import { isHostMessage } from "./host.ts";
+import { isHostMessage, type EngineRefusal } from "./host.ts";
 
 export type EngineState =
   | { kind: "idle" }
@@ -9,7 +9,7 @@ export type EngineState =
   | { kind: "running"; mode: "own"; version?: string; pid?: number }
   | { kind: "running"; mode: "external"; version?: string }
   | { kind: "restarting"; attempt: number; delayMs: number; detail: string }
-  | { kind: "failed"; detail: string }
+  | { kind: "failed"; detail: string; reason?: EngineRefusal; port?: number }
   | { kind: "stopped"; detail?: string };
 
 /** The part of Electron's UtilityProcess the supervisor uses. */
@@ -23,6 +23,11 @@ export interface EngineChild {
 
 export interface EngineSupervisorDeps {
   client: Pick<EngineClient, "health" | "baseUrl">;
+  /**
+   * Graceful stop over HTTP (client.shutdown = POST /system/shutdown) before engine.stop goes to the host. Without
+   * it the host still stops the engine through EngineHandle.stop().
+   */
+  requestShutdown?: () => Promise<boolean>;
   /** Forks the engine host (main.ts: utilityProcess.fork of engine-host.ts). */
   fork: () => EngineChild;
   log?: Log;
@@ -40,6 +45,9 @@ export interface EngineSupervisorDeps {
   /** A run this long resets the retry budget. */
   stableUptimeMs?: number;
   stopTimeoutMs?: number;
+  /** recheck() of an own engine: this many failed /health probes, this far apart, before its process is ended. */
+  probeCount?: number;
+  probeGapMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -52,17 +60,19 @@ export interface EngineSupervisor {
   stop(detail?: string): Promise<void>;
   /** Hard stop of an own engine without restart (stop-all fallback). False when there is no own child. */
   kill(detail: string): boolean;
-  /** For an external engine that stopped answering: start (attach or fork) again. */
+  /**
+   * The event stream dropped while the engine counted as running. External engine gone: start (attach or fork)
+   * again. Own engine that keeps failing /health (hung, or shut down from elsewhere while its process lingers):
+   * end its process; the usual restart-after-exit takes over.
+   */
   recheck(): Promise<EngineState>;
   state(): EngineState;
   owns(): boolean;
   onState(listener: (s: EngineState) => void): () => void;
 }
 
-/** A server module without a start export may still listen as a side effect of being imported; it gets this long. */
-const SIDE_EFFECT_GRACE_MS = 10_000;
-
-type Outcome = { ok: true; version?: string } | { ok: false; detail: string };
+type Failure = { detail: string; reason?: EngineRefusal; port?: number };
+type Outcome = { ok: true; version?: string } | ({ ok: false } & Failure);
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -75,6 +85,8 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
   const retryDelays = deps.retryDelaysMs ?? [1_000, 3_000, 10_000];
   const stableUptimeMs = deps.stableUptimeMs ?? 60_000;
   const stopTimeoutMs = deps.stopTimeoutMs ?? 8_000;
+  const probeCount = deps.probeCount ?? 3;
+  const probeGapMs = deps.probeGapMs ?? 2_000;
   const listeners = new Set<(s: EngineState) => void>();
 
   let current: EngineState = { kind: "idle" };
@@ -99,10 +111,9 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
   /** Forks one child and waits until it answers on /health, exits, or the boot timeout passes. */
   const launch = (gen: number): Promise<Outcome> =>
     new Promise<Outcome>((resolve) => {
-      let failure: string | undefined;
-      let noStart: string | undefined;
+      let failure: Failure | undefined;
       let settled = false;
-      let deadline = now() + bootTimeoutMs;
+      const deadline = now() + bootTimeoutMs;
       let proc: EngineChild;
       try {
         proc = deps.fork();
@@ -122,19 +133,17 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
       };
       proc.on("message", (m) => {
         if (!isHostMessage(m)) return;
-        if (m.type === "engine.failed") failure = m.error;
-        if (m.type === "engine.loaded" && m.start === null) {
-          noStart = `${m.module} exports no startEngine/start/main (exports: ${m.exports.join(", ") || "none"})`;
-          deadline = Math.min(deadline, now() + SIDE_EFFECT_GRACE_MS);
+        if (m.type === "engine.failed") {
+          failure = { detail: m.error, ...(m.reason ? { reason: m.reason } : {}), ...(m.port !== undefined ? { port: m.port } : {}) };
         }
-        if (m.type === "engine.started") log.info(`engine started via ${m.via}${m.url ? ` at ${m.url}` : ""}`);
+        if (m.type === "engine.started") log.info(`engine started at ${m.url}`);
       });
       proc.on("exit", (code) => {
         markExited();
         if (child === proc) child = undefined;
-        const detail = failure ?? noStart ?? `engine exited with code ${code}`;
-        if (!settled) return finish({ ok: false, detail });
-        if (became) onExitAfterReady(gen, code, detail);
+        const f: Failure = failure ?? { detail: `engine exited with code ${code}` };
+        if (!settled) return finish({ ok: false, ...f });
+        if (became) onExitAfterReady(gen, code, f.detail);
       });
       void (async () => {
         while (!settled) {
@@ -142,9 +151,8 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
           if (settled) return;
           if (h) return finish(h.version ? { ok: true, version: h.version } : { ok: true });
           if (now() >= deadline) {
-            const why = noStart ?? failure ?? `no answer from ${deps.client.baseUrl} within ${Math.round(bootTimeoutMs / 1000)}s`;
             proc.kill();
-            return finish({ ok: false, detail: why });
+            return finish({ ok: false, ...(failure ?? { detail: `no answer from ${deps.client.baseUrl} within ${Math.round(bootTimeoutMs / 1000)}s` }) });
           }
           await sleep(healthPollMs);
         }
@@ -187,18 +195,18 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
   /** Start attempts from `attempt` on, with backoff, until one is ready or the budget is spent. */
   const run = async (gen: number, attempt: number, lastDetail?: string): Promise<EngineState> => {
     let n = attempt;
-    let detail = lastDetail;
+    let last: Failure | undefined = lastDetail === undefined ? undefined : { detail: lastDetail };
     for (;;) {
       if (gen !== generation || stopping) return current;
       if (n > 0) {
         const wait = retryDelays[n - 1];
         if (wait === undefined) {
-          const failed: EngineState = { kind: "failed", detail: detail ?? "engine did not start" };
+          const failed: EngineState = { kind: "failed", ...(last ?? { detail: "engine did not start" }) };
           log.error(`engine start given up: ${failed.detail}`);
           set(failed);
           return failed;
         }
-        set({ kind: "restarting", attempt: n, delayMs: wait, detail: detail ?? "" });
+        set({ kind: "restarting", attempt: n, delayMs: wait, detail: last?.detail ?? "" });
         await sleep(wait);
         if (gen !== generation || stopping) return current;
       }
@@ -216,7 +224,7 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
         return s;
       }
       log.warn(`engine start attempt ${n + 1} failed: ${outcome.detail}`);
-      detail = outcome.detail;
+      last = { detail: outcome.detail, ...(outcome.reason ? { reason: outcome.reason } : {}), ...(outcome.port !== undefined ? { port: outcome.port } : {}) };
       n++;
     }
   };
@@ -225,6 +233,10 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
     const proc = child;
     if (!proc) return;
     const exited = childExited ?? Promise.resolve();
+    if (deps.requestShutdown) {
+      const accepted = await deps.requestShutdown().catch(() => false);
+      if (!accepted) log.warn("engine did not accept POST /system/shutdown; stopping it through its host");
+    }
     try {
       proc.postMessage({ type: "engine.stop" });
     } catch {
@@ -268,7 +280,26 @@ export function createEngineSupervisor(deps: EngineSupervisorDeps): EngineSuperv
       return true;
     },
     async recheck() {
-      if (current.kind === "running" && current.mode === "own") return current;
+      if (current.kind === "running" && current.mode === "own") {
+        const proc = child;
+        const exited = childExited;
+        if (!proc || !exited) return current;
+        for (let i = 0; i < probeCount; i++) {
+          if (i > 0) await sleep(probeGapMs);
+          if (child !== proc || current.kind !== "running" || stopping) return current;
+          if (await deps.client.health()) return current;
+        }
+        if (child !== proc || current.kind !== "running" || stopping) return current;
+        log.warn(`own engine stopped answering ${deps.client.baseUrl}; ending its process`);
+        try {
+          proc.postMessage({ type: "engine.stop" });
+        } catch {
+          // already gone
+        }
+        const gone = await Promise.race([exited.then(() => true), sleep(stopTimeoutMs).then(() => false)]);
+        if (!gone) proc.kill();
+        return current;
+      }
       if (await deps.client.health()) return current;
       log.warn("external engine stopped answering");
       set({ kind: "stopped", detail: "engine not reachable" });

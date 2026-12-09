@@ -31,6 +31,21 @@ describe("createSseParser", () => {
     ]);
   });
 
+  it("drops an oversized event whole and goes on with the next one (no unbounded buffer)", () => {
+    const got: SseMessage[] = [];
+    const overflows: number[] = [];
+    const p = createSseParser((m) => got.push(m), { maxEventChars: 64, onOverflow: (n) => overflows.push(n) });
+    p.push("data: small\n\n");
+    p.push(`data: ${"x".repeat(40)}\n`);
+    p.push(`data: ${"y".repeat(40)}\n\n`);
+    p.push(`data: ${"z".repeat(50)}`);
+    p.push(`${"z".repeat(50)}`);
+    p.push(`${"z".repeat(50)}\ndata: still-the-big-one\n\ndata: after\n\n`);
+    p.end();
+    expect(got.map((m) => m.data)).toEqual(["small", "after"]);
+    expect(overflows).toHaveLength(2);
+  });
+
   it("parseWireEvent rejects non-events", () => {
     expect(parseWireEvent("{}")).toBeUndefined();
     expect(parseWireEvent("not json")).toBeUndefined();
@@ -66,6 +81,7 @@ describe("createEventStream (against the fake engine)", () => {
     });
     stream.start();
     await until(() => stream.connected());
+    expect(engine.eventTypes).toBe("notification,agent.status");
     engine.publish("run.text", { delta: "a", messageId: "msg_1" });
     engine.publish("agent.status", { agentId: "agt_1", state: "working" });
     await until(() => got.length === 1);

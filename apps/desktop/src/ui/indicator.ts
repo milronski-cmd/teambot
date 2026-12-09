@@ -1,7 +1,7 @@
 import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
 import type { Translate } from "../i18n.ts";
 import type { PcControlState } from "../pc-control.ts";
-import { dataUrl, indicatorPage, SHELL_ACTION } from "./html.ts";
+import { dataUrl, INDICATOR_COLORS, indicatorPage, SHELL_ACTION } from "./html.ts";
 
 export interface IndicatorWindowLike {
   loadURL(url: string): Promise<void>;
@@ -30,6 +30,8 @@ export interface IndicatorDeps {
 
 export interface PcControlIndicator {
   update(s: PcControlState): void;
+  /** Language switch: re-render a visible bar with the new texts and lang attribute. */
+  setLang(lang: string): void;
   destroy(): void;
 }
 
@@ -44,7 +46,7 @@ export const indicatorWindowOptions = (bounds: Rectangle): BrowserWindowConstruc
   show: false,
   frame: false,
   transparent: false,
-  backgroundColor: "#b91c1c",
+  backgroundColor: INDICATOR_COLORS.operate,
   resizable: false,
   minimizable: false,
   maximizable: false,
@@ -66,10 +68,22 @@ export function indicatorBounds(workArea: Rectangle): Rectangle {
   };
 }
 
-/** "Agent bedient je pc" bar with a Stop button, shown while an agent acts on the user's own screen. */
+/** The bar's text: who has (or is about to take) the PC, and how many agents wait behind it. */
+export function indicatorText(t: Translate, s: PcControlState, agent: string): string {
+  const main = t(s.state === "waiting-for-idle" ? "indicator.waiting" : "indicator.operate", { agent });
+  const others = s.queue.filter((id) => id !== s.agentId).length;
+  return others > 0 ? `${main} ${t("indicator.queue", { count: others })}` : main;
+}
+
+/**
+ * "Agent bedient je pc" bar with a Stop button, shown while an agent has mouse and keyboard of the user's own PC or
+ * waits for the user to be idle to take them (host.control from the engine).
+ */
 export function createPcControlIndicator(deps: IndicatorDeps): PcControlIndicator {
   let win: IndicatorWindowLike | undefined;
   let shown = "";
+  let lang = deps.lang;
+  let last: PcControlState | undefined;
 
   const ensure = (): IndicatorWindowLike => {
     if (win && !win.isDestroyed()) return win;
@@ -84,17 +98,18 @@ export function createPcControlIndicator(deps: IndicatorDeps): PcControlIndicato
     return w;
   };
 
-  return {
+  const ctl: PcControlIndicator = {
     update(s) {
+      last = s;
       if (!s.active) {
         shown = "";
         if (win && !win.isDestroyed() && win.isVisible()) win.hide();
         return;
       }
-      const agent = deps.agentName(s.agentId);
-      const text = deps.t(s.mode === "view" ? "indicator.view" : "indicator.operate", { agent });
+      const text = indicatorText(deps.t, s, deps.agentName(s.agentId));
       const hotkey = deps.hotkeyLabel();
-      const html = indicatorPage({ text, stop: deps.t("indicator.stop"), lang: deps.lang, ...(hotkey ? { hint: deps.t("indicator.hint", { hotkey }) } : {}) });
+      const tone = s.state === "waiting-for-idle" ? "waiting" : "operate";
+      const html = indicatorPage({ text, stop: deps.t("indicator.stop"), lang, tone, ...(hotkey ? { hint: deps.t("indicator.hint", { hotkey }) } : {}) });
       const w = ensure();
       if (html !== shown) {
         shown = html;
@@ -105,10 +120,15 @@ export function createPcControlIndicator(deps: IndicatorDeps): PcControlIndicato
         w.showInactive();
       }
     },
+    setLang(next) {
+      lang = next;
+      if (last?.active) ctl.update(last);
+    },
     destroy() {
       if (win && !win.isDestroyed()) win.destroy();
       win = undefined;
       shown = "";
     },
   };
+  return ctl;
 }

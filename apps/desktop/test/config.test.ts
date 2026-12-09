@@ -1,10 +1,20 @@
-import { readFileSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_ENGINE_PORT, ENGINE_TASK_NAME } from "@teambot/contracts";
 import { describe, expect, it } from "vitest";
-import { createFileLog, createTranslator, parsePort, pickLocale, redact, resolveDesktopConfig } from "../src/index.ts";
+import { createFileLog, createTranslator, DEFAULT_STOP_HOTKEY, missingResources, parsePort, pickLocale, redact, resolveDesktopConfig } from "../src/index.ts";
+import { manualClock } from "./helpers.ts";
 
 describe("config", () => {
+  it("takes port, task name and hotkey default from contracts", () => {
+    const c = resolveDesktopConfig({ env: {}, argv: [], home: "C:/x" });
+    expect(c.port).toBe(DEFAULT_ENGINE_PORT);
+    expect(c.port).not.toBe(4747);
+    expect(c.engineTaskName).toBe(ENGINE_TASK_NAME);
+    expect(DEFAULT_STOP_HOTKEY).toBe("Ctrl+Alt+Pause");
+  });
+
   it("defaults and overrides", () => {
     const c = resolveDesktopConfig({ env: {}, argv: ["TeamBot.exe"], home: "C:/Users/x/.teambot" });
     expect(c).toMatchObject({ port: 8790, baseUrl: "http://127.0.0.1:8790", engineModule: "@teambot/server", engineTaskName: "\\TeamBot\\Engine", startHidden: false, defaultHotkey: "Ctrl+Alt+Pause" });
@@ -43,9 +53,67 @@ describe("log", () => {
     expect(redact("Authorization: Bearer abcdefghijklmnop")).toBe("Authorization: Bearer [redacted]");
     expect(redact("GET /api/v1/events?access_token=abcdefghijkl")).toBe("GET /api/v1/events?access_token=[redacted]");
     expect(redact('{"token":"abcdefghijklmnop"}')).toBe('{"token":"[redacted]"}');
-    const file = join(mkdtempSync(join(tmpdir(), "tb-desktop-log-")), "logs", "desktop.log");
-    const log = createFileLog({ file, now: () => new Date(0) });
+  });
+
+  const tempLog = () => join(mkdtempSync(join(tmpdir(), "tb-desktop-log-")), "logs", "desktop.log");
+
+  it("writes in batches: nothing per chunk, one append per flush, tokens redacted across chunks", async () => {
+    const file = tempLog();
+    const clock = manualClock();
+    const log = createFileLog({ file, now: () => new Date(0), setTimer: clock.setTimer });
     log.error("cookie tb_session=abcdefghijklmnop failed", new Error("x"));
-    expect(readFileSync(file, "utf8")).toBe("1970-01-01T00:00:00.000Z error cookie tb_session=[redacted] failed: x\n");
+    for (let i = 0; i < 200; i++) log.raw(`token chunk ${i}\n`);
+    log.raw("Authorization: Bearer abcd");
+    log.raw("efghijklmnop\n");
+    expect(existsSync(file)).toBe(false);
+    expect(clock.pending()).toBe(1);
+    clock.advance(250);
+    await log.flush();
+    const text = readFileSync(file, "utf8");
+    expect(text.startsWith("1970-01-01T00:00:00.000Z error cookie tb_session=[redacted] failed: x\n")).toBe(true);
+    expect(text).toContain("token chunk 199\n");
+    expect(text).toContain("Authorization: Bearer [redacted]\n");
+    expect(text).not.toContain("abcdefghijklmnop");
+  });
+
+  it("rotates by tracked size and drops the oldest output of a flood instead of growing memory", async () => {
+    const file = tempLog();
+    const log = createFileLog({ file, maxBytes: 100, maxPendingBytes: 50, now: () => new Date(0), setTimer: () => 0 });
+    for (let i = 0; i < 10; i++) log.raw(`line-${i}-xxxxxxxxxx\n`);
+    await log.flush();
+    const first = readFileSync(file, "utf8");
+    expect(first).toContain("bytes of log output dropped");
+    expect(first).toContain("line-9-");
+    expect(first).not.toContain("line-0-");
+    log.raw("y".repeat(90) + "\n");
+    await log.flush();
+    expect(readFileSync(`${file}.1`, "utf8")).toBe(first);
+    expect(readFileSync(file, "utf8")).toBe("y".repeat(90) + "\n");
+  });
+
+  it("flushSync writes what is left at process exit", () => {
+    const file = tempLog();
+    const log = createFileLog({ file, now: () => new Date(0), setTimer: () => 0 });
+    log.info("bye");
+    log.flushSync();
+    expect(readFileSync(file, "utf8")).toBe("1970-01-01T00:00:00.000Z info bye\n");
+  });
+});
+
+describe("packaging", () => {
+  it("names what the installer would miss (web build, prompts, templates, skills)", () => {
+    const root = mkdtempSync(join(tmpdir(), "tb-desktop-pack-"));
+    expect(missingResources(root)).toEqual(["apps/web/dist/index.html", "prompts", "templates", "skills"]);
+    for (const d of ["apps/web/dist", "prompts", "templates", "skills"]) {
+      const dir = join(root, ...d.split("/"));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, d === "apps/web/dist" ? "index.html" : "x.md"), "x");
+    }
+    expect(missingResources(root)).toEqual([]);
+  });
+
+  it("the repo has the resources the installer carries (apart from the web build)", () => {
+    const repo = join(import.meta.dirname, "..", "..", "..");
+    expect(missingResources(repo).filter((m) => !m.startsWith("apps/web/dist"))).toEqual([]);
   });
 });
