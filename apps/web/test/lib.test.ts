@@ -48,6 +48,8 @@ describe("cron", () => {
     expect(describeCron("0 8 * * 1")).toEqual({ kind: "weekly", days: [1], times: ["08:00"] });
     expect(describeCron("*/15 * * * *")).toEqual({ kind: "every-minutes", minutes: 15 });
     expect(describeCron("5 */2 * * *")).toEqual({ kind: "every-hours", hours: 2 });
+    expect(describeCron("15 * * * *")).toEqual({ kind: "hourly", minute: 15 });
+    expect(describeCron("0 */1 * * *")).toEqual({ kind: "hourly", minute: 0 });
     expect(describeCron("0 9 1 * *")).toEqual({ kind: "custom" });
   });
 });

@@ -389,7 +389,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
         <p className="mt-1 text-[13px] text-ink-2">{task.goal}</p>
         <p className="mt-2 flex items-center gap-2 text-xs text-ink-3">
           {owner ? <AgentAvatar agent={owner} size="sm" /> : null}
-          {owner?.name ?? task.ownerAgentId} · {t("runs.createdBy", { who: task.createdBy === "user" ? t("common.you") : agentName(agents.data, task.createdBy) })} · {fmt.relative(task.createdAt)}
+          {owner?.name ?? task.ownerAgentId} · {task.createdBy === "user" ? t("runs.createdByYou") : t("runs.createdBy", { who: agentName(agents.data, task.createdBy) })} · {fmt.relative(task.createdAt)}
         </p>
       </div>
       <Stepper task={task} />

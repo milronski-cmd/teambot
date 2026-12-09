@@ -33,9 +33,11 @@ export function describeTrigger(tr: Trigger, t: TFn, locale: Locale): string {
       if (d.kind === "weekly") return t("trigger.weekly", { days: listJoin(locale, d.days.map((n) => dayNames(locale, "long")[n]!)), times: listJoin(locale, d.times) });
       if (d.kind === "every-minutes") return t("trigger.everyMinutes", { n: d.minutes });
       if (d.kind === "every-hours") return t("trigger.everyHours", { n: d.hours });
+      if (d.kind === "hourly") return t("trigger.hourly", { minute: String(d.minute).padStart(2, "0") });
       return t("trigger.cron", { expr: tr.expr });
     }
     case "interval":
+      if (tr.everyMinutes === 60) return t("trigger.everyHour");
       return tr.everyMinutes % 60 === 0 ? t("trigger.everyHours", { n: tr.everyMinutes / 60 }) : t("trigger.everyMinutes", { n: tr.everyMinutes });
     case "once":
       return t("trigger.once", { when: new Date(tr.at).toLocaleString(locale === "nl" ? "nl-NL" : "en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) });
@@ -385,7 +387,7 @@ function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-[13px] text-ink-2">{describeTrigger(r.trigger, t, locale)} · {agent?.name ?? r.agentId}</p>
+          <p className="mt-0.5 text-[13px] text-ink-2">{describeTrigger(r.trigger, t, locale)} · {agent?.name ?? r.agentId ?? t("routines.system")}</p>
           <p className="mt-1.5 text-[13px] text-ink-3">{r.instruction}</p>
           <p className="mt-1.5 text-xs text-ink-3">
             {r.lastRunAt ? t("routines.lastRun", { when: fmt.relative(r.lastRunAt) }) : t("routines.neverRan")}

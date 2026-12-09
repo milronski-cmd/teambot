@@ -92,6 +92,7 @@ export type CronDescription =
   | { kind: "weekly"; days: number[]; times: string[] }
   | { kind: "every-minutes"; minutes: number }
   | { kind: "every-hours"; hours: number }
+  | { kind: "hourly"; minute: number }
   | { kind: "custom" };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -106,6 +107,7 @@ export function describeCron(expr: string): CronDescription {
   const stepMin = /^\*\/(\d+)$/.exec(mi);
   if (stepMin && h === "*" && s.dowAny) return { kind: "every-minutes", minutes: Number(stepMin[1]) };
   const stepHour = /^\*\/(\d+)$/.exec(h);
+  if ((h === "*" || stepHour?.[1] === "1") && /^\d+$/.test(mi) && s.dowAny) return { kind: "hourly", minute: Number(mi) };
   if (stepHour && /^\d+$/.test(mi) && s.dowAny) return { kind: "every-hours", hours: Number(stepHour[1]) };
   if (!/^[\d,]+$/.test(mi) || !/^[\d,]+$/.test(h)) return { kind: "custom" };
   const times: string[] = [];
