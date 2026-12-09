@@ -5,5 +5,6 @@
   "watch.summary": "{count} new knowledge item(s) from {source}.",
   "watch.routineName": "Knowledge watch · {label}",
   "watch.routineInstruction": "Fetches new items from {source} and keeps what the agents can use.",
-  "learning.waitsForSecondTask": "Waits for a second task that also wants to change {skill}: one task is too little evidence to change a skill. You can approve it yourself."
+  "learning.waitsForSecondTask": "Waits for a second task that also wants to change {skill}: one task is too little evidence to change a skill. You can approve it yourself.",
+  "learning.alreadyKnown": "Already in memory ({id}): not stored twice."
 }

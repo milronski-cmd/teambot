@@ -110,7 +110,13 @@ takes the old one's scope, so a shared fact corrected in one agent's chat stays 
 its own file), unless an agent's guess would override something the user said. User corrections become lessons
 (confidence ≥ 0.85); without a model a correction is kept verbatim as a lesson. Facts about the user are stored as
 facts tagged `about-user`; `dream()` promotes stable ones into `USER.md`. Entities named by a candidate are created
-only when the candidate is stored. Capture writes as `system:memory`.
+only when the candidate is stored. Capture writes as `system:memory`. Episodes are events: they are compared only with
+episodes in the same scope from the last 2 days (a second run of the same task telling the same event again), where
+`duplicate` drops the new one and `updates` supersedes the old one; older episodes are other events.
+
+**remember(draft, actor)** is `write()` with the same dedupe (`storeChecked` in `capture.ts`), limited to the draft's
+own scope: it returns `{ item, stored }`, where `stored: false` means an existing item already says it. The knowledge
+package activates learned lessons and memories through it, so two runs that learn the same lesson store it once.
 
 **dream()** returns `DreamResult` and is one journal batch (`undoBatch(batchId)` reverts the night):
 1. merge duplicates (never episodes, never facts that differ in a number);

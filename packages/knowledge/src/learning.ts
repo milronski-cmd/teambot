@@ -86,8 +86,10 @@ export function createLearning(ctx: Ctx): Learning {
         confidence: 0.7,
         tags: ["learning", `learning:${p.id}`],
       };
-      const item = memory.write(draft, ACTOR);
-      return save({ ...p, status: "active" }, activation(extra, { memoryItemId: item.id }));
+      // The same lesson from another run (two runs of one task reflect alike) is not stored twice.
+      const res = memory.remember ? await memory.remember(draft, ACTOR) : { item: memory.write(draft, ACTOR), stored: true };
+      if (!res.stored) return save({ ...p, status: "rejected" }, activation(extra, { memoryItemId: res.item.id, note: t(ctx.personLanguage(), "learning.alreadyKnown", { id: res.item.id }) }));
+      return save({ ...p, status: "active" }, activation(extra, { memoryItemId: res.item.id }));
     }
 
     if (p.kind === "skill-patch") {

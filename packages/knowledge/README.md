@@ -118,8 +118,9 @@ used it like one that browsed). Input `{ query, limit? 1..20 }`; output results 
   know and the agent's most related skills; proposals only when the verdict is `useful`. Proposals have no `runId`
   and `source: "forwarded"`; memory records the link as a web source.
 - Activation (`src/learning.ts`):
-  - `lesson`/`memory` → `MemoryService.write` as `system:knowledge`, kind lesson/fact, scope from `target`
-    (`private:<agentId>`, `team:<teamId>` only for agents in a team), tags `learning`, `learning:<id>`.
+  - `lesson`/`memory` → `MemoryService.remember` (else `write`) as `system:knowledge`, kind lesson/fact, scope from
+    `target` (`private:<agentId>`, `team:<teamId>` only for agents in a team), tags `learning`, `learning:<id>`. When
+    memory already holds the same fact in that scope, the proposal is rejected with a note naming the item.
   - `skill-patch` → `SkillService.proposeVersion` with the patched body; the skills service decides (trigger evals,
     shadow); its `skill.version` events move the proposal to shadow / active (`testResult: passed`) / rejected /
     rolled-back (`failed`).

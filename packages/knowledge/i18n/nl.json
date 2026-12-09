@@ -5,5 +5,6 @@
   "watch.summary": "{count} nieuw(e) kennisitem(s) uit {source}.",
   "watch.routineName": "Kennis volgen · {label}",
   "watch.routineInstruction": "Haalt nieuwe items op uit {source} en bewaart wat de agents kunnen gebruiken.",
-  "learning.waitsForSecondTask": "Wacht op een tweede taak die {skill} ook wil aanpassen: één taak is te weinig bewijs om een skill te veranderen. Je kunt het zelf goedkeuren."
+  "learning.waitsForSecondTask": "Wacht op een tweede taak die {skill} ook wil aanpassen: één taak is te weinig bewijs om een skill te veranderen. Je kunt het zelf goedkeuren.",
+  "learning.alreadyKnown": "Staat al in het geheugen ({id}): niet dubbel opgeslagen."
 }

@@ -79,6 +79,20 @@ describe("learning activation", () => {
     await expect(svc.act(p!.id, "rollback")).rejects.toMatchObject({ status: 409 });
   });
 
+  it("a lesson memory already holds in that scope is not stored twice: memory.remember decides (run 2)", async () => {
+    const { svc, mem } = learningSetup({ handler: answering(lesson) });
+    const known = mem.memory.write({ kind: "lesson", scope: { level: "private", agentId: "agt_seo" }, content: "Check the cooldown first.", source: { kind: "agent", at: "2026-12-08T17:00:00.000Z" } }, "system:knowledge");
+    const remembered: string[] = [];
+    mem.memory.remember = async (draft) => {
+      remembered.push(draft.content);
+      return { item: known, stored: false };
+    };
+    const [p] = await svc.reflect(run(), transcript);
+    expect(remembered).toEqual([lesson.diff]);
+    expect(p).toMatchObject({ status: "rejected" });
+    expect(mem.writes).toHaveLength(1);
+  });
+
   it("with policy ask the proposal waits for the person; approve activates it", async () => {
     const { svc, mem } = learningSetup({ handler: answering({ ...lesson, kind: "memory", title: "The shop pages were changed recently", diff: "The shop pages' meta titles were changed on 28 Nov 2026." }), policy: "ask" });
     const [p] = await svc.reflect(run(), transcript);

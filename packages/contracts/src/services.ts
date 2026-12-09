@@ -312,6 +312,12 @@ export interface AgentRegistry {
 // ── Memory (packages/memory) ──────────────────────────────────────────────────────────────
 export interface MemoryService {
   write(item: MemoryDraft, actor: string): MemoryItem;
+  /**
+   * write(), unless the same fact is already stored in the draft's scope (the dedupe captureFromTurn uses: the same
+   * text, a near-identical item, or what the relation model calls a duplicate); an update supersedes the old item.
+   * Returns the item that holds the fact and whether it was stored now. Optional: callers without it use write().
+   */
+  remember?(item: MemoryDraft, actor: string): Promise<{ item: MemoryItem; stored: boolean }>;
   supersede(oldId: string, next: MemoryDraft, actor: string): MemoryItem;
   get(id: string): MemoryItem | undefined;
   search(q: z.input<typeof MemorySearch>): Promise<MemoryHit[]>;
