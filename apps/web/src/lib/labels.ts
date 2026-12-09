@@ -24,6 +24,33 @@ const KNOWN_PROVIDERS: Record<string, string> = {
   transformers: "Transformers.js",
 };
 
+const KNOWN_SERVICES: Record<string, string> = {
+  "google-search-console": "Google Search Console",
+  "google-analytics": "Google Analytics",
+  "google-ads": "Google Ads",
+  google: "Google",
+  "microsoft-365": "Microsoft 365",
+  microsoft: "Microsoft",
+  github: "GitHub",
+  gitlab: "GitLab",
+  wordpress: "WordPress",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  openai: "OpenAI",
+  webpush: "Web Push",
+};
+
+/**
+ * A login's service id ("microsoft-365", free kebab-case text) as people know it: a known name, otherwise the id made
+ * readable. Undefined when it would only repeat the login's own label.
+ */
+export function serviceLabel(service: string, loginLabel?: string): string | undefined {
+  const id = service.trim();
+  if (!id) return undefined;
+  const name = KNOWN_SERVICES[id.toLowerCase()] ?? humanize(id);
+  return loginLabel && name.toLowerCase() === loginLabel.trim().toLowerCase() ? undefined : name;
+}
+
 /** Subscription CLIs run through a driver ("cli:claude-code"): the driver is the model people know. */
 const KNOWN_DRIVERS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 

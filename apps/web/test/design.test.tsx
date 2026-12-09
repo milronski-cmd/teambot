@@ -4,7 +4,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Inbox } from "lucide-react";
 import { describeStep, humanize, resourceLabel } from "../src/lib/step-log.ts";
-import { modelName, taskTypeLabel } from "../src/lib/labels.ts";
+import { modelName, serviceLabel, taskTypeLabel } from "../src/lib/labels.ts";
 import { Segmented } from "../src/components/ui/segmented.tsx";
 import { EmptyState } from "../src/components/common.tsx";
 import { renderApp } from "./render-app.tsx";
@@ -74,6 +74,14 @@ describe("labels", () => {
     expect(taskTypeLabel("nl", "page-meta")).toBe("Page meta");
     expect(taskTypeLabel("nl", "general")).toBeUndefined();
     expect(taskTypeLabel("nl", undefined)).toBeUndefined();
+  });
+
+  it("names a login's service as people know it and drops it when the label already says it", () => {
+    expect(serviceLabel("microsoft-365")).toBe("Microsoft 365");
+    expect(serviceLabel("google-search-console", "Zakelijk")).toBe("Google Search Console");
+    expect(serviceLabel("google-search-console", "Google Search Console")).toBeUndefined();
+    expect(serviceLabel("my-crm_portal")).toBe("My crm portal");
+    expect(serviceLabel("  ")).toBeUndefined();
   });
 
   it("resolves role refs through the routing and names the provider", () => {

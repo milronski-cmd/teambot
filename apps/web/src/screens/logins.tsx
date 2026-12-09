@@ -12,6 +12,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Dialog, DialogContent } from "../components/ui/dialog.tsx";
 import { Input, Label, NativeSelect } from "../components/ui/input.tsx";
 import { toast } from "../components/toaster.tsx";
+import { serviceLabel } from "../lib/labels.ts";
 
 const STATUS_TONE: Record<Login["status"], BadgeTone> = { ok: "success", expired: "warning", "needs-2fa": "warning", "needs-login": "warning", error: "danger" };
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -255,7 +256,7 @@ function LoginCard({ login, onStation, onEdit, onSecret }: { login: Login; onSta
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold text-ink">{login.label}</h3>
           <p className="text-xs text-ink-3">
-            {login.service} · {t(`loginKind.${login.kind}`)}
+            {[serviceLabel(login.service, login.label), t(`loginKind.${login.kind}`)].filter(Boolean).join(" · ")}
           </p>
         </div>
         <Badge tone={STATUS_TONE[login.status]}>{t(`loginStatus.${login.status}`)}</Badge>
