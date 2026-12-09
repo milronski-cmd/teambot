@@ -33,7 +33,7 @@ import { AgentDraftOutput, jsonSchemaOf } from "./schemas.ts";
 export interface AgentStatusSources {
   runtime?: Pick<AgentRuntime, "list">;
   tasks?: { listTasks(filter?: { agentId?: string; status?: Task["status"][] }): Task[] };
-  budget?: Pick<BudgetService, "spent" | "allow">;
+  budget?: Pick<BudgetService, "spent" | "allow"> & Partial<Pick<BudgetService, "usage">>;
 }
 
 export interface AgentRegistryDeps extends AgentStatusSources {
@@ -402,11 +402,13 @@ export function createAgentRegistry(deps: AgentRegistryDeps): AgentRegistryImpl 
     const a = get(idOrSlug);
     const agentId = a?.id ?? idOrSlug;
     const spentTodayUsd = sources.budget?.spent({ agentId, period: "day" }) ?? 0;
+    const used = sources.budget?.usage?.({ agentId, period: "day" });
     const make = (state: AgentStatus["state"], extra: { taskId?: string | undefined; runId?: string | undefined; detail?: string | undefined } = {}) =>
       AgentStatus.parse({
         agentId,
         state,
         spentTodayUsd,
+        ...(used ? { tokensToday: used.tokens, turnsToday: used.turns } : {}),
         ...(extra.taskId ? { currentTaskId: extra.taskId } : {}),
         ...(extra.runId ? { currentRunId: extra.runId } : {}),
         ...(extra.detail ? { detail: extra.detail } : {}),

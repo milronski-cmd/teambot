@@ -49,6 +49,25 @@ describe("budget service", () => {
     expect(budget.spent({ teamId: team.id, period: "month" })).toBe(10);
   });
 
+  it("records subscription tokens and CLI turns, shows them in usage and limits a CLI agent by turns or tokens", () => {
+    const { db, bus, seen } = makeBus();
+    const cli = makeAgent({ id: "agt_cli", budget: { turnsPerDay: 2 } });
+    const heavy = makeAgent({ id: "agt_heavy", slug: "heavy", budget: { tokensPerDay: 50_000 } });
+    const budget = createBudgetService({ db, events: bus, agents: registry([cli, heavy]) });
+    budget.record(cli.id, usage(0, 40_000), "run_1", { billing: "subscription" });
+    budget.record(cli.id, usage(0), "run_1", { billing: "subscription", turns: 1 });
+    budget.record(cli.id, usage(0.02, 1_000), "run_2");
+    expect(budget.usage({ agentId: cli.id, period: "day" })).toEqual({ usd: 0.02, tokens: 41_000, subscriptionTokens: 40_000, turns: 1 });
+    expect(budget.allow(cli.id)).toBe(true);
+    budget.record(cli.id, usage(0), "run_3", { billing: "subscription", turns: 1 });
+    expect(budget.allow(cli.id)).toBe(false);
+    expect(seen.filter((e) => e.type === "budget.limit").map((e) => e.data)).toEqual([{ scope: `agent:${cli.id}:day`, unit: "turns", limit: 2, spent: 2 }]);
+    budget.record(heavy.id, usage(0, 60_000), "run_4", { billing: "subscription" });
+    expect(budget.spent({ agentId: heavy.id, period: "day" })).toBe(0);
+    expect(budget.allow(heavy.id)).toBe(false);
+    expect(budget.usage({ period: "day" })).toMatchObject({ tokens: 101_000, subscriptionTokens: 100_000, turns: 2 });
+  });
+
   it("separates days and months on the local calendar", () => {
     const { db } = makeBus();
     let now = new Date(2026, 11, 8, 23, 30);
@@ -124,6 +143,6 @@ describe("budget v2", () => {
     budget.record("agt_a", usage(1));
     expect(budget.prune(new Date(2025, 11, 9).toISOString())).toBe(1);
     expect(budget.spent({ period: "month" })).toBe(1);
-    expect(budget.usage({ agentId: "agt_a", period: "day" })).toEqual({ usd: 1, tokens: 0 });
+    expect(budget.usage({ agentId: "agt_a", period: "day" })).toEqual({ usd: 1, tokens: 0, subscriptionTokens: 0, turns: 0 });
   });
 });

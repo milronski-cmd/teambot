@@ -21,10 +21,33 @@ if (argv[0] === "auth" && argv[1] === "status") {
   process.exit(process.env.FAKE_LOGGED_IN === "0" ? 1 : 0);
 }
 
+// One-shot print mode (`--output-format json`): the prompt on stdin, one JSON result on stdout. FAKE_ONESHOT (JSON)
+// overrides fields of the result; "[limit]" in the prompt answers with a usage-limit error.
+if (flag("--output-format") === "json") {
+  let stdin = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => (stdin += d));
+  process.stdin.on("end", () => {
+    const systemFile = flag("--system-prompt-file");
+    log({ kind: "oneshot", argv, cwd: process.cwd(), stdin, system: systemFile ? readFileSync(systemFile, "utf8") : null, env: { ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? null, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null } });
+    const limited = stdin.includes("[limit]");
+    out({
+      type: "result", subtype: "success", is_error: limited, num_turns: 1, session_id: "oneshot",
+      result: limited ? "You've hit your usage limit · resets 5pm" : `echo: ${stdin}`,
+      total_cost_usd: 0.0042, usage: { input_tokens: 12, output_tokens: 7, cache_read_input_tokens: 30, cache_creation_input_tokens: 0 },
+      ...(process.env.FAKE_ONESHOT ? JSON.parse(process.env.FAKE_ONESHOT) : {}),
+    });
+    process.exit(0);
+  });
+} else {
+  await streamMode();
+}
+
+async function streamMode() {
 const sessionId = flag("--resume") ?? flag("--session-id") ?? "fake-session";
 const mcpFile = flag("--mcp-config");
 const mcp = mcpFile ? JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers : {};
-log({ kind: "spawn", pid: process.pid, argv, mcp, env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null, SECRET: process.env.SECRET ?? null } });
+log({ kind: "spawn", pid: process.pid, argv, mcp, env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? null, SECRET: process.env.SECRET ?? null, ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? null } });
 
 const costFile = process.env.FAKE_LOG ? `${process.env.FAKE_LOG}.cost.json` : undefined;
 const costs = costFile && existsSync(costFile) ? JSON.parse(readFileSync(costFile, "utf8")) : {};
@@ -228,3 +251,4 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     void pump();
   }
 }).on("close", () => process.exit(0));
+}

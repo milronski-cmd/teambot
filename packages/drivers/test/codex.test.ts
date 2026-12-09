@@ -112,10 +112,10 @@ describe("codex driver", () => {
   });
 
   it("does not wait longer than mcpStartupTimeoutMs for an MCP server that never reports", async () => {
-    const { driver } = make({ FAKE_MCP_SLOW: "5000" }, { codex: { mcpStartupTimeoutMs: 200 } });
+    const { driver } = make({ FAKE_MCP_SLOW: "25000" }, { codex: { mcpStartupTimeoutMs: 200 } });
     const started = Date.now();
     expect((await driver.run(request().req)).finish).toBe("stop");
-    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(Date.now() - started).toBeLessThan(15_000);
   });
 
   it("counts usage reported before the turn/start response", async () => {

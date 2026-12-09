@@ -136,6 +136,34 @@ export function conversationHistory(ctx: EngineCtx, st: ActiveRun, continued: Ru
   return msgs.slice(-ctx.limits.historyMessages).map((m) => ({ role: m.role === "user" ? "user" : "assistant", parts: [{ type: "text", text: m.text }] }));
 }
 
+const NEWS_WINDOW = 100;
+const NEWS_MAX = 15;
+const NEWS_CHARS = 1500;
+
+/**
+ * Thread messages a resumed CLI session has not seen: those after this agent's last reply in the thread (task results,
+ * task questions, colleagues), without this run's own input. Nothing when that reply is not among the last messages.
+ */
+export function threadNews(ctx: EngineCtx, st: ActiveRun, prompts: Prompts): string | undefined {
+  const threads = ctx.deps.threads;
+  if (!st.threadId || !threads) return undefined;
+  const msgs = threads.messages(st.threadId, NEWS_WINDOW);
+  const from = msgs.findLastIndex((m) => m.runId !== undefined && m.runId !== st.run.id && m.agentId === st.agent.id);
+  if (from < 0) return undefined;
+  const news = msgs.slice(from + 1).filter((m) => m.role !== "system" && m.text.trim());
+  const last = news.at(-1);
+  if (last?.role === "user" && last.text.trim() === st.input.trim()) news.pop();
+  if (!news.length) return undefined;
+  const lines = news.slice(-NEWS_MAX).map((m) => {
+    const who = m.role === "user" ? "User" : m.agentId === st.agent.id ? "You" : `Colleague ${m.agentId ?? ""}`.trim();
+    const card = m.cards.find((c) => c.type === "task-result" || c.type === "task-question");
+    const about = card ? ` (${card.type === "task-result" ? `result of task ${String(card.data.taskId)}: ${String(card.data.outcome)}` : `question of task ${String(card.data.taskId)}`})` : "";
+    const text = m.text.trim();
+    return `${who}${about}: ${text.length > NEWS_CHARS ? `${text.slice(0, NEWS_CHARS - 1)}…` : text}`;
+  });
+  return prompts.render("thread-news", { messages: lines.join("\n\n") });
+}
+
 /** Thread history as one context block, for a CLI session that starts fresh in an existing conversation. */
 export function historyAsContext(history: ChatMessage[], prompts: Prompts): string | undefined {
   const lines = history.flatMap((m) => {

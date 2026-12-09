@@ -1,7 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  actor,
   DEFAULT_POLICY,
+  driverRefParts,
   newId,
   TEAMBOT_MCP,
   type ActionKind,
@@ -14,17 +16,19 @@ import {
 import { paths } from "@teambot/store";
 import { cliApprovalText } from "./approval-text.ts";
 import { budgetAllows, escalate, noReport } from "./native.ts";
-import { historyAsContext, type PreparedPrompt } from "./prepare.ts";
+import { historyAsContext, threadNews, type PreparedPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
-import { engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
+import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
 import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage, withTimeout } from "./util.ts";
 
 /** Same rule as AgentDefinition.slug; the slug becomes a folder name under TEAMBOT_HOME. */
 const SAFE_SLUG = /^[a-z0-9-]+$/;
 const USAGE_EVENT_PERSIST_MS = 2000;
 
+/** The driver of a cli:/acp: ref; "cli:<name>/<model>" names the driver "cli:<name>". */
 export function findDriver(drivers: ExternalAgentDriver[] | undefined, ref: string): ExternalAgentDriver | undefined {
-  return drivers?.find((d) => d.id === ref);
+  const id = driverRefParts(ref).driver;
+  return drivers?.find((d) => d.id === id);
 }
 
 /** A tool of TeamBot's own MCP server, as a CLI reports it; such calls already went through the ToolGate. */
@@ -55,7 +59,15 @@ export async function exhaustedWindows(ctx: EngineCtx, driver: ExternalAgentDriv
  * policy and, for "ask", the ApprovalService. Steers become follow-up turns on the same session when the driver
  * cannot steer a running turn.
  */
-export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts, driver: ExternalAgentDriver, prompt: PreparedPrompt, continued: Run | undefined): Promise<void> {
+export async function externalLoop(
+  ctx: EngineCtx,
+  st: ActiveRun,
+  prompts: Prompts,
+  driver: ExternalAgentDriver,
+  prompt: PreparedPrompt,
+  continued: Run | undefined,
+  model?: string,
+): Promise<void> {
   const { deps, limits, store } = ctx;
   const agent = st.agent;
   const sessionKey = st.threadId ?? (st.task ? `task:${st.task.id}` : undefined);
@@ -73,7 +85,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
   const access = await runAccess(ctx, st, driver);
   try {
     let input = st.input;
-    const history = resume ? undefined : historyAsContext(st.history, prompts);
+    const history = resume ? threadNews(ctx, st, prompts) : historyAsContext(st.history, prompts);
     let context: string[] | undefined = [...(history ? [history] : []), ...prompt.volatile];
     let nudged = false;
 
@@ -99,10 +111,11 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
           cwd,
           mcpServers: access ? [access.http, access.stdio] : [],
           ...(st.external.sessionId ? { resumeSessionId: st.external.sessionId } : {}),
+          ...(model ? { model } : {}),
           signal: turn.signal,
           onEvent: (e) => recorder.onEvent(e),
           onSession: remember,
-          onPermission: (req) => permission(ctx, st, req),
+          onPermission: (req) => (inScope(st, req.toolId) ? permission(ctx, st, req) : Promise.resolve(false)),
         });
       } catch (err) {
         if (!(st.end && turn.signal.aborted && !st.signal.aborted)) throw err;
@@ -113,8 +126,9 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
       }
       context = undefined;
       st.modelCalls++;
-      st.run.model = driver.id;
+      st.run.model = model ? `${driver.id}/${model}` : driver.id;
       if (!recorder.sawUsage) recorder.addUsage(res.usage);
+      deps.budget?.record(agent.id, emptyUsage(), st.run.id, { billing: driver.billing ?? "subscription", turns: 1 });
       if (res.sessionId) remember(res.sessionId);
       ctx.syncSkills(st);
       ctx.update(st);
@@ -136,6 +150,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
         case "stop":
           break;
       }
+      let author: string = actor.user;
       if (st.steers.length) {
         input = st.steers.splice(0).join("\n\n");
       } else if (st.task && !st.run.report && st.external.sessionId) {
@@ -145,16 +160,29 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
         }
         nudged = true;
         input = prompts.render("report-missing");
+        author = ENGINE_NOTE;
       } else {
         if (st.task && !st.run.report) noReport(st);
         st.end ??= { status: "succeeded" };
         return;
       }
-      st.transcript.push({ role: "user", parts: [{ type: "text", text: input }] });
+      st.transcript.push({ role: "user", parts: [{ type: "text", text: input }], author });
     }
   } finally {
     access?.revoke();
+    forgetTaskSession(st, driver, cwd);
   }
+}
+
+/**
+ * A task turn's CLI session is only resumed by the next run when this one paused (a question, an approval, a limit) or
+ * delegated; otherwise TeamBot never uses it again and the CLI's stored copy goes. Chat sessions stay for their thread.
+ */
+function forgetTaskSession(st: ActiveRun, driver: ExternalAgentDriver, cwd: string): void {
+  const sessionId = st.external?.sessionId;
+  if (!st.task || st.threadId || !sessionId || !driver.forgetSession) return;
+  if (st.end?.status === "paused" || st.run.report?.outcome === "delegate" || st.run.report?.outcome === "ask-user") return;
+  void driver.forgetSession(sessionId, cwd).catch(() => {});
 }
 
 /** Per-run access to TeamBot's MCP server, bound to this agent, run and task by the hub. */
@@ -225,7 +253,10 @@ class TurnRecorder {
         const output = capOutput(e.output, ctx.limits.maxToolResultChars);
         this.tool.push({ type: "tool-result", callId: e.callId, toolId, output, ...(e.isError ? { isError: true } : {}) });
         if (call?.traced ?? !isTeamBotTool(toolId)) {
-          ctx.emit(st, "run.tool.result", { callId: call?.id ?? (e.callId.length >= 3 ? e.callId : newId("tcl")), ok: !e.isError, output, gate: "allowed", durationMs: 0, costUsd: 0 });
+          const at = e.isError ? st.refusals.findIndex((r) => r.toolId === toolId) : -1;
+          const refusal = at >= 0 ? st.refusals.splice(at, 1)[0] : undefined;
+          const gate = refusal ? { gate: "denied" as const, blockedBy: refusal.by, error: refusal.by === "person" ? "the person denied this call" : "the agent's policy forbids this action" } : { gate: "allowed" as const };
+          ctx.emit(st, "run.tool.result", { callId: call?.id ?? (e.callId.length >= 3 ? e.callId : newId("tcl")), ok: !e.isError, output, ...gate, durationMs: 0, costUsd: 0 });
         }
         const verdict = st.guard.afterCall(toolId, call?.input ?? {}, e.output);
         if (verdict.kind === "loop") this.loop(verdict.toolId, verdict.count, true);
@@ -249,7 +280,7 @@ class TurnRecorder {
     const u = normalizeUsage(usage);
     st.run.usage = addUsage(st.run.usage, u);
     ctx.emit(st, "run.usage", u);
-    ctx.deps.budget?.record(st.agent.id, u, st.run.id);
+    ctx.deps.budget?.record(st.agent.id, u, st.run.id, { billing: st.external?.driver.billing ?? "subscription" });
     const now = Date.now();
     if (now - this.lastPersist >= USAGE_EVENT_PERSIST_MS) {
       this.lastPersist = now;
@@ -299,6 +330,11 @@ export function cliToolAction(toolId: string): ActionKind {
   return "system-change";
 }
 
+/** Chat scope for a CLI's own tools: a chat run (no task) may only read; changes go through a task (allowedInChat). */
+function inScope(st: ActiveRun, toolId: string): boolean {
+  return st.task !== undefined || isTeamBotTool(toolId) || cliToolAction(toolId) === "read";
+}
+
 /**
  * Permission for a CLI's own tool: the agent's policy (missing kinds from DEFAULT_POLICY) with the same autonomy
  * floor as the ToolGate (level 0 only reads, level 1 asks for everything else). "ask" goes to the ApprovalService;
@@ -308,14 +344,18 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
   if (isTeamBotTool(req.toolId)) return true;
   const action = cliToolAction(req.toolId);
   let decision = st.agent.access.policy[action] ?? DEFAULT_POLICY[action];
+  const refuse = (by: "policy" | "person"): false => {
+    st.refusals.push({ toolId: req.toolId, by });
+    return false;
+  };
   if (action !== "read") {
-    if (st.agent.autonomy === 0) return false;
+    if (st.agent.autonomy === 0) return refuse("policy");
     if (st.agent.autonomy === 1 && decision === "always") decision = "ask";
   }
   if (decision === "always") return true;
-  if (decision === "never") return false;
+  if (decision === "never") return refuse("policy");
   const approvals = ctx.deps.approvals;
-  if (!approvals) return false;
+  if (!approvals) return refuse("policy");
   try {
     const approval = approvals.request({
       agentId: st.agent.id,
@@ -326,6 +366,7 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
       payload: { toolId: req.toolId, input: req.input, action },
     });
     const decided = await ctx.waitingFor(st, approval.id, () => approvals.waitFor(approval.id, st.signal));
+    if (decided.status === "denied") return refuse("person");
     return decided.status === "approved";
   } catch (err) {
     if (!st.signal.aborted) ctx.system(st, "warn", `approval for ${req.toolId} failed: ${errorMessage(err)}`);

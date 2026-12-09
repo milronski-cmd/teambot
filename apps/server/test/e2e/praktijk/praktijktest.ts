@@ -6,8 +6,9 @@
 //
 //   node apps/server/test/e2e/praktijk/praktijktest.ts --out <dir> [--model haiku] [--max-turns 30] [--max-side 25]
 //
-// Agent turns run on "cli:claude-code" (with --model <model>); the side roles (cheap, critic) run through
-// haiku-bridge.ts because the ModelGateway cannot run a CLI ref. Approvals are decided by the rules in decide().
+// Agent turns run on "cli:claude-code/<model>". Routing names only act and plan, as a subscription-only setup does: the
+// side roles run through the same CLI's one-shot generate (cheap on its small model, critic on act's model), counted
+// and capped here. --dry stops after the setup checks without any model call. Approvals follow the rules in decide().
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,12 +23,11 @@ import type { Services } from "../../../src/services.ts";
 import { createSettingsStore, DEFAULT_SETTINGS } from "../../../src/settings-store.ts";
 import { startFakeModel } from "../fake-model.ts";
 import { bootEngine, collectEvents, guardNetwork, type Engine, type FixtureTool } from "../harness.ts";
-import { createHaikuBridge } from "./haiku-bridge.ts";
 
 const { values } = parseArgs({
   options: {
     out: { type: "string" }, model: { type: "string" }, "max-turns": { type: "string" }, "max-side": { type: "string" },
-    dry: { type: "boolean" }, "bridge-check": { type: "boolean" },
+    dry: { type: "boolean" }, "side-check": { type: "boolean" },
   },
 });
 const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -255,6 +255,7 @@ const fixtures: FixtureTool[] = [
 
 // ── Counters and the CLI driver (counted) ──────────────────────────────────────────────────────────────
 const counts = { cliTurns: 0, cliApiMessages: 0, cliTurnLog: [] as { at: string; agent: string; ms: number; finish: string; error?: string; apiMessages: number; inputTokens: number; outputTokens: number }[] };
+const sideCalls: { at: string; ms: number; model?: string; schemaKeys: string[]; ok: boolean; error?: string; output: string }[] = [];
 let services: Services | undefined;
 /** The driver is created before the engine is wired; its warnings reach the engine's bus once it exists. */
 const busProxy: EventBus = {
@@ -269,7 +270,7 @@ const busProxy: EventBus = {
 };
 let inner: ExternalAgentDriver | undefined;
 const claude = (): ExternalAgentDriver =>
-  (inner ??= createClaudeCodeDriver({ bus: busProxy, promptsDir: join(repo, "prompts/drivers"), claude: { extraArgs: ["--model", MODEL] } }));
+  (inner ??= createClaudeCodeDriver({ bus: busProxy, promptsDir: join(repo, "prompts/drivers") }));
 const driver: ExternalAgentDriver = {
   id: "cli:claude-code",
   label: "Claude Code",
@@ -294,24 +295,38 @@ const driver: ExternalAgentDriver = {
     log(`[cli] turn ${n} end: ${res.finish}${res.error ? ` (${res.error.slice(0, 200)})` : ""} in ${(ms / 1000).toFixed(1)} s, ~${msgs} API messages, ${res.usage.inputTokens} in / ${res.usage.outputTokens} out tokens`);
     return res;
   },
+  smallModel: "haiku",
+  async generate(req) {
+    const started = Date.now();
+    const schemaKeys = Object.keys((req.responseSchema?.properties as Record<string, unknown> | undefined) ?? {});
+    if (sideCalls.length >= MAX_SIDE) {
+      sideCalls.push({ at: new Date(started).toISOString(), ms: 0, ...(req.model ? { model: req.model } : {}), schemaKeys, ok: false, error: "side-call budget reached", output: "" });
+      return { text: "", usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, finish: "error", error: "side-call budget of the test reached" };
+    }
+    const res = await claude().generate!(req);
+    const output = res.json !== undefined ? JSON.stringify(res.json) : res.text;
+    sideCalls.push({ at: new Date(started).toISOString(), ms: Date.now() - started, ...(req.model ? { model: req.model } : {}), schemaKeys, ok: res.finish === "stop", ...(res.error ? { error: res.error } : {}), output });
+    log(`[side] ${req.model ?? "default"} ${schemaKeys.join(",") || "text"}: ${res.finish} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    return res;
+  },
+  forgetSession: (sessionId, cwd) => claude().forgetSession?.(sessionId, cwd) ?? Promise.resolve(),
   steer: (sessionId, text) => claude().steer!(sessionId, text),
   usageWindows: () => claude().usageWindows?.() ?? Promise.resolve([]),
   close: () => inner?.close?.() ?? Promise.resolve(),
 };
 
 // ── Engine ───────────────────────────────────────────────────────────────────────────────────────────
-const bridge = createHaikuBridge({ maxCalls: MAX_SIDE, log });
 const net = guardNetwork();
-const bridgeServer = await startFakeModel(bridge.brain);
+// No model is served here; the stub provider only keeps bootEngine from seeding its fake-model settings.
+const stubServer = await startFakeModel();
 {
   const db = new Db(homePaths(HOME).db);
   try {
-    const cli = { primary: "cli:claude-code", fallback: [], pauseInsteadOfWeakerFallback: true };
-    const side = { primary: "bridge:haiku", fallback: [], pauseInsteadOfWeakerFallback: false };
+    const cli = { primary: `cli:claude-code/${MODEL}`, fallback: [], pauseInsteadOfWeakerFallback: true };
     createSettingsStore({ db }).save({
       ...DEFAULT_SETTINGS,
-      providers: { bridge: { enabled: true, compatible: "openai", baseUrl: bridgeServer.baseUrl, label: "Claude Haiku via claude -p (testbrug)", needsKey: false, hasKey: false } },
-      routing: { act: cli, plan: cli, cheap: side, critic: side },
+      providers: { stub: { enabled: false, compatible: "openai", baseUrl: stubServer.baseUrl, label: "unused", needsKey: false, hasKey: false } },
+      routing: { act: cli, plan: cli },
     } as unknown as typeof DEFAULT_SETTINGS);
   } finally {
     db.close();
@@ -321,7 +336,7 @@ writeSite();
 cpSync(join(SITE_DIR), join(OUT, "site-before"), { recursive: true });
 log(`root ${ROOT}`);
 
-const e: Engine = await bootEngine(bridgeServer, {
+const e: Engine = await bootEngine(stubServer, {
   home: HOME,
   fixtures,
   webDistDir: join(repo, "apps/web/dist"),
@@ -373,9 +388,9 @@ async function settle(label: string, maxMs: number): Promise<void> {
         await e.api(`/tasks/${t.id}/answer`, { json: { text } });
       }
     }
-    if (!halted && (counts.cliTurns > MAX_TURNS || bridge.calls.length >= MAX_SIDE + 5)) {
+    if (!halted && (counts.cliTurns > MAX_TURNS || sideCalls.length >= MAX_SIDE + 5)) {
       halted = true;
-      log(`[guard] model-call budget reached (cli turns ${counts.cliTurns}, side calls ${bridge.calls.length}): POST /stop-all`);
+      log(`[guard] model-call budget reached (cli turns ${counts.cliTurns}, side calls ${sideCalls.length}): POST /stop-all`);
       await e.api("/stop-all", { json: {} }).catch((err) => log(`stop-all failed: ${String(err)}`));
     }
     const running = [...(await e.api<Run[]>("/runs?status=running")), ...(await e.api<Run[]>("/runs?status=waiting-approval"))];
@@ -396,7 +411,7 @@ async function snapshotPhase(name: string, threadId: string, startedAt: number):
   (summary.phases as Record<string, unknown>)[name] = {
     seconds: Math.round((Date.now() - startedAt) / 1000),
     cliTurnsSoFar: counts.cliTurns,
-    sideCallsSoFar: bridge.calls.length,
+    sideCallsSoFar: sideCalls.length,
     messages: messages.map((m) => ({ role: m.role, agentId: m.agentId, at: m.at, text: m.text, cards: m.cards })),
   };
 }
@@ -416,20 +431,21 @@ try {
   summary.agents = { chief: chief.id, seo: seo.id };
   const providers = await e.api<unknown[]>("/providers");
   log(`providers: ${JSON.stringify(providers).slice(0, 500)}`);
-  try {
-    await e.services.models.generate({ model: "cli:claude-code", messages: [{ role: "user", parts: [{ type: "text", text: "x" }] }] });
-    log("[check] generate() on cli:claude-code worked");
-  } catch (err) {
-    log(`[check] generate() on cli:claude-code (what a side role on the subscription would do): ${(err as { code?: string }).code ?? ""} ${err instanceof Error ? err.message : String(err)}`);
+  for (const role of ["act", "plan", "cheap", "critic"] as const) {
+    try {
+      log(`[check] role ${role} -> ${await e.services.models.resolve(role)}`);
+    } catch (err) {
+      log(`[check] role ${role} has no model: ${(err as { code?: string }).code ?? ""} ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  if (values["bridge-check"]) {
+  if (values["side-check"]) {
     const r = await e.services.models.generate({
       role: "cheap",
       system: "Classify the request.",
       messages: [{ role: "user", parts: [{ type: "text", text: "Kijk naar de site en verbeter de titels." }] }],
       responseSchema: { type: "object", properties: { type: { type: "string" }, title: { type: "string" } }, required: ["type", "title"] },
     });
-    log(`[bridge-check] ${JSON.stringify(r.json ?? r.text)}`);
+    log(`[side-check] ${r.model}: ${JSON.stringify(r.json ?? r.text)}`);
   }
   if (values.dry) throw new Error("dry run: setup only");
 
@@ -536,9 +552,9 @@ try {
   const assetStatus = await Promise.all(assets.map(async (a) => [a, (await fetch(`${e.url}${a}`)).status] as const));
   const runsActive = [...(await e.api<Run[]>("/runs?status=running")), ...(await e.api<Run[]>("/runs?status=waiting-approval"))];
   Object.assign(summary, {
-    counts: { cliTurns: counts.cliTurns, cliApiMessages: counts.cliApiMessages, sideCalls: bridge.calls.length, sideCallsFailed: bridge.calls.filter((c) => !c.ok).length },
+    counts: { cliTurns: counts.cliTurns, cliApiMessages: counts.cliApiMessages, sideCalls: sideCalls.length, sideCallsFailed: sideCalls.filter((c) => !c.ok).length },
     cliTurnLog: counts.cliTurnLog,
-    sideCalls: bridge.calls.map((c) => ({ at: c.at, ms: c.ms, keys: c.schemaKeys, ok: c.ok, error: c.error, output: c.output.slice(0, 1500) })),
+    sideCalls: sideCalls.map((c) => ({ ...c, output: c.output.slice(0, 1500) })),
     siteUpdates: updates,
     fixtureCalls: e.executed,
     tasks: tasks.map((t) => ({ id: t.id, title: t.title, owner: t.ownerAgentId, status: t.status, step: t.step, type: t.type, parent: t.parentTaskId, result: t.result })),
@@ -567,11 +583,11 @@ try {
 } catch (err) {
   stopError = err instanceof Error ? err.message : String(err);
 }
-await bridgeServer.close();
+await stubServer.close();
 net.restore();
 let leftover = "";
 try {
-  leftover = execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Where-Object { $_.CommandLine -match 'teambot-claude-|tb5-bridge-' } | Select-Object -ExpandProperty ProcessId"], { encoding: "utf8", windowsHide: true }).trim();
+  leftover = execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | Where-Object { $_.CommandLine -match 'teambot-claude-' } | Select-Object -ExpandProperty ProcessId"], { encoding: "utf8", windowsHide: true }).trim();
 } catch (err) {
   leftover = `check failed: ${String(err)}`;
 }
@@ -579,6 +595,6 @@ Object.assign(summary, { stop: { ms: Date.now() - stopStart, error: stopError, l
 cpSync(SITE_DIR, join(OUT, "site-after"), { recursive: true });
 writeFileSync(join(OUT, "engine-logs.txt"), e.logs.join("\n"));
 save("summary.json", summary);
-log(`done in ${summary.totalSeconds as number} s; cli turns ${counts.cliTurns} (~${counts.cliApiMessages} API messages), side calls ${bridge.calls.length}; out: ${OUT}`);
+log(`done in ${summary.totalSeconds as number} s; cli turns ${counts.cliTurns} (~${counts.cliApiMessages} API messages), side calls ${sideCalls.length}; out: ${OUT}`);
 log(`home kept for inspection: ${HOME} (files: ${readdirSync(HOME).join(", ")})`);
 process.exit(0);

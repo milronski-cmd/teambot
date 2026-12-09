@@ -1,4 +1,6 @@
 import {
+  actor,
+  driverRefParts,
   ModelRole,
   newId,
   ServiceError,
@@ -16,7 +18,7 @@ import { isExternalModel, nativeLoop } from "./native.ts";
 import { continuedRun, conversationHistory, preparePrompt } from "./prepare.ts";
 import { Prompts } from "./prompts.ts";
 import { RunStore } from "./run-store.ts";
-import { ActiveRun, EngineCtx, engineReport, publishScoped } from "./state.ts";
+import { ActiveRun, EngineCtx, engineReport, inputAuthor, publishScoped } from "./state.ts";
 import { DEFAULT_LIMITS, type EngineDeps, type EngineRuntime } from "./types.ts";
 import { capText, emptyUsage, errorMessage, untilAborted, withTimeout } from "./util.ts";
 
@@ -24,7 +26,7 @@ const OUTPUT_CHARS = 20_000;
 
 type Execution =
   | { kind: "native"; choice: ModelChoice }
-  | { kind: "external"; driver: ExternalAgentDriver }
+  | { kind: "external"; driver: ExternalAgentDriver; model?: string }
   | { kind: "paused"; summary: string; reason: "paused-for-model" | "usage-limit"; retryAt?: string }
   | { kind: "unavailable"; reason: string };
 
@@ -89,7 +91,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       const prompts = Prompts.load(deps.promptsDir);
       const continued = continuedRun(ctx, st);
       st.history = conversationHistory(ctx, st, continued);
-      st.transcript.push({ role: "user", parts: [{ type: "text", text: req.input }] });
+      st.transcript.push({ role: "user", parts: [{ type: "text", text: req.input }], author: inputAuthor(req.task) });
       // The model first: without one the run ends now, not after memory recall and skill routing (embeddings,
       // which on first use download the local model).
       const plan = await chooseExecution(st);
@@ -101,7 +103,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       } else {
         const prompt = await untilAborted(preparePrompt(ctx, st, prompts, req.context ?? []), st.signal);
         st.signal.throwIfAborted();
-        if (plan.kind === "external") await externalLoop(ctx, st, prompts, plan.driver, prompt, continued);
+        if (plan.kind === "external") await externalLoop(ctx, st, prompts, plan.driver, prompt, continued, plan.model);
         else await nativeLoop(ctx, st, prompts, prompt, plan.choice);
       }
     } catch (err) {
@@ -197,7 +199,8 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
         return { kind: "native", choice: { primary: ref, fallback: rest, pauseInsteadOfWeakerFallback: model.pauseInsteadOfWeakerFallback } };
       }
       const check = await checkDriver(resolved);
-      if (check.ok) return { kind: "external", driver: check.driver };
+      const cliModel = driverRefParts(resolved).model;
+      if (check.ok) return { kind: "external", driver: check.driver, ...(cliModel ? { model: cliModel } : {}) };
       reasons.push(check.reason);
       if (check.limited) limited = { ...(check.retryAt ? { retryAt: check.retryAt } : {}) };
       if (model.pauseInsteadOfWeakerFallback) {
@@ -260,7 +263,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       const ext = st.external;
       if (ext?.sessionId && ext.driver.steer) {
         await ext.driver.steer(ext.sessionId, text);
-        st.transcript.push({ role: "user", parts: [{ type: "text", text }] });
+        st.transcript.push({ role: "user", parts: [{ type: "text", text }], author: actor.user });
         return;
       }
       st.steers.push(text);

@@ -358,3 +358,59 @@ na naar `<map>`. Het gebruikt je Claude-abonnement. Het raakt TeamBot 4 en je ec
 - De meting na 28 dagen.
 - Een groter model, en het standaardmodel van de CLI.
 - Goedkeuren vanaf de telefoon, en een goedkeuring die pas na uren komt (dan wacht de CLI-tool zo lang).
+
+## Opgelost
+
+Na de test, op branch `ws/praktijk`. Bij elke oplossing hoort een test. Fout 5 en 6
+(webzoeken als "systeemwijziging", onduidelijke goedkeuringsverzoeken) worden in een aparte werkstroom opgelost en
+staan hier niet.
+
+- **1. Chat doet het werk zelf** (`42aaebf`). Een chat mag lezen, antwoorden, vragen stellen en taken maken. Alles wat
+  iets buiten TeamBot verandert, en de taakhulpmiddelen (`change_propose`, `task_report` en dergelijke), krijgt een
+  chat niet meer aangeboden. Probeert een agent het toch, dan weigert de poort met de uitleg dat hij een taak moet
+  maken. Dat geldt ook voor de eigen schrijf- en shell-tools van de CLI. Zo gaat werk altijd via een taak, met één
+  eigenaar en een controle.
+- **2. Bijtaken met alleen een abonnement** (`fd5197d`). De Claude Code-driver kan nu een losse vraag beantwoorden
+  (`claude -p`, zonder tools, zonder MCP, zonder instellingen, zonder opgeslagen sessie). Het modelpunt gebruikt dat
+  voor begrijpen, controleren, geheugen en criticus als de rol op een `cli:`-model staat. De rol "goedkoop" neemt dan
+  het kleine model van de CLI (`cli:claude-code/haiku`). Raakt de abonnementslimiet op, dan schakelt hij over op het
+  volgende model. De testbrug `haiku-bridge.ts` uit fout 2 is weg; het testscript gebruikt nu deze route.
+- **3. Opdracht van de chef-staf als "wens van de gebruiker"** (`351cee3`). Elk gebruikersbericht weet nu wie het
+  schreef: jij, een andere agent (taakopdracht) of TeamBot zelf (herinneringen, routines). Het geheugen labelt het
+  gesprek zo. Zonder bericht van jou slaat het geen "over de gebruiker"-items op en geen correcties.
+- **4. Vastloopprocedure** (`b214a0e`). Weigert het beleid of jij een tool, of ontbreekt een login, dan vraagt de
+  agent het jou meteen. Opnieuw proberen of een collega vragen heeft dan geen zin. De vraag noemt wat geweigerd is.
+  Na jouw antwoord begint de reeks niet opnieuw. Loopt hij daarna op dezelfde weigering vast, of zit hij meer dan
+  4 keer vast, dan stopt de taak met "Geblokkeerd na N beurten" en de reden. Elke nieuwe beurt krijgt te zien wat de
+  vorige beurten deden en vonden, welke tools ze gebruikten en wat geweigerd is. Zo doet hij niet steeds dezelfde
+  zoekacties. De CLI-sessie van een taak wordt niet hervat; deze samenvatting doet dat werk.
+- **7. Chef-staf weet niet wat er intussen gemeld is** (`c4fda27`). Een hervatte CLI-sessie krijgt nu de berichten
+  die sinds zijn laatste antwoord in de chat kwamen, zoals taakresultaten en vragen, met de taak en de uitkomst erbij.
+- **8. Geen skill gebruikt** (`0dff173`). Het begrijp-model kiest nu uit de taaktypes van de geïnstalleerde skills
+  (bijvoorbeeld `seo-audit`), of `general`. Een "SEO-check" wordt zo `seo-audit` en de engine laadt die skill. Een
+  type dat niet bestaat wordt `general`. Ook bij het verdelen over collega's staan de types in de opdracht.
+- **9. Tool-bewijs voor een opgeleverde tekst** (`923ca25`). Het begrijp-model zet op te leveren werk (een
+  concepttekst, een tabel) apart. Dat komt bij "klaar als" en wordt op het resultaat zelf beoordeeld, niet als
+  tool-bewijs.
+- **10. CLI-model kiezen** (`fd5197d`). Een model als `cli:claude-code/haiku` gaat als `--model haiku` naar de CLI en
+  staat bij de run.
+- **11. Abonnementsverbruik** (`a5cfc59`). Tokens van de CLI worden vastgelegd als abonnementsverbruik, en elke
+  CLI-beurt telt. "Vandaag" toont onder de kosten de tokens, het deel via het abonnement en het aantal CLI-beurten.
+  Bij elke agent staan ze ook. Per agent stel je nu een grens in tokens per dag of CLI-beurten per dag in (Team →
+  agent). Bij de grens pauzeert het werk, net als bij een dollarbudget.
+- **12. Veel tokens per beurt** (`fd5197d`, deels). De CLI laadt de TeamBot-tools nu direct bij de start
+  (`ENABLE_TOOL_SEARCH=false`), dus zonder extra `ToolSearch`-rondgang per beurt. De ingebouwde tools van Claude Code
+  zijn niet beperkt.
+- **13. Dubbelingen en een fout feit** (`351cee3`). Wat een agent over een tool beweert, wordt niet opgeslagen als
+  die tool in de beurt mislukte of maar één keer is aangeroepen. De geheugenprompt zegt ook dat mogelijkheden en
+  weigeringen van tools geen feiten zijn. Bijna gelijke items met dezelfde woordvormen gaan nu altijd langs de
+  ontdubbelcontrole, en lessen met hetzelfde advies gelden daar als dubbel. Over agents heen ontdubbelen is niet
+  gedaan: privé-items van verschillende agents blijven gescheiden.
+- **14. CLI-sessies blijven staan** (`fd5197d`). Is een taakbeurt klaar, dan verwijdert TeamBot de sessie van die
+  beurt uit de map van Claude (`.claude/projects/...`). Een lege projectmap gaat ook weg. Chatsessies en gepauzeerde
+  taken blijven staan, die worden nog hervat.
+
+Daarnaast zijn de driver-tests bestand gemaakt tegen een drukke pc (`63e3125`).
+
+Opnieuw draaien kan zoals hierboven, nu zonder brug: `--max-turns` (standaard 30) en `--max-side` (standaard 25)
+begrenzen de agentbeurten en de bijtaken, en `--side-check` doet vooraf één bijtaak via de CLI.

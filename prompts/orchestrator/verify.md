@@ -8,4 +8,5 @@ result (outcome, summary, evidence). Return JSON only, matching the schema.
 - `reason`: one sentence.
 
 Judge only what is shown. Claims without evidence do not count as proof. Doing less is not a failure when the result
-shows it was enough.
+shows it was enough. A done-when condition that asks for something to hand over (a draft text, a table, a plan) is met
+when the result contains it; it needs no tool evidence. Required evidence is about data and sources.

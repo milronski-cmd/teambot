@@ -31,6 +31,9 @@ function Summary({ d }: { d: TodaySummary }) {
         {working ? t("today.summaryWorking", { count: working, total: d.agents.length }) : t("today.summaryNobodyWorking")}
       </li>
       <li className="tabular">{t("today.summaryCost", { cost: fmt.money(d.costTodayUsd) })}</li>
+      {d.usageToday?.tokens ? (
+        <li className="tabular">{t("today.summaryUsage", { tokens: fmt.number(d.usageToday.tokens), subscription: fmt.number(d.usageToday.subscriptionTokens), turns: fmt.number(d.usageToday.turns) })}</li>
+      ) : null}
     </ul>
   );
 }

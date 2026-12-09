@@ -1,5 +1,7 @@
 import {
+  allowedInChat,
   CHANGE_PROPOSAL_FIELD,
+  CHAT_SCOPE_ERROR,
   ToolCall,
   ToolFailure,
   ToolDescriptor,
@@ -148,7 +150,7 @@ const DECISION_REUSE_MS = 24 * 60 * 60 * 1000;
 const KILL_SWITCH_ERROR = "all agents are stopped (kill switch); the user has to resume";
 
 type Gate = ToolResult["gate"];
-type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string };
+type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string; blockedBy?: ToolResult["blockedBy"] };
 
 interface Registered {
   descriptor: ToolDescriptor;
@@ -181,7 +183,7 @@ const abortKind = (signal: AbortSignal): GateAbort => {
   return reason instanceof GateAbort ? reason : new GateAbort("aborted");
 };
 
-const denied = (error: string): Outcome => ({ gate: "denied", ok: false, error });
+const denied = (error: string, blockedBy?: ToolResult["blockedBy"]): Outcome => ({ gate: "denied", ok: false, error, ...(blockedBy ? { blockedBy } : {}) });
 
 interface LoginSlot { active: number; writers: number; queue: { limit: number; writer: boolean; grant: () => void }[] }
 
@@ -438,7 +440,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       if (a.status === "expired") return denied("the approval request expired without an answer");
       if (a.status === "denied") {
         rememberDecision(a);
-        return denied("the person denied this call");
+        return denied("the person denied this call", "person");
       }
       if (stale(a)) return denied("this approval is too old to use; call again to ask the person");
       return useApproved(a, state);
@@ -457,7 +459,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       state.approvalId = a.id;
       if (a.status === "denied") {
         rememberDecision(a);
-        return denied("the person denied this exact call; change the approach or ask them");
+        return denied("the person denied this exact call; change the approach or ask them", "person");
       }
       if (a.status === "pending") return pending();
       return useApproved(a, state);
@@ -612,17 +614,18 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     const reg = tools.get(call.toolId);
     if (!reg) return denied(`unknown tool ${call.toolId}`);
     const d = reg.descriptor;
-    if (!toolInAccess(agent, d)) return denied(`agent has no access to ${d.id}`);
+    if (!toolInAccess(agent, d)) return denied(`agent has no access to ${d.id}`, "policy");
+    if (ctx.chat && !taskId && !allowedInChat(d)) return denied(CHAT_SCOPE_ERROR);
     const p = policy();
-    if (globallyDenied(p, d)) return denied(`${d.id} is on the never list`);
+    if (globallyDenied(p, d)) return denied(`${d.id} is on the never list`, "policy");
     const scopeKey = taskId ?? call.runId;
     if (findGrants(agent.id, d.id, scopeKey).some((g) => g.effect === "deny")) {
       state.reasons.push("remembered-deny");
-      return denied("the person denied this tool for this agent");
+      return denied("the person denied this tool for this agent", "person");
     }
     const verdict = decide(agent, d, p);
     state.reasons.push(...verdict.reasons);
-    if (verdict.decision === "never") return denied(`policy forbids this action (${actionsOf(d).join(", ")})`);
+    if (verdict.decision === "never") return denied(`policy forbids this action (${actionsOf(d).join(", ")})`, "policy");
 
     const fromInput = d.requiresChangeProposal ? call.input[CHANGE_PROPOSAL_FIELD] : undefined;
     const proposalId = call.changeProposalId ?? (typeof fromInput === "string" ? fromInput : undefined);
@@ -641,7 +644,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     let candidates: Login[] = [];
     if (d.requiresLogin) {
       candidates = deps.vault ? usableLogins(deps.vault.logins(), d.requiresLogin, agent) : [];
-      if (candidates.length === 0) return denied(`no usable login for ${d.requiresLogin}; the person has to (re)connect it`);
+      if (candidates.length === 0) return denied(`no usable login for ${d.requiresLogin}; the person has to (re)connect it`, "login");
     }
 
     let changeRecord: ChangeRecord | undefined;
@@ -675,7 +678,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     try {
       if (login) {
         credentials = await deps.vault!.getSecret(login.id);
-        if (!credentials) return denied(`login ${login.label} has no stored secret; the person has to connect it`);
+        if (!credentials) return denied(`login ${login.label} has no stored secret; the person has to connect it`, "login");
       }
       const secrets = Object.values(credentials ?? {});
       const handlerCtx: ToolContext = {
@@ -795,6 +798,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
         ...(outcome.output !== undefined ? { output: outcome.output } : {}),
         ...(outcome.error !== undefined ? { error: outcome.error } : {}),
         gate: outcome.gate,
+        ...(outcome.blockedBy ? { blockedBy: outcome.blockedBy } : {}),
         ...(state.approvalId ? { approvalId: state.approvalId } : {}),
         durationMs: Math.max(0, Math.round(performance.now() - started)),
         costUsd: state.costUsd,

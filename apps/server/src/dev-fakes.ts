@@ -750,6 +750,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       const day = ids.reduce((sum, id) => sum + (spent.get(id) ?? 0), 0);
       return scope.period === "month" ? day * 9.5 : day;
     },
+    usage(scope) {
+      return { usd: budget.spent(scope), tokens: 0, subscriptionTokens: 0, turns: 0 };
+    },
   };
   let halted = false;
   const toolGate: ServerToolGate = {

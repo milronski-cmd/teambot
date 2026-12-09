@@ -6,6 +6,8 @@ export const Understanding = z.object({
   type: z.string().min(1).max(60).prefault("general"),
   doneWhen: z.array(z.string()).max(8).prefault([]),
   requiredEvidence: z.array(z.string()).max(8).prefault([]),
+  /** Work to hand over (a draft text, a table, a list); merged into doneWhen, never asked as tool evidence. */
+  deliverables: z.array(z.string()).max(8).prefault([]),
   /** The assigner asked for this to be done without involving colleagues. */
   workAlone: z.boolean().prefault(false),
   /** Stable keys of things this task will change ("site:example.com/page:/prices"). */

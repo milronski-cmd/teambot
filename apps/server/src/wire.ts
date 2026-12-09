@@ -315,6 +315,7 @@ export function wireServices(opts: WireOptions): Wiring {
     threads,
     goals,
     memory,
+    skills,
     notifier: fwd.notifier,
     budget,
     promptsDir: prompts("orchestrator"),

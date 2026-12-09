@@ -60,6 +60,20 @@ export function jaccard(a: string[], b: string[]): number {
   return inter / (sa.size + sb.size - inter);
 }
 
+/**
+ * Keyword overlap across word forms ("bedrag" ~ "bedragen", "verzint" ~ "verzinnen"): the share of the smaller set's
+ * keywords that the other set has. Finds paraphrases jaccard misses; only good enough to ask the model about them.
+ */
+export function stemOverlap(a: string[], b: string[]): number {
+  if (a.length === 0 || b.length === 0) return 0;
+  const [small, large] = a.length <= b.length ? [a, b] : [b, a];
+  const stem = (w: string) => (w.length > 6 ? w.slice(0, 6) : w);
+  const same = (x: string, y: string) => x === y || (Math.min(x.length, y.length) >= 5 && stem(x) === stem(y));
+  let hit = 0;
+  for (const w of small) if (large.some((v) => same(w, v))) hit++;
+  return hit / small.length;
+}
+
 /** Share of query keywords found in the text (prefix match, so "warmtepomp" covers "warmtepompen"). */
 export function termCoverage(queryTerms: string[], text: string): number {
   if (queryTerms.length === 0) return 0;

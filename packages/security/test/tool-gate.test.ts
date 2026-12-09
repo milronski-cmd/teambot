@@ -107,8 +107,10 @@ describe("tool gate: policy", () => {
     const { gate, audit, seen } = setup();
     gate.register(tool("web_fetch"), ok);
     const agent = makeAgent({ access: { tools: ["memory_search"] } });
-    expect(await gate.call(callOf(agent, "nope"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied" });
-    expect(await gate.call(callOf(agent, "web_fetch"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied" });
+    const unknown = await gate.call(callOf(agent, "nope"), ctxOf(agent));
+    expect(unknown).toMatchObject({ ok: false, gate: "denied" });
+    expect(unknown.blockedBy).toBeUndefined();
+    expect(await gate.call(callOf(agent, "web_fetch"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied", blockedBy: "policy" });
     const other = makeAgent({ id: "agt_other" });
     expect(await gate.call(callOf(other, "web_fetch"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied" });
     const all = makeAgent();
@@ -122,7 +124,7 @@ describe("tool gate: policy", () => {
     const handler = vi.fn(ok);
     gate.register(tool("wp_publish", { action: "publish" }), handler);
     const agent = makeAgent({ autonomy: 3, access: { policy: FREE } });
-    expect(await gate.call(callOf(agent, "wp_publish"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied" });
+    expect(await gate.call(callOf(agent, "wp_publish"), ctxOf(agent))).toMatchObject({ ok: false, gate: "denied", blockedBy: "policy" });
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -197,6 +199,7 @@ describe("tool gate: input schema", () => {
     const agent = makeAgent();
     const bad = await gate.call(callOf(agent, "fetch", { limit: 0, extra: true }), ctxOf(agent));
     expect(bad).toMatchObject({ ok: false, gate: "denied" });
+    expect(bad.blockedBy).toBeUndefined();
     expect(bad.error).toMatch(/^invalid input for fetch: /);
     expect(bad.error).toContain("url");
     expect(approvals.pending()).toEqual([]);

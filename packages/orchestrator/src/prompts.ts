@@ -18,6 +18,8 @@ export type PromptName =
   | "ladder-other-approach"
   | "ladder-consult"
   | "ladder-user-answer"
+  | "earlier-turns"
+  | "refused-tools"
   | "rework"
   | "subtask-results"
   | "delegation-refused"

@@ -3,6 +3,7 @@
  * tools/deferral.py (MIT License, Copyright (c) 2025 Nous Research).
  */
 import {
+  allowedInChat,
   callWithApproval,
   CHANGE_PROPOSAL_FIELD,
   ENGINE_BRIDGE_TOOLS,
@@ -46,12 +47,13 @@ export interface ToolOutcome {
   loop?: LoopVerdict;
 }
 
+/** A chat run (no task) is offered only the tools allowed in a chat (contracts allowedInChat); task work has the rest. */
 export function buildToolOffer(ctx: EngineCtx, st: ActiveRun, prompts: Prompts, docs: Map<string, ToolDoc>): ToolOffer {
   const index = new Map<string, ToolDescriptor>();
   const specs: ToolSpec[] = [];
   const deferred: ToolDescriptor[] = [];
   for (const d of ctx.deps.tools.toolsFor(st.agent)) {
-    if (BRIDGE.has(d.id) || index.has(d.id)) continue;
+    if (BRIDGE.has(d.id) || index.has(d.id) || (!st.task && !allowedInChat(d))) continue;
     index.set(d.id, d);
     if (d.deferred) deferred.push(d);
     else specs.push({ id: d.id, description: d.description, inputSchema: modelSchema(d, docs) });
@@ -271,7 +273,7 @@ async function gatedCall(ctx: EngineCtx, st: ActiveRun, desc: GatedTool, rawInpu
     ...(changeProposalId ? { changeProposalId } : {}),
     at: ctx.nowIso(),
   };
-  const gateCtx: ToolCallContext = { agent: st.agent, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}), signal: st.signal };
+  const gateCtx: ToolCallContext = { agent: st.agent, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : { chat: true }), signal: st.signal };
   const result = await callGate(ctx, st, call, gateCtx);
 
   const modelOutput = result.ok

@@ -1,10 +1,10 @@
-import type { Clock, DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
+import type { Clock, DriverGenerateRequest, DriverGenerateResult, DriverRunRequest, EventBus, ExternalAgentDriver, McpServerConfig, ProviderStatus, Usage } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { Env, Launch } from "./proc.ts";
 
 export type UsageWindow = ProviderStatus["usageWindows"][number];
 export type DriverRunResult = Awaited<ReturnType<ExternalAgentDriver["run"]>>;
-export type { DriverRunRequest, ExternalAgentDriver, McpServerConfig, Usage };
+export type { DriverGenerateRequest, DriverGenerateResult, DriverRunRequest, ExternalAgentDriver, McpServerConfig, Usage };
 
 /** Shared by every driver factory. All optional. */
 export interface CommonDeps {
@@ -49,6 +49,10 @@ export interface ClaudeCodeOptions extends CliOptions {
   maxWarmProcesses?: number;
   /** After a result while a steer is outstanding, how long a silent CLI is given to start the steer's turn. Default 2000. */
   steerSettleMs?: number;
+  /** The small model side roles borrow (ExternalAgentDriver.smallModel). Default "haiku"; false = none. */
+  smallModel?: string | false;
+  /** Longest one-shot completion (generate) before the CLI is stopped. Default 300000. */
+  generateTimeoutMs?: number;
 }
 
 export interface CodexOptions extends CliOptions {

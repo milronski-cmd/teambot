@@ -1,12 +1,16 @@
 import { join } from "node:path";
 import {
+  newId,
   waitKey,
   type AgentDefinition,
+  type EventBus,
   type GenerateRequest,
   type NotificationInput,
   type RecordedCall,
   type Run,
   type RunRequest,
+  type SkillMeta,
+  type SkillService,
   type TeamBotEvent,
   type ToolContext,
 } from "@teambot/contracts";
@@ -21,7 +25,7 @@ const HOUR = 3_600_000;
 
 function setup(
   script: Script,
-  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en" } = {},
+  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en"; skills?: Pick<SkillService, "list"> } = {},
 ) {
   const home = opts.home ?? tempHome();
   const { db, events } = opts.db ?? newDb();
@@ -50,11 +54,25 @@ function setup(
     ...(opts.limits ? { limits: opts.limits } : {}),
     ...(opts.budget ? { budget: opts.budget } : {}),
     ...(opts.locale ? { locale: opts.locale } : {}),
+    ...(opts.skills ? { skills: opts.skills } : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
 
 const ctx = (req: RunRequest) => (req.context ?? []).join("\n");
+/** Publishes a call of `toolId` in `run` and the gate's lasting refusal of it. */
+const refuseTool = (events: EventBus, run: Run, toolId: string, blockedBy: "policy" | "person" | "login" = "policy") => {
+  const id = newId("tcl");
+  const scope = { agentId: run.agentId, runId: run.id, ...(run.taskId ? { taskId: run.taskId } : {}) };
+  events.publish({ type: "run.tool.call", ...scope, data: { id, runId: run.id, agentId: run.agentId, toolId, input: { url: "https://rvo.nl" }, at: new Date().toISOString() } });
+  events.publish({ type: "run.tool.result", ...scope, data: { callId: id, ok: false, gate: "denied", blockedBy, error: "policy forbids this action (read)", durationMs: 0, costUsd: 0 } });
+};
+const callTool = (events: EventBus, run: Run, toolId: string) => {
+  const id = newId("tcl");
+  const scope = { agentId: run.agentId, runId: run.id, ...(run.taskId ? { taskId: run.taskId } : {}) };
+  events.publish({ type: "run.tool.call", ...scope, data: { id, runId: run.id, agentId: run.agentId, toolId, input: {}, at: new Date().toISOString() } });
+  events.publish({ type: "run.tool.result", ...scope, data: { callId: id, ok: true, gate: "allowed", durationMs: 0, costUsd: 0 } });
+};
 const done = (summary = "Gedaan.", evidence = [ev("Pagina gecontroleerd", "tool", { value: "200 OK" })]): TurnScript => ({ report: { outcome: "succeeded", summary, evidence } });
 const report = (r: Extract<TurnScript, { report?: unknown }>["report"]): TurnScript => ({ report: r! });
 const never = () => new Promise<TurnScript>(() => undefined);
@@ -97,6 +115,46 @@ describe("Orchestrator.submit", () => {
     expect(s.notes[0]?.reason).toBe("summary");
     expect(s.scheduler.signals).toContain(waitKey.task(task.id));
     expect(s.scheduler.errors).toEqual([]);
+  });
+
+  it("classifies into the task types of the active skills, so an SEO check gets type seo-audit and its skill", async () => {
+    const skill = (id: string, types: string[], status = "active") => ({ id, description: `${id} skill. Use it for this work.`, requiredForTaskTypes: types, status }) as unknown as SkillMeta;
+    const answers = ["SEO Audit", "content-rewrite"];
+    const s = setup(() => done(), {
+      skills: { list: () => [skill("seo-audit", ["seo-audit"]), skill("keywords-draft", ["keyword-research"], "shadow")] },
+      models: (req) =>
+        req.system?.includes("task contract") ? { title: "Taak", type: answers.shift(), doneWhen: [], requiredEvidence: [], workAlone: false, resources: [] } : { verdict: "pass", missing: [], reason: "ok" },
+    });
+    const audit = await s.orch.submit({ text: "Doe een SEO-check van example.nl", toAgentId: s.seo.id, attachments: [] }, "user");
+    const call = s.models!.calls[0]!;
+    expect(call.system).toContain("- `seo-audit`: seo-audit skill. Use it for this work.");
+    expect(call.system).not.toContain("keyword-research");
+    expect((call.responseSchema?.properties as Record<string, unknown>).type).toEqual({ type: "string", enum: ["seo-audit", "general"] });
+    expect(audit.type).toBe("seo-audit");
+    const other = await s.orch.submit({ text: "Herschrijf de ISDE-tekst", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(other.type).toBe("general");
+    await s.scheduler.idle();
+    expect(ctx(s.runtime.calls[0]!)).toContain("so its skill is used: `seo-audit`, `general`");
+  });
+
+  it("checks a deliverable on the result itself and does not ask tool evidence for it", async () => {
+    const draft = "Concepttekst met de bedragentabel";
+    const s = setup(() => report({ outcome: "succeeded", summary: `${draft}:\n\n| Type | Bedrag |\n| Hybride | 2.500 |`, evidence: [] }), {
+      models: (req) =>
+        req.system?.includes("task contract")
+          ? { title: "ISDE-tekst", type: "general", doneWhen: ["Tekst klaar voor review"], requiredEvidence: [draft], deliverables: [draft], workAlone: false, resources: [] }
+          : { verdict: "pass", missing: [], reason: "ok" },
+    });
+    const task = await s.orch.submit({ text: "Schrijf een concepttekst over de ISDE-bedragen", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(task.doneWhen).toEqual(["Tekst klaar voor review", draft]);
+    expect(task.requiredEvidence).toEqual([]);
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(final.result?.outcome).toBe("succeeded");
+    expect(s.orch.steps(task.id).some((x) => x.step === "rework")).toBe(false);
+    expect(s.runtime.calls).toHaveLength(1);
+    const verify = s.models!.calls.find((c) => c.system?.includes("task result meets its contract"));
+    expect(verify?.system).toContain("needs no tool evidence");
   });
 
   it("accepts 'nothing needed' as a result and stays quiet", async () => {
@@ -398,6 +456,70 @@ describe("stuck ladder", () => {
     await s.scheduler.idle();
     expect(s.orch.getTask(task.id)?.status).toBe("done");
     expect(s.runtime.calls.every((c) => c.agent.isChiefOfStaff)).toBe(true);
+  });
+
+  it("asks the person at once when a tool was refused for good, and ends the task when the same refusal comes back", async () => {
+    const s = setup((_req, _n, run) => {
+      callTool(s.events, run, "site_read");
+      refuseTool(s.events, run, "web-fetch");
+      return report({ outcome: "stuck", summary: "Geen internet: web-fetch is geweigerd", findings: ["De pagina noemt geen bedragen"] });
+    });
+    const task = await s.orch.submit({ text: "Zoek de ISDE-bedragen op", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("waiting-user");
+    expect(s.runtime.calls).toHaveLength(1);
+    expect(s.orch.subtasks(task.id)).toHaveLength(0);
+    const ladder = () => s.orch.steps(task.id).map((x) => x.step).filter((x) => x.startsWith("ladder:"));
+    expect(ladder()).toEqual(["ladder:ask-user"]);
+    expect(s.orch.state(task.id).question?.text).toContain("web-fetch (beleid van de agent)");
+
+    await s.orch.answer(task.id, "Doe maar wat je kunt");
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(s.runtime.calls).toHaveLength(2);
+    expect(final.status).toBe("failed");
+    expect(final.result?.summary).toContain("Geblokkeerd na 2 beurten");
+    expect(final.result?.summary).toContain("Geen internet: web-fetch is geweigerd");
+    expect(final.result?.summary).toContain("web-fetch (beleid van de agent)");
+    expect(ladder()).toEqual(["ladder:ask-user"]);
+
+    const second = ctx(s.runtime.calls[1]!);
+    expect(second).toContain("Earlier turns on this task");
+    expect(second).toContain("- Turn 1 (stuck): Geen internet: web-fetch is geweigerd");
+    expect(second).toContain("Found: De pagina noemt geen bedragen");
+    expect(second).toContain("Tools called: site_read, web-fetch");
+    expect(second).toContain("Refused in this task");
+    expect(second).toContain("- web-fetch: policy forbids this action (read)");
+  });
+
+  it("treats a tool call the person denied as a lasting refusal too", async () => {
+    const s = setup((_req, n, run) => {
+      if (n > 1) return done();
+      const denied = { ...approval({ id: newId("apr"), agentId: run.agentId, runId: run.id, ...(run.taskId ? { taskId: run.taskId } : {}), status: "denied" }), payload: { toolId: "wp_publish" } };
+      s.events.publish({ type: "approval.resolved", agentId: run.agentId, runId: run.id, ...(run.taskId ? { taskId: run.taskId } : {}), data: denied });
+      return report({ outcome: "stuck", summary: "Publiceren is geweigerd" });
+    });
+    const task = await s.orch.submit({ text: "Publiceer de pagina", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("waiting-user");
+    expect(s.orch.state(task.id).question?.text).toContain("wp_publish (door jou geweigerd)");
+    expect(s.orch.state(task.id).refused).toEqual([{ toolId: "wp_publish", by: "person", error: "the person denied this call" }]);
+  });
+
+  it("does not start the ladder over after the person's answer and stops at the stuck cap", async () => {
+    const s = setup((req) => (req.task?.type === "consult" ? report({ outcome: "succeeded", summary: "Geen idee" }) : new Error("server onbereikbaar")));
+    const task = await s.orch.submit({ text: "Crawl de site", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("waiting-user");
+    await s.orch.answer(task.id, "Probeer het nog eens");
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(final.status).toBe("failed");
+    expect(final.result?.summary).toContain("Geblokkeerd");
+    expect(final.result?.summary).toContain("server onbereikbaar");
+    const ladder = s.orch.steps(task.id).map((x) => x.step).filter((x) => x.startsWith("ladder:"));
+    expect(ladder).toEqual(["ladder:retry", "ladder:other-approach", "ladder:ask-colleague", "ladder:ask-user"]);
+    expect(s.runtime.calls.filter((c) => c.task?.type !== "consult")).toHaveLength(5);
   });
 
   it("re-runs a turn the engine marked interrupted without climbing the ladder", async () => {

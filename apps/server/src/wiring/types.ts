@@ -182,6 +182,7 @@ export interface PackageFactories {
       threads?: ThreadStore;
       goals?: GoalsHandle;
       memory?: Pick<MemoryService, "contextFor">;
+      skills?: Pick<SkillService, "list">;
       notifier?: Pick<Notifier, "notify">;
       budget?: Pick<BudgetService, "allow" | "spent">;
       locale?: LocaleOrGetter;

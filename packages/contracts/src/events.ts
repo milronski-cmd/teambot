@@ -71,7 +71,7 @@ export const TeamBotEvent = z.discriminatedUnion("type", [
   ev("knowledge.added", z.object({ itemId: Id, watcherId: Id.optional(), agentIds: z.array(Id).default([]) })),
   ev("routine.fired", z.object({ routineId: Id, jobId: Id })),
   ev("job.updated", Job),
-  ev("budget.limit", z.object({ scope: z.string(), unit: z.enum(["usd", "tokens"]), limit: z.number(), spent: z.number() })),
+  ev("budget.limit", z.object({ scope: z.string(), unit: z.enum(["usd", "tokens", "turns"]), limit: z.number(), spent: z.number() })),
   ev("login.status", z.object({ loginId: Id, status: z.string() })),
   ev("login.station", z.object({ loginId: Id, state: LoginStationState, viewUrl: z.string().optional(), status: z.string().optional() })),
   ev("computer.session", ComputerSession),

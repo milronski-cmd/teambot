@@ -169,7 +169,7 @@ describe("glue between the packages, end to end", () => {
   test("a CLI agent reaches exactly its own tools over TeamBot's MCP server, with a per-run token", async () => {
     const { engine, seo } = await boot();
     try {
-      const access = await engine.services.mcp.issueRunAccess({ agent: seo, runId: "run_e2e_cli" });
+      const access = await engine.services.mcp.issueRunAccess({ agent: seo, runId: "run_e2e_cli", taskId: "tsk_e2e_cli" });
       const transport = access.http.transport;
       if (transport.kind !== "http") throw new Error("expected the http transport");
       let id = 0;

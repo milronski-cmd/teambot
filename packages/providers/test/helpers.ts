@@ -1,7 +1,7 @@
 import { APICallError } from "ai";
 import { MockLanguageModelV4, MockEmbeddingModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { PROVIDER_KEY_FIELD, providerLoginId, type BudgetService, type EventBus, type RoutingPolicy, type TeamBotEvent, type Usage } from "@teambot/contracts";
+import { PROVIDER_KEY_FIELD, providerLoginId, type BudgetService, type EventBus, type RoutingPolicy, type TeamBotEvent, type Usage, type UsageMeta } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createModelGateway, type ModelGatewayDeps, type LocalEmbedder } from "../src/index.ts";
 
@@ -53,18 +53,26 @@ export function memoryBus(): { bus: EventBus; events: TeamBotEvent[] } {
   return { bus, events };
 }
 
-export function fakeBudget(allowed: boolean | ((estimateUsd: number) => boolean) = true): BudgetService & { records: { agentId: string; usage: Usage; runId?: string | undefined }[]; estimates: number[] } {
-  const records: { agentId: string; usage: Usage; runId?: string | undefined }[] = [];
+type BudgetRecord = { agentId: string; usage: Usage; runId?: string | undefined; meta?: UsageMeta | undefined };
+
+export function fakeBudget(allowed: boolean | ((estimateUsd: number) => boolean) = true): BudgetService & { records: BudgetRecord[]; estimates: number[] } {
+  const records: BudgetRecord[] = [];
   const estimates: number[] = [];
   return {
     records,
     estimates,
-    record: (agentId, u, runId) => void records.push({ agentId, usage: u, runId }),
+    record: (agentId, u, runId, meta) => void records.push({ agentId, usage: u, runId, ...(meta ? { meta } : {}) }),
     allow: (_agentId, estimateUsd = 0) => {
       estimates.push(estimateUsd);
       return typeof allowed === "function" ? allowed(estimateUsd) : allowed;
     },
     spent: () => records.reduce((n, r) => n + r.usage.costUsd, 0),
+    usage: () => ({
+      usd: records.reduce((n, r) => n + r.usage.costUsd, 0),
+      tokens: records.reduce((n, r) => n + r.usage.inputTokens + r.usage.outputTokens, 0),
+      subscriptionTokens: records.reduce((n, r) => n + (r.meta?.billing === "subscription" ? r.usage.inputTokens + r.usage.outputTokens : 0), 0),
+      turns: records.reduce((n, r) => n + (r.meta?.turns ?? 0), 0),
+    }),
   };
 }
 

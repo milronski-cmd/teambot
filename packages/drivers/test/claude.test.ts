@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Db, EventLog } from "@teambot/store";
 import { claudeToolId, claudeWindow, createClaudeCodeDriver } from "../src/claude.ts";
 import type { ExternalAgentDriver } from "../src/types.ts";
-import { nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir } from "./helpers.ts";
+import { alive, nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
 const drivers: ExternalAgentDriver[] = [];
 afterEach(async () => {
@@ -155,7 +155,7 @@ describe("claude code driver", () => {
   });
 
   it("steers a running turn through stdin", async () => {
-    const { driver } = make({}, { claude: { steerSettleMs: 200 } });
+    const { driver } = make({}, { claude: { steerSettleMs: 2_000 } });
     let sessionId = "";
     const r = request({
       input: "[steer]",
@@ -189,7 +189,7 @@ describe("claude code driver", () => {
   });
 
   it("tells the caller the session id as soon as the CLI confirms it, so a new session can be steered", async () => {
-    const { driver } = make({}, { claude: { steerSettleMs: 200 } });
+    const { driver } = make({}, { claude: { steerSettleMs: 2_000 } });
     let sessionId = "";
     const r = request({
       input: "[steer]",
@@ -230,7 +230,8 @@ describe("claude code driver", () => {
       },
     });
     expect((await driver.run(r.req)).finish).toBe("stop");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const first = readLog(log).find((e) => e.kind === "spawn")!.pid as number;
+    expect(await waitUntil(() => !alive(first))).toBe(true);
     const next = request({ resumeSessionId: sessionId });
     expect((await driver.run(next.req)).finish).toBe("stop");
     expect(next.text()).toBe("Hello world");

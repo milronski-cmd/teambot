@@ -54,7 +54,7 @@ export const INVALIDATES: Partial<Record<TeamBotEventType, ApiKey[]>> = {
 export type LiveNotice =
   | { kind: "notification"; title: string; body: string; urgent: boolean; link?: string }
   | { kind: "system"; message: string; level: "warn" | "error" }
-  | { kind: "budget"; scope: string; unit: "usd" | "tokens"; limit: number; spent: number };
+  | { kind: "budget"; scope: string; unit: "usd" | "tokens" | "turns"; limit: number; spent: number };
 
 type AgentRow = { agent: { id: string }; status: AgentStatus };
 
