@@ -1,6 +1,6 @@
+import { createHash } from "node:crypto";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { Capability, ToolDescriptor } from "@teambot/contracts";
-import type { McpServerSettings } from "./types.ts";
+import type { Capability, McpServerConfig, ToolDescriptor } from "@teambot/contracts";
 
 export const DEFAULT_DEFER_THRESHOLD = 20;
 const MAX_DESCRIPTION = 2_000;
@@ -11,7 +11,7 @@ const VALID_NAME = /^[^\s]{1,128}$/;
 
 export const toolId = (serverId: string, toolName: string): string => `mcp:${serverId}:${toolName}`;
 
-export function usableTools(settings: McpServerSettings, tools: Tool[]): Tool[] {
+export function usableTools(settings: McpServerConfig, tools: Tool[]): Tool[] {
   const disabled = new Set(settings.disabledTools ?? []);
   const seen = new Set<string>();
   return tools.filter((t) => {
@@ -21,18 +21,22 @@ export function usableTools(settings: McpServerSettings, tools: Tool[]): Tool[] 
   });
 }
 
-export function isDeferred(settings: McpServerSettings, toolCount: number, threshold = DEFAULT_DEFER_THRESHOLD): boolean {
+export function isDeferred(settings: McpServerConfig, toolCount: number, threshold = DEFAULT_DEFER_THRESHOLD): boolean {
   return settings.deferTools ?? toolCount > threshold;
 }
 
 /**
  * Conservative labels: every MCP result is untrusted input, and a tool changes the outside world unless the server
  * marks it read-only (and the server's annotations are trusted at all; annotations are hints from the server).
+ * requireChangeProposal: true = every tool that is not read-only, a list = exactly those tools.
  */
-export function toDescriptor(settings: McpServerSettings, tool: Tool, deferred: boolean): ToolDescriptor {
+export function toDescriptor(settings: McpServerConfig, tool: Tool, deferred: boolean, defaultTimeoutMs?: number): ToolDescriptor {
   const readOnly = settings.trustAnnotations !== false && tool.annotations?.readOnlyHint === true;
   const capabilities: Capability[] = readOnly ? ["reads-untrusted"] : ["reads-untrusted", "external-change"];
   const description = (tool.description ?? tool.annotations?.title ?? tool.title ?? tool.name).trim();
+  const rule = settings.requireChangeProposal;
+  const requiresChangeProposal = Array.isArray(rule) ? rule.includes(tool.name) : rule === true && !readOnly;
+  const timeoutMs = settings.callTimeoutMs ?? defaultTimeoutMs;
   return {
     id: toolId(settings.id, tool.name),
     name: tool.name,
@@ -41,9 +45,28 @@ export function toDescriptor(settings: McpServerSettings, tool: Tool, deferred: 
     capabilities,
     action: readOnly ? "read" : "write",
     source: `mcp:${settings.id}`,
-    requiresChangeProposal: false,
+    requiresChangeProposal,
     deferred,
+    ...(timeoutMs ? { timeoutMs } : {}),
   };
+}
+
+/**
+ * Fingerprint of what a tool tells the model and how it is labelled: description, title, input schema and
+ * annotations. A change of any of these after the tool was first seen holds the tool (rug-pull guard).
+ */
+export function definitionHash(tool: Tool): string {
+  const relevant = { description: tool.description ?? null, title: tool.title ?? null, inputSchema: tool.inputSchema ?? null, annotations: tool.annotations ?? null };
+  return createHash("sha256").update(canonicalJson(relevant)).digest("hex");
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
 }
 
 export class McpToolError extends Error {

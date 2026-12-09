@@ -3,12 +3,20 @@
 // on stdin/stdout; every message is forwarded to the engine's loopback endpoint with the run's token, so the stdio
 // and HTTP forms share one implementation, one token check and one gate.
 // Environment: TEAMBOT_MCP_URL (http://127.0.0.1:<port>/mcp) and TEAMBOT_MCP_TOKEN (per-run token).
+// node:http instead of fetch: a call can wait for the person's approval for hours (fetch gives up on headers after
+// 300 s), and a loopback request must never go through an HTTP(S)_PROXY from the environment.
+import { request } from "node:http";
 import { createInterface } from "node:readline";
 
 const url = process.env.TEAMBOT_MCP_URL;
 const token = process.env.TEAMBOT_MCP_TOKEN;
 if (!url || !token) {
   process.stderr.write("teambot-mcp-stdio: TEAMBOT_MCP_URL and TEAMBOT_MCP_TOKEN must be set\n");
+  process.exit(2);
+}
+const target = new URL(url);
+if (target.protocol !== "http:") {
+  process.stderr.write("teambot-mcp-stdio: TEAMBOT_MCP_URL must be an http:// loopback URL\n");
   process.exit(2);
 }
 
@@ -43,6 +51,29 @@ function parseBody(text, type) {
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
+/** @param {string} body @returns {Promise<{ status: number; type: string; text: string }>} */
+function post(body) {
+  /** @type {Record<string, string | number>} */
+  const headers = {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+    accept: "application/json, text/event-stream",
+    authorization: `Bearer ${token}`,
+  };
+  if (protocolVersion) headers["mcp-protocol-version"] = protocolVersion;
+  return new Promise((resolve, reject) => {
+    const req = request(target, { method: "POST", headers }, (res) => {
+      /** @type {Buffer[]} */
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, type: String(res.headers["content-type"] ?? ""), text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
 /** @param {string} line */
 async function forward(line) {
   /** @type {any} */
@@ -55,17 +86,13 @@ async function forward(line) {
   }
   const ids = (Array.isArray(msg) ? msg : [msg]).filter((m) => m && m.method && m.id !== undefined && m.id !== null).map((m) => m.id);
   try {
-    /** @type {Record<string, string>} */
-    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` };
-    if (protocolVersion) headers["mcp-protocol-version"] = protocolVersion;
-    const res = await fetch(/** @type {string} */ (url), { method: "POST", headers, body: line });
-    const text = await res.text();
-    if (!res.ok) {
+    const res = await post(line);
+    if (res.status < 200 || res.status >= 300) {
       fail(ids, `TeamBot MCP endpoint answered HTTP ${res.status}`);
       return;
     }
-    if (!text.trim()) return;
-    for (const out of parseBody(text, res.headers.get("content-type") ?? "")) {
+    if (!res.text.trim()) return;
+    for (const out of parseBody(res.text, res.type)) {
       const version = /** @type {any} */ (out)?.result?.protocolVersion;
       if (typeof version === "string") protocolVersion = version;
       write(out);

@@ -1,29 +1,50 @@
 import { fileURLToPath } from "node:url";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { EventBus, Locale, McpHub, McpServerConfig, ToolGate, ToolHandler, Vault } from "@teambot/contracts";
+import {
+  ServiceError,
+  systemClock,
+  TEAMBOT_MCP,
+  type AgentRegistry,
+  type ApprovalService,
+  type Clock,
+  type EventBus,
+  type Locale,
+  type McpHub,
+  type McpRunAccess,
+  type McpServerConfig,
+  type McpServerStatus,
+  type Notifier,
+  type ToolGate,
+  type ToolHandler,
+  type Vault,
+} from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { ConfigStore, type ResolvedServer } from "./config-store.ts";
 import { McpConnection, ServerUnavailableError, type ConnectionOptions, type TransportChoice } from "./connection.ts";
 import { detectImports } from "./import.ts";
+import { mergeEnv, resolveLaunch } from "./launch.ts";
 import { Loopback, send } from "./loopback.ts";
 import { StoredOAuthProvider } from "./oauth.ts";
-import { dbSecretStore, vaultSecretStore, type SecretStore } from "./secrets.ts";
+import { ServerSecrets } from "./secrets.ts";
 import { TeamBotToolServer } from "./serve.ts";
+import { TreeStdioTransport } from "./stdio.ts";
 import { messages, promptLoader } from "./text.ts";
-import { DEFAULT_DEFER_THRESHOLD, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
-import type { ImportCandidate, ImportOptions, ImportReport, McpServerInput, McpServerSettings, McpServerState, McpServerStatus, RunAccess, RunContext } from "./types.ts";
+import { definitionHash, DEFAULT_DEFER_THRESHOLD, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
+import type { ImportCandidate, ImportOptions, ImportReport, McpServerState } from "./types.ts";
 
 export const STDIO_ENTRY = fileURLToPath(new URL("../bin/teambot-mcp-stdio.mjs", import.meta.url));
+
+/** Loopback names that must never go through an HTTP(S) proxy. */
+export const LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"] as const;
 
 export interface McpHubOptions {
   /** Per server: handshake + tools/list must finish within this. connectAll() waits at most this long. */
   startupTimeoutMs: number;
-  /** Default per tool call (a server can override with callTimeoutMs). */
+  /** Default per tool call (a server can override with callTimeoutMs); also the descriptor's gate timeout. */
   callTimeoutMs: number;
   /** A server with more tools than this gets them all deferred (found through tool search). */
   deferThreshold: number;
@@ -40,36 +61,37 @@ export interface McpHubOptions {
 
 export interface McpHubDeps {
   db: Db;
-  /** Secrets (API keys, auth headers, OAuth tokens) go here. Without it they stay in this package's DB table. */
-  vault?: Vault;
-  /** For login.status, notification and system events. */
+  /** Secrets (API keys, auth headers, secret args and query values, OAuth client secrets and tokens): one login per server. */
+  vault: Vault;
+  /** mcp.status on every meaningful status change (not on each background retry). */
   events?: EventBus;
-  /** Language of the OAuth callback page and notifications. Default "nl". */
+  /** Registry the TeamBot MCP server reads the run's agent from on every request. Required for serveTeamBotTools. */
+  agents?: Pick<AgentRegistry, "get">;
+  /** Approvals the TeamBot MCP server waits on (callWithApproval). Required for serveTeamBotTools. */
+  approvals?: Pick<ApprovalService, "waitFor">;
+  /** needs-you alerts: a server waits for sign-in, or tools changed their definition and are held. */
+  notifier?: Pick<Notifier, "notify">;
+  now?: Clock;
+  /** Language of the OAuth callback page, notifications and held-tool notes. Default "nl". */
   locale?: Locale;
   /** When apps/server handles the OAuth redirect itself (then it calls finishAuth); default: the loopback callback. */
   oauthRedirectUrl?: string;
   options?: Partial<McpHubOptions>;
   /** Tests: supply a transport for a server instead of spawning or dialing. */
-  transportFactory?: (server: McpServerSettings) => Transport | undefined;
+  transportFactory?: (server: McpServerConfig) => Transport | undefined;
   /** Tests: fetch used for remote servers and OAuth. */
   fetch?: FetchLike;
 }
 
-/** McpHub plus what the dashboard, drivers and the OAuth flow need (see CONTRACT-PROPOSAL notes in types.ts). */
+/** McpHub plus what only the composition root calls (OAuth redirect handled by the app, import, lifecycle). */
 export interface TeamBotMcpHub extends McpHub {
-  servers(): (McpServerConfig & McpServerSettings)[];
-  upsert(cfg: McpServerInput): Promise<void>;
-  status(id?: string): McpServerStatus[];
   /** Connects again now (also after changing a secret), skipping the backoff wait. */
-  reconnect(id: string): Promise<McpServerStatus | undefined>;
-  /** Starts an OAuth sign-in; open authorizationUrl in the user's browser. */
-  startAuth(id: string): Promise<{ authorizationUrl?: string; status?: McpServerStatus }>;
-  /** Completes a sign-in with the code from the redirect (called by the loopback callback or by apps/server). */
-  finishAuth(id: string, code: string, state?: string): Promise<McpServerStatus | undefined>;
-  issueRunAccess(ctx: RunContext): Promise<RunAccess>;
-  revokeRun(runId: string): number;
+  reconnect(id: string): Promise<McpServerStatus>;
+  /** Completes a sign-in with the code and state from the redirect (the loopback callback calls it too). */
+  finishAuth(id: string, code: string, state: string): Promise<McpServerStatus>;
   detectImports(opts?: ImportOptions): ImportCandidate[];
   importServers(opts?: ImportOptions): Promise<ImportReport>;
+  /** Revokes every TeamBot MCP token, stops every server (stdio servers as a process tree) and the loopback. */
   close(): Promise<void>;
 }
 
@@ -84,30 +106,40 @@ const DEFAULTS: McpHubOptions = {
   nodePath: process.execPath,
 };
 
+const notFound = (id: string): ServiceError => new ServiceError("not-found", 404, `unknown MCP server "${id}"`);
+
 export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
   const opts: McpHubOptions = { ...DEFAULTS, ...deps.options, backoff: { ...DEFAULTS.backoff, ...deps.options?.backoff } };
+  const now = deps.now ?? systemClock;
   const t = messages(deps.locale ?? "nl");
   const prompt = promptLoader(opts.promptsDir);
-  let store: ConfigStore;
   const labelOf = (id: string): string => store.get(id)?.label ?? id;
-  const secrets: SecretStore = deps.vault ? vaultSecretStore(deps.vault, (id) => `MCP: ${labelOf(id)}`, deps.events) : dbSecretStore(deps.db);
-  store = new ConfigStore(deps.db, secrets);
+  const secrets = new ServerSecrets(deps.vault, (id) => `MCP: ${labelOf(id)}`, now);
+  const store = new ConfigStore(deps.db, secrets, now);
 
   const conns = new Map<string, McpConnection>();
   const registered = new Map<string, Map<string, { json: string; deferred: boolean }>>();
+  const held = new Map<string, string[]>();
   const authUrls = new Map<string, string>();
+  const authorizing = new Set<string>();
   const stateToServer = new Map<string, string>();
-  const providers = new Map<string, StoredOAuthProvider>();
-  const warned = new Set<string>();
+  const published = new Map<string, string>();
+  const publishing = new Set<string>();
   const loopback = new Loopback(opts.host, opts.port);
-  const toolServer = new TeamBotToolServer(() => ({
-    instructions: prompt("serve-instructions"),
-    searchDescription: prompt("tool-search"),
-    callDescription: prompt("tool-call"),
-    changeProposalField: prompt("change-proposal-field"),
-  }));
+  const toolServer = new TeamBotToolServer({
+    agents: deps.agents ?? { get: () => undefined },
+    approvals: deps.approvals ?? { waitFor: () => Promise.reject(new Error("no approval service")) },
+    now,
+    texts: () => ({
+      instructions: prompt("serve-instructions"),
+      searchDescription: prompt("tool-search"),
+      callDescription: prompt("tool-call"),
+      changeProposalField: prompt("change-proposal-field"),
+      callId: prompt("call-id"),
+    }),
+  });
   const limit = limiter(opts.maxConcurrentStarts);
-  const connOpts: ConnectionOptions = { startupTimeoutMs: opts.startupTimeoutMs, callTimeoutMs: opts.callTimeoutMs, backoff: opts.backoff };
+  const connOpts: ConnectionOptions = { startupTimeoutMs: opts.startupTimeoutMs, callTimeoutMs: opts.callTimeoutMs, backoff: opts.backoff, now };
   let gate: ToolGate | undefined;
   let serving: { httpUrl: string; stdioCommand: string[] } | undefined;
 
@@ -115,7 +147,7 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
   loopback.route("/oauth/callback", async (_req, res, url) => {
     const page = (status: number, text: string) => send(res, status, `<!doctype html><meta charset="utf-8"><title>TeamBot</title><p>${escapeHtml(text)}</p>`, "text/html; charset=utf-8");
     const state = url.searchParams.get("state") ?? "";
-    const serverId = stateToServer.get(state);
+    const serverId = state ? (stateToServer.get(state) ?? (await serverForState(state))) : undefined;
     if (!serverId) return page(400, t("oauth.unknown"));
     const label = labelOf(serverId);
     const error = url.searchParams.get("error");
@@ -129,23 +161,58 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     }
   });
 
-  function system(level: "info" | "warn", message: string): void {
-    deps.events?.publish({ type: "system", data: { level, message } });
+  /** After a restart the in-memory map is empty: the state is still in the vault. */
+  async function serverForState(state: string): Promise<string | undefined> {
+    for (const s of store.list()) {
+      if (s.transport.kind === "http" && (await secrets.get(s.id))["oauth.state"] === state) return s.id;
+    }
+    return undefined;
   }
 
-  function onState(id: string, prev: McpServerState, next: McpServerState, conn: McpConnection): void {
-    const label = labelOf(id);
-    if (next === "failed" && !warned.has(id)) {
-      warned.add(id);
-      system("warn", t("event.serverFailed", { label, error: conn.status().error ?? "?" }));
-    } else if (next === "connected" && warned.delete(id)) {
-      system("info", t("event.serverRecovered", { label }));
-    } else if (next === "needs-auth" && prev !== "needs-auth") {
-      // One needs-you per sign-in that is due, not one per engine restart while the user has not signed in yet.
-      void secrets.setLoginStatus(id, "needs-login").catch(() => true).then((changed) => {
-        if (changed) deps.events?.publish({ type: "notification", data: { title: t("notify.needsAuth.title", { label }), body: t("notify.needsAuth.body", { label }), priority: "normal", reason: "needs-you" } });
-      });
+  function notify(title: string, body: string): void {
+    try {
+      deps.notifier?.notify({ title, body, priority: "normal", reason: "needs-you" });
+    } catch {
+      // A notifier failure must not break a connection attempt.
     }
+  }
+
+  /**
+   * One mcp.status per meaningful change; a background retry (failed -> connecting -> failed) publishes nothing.
+   * Changes in the same tick (connected + its tools) are published once.
+   */
+  function publishStatus(id: string): void {
+    if (!deps.events || publishing.has(id)) return;
+    publishing.add(id);
+    queueMicrotask(() => {
+      publishing.delete(id);
+      publishNow(id);
+    });
+  }
+
+  function publishNow(id: string): void {
+    const s = store.get(id);
+    if (!s || !deps.events) return;
+    const st = statusOf(s);
+    const signature = JSON.stringify([st.state, st.toolCount, st.deferred, st.authorizationUrl ?? null, st.state === "failed" ? null : (st.error ?? null)]);
+    if (published.get(id) === signature) return;
+    published.set(id, signature);
+    deps.events.publish({ type: "mcp.status", data: st });
+  }
+
+  function onState(id: string, prev: McpServerState, next: McpServerState): void {
+    if (next === "needs-auth" && prev !== "needs-auth") {
+      const label = labelOf(id);
+      // One needs-you per sign-in that is due, not one per engine restart while the person has not signed in yet.
+      void secrets
+        .setLoginStatus(id, "needs-login")
+        .catch(() => true)
+        .then((changed) => {
+          if (changed) notify(t("notify.needsAuth.title", { label }), t("notify.needsAuth.body", { label }));
+        });
+    }
+    if (next === "connecting" && prev === "failed") return;
+    publishStatus(id);
   }
 
   function connection(id: string): McpConnection {
@@ -158,7 +225,7 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
           store.cacheTools(id, tools);
           syncTools(id, tools);
         },
-        onState: (prev, next, c) => onState(id, prev, next, c),
+        onState: (prev, next) => onState(id, prev, next),
         limit,
       }, connOpts);
       conns.set(id, conn);
@@ -166,10 +233,13 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     return conn;
   }
 
-  async function oauthProvider(s: McpServerSettings): Promise<StoredOAuthProvider> {
+  async function oauthProvider(s: McpServerConfig, interactive: boolean): Promise<StoredOAuthProvider> {
     const redirect = deps.oauthRedirectUrl ?? `${await loopback.start()}/oauth/callback`;
-    const provider = new StoredOAuthProvider(s.id, s, secrets, redirect, {
-      onRedirect: (url) => authUrls.set(s.id, url.toString()),
+    return new StoredOAuthProvider(s.id, s, secrets, redirect, {
+      onRedirect: (url) => {
+        authUrls.set(s.id, url.toString());
+        publishStatus(s.id);
+      },
       onState: (state) => {
         for (const [k, v] of stateToServer) if (v === s.id) stateToServer.delete(k);
         stateToServer.set(state, s.id);
@@ -178,9 +248,8 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
         authUrls.delete(s.id);
         void secrets.setLoginStatus(s.id, "ok").catch(() => {});
       },
-    });
-    providers.set(s.id, provider);
-    return provider;
+      signInOpen: () => authUrls.has(s.id) || authorizing.has(s.id),
+    }, interactive);
   }
 
   async function transportsFor(resolved: ResolvedServer): Promise<TransportChoice[]> {
@@ -192,11 +261,13 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     if (s.transport.kind === "stdio") {
       const { command, args, env } = s.transport;
       const childEnv = { ...platformEnv(), ...env };
-      return [{ make: () => new StdioClientTransport({ command, args: args ?? [], env: childEnv, stderr: "pipe", ...(s.cwd ? { cwd: s.cwd } : {}) }) }];
+      const launch = resolveLaunch(command, args ?? [], mergeEnv(process.env, childEnv), s.cwd ? { cwd: s.cwd } : {});
+      const spawnEnv = { ...childEnv, ...launch.env };
+      return [{ make: () => new TreeStdioTransport({ command: launch.command, args: launch.args, env: spawnEnv, stderr: "pipe", ...(s.cwd ? { cwd: s.cwd } : {}) }) }];
     }
     const url = new URL(s.transport.url);
     const requestInit: RequestInit = { headers: s.transport.headers ?? {} };
-    const authProvider = s.oauth === false ? undefined : await oauthProvider(s);
+    const authProvider = s.oauth === false ? undefined : await oauthProvider(s, false);
     const mode = s.httpTransport ?? "auto";
     const streamable: TransportChoice = {
       make: () => new StreamableHTTPClientTransport(url, { requestInit, authProvider, fetch: deps.fetch }),
@@ -216,12 +287,37 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     };
   }
 
+  /**
+   * Registers the server's tools in the gate. Rug-pull guard: the first definition of each tool is pinned; a later
+   * listing with another description, schema or annotations holds that tool out of the gate until the person saves
+   * the server again (upsert), with one needs-you alert per change.
+   */
   function syncTools(serverId: string, tools: Tool[]): void {
     const s = store.get(serverId);
     if (!s || !gate) return;
     const usable = usableTools(s, tools);
     const deferred = isDeferred(s, usable.length, opts.deferThreshold);
-    const next = new Map(usable.map((tool) => [toolId(s.id, tool.name), { tool, descriptor: toDescriptor(s, tool, deferred) }]));
+    const pins = store.pins(serverId);
+    const heldNow: string[] = [];
+    let newlyHeld = false;
+    const next = new Map<string, { tool: Tool; descriptor: ReturnType<typeof toDescriptor> }>();
+    for (const tool of usable) {
+      const hash = definitionHash(tool);
+      const pin = pins.get(tool.name);
+      if (!pin) store.pin(serverId, tool.name, hash);
+      else if (pin.hash !== hash) {
+        heldNow.push(tool.name);
+        if (pin.pendingHash !== hash) {
+          store.setPending(serverId, tool.name, hash);
+          newlyHeld = true;
+        }
+        continue;
+      } else if (pin.pendingHash) store.setPending(serverId, tool.name, undefined);
+      next.set(toolId(s.id, tool.name), { tool, descriptor: toDescriptor(s, tool, deferred, opts.callTimeoutMs) });
+    }
+    if (heldNow.length) held.set(serverId, heldNow);
+    else held.delete(serverId);
+
     const current = registered.get(serverId) ?? new Map<string, { json: string; deferred: boolean }>();
     for (const id of [...current.keys()]) {
       if (next.has(id)) continue;
@@ -241,6 +337,11 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
       }
     }
     registered.set(serverId, current);
+    if (newlyHeld) {
+      const label = labelOf(serverId);
+      notify(t("notify.toolsHeld.title", { label }), t("notify.toolsHeld.body", { label, tools: heldNow.join(", ") }));
+    }
+    publishStatus(serverId);
   }
 
   function unregisterAll(serverId: string): void {
@@ -253,11 +354,11 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     const conn = conns.get(id);
     if (conn) await conn.stop();
     unregisterAll(id);
+    held.delete(id);
     authUrls.delete(id);
-    warned.delete(id);
   }
 
-  function statusOf(s: McpServerSettings): McpServerStatus {
+  function statusOf(s: McpServerConfig): McpServerStatus {
     const conn = conns.get(s.id);
     const base = conn?.status() ?? { state: (s.enabled ? "idle" : "disabled") as McpServerState, attempts: 0 };
     const tools = registered.get(s.id);
@@ -271,7 +372,15 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     };
     const authUrl = authUrls.get(s.id);
     if (out.state === "needs-auth" && authUrl) out.authorizationUrl = authUrl;
+    const heldTools = held.get(s.id);
+    if (heldTools?.length && !out.error) out.error = t("status.toolsHeld", { count: String(heldTools.length), tools: heldTools.join(", ") });
     return out;
+  }
+
+  function statusById(id: string): McpServerStatus {
+    const s = store.get(id);
+    if (!s) throw notFound(id);
+    return statusOf(s);
   }
 
   const hub: TeamBotMcpHub = {
@@ -279,25 +388,35 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
       return store.list();
     },
 
+    status(id) {
+      return store.list().filter((s) => id === undefined || s.id === id).map(statusOf);
+    },
+
     async upsert(cfg) {
       const prev = store.get(cfg.id);
       const { settings, secretsChanged } = await store.save(cfg);
-      if (!gate) return;
-      if (!settings.enabled) return disconnect(settings.id);
-      const conn = connection(settings.id);
-      const connectionChanged = !prev || !prev.enabled || secretsChanged
-        || JSON.stringify([prev.transport, prev.cwd, prev.httpTransport, prev.oauth]) !== JSON.stringify([settings.transport, settings.cwd, settings.httpTransport, settings.oauth]);
-      if (connectionChanged || conn.currentState === "disabled" || conn.currentState === "idle") {
-        void conn.restart();
-      } else {
-        syncTools(settings.id, store.cachedTools(settings.id));
+      store.clearPins(settings.id);
+      held.delete(settings.id);
+      if (gate) {
+        if (!settings.enabled) {
+          await disconnect(settings.id);
+        } else {
+          const conn = connection(settings.id);
+          const connectionChanged = !prev || !prev.enabled || secretsChanged
+            || JSON.stringify([prev.transport, prev.cwd, prev.httpTransport, prev.oauth]) !== JSON.stringify([settings.transport, settings.cwd, settings.httpTransport, settings.oauth]);
+          if (connectionChanged || conn.currentState === "disabled" || conn.currentState === "idle") void conn.restart();
+          else syncTools(settings.id, store.cachedTools(settings.id));
+        }
       }
+      publishStatus(settings.id);
+      return statusOf(settings);
     },
 
     async remove(id) {
+      if (!store.get(id)) throw notFound(id);
       await disconnect(id);
       conns.delete(id);
-      providers.delete(id);
+      published.delete(id);
       for (const [k, v] of stateToServer) if (v === id) stateToServer.delete(k);
       await store.remove(id);
     },
@@ -319,71 +438,73 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
     },
 
     async serveTeamBotTools(g) {
+      if (!deps.agents || !deps.approvals) throw new Error("createMcpHub needs `agents` and `approvals` to serve TeamBot's tools");
       toolServer.setGate(g);
       const origin = await loopback.start();
+      addLoopbackNoProxy(process.env);
       serving = { httpUrl: `${origin}/mcp`, stdioCommand: [opts.nodePath, STDIO_ENTRY] };
       return { ...serving, stdioCommand: [...serving.stdioCommand] };
     },
 
-    status(id) {
-      return store.list().filter((s) => id === undefined || s.id === id).map(statusOf);
+    async issueRunAccess(scope): Promise<McpRunAccess> {
+      if (!serving) throw new ServiceError("not-serving", 409, "serveTeamBotTools() must be called before issuing run access");
+      const { token, revoke } = toolServer.issue(scope);
+      const env: Record<string, string> = { [TEAMBOT_MCP.env.url]: serving.httpUrl, [TEAMBOT_MCP.env.token]: token, ...noProxyEnv(process.env) };
+      if (process.versions.electron && opts.nodePath === process.execPath) env.ELECTRON_RUN_AS_NODE = "1";
+      const [command, ...args] = serving.stdioCommand;
+      const base = { id: TEAMBOT_MCP.serverId, label: "TeamBot", enabled: true } as const;
+      return {
+        token,
+        revoke,
+        http: { ...base, transport: { kind: "http", url: serving.httpUrl, headers: { [TEAMBOT_MCP.header]: `Bearer ${token}` } }, httpTransport: "streamable", oauth: false },
+        stdio: { ...base, transport: { kind: "stdio", command: command!, args, env } },
+      };
     },
 
     async reconnect(id) {
       const s = store.get(id);
-      if (!s) return undefined;
+      if (!s) throw notFound(id);
       if (s.enabled && gate) await connection(id).restart();
-      return statusOf(s);
+      publishStatus(id);
+      return statusById(id);
     },
 
     async startAuth(id) {
       const resolved = await store.resolve(id);
-      if (!resolved) throw new Error(`unknown MCP server "${id}"`);
+      if (!resolved) throw notFound(id);
       const s = resolved.settings;
-      if (s.transport.kind !== "http" || s.oauth === false) throw new Error(`MCP server "${id}" does not use OAuth`);
-      const provider = await oauthProvider(s);
-      authUrls.delete(id);
-      const result = await auth(provider, { serverUrl: s.transport.url, ...(deps.fetch ? { fetchFn: deps.fetch } : {}) });
-      if (result === "AUTHORIZED") {
-        const status = await hub.reconnect(id);
-        return status ? { status } : {};
+      if (s.transport.kind !== "http" || s.oauth === false) throw new ServiceError("no-oauth", 400, `MCP server "${id}" does not use OAuth`);
+      authorizing.add(id);
+      try {
+        const provider = await oauthProvider(s, true);
+        authUrls.delete(id);
+        const result = await auth(provider, { serverUrl: s.transport.url, ...(deps.fetch ? { fetchFn: deps.fetch } : {}) });
+        if (result === "AUTHORIZED") {
+          await hub.reconnect(id);
+          return {};
+        }
+        const authorizationUrl = authUrls.get(id);
+        if (s.enabled && gate && connection(id).currentState !== "connected") connection(id).needsAuth("sign-in required");
+        publishStatus(id);
+        return authorizationUrl ? { authorizationUrl } : {};
+      } finally {
+        authorizing.delete(id);
       }
-      const authorizationUrl = authUrls.get(id);
-      if (s.enabled && gate && connection(id).currentState !== "connected") connection(id).needsAuth("sign-in required");
-      return authorizationUrl ? { authorizationUrl } : {};
     },
 
     async finishAuth(id, code, state) {
+      if (!state) throw new ServiceError("state-required", 400, "the sign-in state is required");
       const resolved = await store.resolve(id);
-      if (!resolved || resolved.settings.transport.kind !== "http") throw new Error(`unknown MCP server "${id}"`);
-      const provider = providers.get(id) ?? (await oauthProvider(resolved.settings));
-      if (state !== undefined) {
-        const expected = await provider.expectedState();
-        if (!expected || expected !== state) throw new Error("sign-in state does not match");
-      }
+      if (!resolved) throw notFound(id);
+      if (resolved.settings.transport.kind !== "http" || resolved.settings.oauth === false) throw new ServiceError("no-oauth", 400, `MCP server "${id}" does not use OAuth`);
+      const expected = (await secrets.get(id))["oauth.state"];
+      if (!expected || expected !== state) throw new ServiceError("state-mismatch", 400, "sign-in state does not match");
+      const provider = await oauthProvider(resolved.settings, true);
       const result = await auth(provider, { serverUrl: resolved.settings.transport.url, authorizationCode: code, ...(deps.fetch ? { fetchFn: deps.fetch } : {}) });
-      if (result !== "AUTHORIZED") throw new Error("sign-in was not completed");
-      if (state) stateToServer.delete(state);
+      if (result !== "AUTHORIZED") throw new ServiceError("sign-in-incomplete", 400, "sign-in was not completed");
+      stateToServer.delete(state);
       authUrls.delete(id);
       return hub.reconnect(id);
-    },
-
-    async issueRunAccess(ctx) {
-      if (!serving) throw new Error("serveTeamBotTools() must be called before issuing run access");
-      const { token, revoke } = toolServer.issue(ctx);
-      const env: Record<string, string> = { TEAMBOT_MCP_URL: serving.httpUrl, TEAMBOT_MCP_TOKEN: token };
-      if (process.versions.electron && opts.nodePath === process.execPath) env.ELECTRON_RUN_AS_NODE = "1";
-      const [command, ...args] = serving.stdioCommand;
-      return {
-        token,
-        revoke,
-        http: { id: "teambot", label: "TeamBot", enabled: true, transport: { kind: "http", url: serving.httpUrl, headers: { Authorization: `Bearer ${token}` } } },
-        stdio: { id: "teambot", label: "TeamBot", enabled: true, transport: { kind: "stdio", command: command!, args, env } },
-      };
-    },
-
-    revokeRun(runId) {
-      return toolServer.revokeRun(runId);
     },
 
     detectImports(importOpts) {
@@ -399,8 +520,12 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
           skipped.push(c);
           continue;
         }
-        await store.save({ ...c.settings, enabled: false });
-        imported.push(c.settings.id);
+        try {
+          await store.save({ ...c.settings, enabled: false });
+          imported.push(c.settings.id);
+        } catch (err) {
+          skipped.push({ ...c, status: "invalid", reason: err instanceof Error ? err.message : String(err) });
+        }
       }
       return { imported, skipped };
     },
@@ -428,6 +553,23 @@ function platformEnv(): Record<string, string> {
     if (value !== undefined && WINDOWS_ENV.includes(key.toUpperCase())) out[key] = value;
   }
   return out;
+}
+
+/** NO_PROXY (and no_proxy off Windows, where names are case-sensitive) with the loopback names added. */
+export function noProxyEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const current = env.NO_PROXY ?? env.no_proxy ?? "";
+  const entries = current.split(",").map((e) => e.trim()).filter(Boolean);
+  for (const host of LOOPBACK_NO_PROXY) if (!entries.includes(host)) entries.push(host);
+  const value = entries.join(",");
+  return process.platform === "win32" ? { NO_PROXY: value } : { NO_PROXY: value, no_proxy: value };
+}
+
+/**
+ * Agent CLIs inherit the engine's environment (drivers start them from it). With an HTTP(S)_PROXY set, a CLI could
+ * send its calls to TeamBot's loopback endpoint through that proxy; loopback in NO_PROXY keeps them local.
+ */
+function addLoopbackNoProxy(env: NodeJS.ProcessEnv): void {
+  Object.assign(env, noProxyEnv(env));
 }
 
 export function limiter(max: number): <T>(fn: () => Promise<T>) => Promise<T> {

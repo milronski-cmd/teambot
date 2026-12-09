@@ -4,14 +4,16 @@ import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError, ToolListChangedNotificationSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Clock, McpServerStatus } from "@teambot/contracts";
 import type { ResolvedServer } from "./config-store.ts";
 import { maskSecrets } from "./secrets.ts";
-import type { McpServerState, McpServerStatus } from "./types.ts";
+import type { McpServerState } from "./types.ts";
 
 export interface ConnectionOptions {
   startupTimeoutMs: number;
   callTimeoutMs: number;
   backoff: { initialMs: number; maxMs: number };
+  now: Clock;
 }
 
 export interface TransportChoice {
@@ -60,6 +62,7 @@ export class McpConnection {
   private error: string | undefined;
   private connectedAt: string | undefined;
   private nextRetryAt: string | undefined;
+  private unresolved: string[] = [];
 
   constructor(id: string, host: ConnectionHost, opts: ConnectionOptions) {
     this.id = id;
@@ -73,7 +76,7 @@ export class McpConnection {
 
   status(): Pick<McpServerStatus, "state" | "error" | "attempts" | "nextRetryAt" | "connectedAt" | "stderr"> {
     const out: ReturnType<McpConnection["status"]> = { state: this.state, attempts: this.attempts };
-    if (this.error) out.error = maskSecrets(this.error, this.secretValues);
+    if (this.error) out.error = maskSecrets(this.unresolved.length ? `${this.error} (not expanded: ${this.unresolved.join(", ")}; only system variables and this server's vault references are expanded)` : this.error, this.secretValues);
     if (this.nextRetryAt) out.nextRetryAt = this.nextRetryAt;
     if (this.connectedAt) out.connectedAt = this.connectedAt;
     if (this.stderrLines.length) out.stderr = maskSecrets(this.stderrLines.join("\n"), this.secretValues);
@@ -168,6 +171,7 @@ export class McpConnection {
     const resolved = await this.host.resolve();
     if (!resolved) throw new Error("server definition not found");
     this.secretValues = resolved.secretValues;
+    this.unresolved = resolved.unresolved;
     const choices = await this.host.transports(resolved);
     let firstError: unknown;
     for (const choice of choices) {
@@ -203,7 +207,7 @@ export class McpConnection {
     this.client = client;
     this.attempts = 0;
     this.error = undefined;
-    this.connectedAt = new Date().toISOString();
+    this.connectedAt = this.opts.now().toISOString();
     client.onclose = () => {
       if (gen !== this.generation || this.client !== client) return;
       this.broken(client, new Error("connection closed"));
@@ -253,7 +257,7 @@ export class McpConnection {
     this.clearRetry();
     const base = Math.min(this.opts.backoff.maxMs, this.opts.backoff.initialMs * 2 ** Math.max(0, this.attempts - 1));
     const delay = Math.round(base * (0.75 + Math.random() * 0.5));
-    this.nextRetryAt = new Date(Date.now() + delay).toISOString();
+    this.nextRetryAt = new Date(this.opts.now().getTime() + delay).toISOString();
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       void this.start();

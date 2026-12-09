@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { OAuthClientProvider, OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import type { SecretStore } from "./secrets.ts";
-import type { McpServerSettings } from "./types.ts";
+import type { McpServerConfig } from "@teambot/contracts";
+import type { ServerSecrets } from "./secrets.ts";
 
 const K = {
   tokens: "oauth.tokens",
@@ -18,25 +18,37 @@ export interface OAuthHooks {
   /** A new state value was issued for the authorization request (the callback is matched on it). */
   onState(state: string): void;
   onTokens(): void;
+  /** True while a sign-in link is open for the person (or being made by startAuth). */
+  signInOpen(): boolean;
 }
 
 /**
- * OAuth 2.1 client state for one remote MCP server (PKCE, dynamic client registration, refresh), kept in the
- * SecretStore (the Vault when there is one) so tokens never land in the config or the logs.
+ * OAuth 2.1 client state for one remote MCP server (PKCE, dynamic client registration, refresh), kept in the vault
+ * so tokens never land in the config or the logs.
+ *
+ * Two modes: an interactive provider (startAuth) always makes a new sign-in link. An automatic one (connection
+ * attempts, reconnects) never touches the state, verifier or client of a link that is open, so a 401 during a
+ * retry cannot invalidate the link the person is about to use.
  */
 export class StoredOAuthProvider implements OAuthClientProvider {
   private serverId: string;
-  private settings: McpServerSettings;
-  private store: SecretStore;
+  private settings: McpServerConfig;
+  private store: ServerSecrets;
   private redirect: string;
   private hooks: OAuthHooks;
+  private interactive: boolean;
 
-  constructor(serverId: string, settings: McpServerSettings, store: SecretStore, redirect: string, hooks: OAuthHooks) {
+  constructor(serverId: string, settings: McpServerConfig, store: ServerSecrets, redirect: string, hooks: OAuthHooks, interactive: boolean) {
     this.serverId = serverId;
     this.settings = settings;
     this.store = store;
     this.redirect = redirect;
     this.hooks = hooks;
+    this.interactive = interactive;
+  }
+
+  private get keepOpenLink(): boolean {
+    return !this.interactive && this.hooks.signInOpen();
   }
 
   get redirectUrl(): string {
@@ -56,6 +68,7 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
 
   async state(): Promise<string> {
+    if (this.keepOpenLink) return (await this.expectedState()) ?? randomBytes(24).toString("base64url");
     const state = randomBytes(24).toString("base64url");
     await this.store.patch(this.serverId, { [K.state]: state });
     this.hooks.onState(state);
@@ -71,6 +84,7 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
+    if (this.keepOpenLink) return;
     await this.store.patch(this.serverId, { [K.client]: JSON.stringify({ info, redirect: this.redirect }) });
   }
 
@@ -84,10 +98,12 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
 
   redirectToAuthorization(url: URL): void {
+    if (this.keepOpenLink) return;
     this.hooks.onRedirect(url);
   }
 
   async saveCodeVerifier(verifier: string): Promise<void> {
+    if (this.keepOpenLink) return;
     await this.store.patch(this.serverId, { [K.verifier]: verifier });
   }
 
@@ -98,8 +114,9 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
 
   async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
-    const keys = scope === "all" ? Object.values(K) : [K[scope]];
-    await this.store.patch(this.serverId, Object.fromEntries(keys.map((k) => [k, undefined])));
+    let keys: string[] = scope === "all" ? Object.values(K) : [K[scope]];
+    if (this.keepOpenLink) keys = keys.filter((k) => k === K.tokens || k === K.discovery);
+    if (keys.length) await this.store.patch(this.serverId, Object.fromEntries(keys.map((k) => [k, undefined])));
   }
 
   async saveDiscoveryState(state: OAuthDiscoveryState): Promise<void> {
