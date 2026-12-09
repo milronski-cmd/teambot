@@ -3,9 +3,9 @@
 Voor TeamBot 5.0 (alpha). Elk hoofdstuk gaat over iets wat je wilt doen. **Instellingen › Modellen** betekent
 "klik op Instellingen en dan op het tabblad Modellen". Knoppen en keuzes staan vet en heten precies zo als in de app.
 
-> **Dit is een alpha.** Alles in deze handleiding is gebouwd en heeft automatische tests, maar de onderdelen worden
-> nog samengevoegd tot één engine. Zolang dat niet klaar is, laten veel schermen in de geïnstalleerde app zien dat
-> een onderdeel nog niet beschikbaar is. Wat nog niet kan, staat in [hoofdstuk 18](#18-wat-nog-niet-kan).
+> **Dit is een alpha.** Alles in deze handleiding is gebouwd, heeft automatische tests en draait samen in één engine.
+> Een paar onderdelen zijn nog niet met echte accounts of programma's geprobeerd, en nog weinig mensen hebben TeamBot 5
+> gebruikt. Wat nog niet kan, staat in [hoofdstuk 18](#18-wat-nog-niet-kan).
 
 <!-- inhoud -->
 **Inhoud**
@@ -133,14 +133,14 @@ of scherm.
 | **Chat** | Gesprekken met je chef-staf of een andere agent. **Nieuw gesprek** begint een nieuw onderwerp. |
 | **Taken** | Elke taak stap voor stap, in gewone zinnen, met skills, tools, akkoorden en bewijs. Het tabblad **Alle runs** toont ook runs zonder taak. |
 | **Beslissingen** | Voorstellen met tegenspraak, en op het tabblad **Wijzigingen** alles wat er veranderd is en de meting. |
-| **Doelen** | Je doelen met hun cijfers, het verloop en wie eigenaar is. |
-| **Routines** | Wat vanzelf gebeurt, in een weekoverzicht. Systeemroutines (onderhoud door TeamBot zelf) staan apart. |
+| **Doelen** | Je doelen met hun cijfers, het verloop en wie eigenaar is. **Nieuw doel** maakt er een bij. |
+| **Routines** | Wat vanzelf gebeurt, in een weekoverzicht. **Nieuwe routine** maakt er een bij. Systeemroutines (onderhoud door TeamBot zelf) staan apart. |
 | **Team** | Je agents als **Organogram**, **Lijst** of per team, met wat ze nu doen en welk model ze gebruiken. **Nieuwe agent** maakt er een bij. |
 | **Geheugen** | Wat je team weet, met bron, en een logboek van wijzigingen. |
 | **Skills & kennis** | Wat je team kan, hoe goed het werkt, de kennis die het verzamelt en wat het deze week leerde. |
 | **Computers** | De computers van de agents en wie jouw pc bedient. |
 | **Logins** | De accounts waarmee je agents werken, en of ze nog in orde zijn. |
-| **Instellingen** | Taal, thema, meldingen, modellen, apparaten en beveiliging. |
+| **Instellingen** | Taal, thema en meldingen (**Algemeen**), **Modellen**, **Apparaten**, **Kanalen**, **MCP-servers**, **Beveiliging** en **Kwaliteit** (de uitslag van de meetset). |
 
 Taal (Nederlands of Engels) en thema (licht, donker of systeem) kies je onder **Instellingen › Algemeen**, of met de
 knoppen onderaan het menu. Het dashboard werkt ook op een smal scherm.
@@ -180,7 +180,9 @@ niet in het dashboard.
 
 TeamBot rekent de kosten per run uit met een meegeleverde prijstabel. Lokale modellen kosten niets. Je stelt een
 budget per agent in (**Team** › agent › **Budget per dag ($)**); daarnaast kan er een budget per team, per dag en
-per maand zijn. Bij de grens pauzeert het werk en krijg je een melding.
+per maand zijn. Werk via je abonnement (Claude Code, Codex) kost TeamBot $ 0; begrens zo'n agent met **Tokens per
+dag** of **CLI-beurten per dag**. **Vandaag** toont de tokens en het deel via je abonnement. Bij de grens pauzeert het
+werk en krijg je een melding.
 
 ### Het zoekmodel
 
@@ -249,13 +251,15 @@ Onder **Taken** zie je elke taak met zijn status. Klik op een taak voor de stapp
 deeltaken en **Terugkijken**: per stap welk model, welke skill, welke tool en welk akkoord. Bij **Skills gebruikt**
 staat *(uit de trace, niet zelf gemeld)*: dat is wat de engine heeft gezien, niet wat de agent zegt.
 
-Een lopende taak kun je **Pauzeren**, **Hervatten** of **Annuleren**.
+Een lopende taak kun je **Pauzeren**, **Hervatten** of **Annuleren**. Met **Bijsturen** geef je een lopende run een
+extra instructie; de agent neemt die mee in de volgende stap.
 
 ### Doelen
 
 Een doel is iets wat je wilt bereiken, met een cijfer dat je kunt meten: *50 leads per maand*, *top-10 voor het
-hoofdzoekwoord van elke site*. Vertel het je chef-staf in de chat; die maakt er een meetbaar doel van met een
-eigenaar. Onder **Doelen** zie je het verloop sinds de start.
+hoofdzoekwoord van elke site*. Klik onder **Doelen** op **Nieuw doel**. Geef het doel een **Eigenaar** en een of meer
+**Meetbare doelen (KPI's)**, elk met een **Doelwaarde**, **Eenheid**, **Richting** en **Hoe gemeten**. Onder **Doelen**
+zie je daarna het verloop sinds de start.
 
 Doelen worden regelmatig gecontroleerd. Ligt een doel op schema, dan kost die controle geen modelaanroep; pas als het
 achterloopt, komt er een taak.
@@ -318,15 +322,16 @@ van agents.
 
 Een nieuwe versie van een skill gaat eerst **Proefdraaien** op de helft van de runs. Is hij even goed of beter, dan
 wordt hij de vaste versie; met **In gebruik nemen** doe je dat zelf. Gaat het daarna slechter, dan gaat hij vanzelf
-terug. Elke versie blijft
-bewaard; je kunt het verschil zien en een oude versie terugzetten.
+terug. Elke versie blijft bewaard; met **Vorige versie** zet je zelf de vorige terug.
 
 Een skill die je **Vastzet**, verandert niemand meer, ook TeamBot zelf niet.
 
 ### Een skill installeren
 
-Klik op **Skill installeren** en kies de **Bron**: GitHub, een adres (URL) of een bestand. Een skill van GitHub wordt
-vastgezet op één commit, zodat hij niet ongemerkt verandert. Klik op **Scannen en installeren**.
+Klik op **Skill installeren** en kies de **Bron**: GitHub, een adres (URL) of een bestand. Een adres kan ook een
+pagina van skills.sh of ClawHub zijn, of een zip-bestand. Bij **Bestand** typ je het pad van een map, een zip-bestand
+of een `.md`-bestand op je pc. Een skill van GitHub of skills.sh wordt vastgezet op één commit, een skill van ClawHub op
+één versie, zodat hij niet ongemerkt verandert. Klik op **Scannen en installeren**.
 
 Elke skill wordt eerst gescand op gevaarlijke opdrachten, data die naar buiten gaat, verborgen code, netwerktoegang,
 geheimen en prompt-injectie:
@@ -360,7 +365,9 @@ Na een taak kijkt een agent terug op zijn werk. Dat levert hooguit drie **leervo
 het werk. Ze verschijnen in je **Inbox**; jij kiest **Overnemen** of **Afwijzen**. Een week zonder iets nieuws is
 normaal: je team leert alleen als er iets te leren valt.
 
-Zie je zelf iets interessants, stuur de link dan naar je chef-staf. Het team beoordeelt of er iets in zit.
+Zie je zelf iets interessants, plak de link dan onder **Skills & kennis › Kennis** en klik op **Beoordelen**. Een
+agent zegt of het iets toevoegt en doet zo nodig een voorstel. Bronnen volgen stel je daar ook in, met **Bron
+toevoegen**.
 
 ## 13. Routines en automatisch werk
 
@@ -380,8 +387,11 @@ Per routine:
 - **Pc wekken**: TeamBot zet een Windows-wektaak, zodat je pc uit de slaapstand komt voor deze routine.
 - **Gemist?**: wat er gebeurt als de pc uit stond: **Overslaan**, **Eén keer inhalen** of **Alles inhalen**.
 
-Het werk staat in een wachtrij die een herstart van je pc overleeft. In deze alpha kun je routines aan- en uitzetten,
-maar nog niet in het dashboard maken of wijzigen; vraag je chef-staf om een routine.
+Klik op **Nieuwe routine** om er een te maken: kies de **Agent**, schrijf de **Opdracht** en kies **Wanneer**. Met het
+potlood en de prullenbak bij een routine wijzig of verwijder je hem. Routines die starten bij een e-mail, een nieuw bestand in een map
+of een gebeurtenis in een gekoppelde app kun je in het dashboard nog niet maken.
+
+Het werk staat in een wachtrij die een herstart van je pc overleeft.
 
 ## 14. Browser, logins en je pc
 
@@ -455,12 +465,22 @@ Budgetten per agent, team, dag en maand pauzeren het werk bij de grens ([hoofdst
 
 ### Een telefoon koppelen
 
-1. Ga naar **Instellingen › Apparaten** en klik op **Koppelcode maken**.
-2. Scan de QR-code met de TeamBot-app, of typ de code van 8 tekens. De code is 5 minuten geldig.
-3. Je telefoon staat daarna onder **Gekoppelde apparaten**. **Ontkoppelen** haalt hem er weer af.
+De iPhone-app staat op TestFlight. Er is geen Android-app.
 
-De iPhone-app staat op TestFlight en wordt nog aangepast aan TeamBot 5. Er is geen Android-app. Pushmeldingen kunnen
-ook via Web Push naar je browser.
+1. Ga naar **Instellingen › Apparaten** en zet onder **Netwerktoegang** de schakelaar **Bereikbaar voor je iPhone**
+   aan. TeamBot luistert dan ook op het adres van je pc in je thuisnetwerk en op Tailscale. Alleen gekoppelde
+   apparaten komen erin, en instellingen wijzigen kan alleen op je pc zelf. De eerste keer vraagt Windows of TeamBot
+   je netwerk mag gebruiken: kies alleen **Privénetwerken**.
+2. Klik op **Koppelcode maken**.
+3. Scan de QR-code met de TeamBot-app, of typ de code van 8 tekens. De code is 5 minuten geldig.
+4. Je telefoon staat daarna onder **Gekoppelde apparaten**. **Ontkoppelen** haalt hem er weer af.
+
+Van buiten je thuisnetwerk bereikt de app je pc alleen via Tailscale, op je pc én je iPhone. Een eigen tunnel heeft
+TeamBot niet.
+
+Pushmeldingen naar de iPhone-app gaan via Apple. Daarvoor vul je onder **Instellingen › Apparaten › Pushmeldingen op
+je iPhone** een sleutel van Apple in: Key ID, Team ID, de bundle-id van de app en het `.p8`-bestand, die je maakt op
+developer.apple.com. Met **Testmelding sturen** kijk je of het werkt.
 
 ### Meldingen
 
@@ -474,19 +494,23 @@ Via Telegram chat je met je chef-staf en geef je akkoord met knoppen (alleen voo
 bewust niet via een kanaal). Spraakberichten en foto's gaan mee als bijlage. Wie TeamBot niet kent, moet eerst
 koppelen met een code; berichten van onbekenden worden niet doorgegeven.
 
+Zo koppel je Telegram: maak met BotFather een bot en zet het token onder **Logins** in een login met dienst
+`telegram`. Kies die login onder **Instellingen › Kanalen** bij **Bot-token (login)** en zet **Telegram aan**. Met
+**Afzender koppelen** krijg je een code die je zelf naar de bot stuurt.
+
 ### E-mail
 
 E-mail werkt als kanaal voor afzenders die je hebt gekoppeld, en alleen als hun mail de DMARC-controle haalt.
-Akkoord geven per mail kan bewust niet.
-
-Telegram en e-mail koppelen kan in deze alpha nog niet vanuit het dashboard.
+Akkoord geven per mail kan bewust niet. Je stelt het in onder **Instellingen › Kanalen**: het adres van de agents,
+de SMTP-server en, om ook mail te ontvangen, de IMAP-server, elk met een login met wachtwoord.
 
 ### Koppelingen via MCP
 
 Via MCP (Model Context Protocol) krijgen je agents extra tools, zoals een koppeling met je CMS of je boekhouding.
-TeamBot leest bestaande MCP-servers uit Claude Code (`~/.claude.json`), Claude Desktop en Cursor (`~/.cursor/mcp.json`).
-Geïmporteerde servers staan eerst **uit**. Geheimen van een server gaan de kluis in, en een server die hapert, houdt
-de rest niet op.
+Voeg een server toe onder **Instellingen › MCP-servers › Server toevoegen**: een programma (stdio) dat TeamBot zelf
+start, of een HTTP-server die al ergens draait. Vraagt de server om in te loggen, klik dan op **Inloggen**. Elke tool
+gaat door dezelfde poort als de eigen tools: rechten, akkoorden en het logboek gelden ook hier. Geheimen van een
+server gaan de kluis in, en een server die hapert, houdt de rest niet op.
 
 ## 17. Waar staat je data?
 
@@ -512,23 +536,26 @@ pagina *Veiligheid* van de website.
 
 Stand van versie 5.0 (alpha):
 
-- **Eén engine.** De onderdelen zijn gebouwd en getest, maar in de geïnstalleerde app nog niet allemaal aan elkaar
-  gekoppeld. Tot dan tonen veel schermen dat het onderdeel nog niet beschikbaar is.
-- **Telefoon.** De iPhone-app wordt aangepast aan TeamBot 5. Geen Android-app. Verbinden van buiten je eigen netwerk
-  (een tunnel) is nog niet gebouwd.
-- **Kanalen.** Geen WhatsApp, Discord, Slack of Signal. Telegram en e-mail koppelen kan nog niet vanuit het
-  dashboard. Spraakberichten worden nog niet uitgeschreven.
-- **Dashboard.** Doelen, cijfers en routines maken of bewerken kan nog niet (routines alleen aan en uit). Welk model
-  voor welk werk zie je wel, maar kies je nog niet. Ingrijpen in een lopende taak en een scherm voor computers
-  ontbreken nog.
+- **Telefoon.** Geen Android-app. Van buiten je thuisnetwerk werkt de iPhone-app alleen via Tailscale; een eigen
+  tunnel is er niet. Pushmeldingen naar de iPhone vragen een sleutel van Apple die je zelf instelt
+  ([hoofdstuk 16](#16-je-telefoon-en-kanalen)). Pushmeldingen naar je browser (Web Push) zitten nog niet in de app.
+- **Kanalen.** Geen WhatsApp, Discord, Slack of Signal. Spraakberichten worden nog niet uitgeschreven. Telegram en
+  e-mail zijn alleen met nagebootste diensten getest, nog niet met echte accounts.
+- **Dashboard.** Welk model voor welk werk zie je wel, maar kies je nog niet. Routines die starten bij een e-mail, een
+  nieuw bestand in een map of een gebeurtenis in een gekoppelde app maak je nog niet in het dashboard. Je chef-staf
+  kan nog geen doelen of routines voor je aanmaken; dat doe je zelf onder **Doelen** en **Routines**.
 - **Browser en pc.** Meekijken kan, overnemen nog niet. Wachtwoorden en 2FA laten invullen kan niet. Containers
   (Podman of Docker) en het bedienen van je pc zijn nog niet op een echte pc getest.
-- **CLI's en modellen.** De koppelingen met Claude Code, Codex en andere CLI's zijn nog niet met de echte programma's
-  getest. De meetset (33 scenario's) draait nog niet met echte modellen.
-- **Skills.** Installeren uit skills.sh, ClawHub of LobeHub en uit een zip-bestand kan nog niet.
-- **Team.** Een ideeënlijst met eigen initiatief, teamgeheugen, teammappen, een teambudget en een versiegeschiedenis
-  van agents ontbreken nog.
-- **MCP.** MCP Apps en de resources en prompts van MCP-servers worden nog niet ondersteund.
+- **CLI's en modellen.** Claude Code is getest met een echt abonnement, op het kleinste model (Haiku). Codex en andere
+  CLI's (ACP) zijn alleen met nagebootste programma's getest. De meetset (46 scenario's) draait nog niet met echte
+  modellen.
+- **Skills.** Installeren uit LobeHub kan niet. Installeren uit skills.sh en ClawHub is alleen met nagebootste
+  antwoorden getest. Het verschil tussen twee versies zien en een oudere versie dan de vorige terugzetten kan nog niet
+  in het dashboard.
+- **Team.** Een ideeënlijst met eigen initiatief, teammappen en een versiegeschiedenis van agents in het dashboard
+  ontbreken nog.
+- **MCP.** MCP Apps en de resources en prompts van MCP-servers worden nog niet ondersteund. Bestaande servers uit
+  Claude Code, Claude Desktop of Cursor overnemen kan nog niet vanuit de app; voeg ze zelf toe.
 - **Installatie.** De installer is niet ondertekend en werkt niet vanzelf bij. Alleen Windows.
 - **Overstappen.** Je gegevens uit TeamBot 4 importeren komt later.
 
@@ -543,7 +570,8 @@ Klik op **Opnieuw proberen**, of kies **Engine opnieuw starten** in het systeemv
 **Logboekmap openen** en kijk in `engine.log`; de laatste regels zeggen meestal wat er mis is.
 
 **Een scherm zegt dat iets niet geladen kon worden.**
-Klik op **Opnieuw proberen**. In deze alpha zijn nog niet alle onderdelen gekoppeld; dan blijft de melding staan.
+Klik op **Opnieuw proberen**. Blijft de melding staan, kies dan **Logboekmap openen** in het systeemvak en kijk in
+`engine.log`.
 
 **De stopsneltoets werkt niet.**
 Een ander programma gebruikt Ctrl+Alt+Pause waarschijnlijk al. TeamBot meldt dat. Kies een andere toets onder

@@ -67,7 +67,7 @@
       "h2": "Jij zegt wat je wilt. Je team zoekt uit hoe.",
       "lead": "Je praat met één aanspreekpunt. Dat verdeelt het werk, controleert het en meldt zich alleen als jij nodig bent.",
       "steps": [
-        { "t": "Je vraagt iets of stelt een doel", "d": "In de chat, met Ctrl+K of via Telegram. Een doel krijgt een cijfer dat je kunt meten, zoals 50 leads per maand." },
+        { "t": "Je vraagt iets of stelt een doel", "d": "Een vraag in de chat, met Ctrl+K of via Telegram. Een doel zet je onder Doelen, met een cijfer dat je kunt meten, zoals 50 leads per maand." },
         { "t": "De chef-staf verdeelt het werk", "d": "Begrijpen, uitzoeken, plannen, verdelen. Elke taak krijgt één eigenaar, een *klaar als* en het bewijs dat erbij hoort." },
         { "t": "Je krijgt resultaat, of één vraag", "d": "Werk wordt gecontroleerd voordat het klaar heet. Je hoort alleen iets als er een besluit of akkoord van jou nodig is." }
       ]
@@ -140,7 +140,7 @@
       "kicker": "Telefoon",
       "h2": "Onderweg akkoord geven",
       "lead": "Je team meldt zich alleen als het iets van je nodig heeft. Zit je achter je pc, dan op je pc; ben je weg, dan op je telefoon.",
-      "points": ["Telegram: chatten met je chef-staf en akkoord geven met één knop.", "Pushmeldingen naar de iPhone-app en via Web Push. Koppelen met een QR-code.", "Stille uren, en een dagelijkse samenvatting in plaats van een stroom meldingen."],
+      "points": ["Telegram: chatten met je chef-staf en akkoord geven met één knop.", "Pushmeldingen naar de iPhone-app. Koppelen met een QR-code.", "Stille uren, en een dagelijkse samenvatting in plaats van een stroom meldingen."],
       "note": [
         { "if": "!iphone", "text": "De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5. Er is geen Android-app." },
         { "if": "iphone", "text": "De iPhone-app staat op TestFlight. Er is geen Android-app." }
@@ -153,7 +153,7 @@
         { "if": "!integrated", "text": "De onderdelen worden nog samengevoegd tot één engine. Tot dan doen veel schermen in de geïnstalleerde app nog niets." },
         { "if": "!iphone", "text": "De iPhone-app praat nog met TeamBot 4. Er is geen Android-app." },
         "WhatsApp, Discord, Slack en Signal zijn er nog niet; Telegram en e-mail wel.",
-        "Doelen, cijfers en routines maken of bewerken kan nog niet in het dashboard.",
+        "Alleen Claude Code is met een echt abonnement getest. Codex, Telegram, e-mail en het bedienen van je pc zijn nog alleen getest met nagebootste diensten.",
         "De installer is niet ondertekend en werkt nog niet vanzelf bij. Alleen voor Windows."
       ],
       "more": "De volledige lijst"
@@ -231,8 +231,8 @@
           "Welke skills gebruikt zijn, komt uit de trace van de run, niet uit wat de agent zelf meldt.",
           "Per skill en per versie: hoe vaak geladen, hoe vaak gelukt, en meldingen van agents.",
           "Een nieuwe versie draait eerst mee op de helft van de runs. Is hij even goed of beter, dan wordt hij de vaste versie; bij een terugval gaat hij vanzelf terug.",
-          "Vastgezette skills verandert niemand. Elke versie blijft bewaard, met verschil en terugzetten.",
-          "Installeren vanaf GitHub (vast op één commit), een adres of een bestand. Elke skill wordt eerst gescand op gevaarlijke opdrachten, datalekken en prompt-injectie.",
+          "Vastgezette skills verandert niemand. Elke versie blijft bewaard, en de vorige zet je met één klik terug.",
+          "Installeren vanaf GitHub (vast op één commit), skills.sh, ClawHub, een adres of een bestand, ook als zip. Elke skill wordt eerst gescand op gevaarlijke opdrachten, datalekken en prompt-injectie.",
           "Vier ingebouwde skills: SEO-audit, zoekwoordonderzoek, domeinkeuze en weekrapport."
         ],
         "shot": "skills",
@@ -341,7 +341,7 @@
           "Telegram: chatten met je chef-staf en akkoord geven met knoppen. Spraakberichten en foto's gaan mee als bijlage.",
           "E-mail als kanaal, alleen van afzenders die DMARC halen. Akkoord geven per mail kan bewust niet.",
           "Wie TeamBot niet kent, moet eerst koppelen. Berichten van onbekenden worden niet doorgegeven.",
-          "Een telefoon koppelen met een code of QR-code, 5 minuten geldig. Pushmeldingen naar de iPhone-app en via Web Push.",
+          "Een telefoon koppelen met een code of QR-code, 5 minuten geldig. De iPhone-app bereikt je pc via je thuisnetwerk of Tailscale; dat zet je zelf aan. Pushmeldingen naar de iPhone-app gaan via Apple.",
           "Zit je achter de pc, dan alleen een melding op de pc; ben je weg, dan op je telefoon. Stille uren en een dagelijkse samenvatting."
         ],
         "shot": "devices",
@@ -359,7 +359,7 @@
           "Schermen: Vandaag, Inbox, Chat, Taken, Beslissingen, Doelen, Routines, Team, Geheugen, Skills & kennis, Computers, Logins en Instellingen.",
           "Elke taak terugkijken, stap voor stap en in gewone zinnen: model, skills, tools, akkoorden en bewijs.",
           "Ctrl+K om iets te vragen, een taak te starten of ergens heen te gaan. Nederlands en Engels, licht en donker, ook op een smal scherm.",
-          "Koppelingen via MCP (stdio, HTTP, SSE, met OAuth). Bestaande servers uit Claude Code, Claude Desktop en Cursor kun je importeren; ze staan eerst uit."
+          "Koppelingen via MCP (stdio, HTTP, SSE, met OAuth), die je toevoegt onder Instellingen › MCP-servers. Elke tool gaat door dezelfde poort als de eigen tools."
         ],
         "shot": "goals",
         "manual": "het-dashboard"
@@ -371,9 +371,9 @@
         "h2": "Getest op gedrag, niet alleen op code",
         "lead": "Naast de gewone tests is er een meetset die kijkt of het team zich gedraagt zoals hier beloofd.",
         "points": [
-          "33 scenario's in vijf families: tegenspreken, niets doen, skills gebruiken, delegeren en geheugen, in het Nederlands en het Engels.",
+          "46 scenario's in zeven families: tegenspreken, niets doen, skills gebruiken, delegeren, geheugen, de beslis-raad en akkoorden, in het Nederlands en het Engels.",
           "Elke familie heeft een drempel die gehaald moet worden.",
-          "Nu draaien ze met vaste, ingespeelde antwoorden; een meting met echte modellen volgt."
+          "Nu draaien ze met vaste, ingespeelde antwoorden, en alle 46 slagen; een meting met echte modellen volgt."
         ]
       }
     ],
@@ -383,14 +383,15 @@
       "lead": "Eerlijk en concreet, voor versie {version}.",
       "items": [
         { "if": "!integrated", "t": "Eén engine", "d": "De onderdelen zijn gebouwd en getest, maar in de geïnstalleerde app nog niet allemaal aan elkaar gekoppeld. Tot dan laten veel schermen zien dat het onderdeel nog niet beschikbaar is." },
-        { "t": "Telefoon", "d": "De iPhone-app (TestFlight) wordt aangepast aan TeamBot 5. Er is geen Android-app. Verbinden van buiten je eigen netwerk (een tunnel) is nog niet gebouwd." },
-        { "t": "Kanalen", "d": "WhatsApp, Discord, Slack en Signal zijn er nog niet. Telegram en e-mail koppelen kan nog niet vanuit het dashboard. Spraakberichten worden nog niet uitgeschreven." },
-        { "t": "Dashboard", "d": "Doelen, cijfers en routines maken of bewerken kan nog niet in het dashboard (routines alleen aan en uit). Welk model voor welk werk zie je wel, maar kies je nog niet in het dashboard. Ingrijpen in een lopende taak en een scherm voor computers ontbreken nog." },
+        { "if": "!iphone", "t": "Telefoon", "d": "De iPhone-app (TestFlight) wordt aangepast aan TeamBot 5. Er is geen Android-app. Van buiten je thuisnetwerk werkt het alleen via Tailscale; een eigen tunnel is er niet." },
+        { "if": "iphone", "t": "Telefoon", "d": "Er is geen Android-app. Van buiten je thuisnetwerk werkt de iPhone-app alleen via Tailscale; een eigen tunnel is er niet. Pushmeldingen naar de iPhone vragen een sleutel van Apple die je zelf instelt." },
+        { "t": "Kanalen", "d": "WhatsApp, Discord, Slack en Signal zijn er nog niet. Spraakberichten worden nog niet uitgeschreven, en pushmeldingen naar je browser (Web Push) zitten nog niet in de app. Telegram en e-mail zijn alleen met nagebootste diensten getest, nog niet met echte accounts." },
+        { "t": "Dashboard", "d": "Welk model voor welk werk zie je wel, maar kies je nog niet in het dashboard. Routines die starten bij een e-mail, een nieuw bestand in een map of een gebeurtenis in een gekoppelde app maak je nog niet in het dashboard. Je chef-staf kan nog geen doelen of routines voor je aanmaken; dat doe je zelf." },
         { "t": "Browser en pc", "d": "Meekijken kan, overnemen nog niet. Wachtwoorden en 2FA laten invullen kan niet. Containers (Podman of Docker) en het bedienen van je pc zijn nog niet op een echte pc getest." },
-        { "t": "CLI's en modellen", "d": "De koppelingen met Claude Code, Codex en andere CLI's zijn nog niet met de echte programma's getest. De meetset draait nog niet met echte modellen." },
-        { "t": "Skills", "d": "Installeren uit skills.sh, ClawHub of LobeHub en uit een zip-bestand kan nog niet." },
-        { "t": "Team", "d": "Een ideeënlijst met eigen initiatief, teamgeheugen, teammappen, een teambudget en een versiegeschiedenis van agents ontbreken nog." },
-        { "t": "MCP", "d": "MCP Apps en de resources en prompts van MCP-servers worden nog niet ondersteund." },
+        { "t": "CLI's en modellen", "d": "Claude Code is getest met een echt abonnement, op het kleinste model (Haiku). Codex en andere CLI's (ACP) zijn alleen met nagebootste programma's getest. De meetset draait nog niet met echte modellen." },
+        { "t": "Skills", "d": "Installeren uit LobeHub kan niet. Installeren uit skills.sh en ClawHub is alleen met nagebootste antwoorden getest. Het verschil tussen twee versies zien en een oudere versie dan de vorige terugzetten kan nog niet in het dashboard." },
+        { "t": "Team", "d": "Een ideeënlijst met eigen initiatief, teammappen en een versiegeschiedenis van agents in het dashboard ontbreken nog." },
+        { "t": "MCP", "d": "MCP Apps en de resources en prompts van MCP-servers worden nog niet ondersteund. Bestaande servers uit Claude Code, Claude Desktop of Cursor overnemen kan nog niet vanuit de app; voeg ze zelf toe." },
         { "t": "Installatie", "d": "De installer is niet ondertekend (Windows zegt *onbekende uitgever*) en werkt nog niet vanzelf bij. Alleen voor Windows." },
         { "t": "Overstappen", "d": "Je gegevens uit TeamBot 4 importeren komt later." }
       ]
@@ -480,7 +481,7 @@
         "bloks": "Instelbare akkoordmodi."
       },
       "phone": {
-        "teambot": "Telegram en pushmeldingen; de iPhone-app wordt aangepast. Geen Android-app.",
+        "teambot": "Telegram en een iPhone-app (TestFlight). Geen Android-app.",
         "openclaw": "iOS-app met Apple Watch, en een Android-app.",
         "hermes": "Via de webapp; eigen apps niet gevonden.",
         "openmausbot": "iOS- en Android-app.",
@@ -505,7 +506,7 @@
     },
     "notes": [
       { "t": "Nergens anders gevonden", "d": ["Een criticus op een model van een **andere aanbieder** die jouw idee met data tegenspreekt, verplichte skills die vóór een taak worden afgedwongen, en een wijzigingslogboek met afkoelperiode, meting en terugdraaien.", "Andere producten hebben wel een reviewer-rol of een model dat riskante acties keurt. Dat staat in de tabel."] },
-      { "t": "Waar anderen verder zijn", "d": ["Telefoon-apps die al werken, ook voor Android. Meer kanalen, zoals WhatsApp en Discord. macOS en Linux. Ondertekende installers en automatische updates. En vooral: ze worden al door veel mensen gebruikt."] },
+      { "t": "Waar anderen verder zijn", "d": ["Telefoon-apps voor iPhone én Android. Meer kanalen, zoals WhatsApp en Discord. macOS en Linux. Ondertekende installers en automatische updates. En vooral: ze worden al door veel mensen gebruikt."] },
       { "t": "Waar TeamBot voor kiest", "d": ["Liever een team dat weinig doet en het goed doet, dan een team dat steeds iets verandert. Alles lokaal, zonder account of eigen cloud. En gemaakt voor Windows, niet erbij."] }
     ],
     "sourcesTitle": "Bronnen",
@@ -530,7 +531,7 @@
       "h2": "Wat je meeneemt",
       "lead": "Een automatische import van TeamBot 4 komt later. Dit kun je nu al meenemen.",
       "cards": [
-        { "icon": "plug", "t": "MCP-servers", "d": "TeamBot 5 leest je bestaande MCP-servers uit Claude Code (`~/.claude.json`), Claude Desktop en Cursor. Ze komen binnen als *uit*; jij zet ze aan." },
+        { "icon": "plug", "t": "MCP-servers", "d": "Voeg de MCP-servers die je al gebruikt toe onder Instellingen › MCP-servers: een programma (stdio) of een adres (HTTP). Overnemen uit Claude Code, Claude Desktop of Cursor gaat nog niet vanzelf." },
         { "icon": "verified", "t": "Skills", "d": "Skills in het Agent Skills-formaat (een map met `SKILL.md`) installeer je vanaf GitHub, een adres of een bestand. Elke skill wordt eerst gescand." },
         { "icon": "book", "t": "Wat je team moet weten", "d": "Vertel je chef-staf in de chat wat belangrijk is. Het geheugen bewaart het met jou als bron. Je profiel kun je ook zelf aanpassen in `USER.md`." }
       ]
@@ -586,8 +587,8 @@
   },
   "privacy": {
     "sections": [
-      { "id": "local", "icon": "monitor", "h2": "Wat op je pc blijft", "text": ["Alles wat TeamBot bewaart, staat in één map op je pc: `%USERPROFILE%\\.teambot`. Daar staan de database, je agents, skills, het geheugen (deels als Markdown), de kluis, de browserprofielen van je agents en de logboeken."], "points": ["Er is geen TeamBot-server en geen account.", "Geen telemetrie: TeamBot stuurt niets naar de makers.", "Het dashboard luistert alleen op je eigen pc."] },
-      { "id": "leaves", "icon": "globe", "h2": "Wat je pc verlaat", "text": ["Alleen wat nodig is voor het werk dat jij geeft:"], "points": ["Wat een agent aan een model vraagt, gaat naar de aanbieder die jij kiest. Met een lokaal model gaat er niets naar buiten.", "Wat een agent op internet doet: zoeken, pagina's lezen, inloggen bij diensten die jij koppelt.", "Berichten via de kanalen die je koppelt (Telegram, e-mail) en pushmeldingen naar je telefoon (via Apple of je browser).", "Alleen als je het aanzet: één keer het zoekmodel voor skills en geheugen (ongeveer 130 MB, van Hugging Face). Dat is alleen een download; er gaan geen gegevens van jou naartoe."] },
+      { "id": "local", "icon": "monitor", "h2": "Wat op je pc blijft", "text": ["Alles wat TeamBot bewaart, staat in één map op je pc: `%USERPROFILE%\\.teambot`. Daar staan de database, je agents, skills, het geheugen (deels als Markdown), de kluis, de browserprofielen van je agents en de logboeken."], "points": ["Er is geen TeamBot-server en geen account.", "Geen telemetrie: TeamBot stuurt niets naar de makers.", "Het dashboard luistert alleen op je eigen pc. Zet je netwerktoegang voor je iPhone aan, dan ook op je thuisnetwerk en Tailscale, en komen alleen gekoppelde apparaten erin."] },
+      { "id": "leaves", "icon": "globe", "h2": "Wat je pc verlaat", "text": ["Alleen wat nodig is voor het werk dat jij geeft:"], "points": ["Wat een agent aan een model vraagt, gaat naar de aanbieder die jij kiest. Met een lokaal model gaat er niets naar buiten.", "Wat een agent op internet doet: zoeken, pagina's lezen, inloggen bij diensten die jij koppelt.", "Berichten via de kanalen die je koppelt (Telegram, e-mail) en pushmeldingen naar je telefoon (via Apple).", "Alleen als je het aanzet: één keer het zoekmodel voor skills en geheugen (ongeveer 130 MB, van Hugging Face). Dat is alleen een download; er gaan geen gegevens van jou naartoe."] },
       { "id": "secrets", "icon": "lock", "h2": "Sleutels en wachtwoorden", "text": ["API-sleutels, tokens en wachtwoorden staan in een kluis: versleuteld met AES-256-GCM, met een hoofdsleutel die Windows beschermt (DPAPI), zodat alleen jouw Windows-account hem kan openen.", "Agents zien geen geheimen. Ze gebruiken een login via TeamBot, en alles wat ze teruggeven wordt nagekeken op geheimen. Inloggen bij een website doe je zelf in een afgeschermde browser; TeamBot bewaart alleen de sessie."] },
       { "id": "control", "icon": "shield", "h2": "Wat agents mogen", "text": ["Per agent en per soort actie stel je in: mag, vraagt eerst of nooit. Nieuwe agents die TeamBot voor je opstelt, mogen standaard niet zelf publiceren, geld uitgeven, mensen berichten of je systeem aanpassen."], "points": ["Akkoord geven kan voor één keer, voor één taak of altijd voor die agent. Een vraag verloopt na 24 uur.", "Heeft een taak onbetrouwbare invoer gelezen en gevoelige gegevens gezien, dan vraagt elke actie naar buiten om akkoord.", "Elke gevoelige actie staat in een logboek met een hash-keten, dat je zelf kunt controleren.", "Noodstop: Ctrl+Alt+Pause of **Alle agents stoppen** in het systeemvak."] },
       { "id": "remove", "icon": "undo", "h2": "Alles verwijderen", "text": ["Verwijder TeamBot 5 via Windows-instellingen › Apps. Je gegevens blijven dan staan, zodat een herinstallatie verder kan. Wil je alles kwijt, verwijder dan ook de map `%USERPROFILE%\\.teambot`.", "In het geheugen kun je ook losse dingen vergeten: dat is echt verwijderen, en het wordt niet opnieuw geleerd."] },
@@ -631,7 +632,7 @@
         "h2": "Gegevens en telefoon",
         "items": [
           { "q": "Waar staan mijn gegevens?", "a": ["In `%USERPROFILE%\\.teambot` op je eigen pc. Zie [Veiligheid en privacy](page:privacy)."] },
-          { "q": "Kan ik het op mijn telefoon gebruiken?", "a": ["Via Telegram, en met pushmeldingen naar de iPhone-app of je browser. De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5; er is geen Android-app. Verbinden van buiten je eigen netwerk is nog niet gebouwd."] },
+          { "q": "Kan ik het op mijn telefoon gebruiken?", "a": [{ "if": "!iphone", "text": "Via Telegram. De iPhone-app (TestFlight) wordt nog aangepast aan TeamBot 5; er is geen Android-app." }, { "if": "iphone", "text": "Via Telegram, en met de iPhone-app (TestFlight): koppelen met een QR-code, akkoord geven en meldingen krijgen. Er is geen Android-app. De app bereikt je pc via je thuisnetwerk, of van buiten via Tailscale." }] },
           { "q": "Hoe werk ik het bij?", "a": ["Download de nieuwe installer en voer hem uit. Je gegevens blijven staan. Vanzelf bijwerken komt als de installer ondertekend is."] }
         ]
       }
@@ -731,7 +732,7 @@
         ["apps/server", "De engine als dienst, met de API."],
         ["apps/web", "Het dashboard."],
         ["apps/desktop", "De Windows-app en de installer."],
-        ["evals", "De meetset met 33 scenario's."]
+        ["evals", "De meetset met 46 scenario's."]
       ]
     },
     "build": {
