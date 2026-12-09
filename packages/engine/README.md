@@ -1,123 +1,140 @@
 # @teambot/engine
 
-The agent runtime (`AgentRuntime` in `contracts/src/services.ts`). It runs one agent turn loop:
-model ⇄ tools, every tool call through the `ToolGate`, until the model stops. It also runs agents that
-live in an external CLI (Claude Code, Codex, any ACP agent) through an `ExternalAgentDriver`.
+The agent runtime (`AgentRuntime` in `contracts/src/services.ts`, contracts v2). It runs one agent turn loop:
+model ⇄ tools, every tool call through the `ToolGate`, until the model stops. It also runs agents that live in an
+external CLI (Claude Code, Codex, any ACP agent) through an `ExternalAgentDriver`.
 
 ```ts
 import { createAgentRuntime } from "@teambot/engine";
 
-const runtime = createAgentRuntime({ bus, db, models, tools, skills, memory, knowledge, budget, changes, approvals,
-  threads, drivers, mcp, delegate: (req) => orchestrator.delegate(req), askUser });
-const run = await runtime.run({ agent, input: "Check the home page", task });
-// run.status, run.usage, run.skillsLoaded, run.report (outcome, summary, evidence)
+const runtime = createAgentRuntime({ bus, db, models, tools, skills, memory, knowledge, budget, approvals, threads,
+  drivers, mcp });
+runtime.recover(); // once at start-up, before anything runs
+const { run, done } = runtime.start({ agent, input: "Check the home page", task });
+const finished = await done; // = await runtime.run(req)
+// finished.status, .output, .usage, .skillsLoaded, .report (RunReport: outcome, summary, evidence, reason, ...)
 ```
 
 ## What a run does
-1. Creates a `Run` (DocTable `runs`), emits `run.started`.
-2. Builds the system prompt from `prompts/engine/*.md` (read on every run, so edits apply at once):
-   engine rules → autonomy level → agent instructions → task contract → **required skills** →
-   skill menu (fixed + suggested) → memory recall (`MemoryService.contextFor`, wrapped as information,
-   not instructions) → caller context. Thread history comes from the `ThreadStore` when wired.
-3. **Required skills are loaded by the engine** (`SkillService.offer(...).required` → `load`) before the
-   first model call, then `assertRequiredLoaded(taskType, runId)` must pass; otherwise the run fails with
-   `Task type "<type>" requires skills that are not loaded: …` and no model is called. Loads are recorded
-   in `Run.skillsLoaded` and as `run.skill.loaded` events (from the trace, not self-reported).
-4. Picks the execution: `cli:`/`acp:` model → driver (if installed and available), otherwise the native
-   loop with the first API model; `model.fallback` is tried in order (CLI unavailable, provider error),
-   unless `pauseInsteadOfWeakerFallback` (then the run pauses).
-5. Native loop, per step: drain steers → max-steps check → `BudgetService.allow` and the task's
-   `usdPerTask` (pause, never continue silently) → `ModelGateway.stream` with the tools from
-   `ToolGate.toolsFor(agent)` → `run.text` / `run.reasoning` / `run.usage` events → tool calls one by one
-   through `ToolGate.call` (`run.tool.call` / `run.tool.result`) → loop.
-6. Ends with `run.finished`; then (background by default) `MemoryService.captureFromTurn`,
-   `KnowledgeService.reflect` (only for task runs or runs that used tools) and the skill outcome.
+1. `start()` stores the `Run` (status `running`), publishes `run.started` and returns `{ run, done }`. `done`
+   resolves after `run.finished`.
+2. Builds the prompt from `prompts/engine/*.md` (read on every run, so edits apply at once). Stable part (cacheable,
+   the CLI's system prompt): engine rules + autonomy level + agent instructions. Per-run part (`DriverRunRequest.context`
+   for CLIs): date, task contract, **required skills**, skill menu (fixed + suggested), memory recall
+   (`MemoryService.contextFor(agent, input, { maxTokens, sessionId: task?.id ?? threadId })`, wrapped as information,
+   not instructions), caller context. Chat history comes from the `ThreadStore` (last 20 messages).
+3. **Required skills are loaded by the engine** (`SkillService.offer(...).required` → `load(id, runId, agentId)`)
+   before the first model call; for task runs `assertRequiredLoaded(taskType, runId)` must pass, otherwise the run
+   fails and no model is called. `Run.skillsLoaded` comes from `SkillService.loadsForRun(runId)` (refreshed after
+   every step), so loads through the skill package's own `skill_load` tool show up too.
+4. Picks the execution: a `cli:`/`acp:` model (also a `role:` ref that `ModelGateway.resolve` maps to one) → its
+   driver when installed, available (`available()` within 10 s) and not out of its subscription window
+   (`usageWindows()`); otherwise the next entry in `model.fallback`, or a pause when `pauseInsteadOfWeakerFallback`
+   (`paused-for-model`) or the window is used up (`usage-limit`, `retryAt` = reset time). Native runs hand the whole
+   remaining `ModelChoice` to the gateway (`GenerateRequest.choice`), which does fallbacks and books the spend.
+5. Native loop, per step: drain steers → max-steps check → `BudgetService.allow` and the task's `usdPerTask` →
+   compaction when the conversation is larger than `maxContextChars` → `ModelGateway.stream` → `run.text` /
+   `run.reasoning` / `run.usage` events → tool calls through `callWithApproval` (consecutive read-only calls at the
+   same time, up to 4; everything else one after another) → `run.updated` with usage, model and skills → loop.
+6. Ends with `run.output` (final assistant text, 20k cap), `run.finished`; then (background by default, `settled()`
+   waits) `SkillService.recordOutcome(runId, report.outcome | "stopped")`, `MemoryService.captureFromTurn` and, for
+   task runs, `KnowledgeService.reflect(run, transcript)`.
+
+A task run continues where the previous run on the same task stopped when that run paused (e.g. `ask_user`) or
+delegated: its transcript comes before the new input (CLIs resume the same session instead).
 
 ### Enforced in code
-- **Loop detection:** the same tool + same input with the same result 3× (warning note at 2×), or the
-  same tool + same input 6× whatever the result → stop, status `stopped`, report `needs-decision`
-  (`reason: "loop-detected"`). Polling that makes progress (different results) is not a loop.
-- **Max steps** (40 model calls) → stop, report `needs-decision` (`reason: "max-steps"`).
-- **task_report:** `nothing-needed` requires evidence; `succeeded`/`partially` require evidence when the
-  task lists `requiredEvidence`. A task run that stops without a report gets one nudge. A successful
-  report ends the run without another model call.
-- **skill_feedback** only for skills loaded in this run.
-- **Run-ending tools end the step:** calls after `task_report` or an unanswered `ask_user` in the same
-  step (or `tool_call` batch) are skipped, so nothing is done while the user is being asked.
-- **Core tools act only on the caller's own run:** a call naming a run of another agent is refused.
-- **delegate / ask_user** check `access.mayContact`; an agent cannot delegate to itself.
-- **Change proposals:** tools with `requiresChangeProposal` get a required `changeProposalId` parameter;
-  the engine moves it onto `ToolCall.changeProposalId` and calls `ChangeLedger.markApplied` after a
-  successful call.
-- **Approvals:** a `pending-approval` gate result with `output.approvalId` sets the run to
-  `waiting-approval`, waits on `ApprovalService.waitFor`, and retries the call once approved.
-- Tool outputs above 40 000 characters are truncated (for the model, in events and in the stored transcript,
-  also for CLI agents).
+- **Loop detection:** the same tool + same input with the same result 3× (warning note at 2×), or the same tool +
+  same input 6× whatever the result → status `stopped`, report `stuck` with `reason: "loop-detected"`. Polling that
+  makes progress (different results) is not a loop. Also for CLI agents (the turn is aborted).
+- **Max steps** (40 model calls) → `stopped`, report `stuck` / `max-steps`.
+- **Model errors** (`modelErrorCode`): `paused-for-model` → `paused` with `retryAt`; `budget-exceeded` (gateway or
+  `BudgetService.allow` / `usdPerTask` before the call) → `paused` / `budget-exceeded`; driver finish `limit` →
+  `paused` / `usage-limit`; anything else → `failed` (task runs still get an engine report `stuck`).
+- **task_report:** `nothing-needed` requires evidence; a report with fewer evidence items than the task's
+  `requiredEvidence` is refused once, listing what is required. Evidence with a call id as source becomes tool
+  evidence stamped with the call's time (`ToolContext.lookupCall`); unknown tool refs are downgraded to `agent`.
+  `delegate` needs `subtasks` (`SubtaskSpec[]`), checks `access.mayContact.agents` and refuses self-delegation. A task
+  run that stops without a report gets one nudge, then an engine report `stuck` / `no-report`.
+- **ask_user** ends the turn: status `paused`, report `ask-user` with the question (in a chat run the question,
+  with its options, is the reply). Checks `access.mayContact.user`.
+- **Run-ending tools end the step:** calls after `task_report`/`ask_user` in the same step (or `tool_call` batch)
+  are skipped.
+- **Engine tools act only on the caller's own active run.**
+- **Change proposals:** tools with `requiresChangeProposal` get a required `changeProposalId` parameter
+  (`CHANGE_PROPOSAL_FIELD`); the engine moves it onto `ToolCall.changeProposalId` (the gate checks and marks it).
+- **Approvals:** `callWithApproval`; while waiting the run is `waiting-approval` (`run.updated`), then `running`
+  again. `approval.requested`/`approval.resolved` events for the run (e.g. a gated call over MCP) do the same.
+  Concurrent CLI permission waits are counted; the run is `running` again when the last one is decided.
+- **Context compaction:** when the messages for the model exceed 400 000 characters, older tool outputs are elided
+  first (the last 3 are kept), then long old texts are shortened, then the oldest turns are dropped (tool call/result
+  pairs stay together, the input stays). The stored transcript is never compacted.
+- Tool outputs above 40 000 characters are truncated (for the model and in the stored transcript, also for CLIs).
 
 ### Tools the engine registers in the ToolGate
-`skill_load`, `skill_feedback` (with SkillService), `memory_search`, `memory_write` (with MemoryService),
-`task_report`, `ask_user` (always), `delegate` (with `deps.delegate`), `change_propose` (with ChangeLedger).
-They only touch TeamBot itself, so they are registered as `action: "read"` without capabilities; the gate
-still checks and audits each call. Agents need them in `access.tools` (or `"*"`) to see them.
-Descriptions and parameter texts live in `prompts/engine/tools.md`.
+Only `task_report` and `ask_user` (`PLATFORM_TOOLS`: owner engine, action `internal`, base tools every agent sees).
+Descriptions and parameter texts live in `prompts/engine/tools.md`. `close()` unregisters them.
 
-### Deferred tools (tool search)
-Tools the gate marks `deferred` are not offered directly. Instead the model gets `tool_search`
-(BM25 over id + source + description + parameter names, with a listing of the deferred tools in its
-description), `tool_describe` (full schemas) and `tool_call` (batch of ≤10). Real calls behind
-`tool_call` go through the ToolGate like any other call and are restricted to the agent's own tools.
+### Deferred tools (tool search bridge)
+Tools the gate marks `deferred` are not offered directly. The model gets `tool_search` (`ToolGate.search`, limited
+to the agent's own tools, with a listing of the deferred tools in its description), `tool_describe` (full schemas)
+and `tool_call` (batch of ≤ 10, each through `callWithApproval`, results carry the call id for evidence). These
+`ENGINE_BRIDGE_TOOLS` are not registered in the gate.
+
+### Events
+The engine publishes `run.started`, `run.text`, `run.reasoning`, `run.usage`, `run.updated` (after every step and
+status change), `run.finished` and `system` notes. It does not publish `run.tool.*` for gated calls (the gate does),
+only for a CLI's own tools (never for `mcp:teambot:*`), not `run.skill.loaded` (skills does) and not `budget.limit`
+(BudgetService does).
 
 ### External CLIs
-`agent.model.primary` = `cli:…`/`acp:…` → the driver with that id. The driver gets the same system
-prompt, a working folder (`<TEAMBOT_HOME>/agents/<slug>/work` or `deps.workdirFor`), and TeamBot's MCP
-server from `McpHub.serveTeamBotTools`: stdio with env `TEAMBOT_AGENT_ID`, `TEAMBOT_RUN_ID`,
-`TEAMBOT_TASK_ID` (or HTTP with `x-teambot-*` headers) so the MCP server can attribute calls to the run.
-`DriverEvent`s map to `run.*` events. `onPermission`: TeamBot MCP tools → allowed (the gate checks them);
-the CLI's own tools are classified read / write / system-change (unknown = system-change) and decided by
-`agent.access.policy` (`ask` → `ApprovalService`; without it: denied; autonomy 0: only reads). The CLI
-session id is kept per agent + thread + driver and resumed. Steers use `driver.steer` when possible,
-otherwise they become a follow-up turn on the same session. Usage events are recorded in the BudgetService.
+`agent.model.primary` = `cli:…`/`acp:…` (or a `role:` ref resolving to one) → the driver with that id. The driver
+gets the stable prompt as `system`, the per-run parts as `context` (first turn of a run only), a working folder
+(`<TEAMBOT_HOME>/agents/<slug>/work` or `deps.workdirFor`) and TeamBot's MCP server from
+`McpHub.issueRunAccess({ agent, runId, taskId, signal })` (`[access.http, access.stdio]`, revoked at the end; fails
+the run clearly when it does not come within 15 s). `onPermission`: `mcp:teambot:*` tools are allowed (the gate
+checks them); the CLI's own tools are classified read / write / system-change (unknown = system-change) and decided
+by `agent.access.policy` over `DEFAULT_POLICY` (`ask` → `ApprovalService`, without it denied; autonomy 0 only reads,
+autonomy 1 asks for everything else). The CLI session id is kept per agent + thread (or task) + driver and resumed;
+`onSession` lets a new session be steered during its first turn. Steers use `driver.steer` when possible, otherwise
+a follow-up turn on the same session. CLI usage is booked through `BudgetService.record`.
 
 ## Deps
 | dep | required | used for |
 |---|---|---|
-| `bus: EventBus` | yes | `run.*`, `budget.limit`, `system` events |
-| `db: Db` | yes | DocTable `runs`; tables `engine_run_state` (report, transcript), `engine_cli_sessions` |
-| `models: ModelGateway` | yes | native loop (`stream`) |
-| `tools: ToolGate` | yes | `toolsFor`, `call`; core tools are registered here |
-| `skills: SkillService` | no | offer/load/assertRequiredLoaded, skill tools; optional `recordOutcome` |
-| `memory: MemoryService` | no | recall in the prompt, memory tools, `captureFromTurn` after runs |
-| `knowledge: KnowledgeService` | no | `reflect` after task runs / runs with tool use |
+| `bus: EventBus` | yes | `run.*` and `system` events; follows `approval.*` events of its runs |
+| `db: Db` | yes | table `runs` (Run JSON + indexed agent, task, status, start columns), `engine_run_state` (transcripts), `engine_cli_sessions` |
+| `models: ModelGateway` | yes | native loop (`stream`), `resolve` for `role:` refs |
+| `tools: ToolGate` | yes | `toolsFor`, `search`, `call`; the engine tools are registered here |
+| `skills: SkillService` | no | offer/load/assertRequiredLoaded, `loadsForRun`, `recordOutcome` |
+| `memory: MemoryService` | no | recall in the prompt, `captureFromTurn` after runs |
+| `knowledge: KnowledgeService` | no | `reflect` after task runs |
 | `budget: BudgetService` | no | `allow` before each model call; records CLI usage |
-| `changes: ChangeLedger` | no | `change_propose`, `markApplied` |
-| `approvals: ApprovalService` | no | pending gate approvals, CLI permission requests |
-| `threads: ThreadStore` | no | thread history (last 20 messages) |
+| `approvals: ApprovalService` | no | `callWithApproval`, CLI permission requests |
+| `threads: ThreadStore` | no | chat history |
 | `drivers: ExternalAgentDriver[]` | no | `cli:`/`acp:` agents |
-| `mcp: McpHub` | no | `serveTeamBotTools` for CLI agents |
-| `delegate: (req) => Promise<{taskId,status,result?}>` | no | `delegate` tool (orchestrator, injected to avoid a cycle) |
-| `askUser: (req) => Promise<string \| undefined>` | no | `ask_user` answers; without it the run pauses with the question |
-| `promptsDir`, `workdirFor`, `limits`, `recordModelUsage` | no | overrides (see `src/types.ts`) |
+| `mcp: McpHub` | no | `issueRunAccess` for CLI agents |
+| `promptsDir`, `workdirFor`, `limits`, `now` | no | overrides (see `src/types.ts`, `DEFAULT_LIMITS`) |
 
-Model usage of native runs is **not** recorded by the engine by default: `GenerateRequest` carries
-`agentId`/`runId` so the gateway does the accounting (set `recordModelUsage: true` otherwise).
-
-Extra runtime methods beyond the contract: `start(req)` (returns the run id at once), `get(runId)`
-(run + report), `list(filter)`, `transcript(runId)`, `active()`, `settled()`, `dispose()`.
-`run()` accepts an optional `runId`.
+`EngineRuntime` adds to the contract: `get(runId)`, `list({ agentId, taskId, status, limit })` (newest first, from
+indexed columns, default 200), `transcript(runId)`, `active()`, `settled()`, `recover()` (marks persisted
+`running`/`waiting-approval` runs `failed` with an engine report `stuck` / `interrupted`; call it once before
+anything starts) and `close()` (stops active runs, waits for them, unregisters the engine tools).
 
 ## Reused code
-- `src/tool-search.ts`: BM25 catalog search ported from Hermes Agent `tools/tool_search_catalog.py`
-  (MIT). The bridge design (`tool_search` / `tool_describe` / `tool_call`) follows Hermes
-  `tools/deferral.py`. See `THIRD_PARTY_NOTICES.md`.
-- Ideas (no code): OpenMausBot loop guard and steer, old TeamBot loop guard (we stop on identical
-  call + identical result, not on any repetition, to avoid its false stops).
+- `src/tools.ts`: the `tool_search` / `tool_describe` / `tool_call` bridge follows Hermes Agent `tools/deferral.py`
+  (MIT). See `THIRD_PARTY_NOTICES.md`. Search itself is `ToolGate.search` now (the BM25 port that used to live here
+  is in git history, `src/tool-search.ts`, for the security package to adopt).
+- Ideas (no code): OpenMausBot loop guard and steer, old TeamBot loop guard (we stop on identical call + identical
+  result, not on any repetition, to avoid its false stops).
 
 ## Nog niet gedaan
-- Parallel tool calls: calls in one step run one after another.
-- Context compaction for very long runs (only output truncation and a step limit today).
-- Resuming a paused run (budget, approval, ask_user) from its saved transcript: the orchestrator starts
-  a new run; the transcript is stored (`transcript(runId)`) but there is no `resume(runId)` yet.
-- Usage-window checks for subscription CLIs (`driver.usageWindows`) before starting a turn.
-- `plan` DriverEvents are not shown (there is no run event for them).
-- Dutch/English stemming in tool search is a small suffix stripper, not a full stemmer.
-- Evals in `evals/engine/` (skill use, loop, doing-nothing scenarios against a real model).
+- `plan` DriverEvents are dropped: there is no run event for them (needs a contracts event, e.g. `run.plan`).
+- Evals in `evals/engine/` (skill use, loop, doing-nothing scenarios against a real model) belong to the evals
+  package and need a model.
+- Tool evidence from a CLI's own tools (`Read`, `Bash`, ...) is not gated, so `lookupCall` cannot find those call ids
+  and such evidence is downgraded to `agent`. Calls over TeamBot's MCP server can be referenced only if the MCP hub
+  returns the gate's call id to the CLI (mcp package).
+- `ToolGate.search` quality is the security package's: the engine only filters its results to the agent's tools.
+- Integration with the real packages (gate, gateway, skills, mcp hub, drivers) is only covered by fakes here; the
+  composition root (server) must call `recover()` at start-up and `close()` at shutdown.

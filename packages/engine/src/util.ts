@@ -50,8 +50,7 @@ export function errorMessage(err: unknown): string {
 /** Caps a tool output for the model; large outputs become a truncated JSON string. */
 export function capOutput(output: unknown, maxChars: number): unknown {
   const text = typeof output === "string" ? output : stableStringify(output);
-  if (text.length <= maxChars) return output;
-  return `${text.slice(0, maxChars)}\n…[truncated ${text.length - maxChars} of ${text.length} characters]`;
+  return text.length <= maxChars ? output : capText(text, maxChars);
 }
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
@@ -71,4 +70,25 @@ export function asStringArray(v: unknown): string[] {
 export function isAbortError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true;
   return err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+}
+
+export function capText(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}\n…[truncated ${text.length - maxChars} of ${text.length} characters]`;
+}
+
+export class TimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EngineTimeoutError";
+  }
+}
+
+/** Rejects with TimeoutError when `work` does not settle within `ms`; the timer never keeps the process alive. */
+export function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TimeoutError(`${what} did not answer within ${ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`}`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }

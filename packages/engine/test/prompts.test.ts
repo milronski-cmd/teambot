@@ -1,28 +1,31 @@
 import { describe, expect, it } from "vitest";
+import { ENGINE_BRIDGE_TOOLS, PLATFORM_TOOLS } from "@teambot/contracts";
+import { jsonSchemaFor, ToolCallInput, ToolDescribeInput, ToolSearchInput } from "../src/schemas.ts";
 import { Prompts, renderTemplate, parseSections } from "../src/prompts.ts";
-import { BRIDGE_TOOL_IDS, CORE_TOOL_IDS } from "../src/index.ts";
-import { FakeGate, harness } from "./fakes.ts";
+import { ENGINE_TOOL_IDS } from "../src/index.ts";
+import { harness } from "./fakes.ts";
 
 describe("engine prompts", () => {
   const prompts = Prompts.load();
 
+  it("owns exactly the platform tools contracts assign to the engine", () => {
+    const owned = Object.entries(PLATFORM_TOOLS).filter(([, t]) => t.owner === "engine").map(([id]) => id);
+    expect([...ENGINE_TOOL_IDS].sort()).toEqual(owned.sort());
+  });
+
   it("documents every engine tool and each of its parameters in tools.md", () => {
     const docs = prompts.toolDocs();
-    const h = harness([], {
-      skills: {} as never,
-      memory: {} as never,
-      delegate: async () => ({ taskId: "t", status: "queued" }),
-      changes: {} as never,
-      tools: new FakeGate(),
-    });
-    for (const id of [...CORE_TOOL_IDS, ...BRIDGE_TOOL_IDS]) {
-      expect(docs.get(id)?.description, id).toBeTruthy();
-    }
-    for (const id of CORE_TOOL_IDS) {
-      const d = h.gate.tools.get(id)?.d;
-      expect(d, id).toBeDefined();
-      const props = Object.keys((d?.inputSchema["properties"] as Record<string, unknown>) ?? {});
-      for (const p of props) expect(docs.get(id)?.params[p], `${id}.${p}`).toBeTruthy();
+    const h = harness([]);
+    for (const id of [...ENGINE_TOOL_IDS, ...ENGINE_BRIDGE_TOOLS]) expect(docs.get(id)?.description, id).toBeTruthy();
+    const schemas = [
+      ...ENGINE_TOOL_IDS.map((id) => [id, h.gate.tools.get(id)?.d.inputSchema] as const),
+      ["tool_search", jsonSchemaFor(ToolSearchInput, undefined)] as const,
+      ["tool_describe", jsonSchemaFor(ToolDescribeInput, undefined)] as const,
+      ["tool_call", jsonSchemaFor(ToolCallInput, undefined)] as const,
+    ];
+    for (const [id, schema] of schemas) {
+      expect(schema, id).toBeDefined();
+      for (const p of Object.keys((schema?.["properties"] as Record<string, unknown>) ?? {})) expect(docs.get(id)?.params[p], `${id}.${p}`).toBeTruthy();
     }
     expect(docs.get("changeProposalId-field")?.description).toBeTruthy();
   });
@@ -30,6 +33,11 @@ describe("engine prompts", () => {
   it("has a text for every autonomy level", () => {
     const levels = prompts.sections("autonomy");
     for (const level of ["0", "1", "2", "3"]) expect(levels.get(level)).toBeTruthy();
+  });
+
+  it("keeps the stable system prompt free of per-run parts", () => {
+    expect(prompts.raw("system")).not.toContain("{{date}}");
+    expect(prompts.render("today", { date: "2026-12-09" })).toBe("Today is 2026-12-09.");
   });
 
   it("renders values and conditional sections", () => {

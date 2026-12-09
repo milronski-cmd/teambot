@@ -1,29 +1,37 @@
 import { describe, expect, it } from "vitest";
 import type { GenerateRequest } from "@teambot/contracts";
-import { callTool, FakeSkills, harness, lastToolResult, makeAgent, makeTask, say } from "./fakes.ts";
+import { callTool, FakeGate, FakeSkills, harness, makeAgent, makeTask, say, tool } from "./fakes.ts";
 
 describe("skills enforced by the engine", () => {
-  it("loads required skills before the first model call and records them from the trace", async () => {
+  it("loads required skills before the first model call; Run.skillsLoaded comes from the skill service's record", async () => {
     const skills = new FakeSkills();
     skills.add("seo-audit", "# SEO audit\n1. Pull Search Console data first.", ["seo-audit"]);
     skills.add("keyword-research", "# Keywords");
     skills.offerValue = { required: [], fixed: ["keyword-research"], suggested: [] };
-    const outcomes: unknown[] = [];
-    const recorder = Object.assign(skills, { recordOutcome: (o: unknown) => void outcomes.push(o) });
-    const h = harness([callTool("task_report", { outcome: "failed", summary: "no GSC access" })], { skills: recorder });
+    const h = harness([callTool("task_report", { outcome: "failed", summary: "no GSC access" })], { skills });
     const run = await h.runtime.run({ agent: makeAgent(), input: "Audit example.nl", task: makeTask({ type: "seo-audit" }) });
 
     expect(run.status).toBe("succeeded");
-    expect(skills.loads[0]).toEqual({ skillId: "seo-audit", runId: run.id });
+    expect(skills.loads[0]).toMatchObject({ skillId: "seo-audit", runId: run.id, agentId: "agt_seo" });
     expect(run.skillsLoaded.map((s) => s.skillId)).toEqual(["seo-audit"]);
     const system = (h.model.requests[0] as GenerateRequest).system ?? "";
     expect(system).toContain("Required skill: seo-audit");
     expect(system).toContain("Pull Search Console data first.");
     expect(system).toContain("- keyword-research: How to do keyword-research");
-    const loadedEvent = h.events.find((e) => e.type === "run.skill.loaded");
-    expect(loadedEvent?.data).toEqual({ skillId: "seo-audit", version: "1.0.0" });
-    expect(h.events.findIndex((e) => e.type === "run.skill.loaded")).toBeLessThan(h.events.findIndex((e) => e.type === "run.usage"));
-    expect(outcomes).toEqual([{ runId: run.id, agentId: "agt_seo", skills: [{ skillId: "seo-audit", version: "1.0.0" }], outcome: "failed" }]);
+    expect(h.events.some((e) => e.type === "run.skill.loaded")).toBe(false);
+    expect(skills.outcomes).toEqual([{ runId: run.id, outcome: "failed" }]);
+  });
+
+  it("picks up skills loaded during the run (skill_load is the skill package's tool)", async () => {
+    const skills = new FakeSkills();
+    skills.add("copywriting", "# Copy");
+    const gate = new FakeGate();
+    gate.register(tool("skill_load", { action: "read" }), async (input, ctx) => skills.load(String(input["skillId"]), ctx.runId, ctx.agent.id));
+    const h = harness([callTool("skill_load", { skillId: "copywriting" }), say("done")], { skills, tools: gate });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "Write a title" });
+    expect(run.skillsLoaded.map((s) => s.skillId)).toEqual(["copywriting"]);
+    const updates = h.events.filter((e) => e.type === "run.updated").map((e) => (e.type === "run.updated" ? e.data.skillsLoaded.length : -1));
+    expect(updates).toEqual([0, 1]);
   });
 
   it("fails the run with a clear error when a required skill cannot be loaded", async () => {
@@ -34,6 +42,7 @@ describe("skills enforced by the engine", () => {
     const run = await h.runtime.run({ agent: makeAgent(), input: "Audit", task: makeTask({ type: "seo-audit" }) });
     expect(run.status).toBe("failed");
     expect(run.error).toContain('Required skill "seo-audit"');
+    expect(run.report).toMatchObject({ outcome: "stuck", by: "engine" });
     expect(h.model.requests).toHaveLength(0);
   });
 
@@ -49,32 +58,12 @@ describe("skills enforced by the engine", () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it("skill_load records the load; skill_feedback only works for loaded skills", async () => {
+  it("does not run the required-skill check for chat turns", async () => {
     const skills = new FakeSkills();
-    skills.add("copywriting", "# Copy\nWrite short.");
-    skills.offerValue = { required: [], fixed: [], suggested: [{ skillId: "copywriting", score: 0.8 }] };
-    const h = harness(
-      [
-        callTool("skill_feedback", { skillId: "copywriting", verdict: "worked", reason: "it was great" }),
-        callTool("skill_load", { skillId: "copywriting" }),
-        callTool("skill_load", { skillId: "copywriting" }),
-        callTool("skill_feedback", { skillId: "copywriting", verdict: "worked", reason: "short copy converted" }),
-        say("done"),
-      ],
-      { skills },
-    );
-    const run = await h.runtime.run({ agent: makeAgent(), input: "Write a title" });
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ error: expect.stringContaining("was not loaded") });
-    expect(lastToolResult(h.model.requests[2] as GenerateRequest)).toMatchObject({ body: "# Copy\nWrite short.", version: "1.0.0" });
-    expect(lastToolResult(h.model.requests[3] as GenerateRequest)).toMatchObject({ alreadyLoaded: true });
-    expect(skills.loads).toHaveLength(1);
-    expect(run.skillsLoaded.map((s) => s.skillId)).toEqual(["copywriting"]);
-    expect(skills.feedbacks).toEqual([{ skillId: "copywriting", version: "1.0.0", runId: run.id, agentId: "agt_seo", verdict: "worked", reason: "short copy converted" }]);
-  });
-
-  it("does not register skill tools when no SkillService is wired", () => {
-    const h = harness([]);
-    expect(h.gate.tools.has("skill_load")).toBe(false);
-    expect(h.gate.tools.has("task_report")).toBe(true);
+    skills.requiredFor.set("general", ["ghost-skill"]);
+    skills.offer = async () => ({ required: [], fixed: [], suggested: [] });
+    const h = harness([say("hi")], { skills });
+    const run = await h.runtime.run({ agent: makeAgent(), input: "hi" });
+    expect(run.status).toBe("succeeded");
   });
 });

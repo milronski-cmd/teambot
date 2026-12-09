@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { newId, nowIso, type ApprovalService, type DriverRunRequest, type ExternalAgentDriver, type GenerateRequest, type McpHub, type MemoryService } from "@teambot/contracts";
-import { callTool, deferred, FakeGate, harness, lastToolResult, makeAgent, makeTask, say, tool, type Harness } from "./fakes.ts";
+import { newId, nowIso, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type MemoryService } from "@teambot/contracts";
+import { callTool, deferred, FakeGate, harness, makeAgent, makeTask, say, tool, type Harness } from "./fakes.ts";
 
 let tmp: string | undefined;
 afterEach(() => {
@@ -23,12 +23,13 @@ function driver(run: (req: DriverRunRequest) => Promise<{ sessionId?: string; fi
       requests.push(req);
       return { usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, ...(await run(req)) };
     },
+    close: async () => {},
   };
 }
 const cliAgent = () => makeAgent({ model: { primary: "cli:fake" } });
 
 describe("run-ending tools stop the rest of the step", () => {
-  it("does not execute tool calls that come after an unanswered ask_user in the same step", async () => {
+  it("does not execute tool calls that come after ask_user in the same step", async () => {
     const gate = new FakeGate();
     let published = 0;
     gate.register(tool("publish_post", { action: "publish" }), async () => ++published);
@@ -42,15 +43,17 @@ describe("run-ending tools stop the rest of the step", () => {
     );
     const run = await h.runtime.run({ agent: makeAgent(), input: "Publish when ready", task: makeTask() });
     expect(run.status).toBe("paused");
-    expect(run.report).toMatchObject({ reason: "asked-user" });
+    expect(run.report).toMatchObject({ outcome: "ask-user" });
     expect(published).toBe(0);
     expect(gate.calls.map((c) => c.toolId)).toEqual(["ask_user"]);
+    const results = h.runtime.transcript(run.id).at(-1)?.parts.map((p) => (p.type === "tool-result" ? JSON.stringify(p.output) : ""));
+    expect(results?.[1]).toContain("Skipped");
   });
 
   it("skips the rest of a tool_call batch once task_report ended the run", async () => {
     const gate = new FakeGate();
     let sent = 0;
-    gate.register(tool("send_mail", { deferred: true, description: "Send an e-mail" }), async () => ++sent);
+    gate.register(tool("send_mail", { deferred: true, description: "Send an e-mail", action: "message-people" }), async () => ++sent);
     const h = harness(
       [
         callTool("tool_call", {
@@ -68,21 +71,8 @@ describe("run-ending tools stop the rest of the step", () => {
   });
 });
 
-describe("approval service failures", () => {
-  it("returns a failed tool result instead of failing the run when waitFor rejects", async () => {
-    const gate = new FakeGate();
-    gate.register(tool("send_newsletter"), async () => "sent");
-    gate.pending.set("send_newsletter", "apr_1");
-    const approvals = { waitFor: async () => Promise.reject(new Error("queue offline")) } as unknown as ApprovalService;
-    const h = harness([callTool("send_newsletter"), say("Could not get approval.")], { tools: gate, approvals });
-    const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
-    expect(run.status).toBe("succeeded");
-    expect(lastToolResult(h.model.requests[1] as GenerateRequest)).toMatchObject({ gate: "denied", error: expect.stringContaining("queue offline") });
-  });
-});
-
-describe("core tools are bound to the calling agent's own run", () => {
-  it("refuses a core tool call that names another agent's run", async () => {
+describe("engine tools are bound to the calling agent's own run", () => {
+  it("refuses an engine tool call that names another agent's run", async () => {
     let h: Harness | undefined;
     let other: unknown;
     const gate = new FakeGate();
@@ -93,10 +83,19 @@ describe("core tools are bound to the calling agent's own run", () => {
       );
       return "ok";
     });
-    h = harness([callTool("probe"), say("done")], { tools: gate });
+    h = harness([callTool("probe"), say("done"), say("still done")], { tools: gate });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x", task: makeTask() });
     expect(other).toMatchObject({ ok: false, error: expect.stringContaining("belongs to another agent") });
-    expect(run.report).toBeUndefined();
+    expect(run.report).toMatchObject({ by: "engine", reason: "no-report" });
+  });
+
+  it("refuses an engine tool call for a run that is not active", async () => {
+    const h = harness([]);
+    const res = await h.gate.call(
+      { id: newId("tcl"), runId: "run_gone", agentId: "agt_seo", toolId: "task_report", input: { outcome: "failed", summary: "late" }, at: nowIso() },
+      { agent: makeAgent(), runId: "run_gone" },
+    );
+    expect(res).toMatchObject({ ok: false, error: expect.stringContaining("not active") });
   });
 });
 
@@ -113,10 +112,10 @@ describe("run lifecycle", () => {
       },
     } as unknown as MemoryService;
     const h = harness([say("Hoi")], { memory });
-    const { runId, done } = h.runtime.start({ agent: makeAgent(), input: "x" });
+    const { run, done } = h.runtime.start({ agent: makeAgent(), input: "x" });
     await capturing.promise;
     expect(h.runtime.active()).toEqual([]);
-    await expect(h.runtime.steer(runId, "one more thing")).rejects.toThrow("not running");
+    await expect(h.runtime.steer(run.id, "one more thing")).rejects.toThrow("not running");
     capture.resolve();
     expect((await done).status).toBe("succeeded");
   });
@@ -135,15 +134,21 @@ describe("external CLI hardening", () => {
     const h = harness([], { drivers: [d], workdirFor: () => workdir() });
     const run = await h.runtime.run({ agent: cliAgent(), input: "fix tests", task: makeTask() });
     expect(run.status).toBe("stopped");
-    expect(run.report).toMatchObject({ outcome: "needs-decision", reason: "loop-detected" });
+    expect(run.report).toMatchObject({ outcome: "stuck", reason: "loop-detected" });
   });
 
-  it("does not cache a failed MCP server start", async () => {
+  it("fails the run clearly when TeamBot's MCP access cannot be issued, and tries again on the next run", async () => {
     let attempts = 0;
+    const access: McpRunAccess = {
+      token: "t",
+      http: { id: "teambot", label: "TeamBot", enabled: true, transport: { kind: "http", url: "http://127.0.0.1:1/mcp" } },
+      stdio: { id: "teambot", label: "TeamBot", enabled: true, transport: { kind: "stdio", command: "node" } },
+      revoke: () => {},
+    };
     const mcp = {
-      serveTeamBotTools: async () => {
-        if (++attempts === 1) throw new Error("port in use");
-        return { stdioCommand: ["node", "mcp.ts"], httpUrl: "http://127.0.0.1:1/mcp" };
+      issueRunAccess: async () => {
+        if (++attempts === 1) throw new Error("server not started");
+        return access;
       },
     } as unknown as McpHub;
     const d = driver(async () => ({ finish: "stop" }));
@@ -151,7 +156,7 @@ describe("external CLI hardening", () => {
     const h = harness([], { drivers: [d], mcp, workdirFor: () => dir });
     const first = await h.runtime.run({ agent: cliAgent(), input: "x" });
     expect(first.status).toBe("failed");
-    expect(first.error).toContain("port in use");
+    expect(first.error).toContain("could not be made available to Fake CLI: server not started");
     const second = await h.runtime.run({ agent: cliAgent(), input: "x" });
     expect(second.status).toBe("succeeded");
     expect(d.requests).toHaveLength(1);
