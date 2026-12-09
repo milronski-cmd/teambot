@@ -6,6 +6,7 @@
   "why.ruleOfTwo": "Careful: this task brings together untrusted content, sensitive data and an effect outside TeamBot (Rule of Two). Check that this is really what you want.",
   "why.change": "Problem: {problem} Expected effect: {effect}",
   "action.read": "read",
+  "action.internal": "update TeamBot's own data",
   "action.write": "write",
   "action.publish": "publish",
   "action.spend-money": "spend money",

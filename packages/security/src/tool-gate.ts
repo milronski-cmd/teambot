@@ -1,8 +1,12 @@
 import {
+  CHANGE_PROPOSAL_FIELD,
   ToolCall,
   ToolDescriptor,
+  actor,
   newId,
+  systemClock,
   type AgentDefinition,
+  type AgentRegistry,
   type Approval,
   type ApprovalService,
   type AuditLog,
@@ -10,8 +14,11 @@ import {
   type Capability,
   type ChangeLedger,
   type ChangeRecord,
+  type Clock,
   type EventBus,
   type Login,
+  type RecordedCall,
+  type ToolCallContext,
   type ToolContext,
   type ToolGate,
   type ToolHandler,
@@ -19,15 +26,19 @@ import {
   type Vault,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
+import type { SecurityApprovalService } from "./approvals.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import { t } from "./i18n.ts";
+import { compileInputSchema, type CompiledInputSchema } from "./input-schema.ts";
 import {
-  accessAllows,
   actionsOf,
   decide,
   globallyDenied,
-  pickLogin,
+  platformTool,
   ruleOfTwoViolated,
+  toolInAccess,
+  usableLogins,
+  writesThroughLogin,
   type GlobalPolicy,
 } from "./policy.ts";
 import { redactValues } from "./redact.ts";
@@ -36,27 +47,23 @@ export interface ToolGateDeps {
   db: Db;
   events: EventBus;
   audit: AuditLog;
-  approvals: ApprovalService;
+  /** expire() lets the kill switch withdraw the cards of the calls it stops. */
+  approvals: ApprovalService & Pick<SecurityApprovalService, "expire">;
   budget?: BudgetService;
   /** Needed for tools with requiresLogin; without it those tools are hidden and refused. */
-  vault?: Vault;
+  vault?: Pick<Vault, "logins" | "getSecret">;
   /** Needed for tools with requiresChangeProposal; without it those tools are refused (fail closed). */
-  changes?: ChangeLedger;
-  policy?: GlobalPolicy | (() => GlobalPolicy);
-  /** Per-call time limit (default 120 s). */
-  timeoutMs?: number | ((tool: ToolDescriptor) => number);
+  changes?: Pick<ChangeLedger, "authorize" | "markApplied" | "get">;
   /**
-   * "block" (default): call() waits for the person's decision (or expiry).
-   * "return": call() returns gate "pending-approval" at once with { approvalId }; the same call made again after
-   * the approval was given goes through (the engine parks the run on `approval:<id>` in the meantime).
+   * The stored agent definitions. With it every call is checked against the agent as stored now (access, logins,
+   * policy, autonomy, enabled), so a change during a run applies at once and an unknown agent is refused.
    */
-  approvalWait?: "block" | "return";
-}
-
-/** Context handed to handlers: the contract's ToolContext plus a way to report spend. */
-// CONTRACT-PROPOSAL: ToolContext.reportCost(usd) so paid tools feed BudgetService and ToolResult.costUsd.
-export interface GateToolContext extends ToolContext {
-  reportCost(usd: number): void;
+  agents?: Pick<AgentRegistry, "get">;
+  /** Settings.security.denyTools and the installation-wide action policy; a getter so changes apply without restart. */
+  policy?: GlobalPolicy | (() => GlobalPolicy);
+  /** Time limit for tools without their own ToolDescriptor.timeoutMs (default 120 s). */
+  timeoutMs?: number;
+  now?: Clock;
 }
 
 export interface Grant {
@@ -73,18 +80,33 @@ export interface Grant {
   createdAt: string;
 }
 
+/** Cut-off timestamps for SecurityToolGate.prune; a table without a cut-off is left alone. */
+export interface GatePruneCutoffs {
+  /** Approval requests of the gate (one per exact call) created before this. */
+  asks?: string;
+  /** Task-scoped grants created before this (always-for-agent grants stay until revoked). */
+  taskGrants?: string;
+  /** Recorded calls (ToolContext.lookupCall) finished before this. */
+  calls?: string;
+  /** Rule-of-Two memory of tasks and runs last touched before this. */
+  taint?: string;
+}
+
 export interface SecurityToolGate extends ToolGate {
-  /** Kill switch: aborts every running call and approval wait; with hold (default) refuses new calls until resumeAll(). */
-  stopAll(opts?: { hold?: boolean; reason?: string }): { aborted: number };
-  resumeAll(): void;
-  halted(): boolean;
-  // CONTRACT-PROPOSAL: ToolGate.search(agent, query) — tool search over deferred tools.
-  search(agent: AgentDefinition, query: string, limit?: number): ToolDescriptor[];
+  /**
+   * Kill switch: aborts every running call, withdraws (expires) the pending approval cards of the stopped calls and
+   * any approved-but-unused ones, and refuses new calls until resumeAll(). The halt survives a restart.
+   * `by` is the actor for the audit log (default actor.user).
+   */
+  stopAll(opts?: { reason?: string; by?: string }): { aborted: number; expiredApprovals: number };
+  resumeAll(opts?: { by?: string }): void;
   descriptor(toolId: string): ToolDescriptor | undefined;
   grants(agentId?: string): Grant[];
-  revokeGrant(id: string): boolean;
-  /** Forget the Rule-of-Two taint of a finished task or run. */
+  revokeGrant(id: string, by?: string): boolean;
+  /** Forget the Rule-of-Two memory of a finished task or run. */
   endRun(scopeId: string): void;
+  /** Deletes old rows (part of the security.sweep job). Returns how many rows went. */
+  prune(cutoffs: GatePruneCutoffs): number;
 }
 
 const MIGRATIONS = [
@@ -96,29 +118,45 @@ const MIGRATIONS = [
      approval_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, agent_id TEXT NOT NULL, tool_id TEXT NOT NULL,
      scope_key TEXT NOT NULL, rule_of_two INTEGER NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT);
    CREATE INDEX security_gate_asks_fp ON security_gate_asks(fingerprint);`,
+  `ALTER TABLE security_gate_asks ADD COLUMN closed TEXT;
+   UPDATE security_gate_asks SET closed = 'used' WHERE consumed_at IS NOT NULL;
+   CREATE INDEX security_gate_asks_open ON security_gate_asks(closed, created_at);
+   CREATE TABLE security_calls (
+     run_id TEXT NOT NULL, id TEXT NOT NULL, task_id TEXT, agent_id TEXT NOT NULL, tool_id TEXT NOT NULL,
+     at TEXT NOT NULL, ok INTEGER NOT NULL, gate TEXT NOT NULL, PRIMARY KEY (run_id, id));
+   CREATE INDEX security_calls_task ON security_calls(task_id, id);
+   CREATE INDEX security_calls_at ON security_calls(at);
+   CREATE TABLE security_taint (scope_key TEXT PRIMARY KEY, caps TEXT NOT NULL, updated_at TEXT NOT NULL);
+   CREATE TABLE security_gate_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);`,
 ];
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 /** setTimeout fires at once for delays above 2^31-1 ms, which would time out every call. */
 const MAX_TIMER_MS = 2_147_483_647;
-const MAX_TAINTED_SCOPES = 2000;
 const TAINT: Capability[] = ["reads-untrusted", "sensitive-data"];
 /** A decision on one exact call is reused (approved once, or denied) only this long; after that the person is asked again. */
 const DECISION_REUSE_MS = 24 * 60 * 60 * 1000;
+const KILL_SWITCH_ERROR = "all agents are stopped (kill switch); the user has to resume";
 
 type Gate = ToolResult["gate"];
-type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string; costUsd?: number };
+type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string };
 
 interface Registered {
   descriptor: ToolDescriptor;
   handler: ToolHandler;
+  schema?: CompiledInputSchema;
 }
 
 interface CallState {
   reasons: string[];
   approvalId?: string;
   loginId?: string;
+  costUsd: number;
 }
+
+interface GrantRow { id: string; agent_id: string; tool_id: string; effect: string; scope: string; scope_key: string; rule_of_two: number; approval_id: string | null; created_at: string }
+interface AskRow { approval_id: string; fingerprint: string; agent_id: string; tool_id: string; scope_key: string; rule_of_two: number; closed: string | null }
+interface CallRow { id: string; run_id: string; task_id: string | null; tool_id: string; at: string; ok: number; gate: string }
 
 class GateAbort extends Error {
   readonly kind: "stopped" | "aborted" | "timeout";
@@ -128,29 +166,57 @@ class GateAbort extends Error {
   }
 }
 
+const abortKind = (signal: AbortSignal): GateAbort => {
+  const reason: unknown = signal.reason;
+  return reason instanceof GateAbort ? reason : new GateAbort("aborted");
+};
+
+const denied = (error: string): Outcome => ({ gate: "denied", ok: false, error });
+
+interface LoginSlot { active: number; writers: number; queue: { limit: number; writer: boolean; grant: () => void }[] }
+
 /**
- * The one gate every tool call passes. Order of checks (deny wins, cheapest first): kill switch → registration →
- * access list → global never-list → remembered denials → policy "never" → login → change proposal → budget →
- * Rule of Two → approval. Every call, allowed or not, gets a run.tool.call/run.tool.result event and an audit entry.
+ * The one gate every tool call passes. Order of checks (deny wins, cheapest first): kill switch → agent and
+ * registration → access (base platform tools always) → never-list → remembered denials → policy "never" → input
+ * schema → login → change proposal (ChangeLedger.authorize) → budget → Rule of Two → approval → login slot. It never
+ * waits for a person: a call that needs approval returns gate "pending-approval" with approvalId, and the caller
+ * submits it again with ToolCall.approvalId once the approval is granted (callWithApproval). Every call, allowed or
+ * not, gets a run.tool.call/run.tool.result event and an audit entry.
  */
 export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
   const { db, events, audit, approvals } = deps;
+  const now = deps.now ?? systemClock;
+  const nowIso = (): string => now().toISOString();
   db.migrate("security.gate", MIGRATIONS);
   const tools = new Map<string, Registered>();
-  const running = new Map<string, AbortController>();
-  const taint = new Map<string, Set<Capability>>();
-  let holding = false;
+  const running = new Set<AbortController>();
+  const slots = new Map<string, LoginSlot>();
+  let currentStop = new AbortController();
 
   const policy = (): GlobalPolicy => (typeof deps.policy === "function" ? deps.policy() : deps.policy) ?? {};
   const timeoutFor = (d: ToolDescriptor): number => {
-    const v = typeof deps.timeoutMs === "function" ? deps.timeoutMs(d) : deps.timeoutMs;
+    const v = d.timeoutMs ?? deps.timeoutMs;
     if (v === undefined || Number.isNaN(v) || v <= 0) return DEFAULT_TIMEOUT_MS;
     return Math.min(v, MAX_TIMER_MS);
   };
-  const scopeKeyOf = (c: { taskId?: string | undefined; runId: string }): string => c.taskId ?? c.runId;
+  const safely = (what: string, fn: () => void): void => {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[security] ${what} failed`, err);
+    }
+  };
+
+  // ── kill switch state (survives restarts) ──────────────────────────────────────────────
+  const halted = (): boolean => db.get<{ value: string }>("SELECT value FROM security_gate_state WHERE key = 'halted'")?.value === "1";
+  const setHalted = (on: boolean): void => {
+    db.run(
+      "INSERT INTO security_gate_state (key, value, updated_at) VALUES ('halted', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      [on ? "1" : "0", nowIso()],
+    );
+  };
 
   // ── grants ─────────────────────────────────────────────────────────────────────────────
-  interface GrantRow { id: string; agent_id: string; tool_id: string; effect: string; scope: string; scope_key: string; rule_of_two: number; approval_id: string | null; created_at: string }
   const toGrant = (r: GrantRow): Grant => ({
     id: r.id,
     agentId: r.agent_id,
@@ -176,247 +242,338 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       `INSERT INTO security_grants (id, agent_id, tool_id, effect, scope, scope_key, rule_of_two, approval_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(agent_id, tool_id, scope, scope_key, rule_of_two) DO UPDATE SET effect = excluded.effect, approval_id = excluded.approval_id, created_at = excluded.created_at`,
-      [newId("grt"), g.agentId, g.toolId, g.effect, g.scope, g.scopeKey, g.ruleOfTwo ? 1 : 0, g.approvalId ?? null, new Date().toISOString()],
+      [newId("grt"), g.agentId, g.toolId, g.effect, g.scope, g.scopeKey, g.ruleOfTwo ? 1 : 0, g.approvalId ?? null, nowIso()],
     );
   };
 
-  interface AskRow { approval_id: string; fingerprint: string; agent_id: string; tool_id: string; scope_key: string; rule_of_two: number; consumed_at: string | null }
+  const closeAsk = (approvalId: string, why: "used" | "stale" | "stopped"): boolean =>
+    db.run("UPDATE security_gate_asks SET closed = ?, consumed_at = ? WHERE approval_id = ? AND closed IS NULL", [why, nowIso(), approvalId]).changes > 0;
 
-  /** Turns a decided gate approval into remembered grants (idempotent). */
-  const rememberDecision = (a: Approval): void => {
-    if (a.status !== "approved" && a.status !== "denied") return;
-    const ask = db.get<AskRow>("SELECT * FROM security_gate_asks WHERE approval_id = ?", [a.id]);
-    if (!ask) return;
-    const effect = a.status === "approved" ? "allow" : "deny";
-    const base = { agentId: ask.agent_id, toolId: ask.tool_id, effect, approvalId: a.id } as const;
-    if (a.scope === "always-for-agent") storeGrant({ ...base, scope: "always-for-agent", scopeKey: "*", ruleOfTwo: false });
-    if (a.scope === "task" || (a.scope === "always-for-agent" && ask.rule_of_two === 1)) {
-      storeGrant({ ...base, scope: "task", scopeKey: ask.scope_key, ruleOfTwo: ask.rule_of_two === 1 });
-    }
-  };
-
-  const approvalStatus = async (id: string): Promise<Approval | undefined> => {
-    const svc = approvals as ApprovalService & { get?: (id: string) => Approval | undefined };
-    if (typeof svc.get === "function") return svc.get(id);
-    const pending = approvals.pending().find((a) => a.id === id);
-    if (pending) return pending;
-    try {
-      return await approvals.waitFor(id);
-    } catch {
-      return undefined;
-    }
+  /**
+   * Turns a gate approval decided with scope task or always-for-agent into grants, exactly once: the ask is closed
+   * in the same step, so a grant the person revokes later is never brought back by the old approval.
+   * Returns false when there was nothing (left) to remember.
+   */
+  const rememberDecision = (a: Approval): boolean => {
+    if ((a.status !== "approved" && a.status !== "denied") || (a.scope ?? "once") === "once") return false;
+    return db.tx(() => {
+      const ask = db.get<AskRow>("SELECT * FROM security_gate_asks WHERE approval_id = ?", [a.id]);
+      if (!ask || ask.closed !== null) return false;
+      const effect = a.status === "approved" ? "allow" : "deny";
+      const base = { agentId: ask.agent_id, toolId: ask.tool_id, effect, approvalId: a.id } as const;
+      if (a.scope === "always-for-agent") storeGrant({ ...base, scope: "always-for-agent", scopeKey: "*", ruleOfTwo: false });
+      if (a.scope === "task" || (a.scope === "always-for-agent" && ask.rule_of_two === 1)) {
+        storeGrant({ ...base, scope: "task", scopeKey: ask.scope_key, ruleOfTwo: ask.rule_of_two === 1 });
+      }
+      return closeAsk(a.id, "used");
+    });
   };
 
   events.subscribe(
     (e) => {
       if (e.type !== "approval.resolved") return;
-      void approvalStatus(e.data.id).then((a) => a && rememberDecision(a)).catch(() => undefined);
+      safely("remembering a decision", () => {
+        const a = approvals.get(e.data.id);
+        if (a) rememberDecision(a);
+      });
     },
     (e) => e.type === "approval.resolved" && (e.data as Approval).payload?.source === "tool-gate",
   );
 
+  const alwaysDeniedTools = (agentId: string): Set<string> =>
+    new Set(db.all<{ tool_id: string }>("SELECT tool_id FROM security_grants WHERE agent_id = ? AND scope = 'always-for-agent' AND effect = 'deny'", [agentId]).map((r) => r.tool_id));
+
   // ── visibility ─────────────────────────────────────────────────────────────────────────
-  const alwaysDenied = (agentId: string, toolId: string, scopeKey = "\u0000"): boolean =>
-    findGrants(agentId, toolId, scopeKey).some((g) => g.effect === "deny");
+  const currentAgent = (agent: AgentDefinition): AgentDefinition => deps.agents?.get(agent.id) ?? agent;
 
-  const visibleTo = (agent: AgentDefinition, d: ToolDescriptor, logins: () => Login[]): boolean => {
-    if (!accessAllows(agent.access?.tools ?? [], d)) return false;
-    const p = policy();
-    if (globallyDenied(p, d)) return false;
-    if (decide(agent, d, p).decision === "never") return false;
-    if (alwaysDenied(agent.id, d.id)) return false;
-    if (d.requiresLogin && !pickLogin(logins(), d.requiresLogin, agent)) return false;
-    return true;
-  };
-
-  const visibleTools = (agent: AgentDefinition): ToolDescriptor[] => {
+  const visibleTools = (given: AgentDefinition): ToolDescriptor[] => {
+    const agent = currentAgent(given);
     if (agent.enabled === false) return [];
+    const p = policy();
+    const deniedAlways = alwaysDeniedTools(agent.id);
     let cached: Login[] | undefined;
     const logins = (): Login[] => (cached ??= deps.vault?.logins() ?? []);
-    return [...tools.values()].map((r) => r.descriptor).filter((d) => visibleTo(agent, d, logins));
+    return [...tools.values()]
+      .map((r) => r.descriptor)
+      .filter((d) =>
+        toolInAccess(agent, d) &&
+        !globallyDenied(p, d) &&
+        decide(agent, d, p).decision !== "never" &&
+        !deniedAlways.has(d.id) &&
+        (!d.requiresLogin || usableLogins(logins(), d.requiresLogin, agent).length > 0));
   };
 
-  // ── checks ─────────────────────────────────────────────────────────────────────────────
-  const findChange = (id: string): ChangeRecord | undefined => {
-    const ledger = deps.changes as (ChangeLedger & { get?: (id: string) => ChangeRecord | undefined }) | undefined;
-    if (!ledger) return undefined;
-    return typeof ledger.get === "function" ? ledger.get(id) : ledger.list().find((r) => r.id === id);
+  // ── recorded calls (ToolContext.lookupCall) ────────────────────────────────────────────
+  const recorded = (runId: string, id: string): CallRow | undefined =>
+    db.get<CallRow>("SELECT * FROM security_calls WHERE run_id = ? AND id = ?", [runId, id]);
+
+  const record = (call: ToolCall, taskId: string | undefined, result: ToolResult): void => {
+    db.run(
+      `INSERT INTO security_calls (run_id, id, task_id, agent_id, tool_id, at, ok, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, id) DO UPDATE SET task_id = excluded.task_id, agent_id = excluded.agent_id, tool_id = excluded.tool_id, at = excluded.at, ok = excluded.ok, gate = excluded.gate`,
+      [call.runId, result.callId, taskId ?? null, call.agentId, call.toolId, nowIso(), result.ok ? 1 : 0, result.gate],
+    );
   };
 
-  const checkChange = (call: ToolCall, agent: AgentDefinition): { outcome?: Outcome; record?: ChangeRecord } => {
-    const fail = (gate: Gate, error: string): { outcome: Outcome } => ({ outcome: { gate, ok: false, error } });
-    if (!deps.changes) return fail("missing-evidence", "this tool changes the outside world and needs a change proposal, but no change ledger is connected");
-    if (!call.changeProposalId) return fail("missing-evidence", "this tool changes the outside world: propose the change first (reason, evidence, expected effect, metric) and pass changeProposalId");
-    const record = findChange(call.changeProposalId);
-    if (!record) return fail("missing-evidence", `change proposal ${call.changeProposalId} not found`);
-    if (record.agentId !== agent.id && !(call.taskId && record.taskId === call.taskId)) {
-      return fail("missing-evidence", `change proposal ${record.id} belongs to another agent and task`);
-    }
-    if (record.status === "rejected") {
-      const coolingDown = record.cooldownUntil !== undefined && Date.parse(record.cooldownUntil) > Date.now();
-      return fail(coolingDown ? "cooldown" : "missing-evidence", `change proposal ${record.id} was rejected: ${record.rejectionReason ?? "no reason given"}`);
-    }
-    if (record.status !== "proposed" && record.status !== "applied") {
-      return fail("missing-evidence", `change proposal ${record.id} is ${record.status}; a new change needs a new proposal`);
-    }
-    return { record };
+  const lookupCall = (callId: string, runId: string, taskId: string | undefined): RecordedCall | undefined => {
+    const row = db.get<CallRow>(
+      "SELECT * FROM security_calls WHERE id = ? AND (run_id = ? OR (? IS NOT NULL AND task_id = ?)) ORDER BY at DESC LIMIT 1",
+      [callId, runId, taskId ?? null, taskId ?? null],
+    );
+    return row ? { id: row.id, toolId: row.tool_id, runId: row.run_id, ...(row.task_id ? { taskId: row.task_id } : {}), at: row.at, ok: row.ok === 1 } : undefined;
   };
 
-  const taintOf = (scopeId: string): Set<Capability> => taint.get(scopeId) ?? new Set();
-  const addTaint = (scopeId: string, caps: Capability[]): void => {
+  // ── Rule of Two memory (survives restarts) ─────────────────────────────────────────────
+  const taintOf = (scopeKey: string): Set<Capability> => {
+    const row = db.get<{ caps: string }>("SELECT caps FROM security_taint WHERE scope_key = ?", [scopeKey]);
+    return new Set(row ? (JSON.parse(row.caps) as Capability[]) : []);
+  };
+  const addTaint = (scopeKey: string, caps: readonly Capability[]): void => {
     const add = caps.filter((c) => TAINT.includes(c));
     if (add.length === 0) return;
-    const set = taint.get(scopeId) ?? new Set<Capability>();
+    const set = taintOf(scopeKey);
     for (const c of add) set.add(c);
-    taint.delete(scopeId);
-    taint.set(scopeId, set);
-    while (taint.size > MAX_TAINTED_SCOPES) taint.delete(taint.keys().next().value!);
+    db.run(
+      "INSERT INTO security_taint (scope_key, caps, updated_at) VALUES (?, ?, ?) ON CONFLICT(scope_key) DO UPDATE SET caps = excluded.caps, updated_at = excluded.updated_at",
+      [scopeKey, JSON.stringify([...set].sort()), nowIso()],
+    );
   };
 
   /** Data behind a login is treated as sensitive for the Rule of Two. */
   const effectiveCaps = (d: ToolDescriptor): Capability[] =>
     d.requiresLogin && !d.capabilities.includes("sensitive-data") ? [...d.capabilities, "sensitive-data"] : d.capabilities;
 
+  // ── change proposals ───────────────────────────────────────────────────────────────────
+  const checkChange = (proposalId: string | undefined, agent: AgentDefinition, taskId: string | undefined): { outcome: Outcome } | { record: ChangeRecord } => {
+    const fail = (gate: Gate, error: string): { outcome: Outcome } => ({ outcome: { gate, ok: false, error } });
+    if (!deps.changes) return fail("missing-evidence", "this tool changes the outside world and needs a change proposal, but no change ledger is connected");
+    if (!proposalId) return fail("missing-evidence", "this tool changes the outside world: propose the change first (reason, evidence, expected effect, metric) and pass changeProposalId");
+    let auth: ReturnType<ChangeLedger["authorize"]>;
+    try {
+      auth = deps.changes.authorize(proposalId, { agentId: agent.id, ...(taskId ? { taskId } : {}) });
+    } catch (err) {
+      return fail("missing-evidence", `change proposal ${proposalId} cannot be checked: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (auth.ok) return { record: auth.record };
+    let rec: ChangeRecord | undefined;
+    try {
+      rec = deps.changes.get(proposalId);
+    } catch {
+      rec = undefined;
+    }
+    const cooling = rec?.rejectionCode === "cooldown" ||
+      (rec?.status === "rejected" && rec.cooldownUntil !== undefined && rec.cooldownUntil > nowIso()) ||
+      /cooldown/i.test(auth.reason);
+    return fail(cooling ? "cooldown" : "missing-evidence", `change proposal ${proposalId} does not allow this call: ${auth.reason}`);
+  };
+
   // ── approvals ──────────────────────────────────────────────────────────────────────────
-  const askForApproval = async (
-    call: ToolCall,
-    agent: AgentDefinition,
-    d: ToolDescriptor,
-    state: CallState,
-    ruleOfTwo: boolean,
-    record: ChangeRecord | undefined,
-    signal: AbortSignal,
-    retry = false,
-  ): Promise<Outcome | undefined> => {
-    const scopeKey = scopeKeyOf(call);
+  const stale = (a: Approval): boolean => a.decidedAt !== undefined && now().getTime() - Date.parse(a.decidedAt) > DECISION_REUSE_MS;
+
+  const pending = (): Outcome => ({ gate: "pending-approval", ok: false, error: "waiting for the person's approval" });
+
+  /**
+   * Runs the call on an approved approval. A "once" approval runs exactly one call; a task or always-for-agent
+   * approval runs through the grants it leaves, so it only counts here while it has not been turned into grants yet
+   * (a grant the person revoked since then stays revoked).
+   */
+  const useApproved = (a: Approval, state: CallState): Outcome | undefined => {
+    const scope = a.scope ?? "once";
+    if (scope === "once" ? !closeAsk(a.id, "used") : !rememberDecision(a)) return denied("this approval was already used; call again to ask the person");
+    state.reasons.push(`approved:${scope}`);
+    return undefined;
+  };
+
+  interface ApprovalInput {
+    call: ToolCall;
+    agent: AgentDefinition;
+    d: ToolDescriptor;
+    input: Record<string, unknown>;
+    proposalId: string | undefined;
+    scopeKey: string;
+    ruleOfTwo: boolean;
+    record: ChangeRecord | undefined;
+    signal: AbortSignal;
+  }
+
+  /** undefined = go ahead; otherwise the outcome to return (pending-approval or a denial). */
+  const resolveApproval = (q: ApprovalInput, state: CallState): Outcome | undefined => {
+    const { call, agent, d, ruleOfTwo, scopeKey } = q;
     const grants = findGrants(agent.id, d.id, scopeKey).filter((g) => g.effect === "allow");
     const granted = ruleOfTwo
       ? grants.find((g) => g.scope === "task" && g.ruleOfTwo)
       : grants.find((g) => g.scope === "always-for-agent" || g.scope === "task");
+    const fingerprint = sha256(canonicalJson({ agentId: agent.id, toolId: d.id, input: q.input, changeProposalId: q.proposalId }));
     if (granted) {
       state.reasons.push(`grant:${granted.scope}`);
-      state.approvalId = granted.approvalId;
+      if (granted.approvalId) state.approvalId = granted.approvalId;
+      if (call.approvalId) db.run("UPDATE security_gate_asks SET closed = 'used', consumed_at = ? WHERE approval_id = ? AND fingerprint = ? AND closed IS NULL", [nowIso(), call.approvalId, fingerprint]);
       return undefined;
     }
 
-    const fingerprint = sha256(canonicalJson({ agentId: agent.id, toolId: d.id, input: call.input, scope: scopeKey, changeProposalId: call.changeProposalId }));
-    let approvalId: string | undefined;
-    const retire = (id: string): void => {
-      db.run("UPDATE security_gate_asks SET consumed_at = ? WHERE approval_id = ? AND consumed_at IS NULL", [new Date().toISOString(), id]);
-    };
-    for (const ask of db.all<AskRow>("SELECT * FROM security_gate_asks WHERE fingerprint = ? AND consumed_at IS NULL ORDER BY created_at DESC", [fingerprint])) {
-      const a = await approvalStatus(ask.approval_id);
-      if (!a || a.status === "expired" || (a.decidedAt && Date.now() - Date.parse(a.decidedAt) > DECISION_REUSE_MS)) {
-        retire(ask.approval_id);
+    if (call.approvalId) {
+      state.approvalId = call.approvalId;
+      const ask = db.get<AskRow>("SELECT * FROM security_gate_asks WHERE approval_id = ?", [call.approvalId]);
+      if (!ask || ask.agent_id !== agent.id || ask.tool_id !== d.id || ask.fingerprint !== fingerprint) {
+        return denied(`approval ${call.approvalId} does not belong to this agent, tool and input`);
+      }
+      if (ruleOfTwo && ask.rule_of_two !== 1) {
+        return denied("this call now combines untrusted input, sensitive data and an external effect (Rule of Two); the approval did not cover that, call again to ask the person");
+      }
+      if (ask.closed === "stopped") return denied("the kill switch withdrew this approval request; call again to ask the person");
+      const a = approvals.get(call.approvalId);
+      if (!a) return denied(`approval ${call.approvalId} not found`);
+      if (a.status === "pending") return pending();
+      if (a.status === "expired") return denied("the approval request expired without an answer");
+      if (a.status === "denied") {
+        rememberDecision(a);
+        return denied("the person denied this call");
+      }
+      if (stale(a)) return denied("this approval is too old to use; call again to ask the person");
+      return useApproved(a, state);
+    }
+
+    const open = db.all<AskRow>(
+      "SELECT * FROM security_gate_asks WHERE fingerprint = ? AND closed IS NULL AND rule_of_two >= ? ORDER BY created_at DESC",
+      [fingerprint, ruleOfTwo ? 1 : 0],
+    );
+    for (const ask of open) {
+      const a = approvals.get(ask.approval_id);
+      if (!a || a.status === "expired" || stale(a)) {
+        closeAsk(ask.approval_id, "stale");
         continue;
       }
+      state.approvalId = a.id;
       if (a.status === "denied") {
-        state.approvalId = a.id;
-        return { gate: "denied", ok: false, error: "the person denied this exact call; change the approach or ask them" };
+        rememberDecision(a);
+        return denied("the person denied this exact call; change the approach or ask them");
       }
-      approvalId = a.id;
-      break;
+      if (a.status === "pending") return pending();
+      return useApproved(a, state);
     }
 
-    if (!approvalId) {
-      if (signal.aborted) throw abortKind(signal);
-      const lang = agent.language;
-      const whyKeys = [
-        ...(state.reasons.some((r) => r.startsWith("autonomy-1")) ? ["why.autonomy"] : []),
-        ...(state.reasons.some((r) => r.includes("policy")) ? ["why.policy"] : []),
-        ...(ruleOfTwo ? ["why.ruleOfTwo"] : []),
-      ];
-      const why = [
-        ...whyKeys.map((k) => t(lang, k)),
-        ...(record ? [t(lang, "why.change", { problem: record.problem, effect: record.expectedEffect })] : []),
-      ].join(" ");
-      const a = approvals.request({
-        agentId: agent.id,
-        ...(call.runId ? { runId: call.runId } : {}),
-        ...(call.taskId ? { taskId: call.taskId } : {}),
-        kind: "tool-call",
-        title: t(lang, "approval.title", { agent: agent.name, tool: d.name }),
-        explanation: t(lang, "approval.explanation", {
-          agent: agent.name,
-          tool: d.name,
-          actions: actionsOf(d).map((x) => t(lang, `action.${x}`)).join(", "),
-          why,
-        }),
-        payload: {
-          source: "tool-gate",
-          toolId: d.id,
-          callId: call.id,
-          input: call.input,
-          actions: actionsOf(d),
-          capabilities: effectiveCaps(d),
-          reasons: state.reasons,
-          ruleOfTwo,
-          ...(call.changeProposalId ? { changeProposalId: call.changeProposalId } : {}),
-          fingerprint,
-        },
-      });
-      db.run(
-        "INSERT INTO security_gate_asks (approval_id, fingerprint, agent_id, tool_id, scope_key, rule_of_two, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [a.id, fingerprint, agent.id, d.id, scopeKey, ruleOfTwo ? 1 : 0, new Date().toISOString()],
-      );
-      approvalId = a.id;
-    }
-    state.approvalId = approvalId;
-
-    let decided: Approval | undefined = await approvalStatus(approvalId);
-    if (decided?.status === "pending") {
-      if (deps.approvalWait === "return") {
-        return { gate: "pending-approval", ok: false, output: { approvalId }, error: "waiting for the person's approval" };
-      }
-      try {
-        decided = await approvals.waitFor(approvalId, signal);
-      } catch {
-        throw abortKind(signal);
-      }
-    }
-    if (!decided) return { gate: "denied", ok: false, error: "approval not found" };
-    rememberDecision(decided);
-    if (decided.status === "approved") {
-      const consumed = db.run("UPDATE security_gate_asks SET consumed_at = ? WHERE approval_id = ? AND consumed_at IS NULL", [new Date().toISOString(), approvalId]).changes > 0;
-      if (!consumed && (decided.scope ?? "once") === "once") {
-        if (retry) return { gate: "denied", ok: false, error: "approval was already used by another call" };
-        return askForApproval(call, agent, d, state, ruleOfTwo, record, signal, true);
-      }
-      state.reasons.push(`approved:${decided.scope ?? "once"}`);
-      return undefined;
-    }
-    if (decided.status === "expired") return { gate: "denied", ok: false, error: "the approval request expired without an answer" };
-    return { gate: "denied", ok: false, error: "the person denied this call" };
+    if (q.signal.aborted) throw abortKind(q.signal);
+    const lang = agent.language;
+    const whyKeys = [
+      ...(state.reasons.some((r) => r.startsWith("autonomy-1")) ? ["why.autonomy"] : []),
+      ...(state.reasons.some((r) => r.includes("policy")) ? ["why.policy"] : []),
+      ...(ruleOfTwo ? ["why.ruleOfTwo"] : []),
+    ];
+    const why = [
+      ...whyKeys.map((k) => t(lang, k)),
+      ...(q.record ? [t(lang, "why.change", { problem: q.record.problem, effect: q.record.expectedEffect })] : []),
+    ].join(" ");
+    const a = approvals.request({
+      agentId: agent.id,
+      runId: call.runId,
+      ...(call.taskId ? { taskId: call.taskId } : {}),
+      kind: "tool-call",
+      title: t(lang, "approval.title", { agent: agent.name, tool: d.name }),
+      explanation: t(lang, "approval.explanation", {
+        agent: agent.name,
+        tool: d.name,
+        actions: actionsOf(d).map((x) => t(lang, `action.${x}`)).join(", "),
+        why,
+      }),
+      payload: {
+        source: "tool-gate",
+        toolId: d.id,
+        callId: call.id,
+        input: q.input,
+        inputSha256: sha256(canonicalJson(q.input)),
+        actions: actionsOf(d),
+        capabilities: effectiveCaps(d),
+        reasons: state.reasons,
+        ruleOfTwo,
+        ...(q.proposalId ? { changeProposalId: q.proposalId } : {}),
+        fingerprint,
+      },
+    });
+    db.run(
+      "INSERT INTO security_gate_asks (approval_id, fingerprint, agent_id, tool_id, scope_key, rule_of_two, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [a.id, fingerprint, agent.id, d.id, scopeKey, ruleOfTwo ? 1 : 0, nowIso()],
+    );
+    state.approvalId = a.id;
+    return pending();
   };
 
-  let currentStop: AbortController = new AbortController();
-  const abortKind = (signal: AbortSignal): GateAbort => {
-    const reason: unknown = signal.reason;
-    return reason instanceof GateAbort ? reason : new GateAbort("aborted");
+  // ── login slots: Login.concurrency and one writer per login ────────────────────────────
+  const limitOf = (l: Login): number => (l.concurrency === "parallel" ? Number.POSITIVE_INFINITY : l.concurrency === "exclusive" ? 1 : l.concurrency.max);
+  const slotOf = (id: string): LoginSlot => {
+    let s = slots.get(id);
+    if (!s) slots.set(id, (s = { active: 0, writers: 0, queue: [] }));
+    return s;
+  };
+  const fits = (s: LoginSlot, limit: number, writer: boolean): boolean => s.active < limit && (!writer || s.writers === 0);
+
+  const take = (loginId: string, s: LoginSlot, writer: boolean): (() => void) => {
+    s.active++;
+    if (writer) s.writers++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      s.active--;
+      if (writer) s.writers--;
+      drain(loginId, s);
+    };
+  };
+
+  /** First come, first served: a waiting writer is not overtaken by later readers. */
+  const drain = (loginId: string, s: LoginSlot): void => {
+    while (s.queue.length > 0 && fits(s, s.queue[0]!.limit, s.queue[0]!.writer)) s.queue.shift()!.grant();
+    if (s.active === 0 && s.queue.length === 0) slots.delete(loginId);
+  };
+
+  const acquireLogin = (
+    candidates: readonly Login[],
+    writer: boolean,
+    signal: AbortSignal,
+    waitMs: number,
+  ): Promise<{ login: Login; release: () => void } | { busy: Login }> => {
+    for (const l of candidates) {
+      const s = slotOf(l.id);
+      if (s.queue.length === 0 && fits(s, limitOf(l), writer)) return Promise.resolve({ login: l, release: take(l.id, s, writer) });
+      if (s.active === 0 && s.queue.length === 0) slots.delete(l.id);
+    }
+    const login = candidates[0]!;
+    const s = slotOf(login.id);
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(abortKind(signal));
+      const leave = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        const i = s.queue.indexOf(entry);
+        if (i >= 0) s.queue.splice(i, 1);
+      };
+      const entry = {
+        limit: limitOf(login),
+        writer,
+        grant: () => {
+          leave();
+          resolve({ login, release: take(login.id, s, writer) });
+        },
+      };
+      const onAbort = (): void => {
+        leave();
+        drain(login.id, s);
+        reject(abortKind(signal));
+      };
+      const timer = setTimeout(() => {
+        leave();
+        drain(login.id, s);
+        resolve({ busy: login });
+      }, waitMs);
+      signal.addEventListener("abort", onAbort, { once: true });
+      s.queue.push(entry);
+    });
   };
 
   // ── execution ──────────────────────────────────────────────────────────────────────────
-  const execute = async (
-    reg: Registered,
-    call: ToolCall,
-    ctx: Omit<ToolContext, "credentials">,
-    credentials: Record<string, string> | undefined,
-    signal: AbortSignal,
-  ): Promise<{ output: unknown; costUsd: number }> => {
-    let costUsd = 0;
-    const handlerCtx: GateToolContext = {
-      agent: ctx.agent,
-      runId: ctx.runId,
-      ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
-      signal,
-      ...(credentials ? { credentials: Object.freeze({ ...credentials }) } : {}),
-      reportCost(usd: number) {
-        if (typeof usd === "number" && Number.isFinite(usd) && usd > 0) costUsd += usd;
-      },
-    };
-    const work = Promise.resolve().then(() => reg.handler(call.input, handlerCtx));
+  const execute = async (reg: Registered, input: Record<string, unknown>, handlerCtx: ToolContext, signal: AbortSignal): Promise<unknown> => {
+    const work = Promise.resolve().then(() => reg.handler(input, handlerCtx));
     work.catch(() => undefined);
-    const output = await new Promise<unknown>((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       if (signal.aborted) return reject(abortKind(signal));
       const onAbort = (): void => reject(abortKind(signal));
       signal.addEventListener("abort", onAbort, { once: true });
@@ -425,98 +582,133 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
         (e: unknown) => { signal.removeEventListener("abort", onAbort); reject(e); },
       );
     });
-    return { output, costUsd };
   };
 
-  const evaluate = async (
-    call: ToolCall,
-    ctx: Omit<ToolContext, "credentials">,
-    state: CallState,
-    ctl: AbortController,
-  ): Promise<Outcome> => {
-    const agent = ctx.agent;
-    if (holding) return { gate: "denied", ok: false, error: "all agents are stopped (kill switch); the user has to resume" };
-    if (call.agentId !== agent.id || call.runId !== ctx.runId) return { gate: "denied", ok: false, error: "tool call does not belong to this agent run" };
-    if (agent.enabled === false) return { gate: "denied", ok: false, error: "agent is disabled" };
+  const inputSchemaOf = (reg: Registered): CompiledInputSchema => (reg.schema ??= compileInputSchema(reg.descriptor.inputSchema));
+
+  const evaluate = async (call: ToolCall, ctx: ToolCallContext, state: CallState, ctl: AbortController): Promise<Outcome> => {
+    if (halted()) return denied(KILL_SWITCH_ERROR);
+    if (call.agentId !== ctx.agent.id || call.runId !== ctx.runId) return denied("tool call does not belong to this agent run");
+    if (call.taskId && ctx.taskId && call.taskId !== ctx.taskId) return denied("tool call does not belong to this task");
+    const taskId = call.taskId ?? ctx.taskId;
+    const agent = deps.agents ? deps.agents.get(ctx.agent.id) : ctx.agent;
+    if (!agent) return denied(`unknown agent ${ctx.agent.id}`);
+    if (agent.enabled === false) return denied("agent is disabled");
     const reg = tools.get(call.toolId);
-    if (!reg) return { gate: "denied", ok: false, error: `unknown tool ${call.toolId}` };
+    if (!reg) return denied(`unknown tool ${call.toolId}`);
     const d = reg.descriptor;
-    if (!accessAllows(agent.access?.tools ?? [], d)) return { gate: "denied", ok: false, error: `agent has no access to ${d.id}` };
+    if (!toolInAccess(agent, d)) return denied(`agent has no access to ${d.id}`);
     const p = policy();
-    if (globallyDenied(p, d)) return { gate: "denied", ok: false, error: `${d.id} is on the never list` };
-    if (findGrants(agent.id, d.id, scopeKeyOf(call)).some((g) => g.effect === "deny")) {
+    if (globallyDenied(p, d)) return denied(`${d.id} is on the never list`);
+    const scopeKey = taskId ?? call.runId;
+    if (findGrants(agent.id, d.id, scopeKey).some((g) => g.effect === "deny")) {
       state.reasons.push("remembered-deny");
-      return { gate: "denied", ok: false, error: "the person denied this tool for this agent" };
+      return denied("the person denied this tool for this agent");
     }
     const verdict = decide(agent, d, p);
     state.reasons.push(...verdict.reasons);
-    if (verdict.decision === "never") return { gate: "denied", ok: false, error: `policy forbids this action (${actionsOf(d).join(", ")})` };
+    if (verdict.decision === "never") return denied(`policy forbids this action (${actionsOf(d).join(", ")})`);
 
-    let login: Login | undefined;
+    const fromInput = d.requiresChangeProposal ? call.input[CHANGE_PROPOSAL_FIELD] : undefined;
+    const proposalId = call.changeProposalId ?? (typeof fromInput === "string" ? fromInput : undefined);
+    const input = d.requiresChangeProposal && CHANGE_PROPOSAL_FIELD in call.input
+      ? Object.fromEntries(Object.entries(call.input).filter(([k]) => k !== CHANGE_PROPOSAL_FIELD))
+      : call.input;
+
+    const schema = inputSchemaOf(reg);
+    if (schema.check) {
+      const res = schema.check(input);
+      if (!res.ok) return denied(`invalid input for ${d.id}: ${res.error}`);
+    } else if (schema.unsupported) {
+      state.reasons.push("input-schema-unchecked");
+    }
+
+    let candidates: Login[] = [];
     if (d.requiresLogin) {
-      login = deps.vault ? pickLogin(deps.vault.logins(), d.requiresLogin, agent) : undefined;
-      if (!login) return { gate: "denied", ok: false, error: `no usable login for ${d.requiresLogin}; the person has to (re)connect it` };
+      candidates = deps.vault ? usableLogins(deps.vault.logins(), d.requiresLogin, agent) : [];
+      if (candidates.length === 0) return denied(`no usable login for ${d.requiresLogin}; the person has to (re)connect it`);
+    }
+
+    let changeRecord: ChangeRecord | undefined;
+    if (d.requiresChangeProposal) {
+      const res = checkChange(proposalId, agent, taskId);
+      if ("outcome" in res) return res.outcome;
+      changeRecord = res.record;
+    }
+
+    if (deps.budget && !deps.budget.allow(agent.id, d.costEstimateUsd)) return { gate: "over-budget", ok: false, error: "budget limit reached; work pauses until the budget allows it" };
+
+    const caps = effectiveCaps(d);
+    const ruleOfTwo = ruleOfTwoViolated(caps, taintOf(scopeKey));
+    if (ruleOfTwo) state.reasons.push("rule-of-two");
+    if (verdict.decision === "ask" || ruleOfTwo) {
+      const blocked = resolveApproval({ call, agent, d, input, proposalId, scopeKey, ruleOfTwo, record: changeRecord, signal: ctl.signal }, state);
+      if (blocked) return blocked;
+    }
+
+    let release: (() => void) | undefined;
+    let login: Login | undefined;
+    if (candidates.length > 0) {
+      const slot = await acquireLogin(candidates, writesThroughLogin(d), ctl.signal, timeoutFor(d));
+      if ("busy" in slot) return denied(`login ${slot.busy.label} is busy (its concurrency limit is reached); try again later`);
+      ({ login, release } = slot);
       state.loginId = login.id;
     }
 
-    let record: ChangeRecord | undefined;
-    if (d.requiresChangeProposal) {
-      const res = checkChange(call, agent);
-      if (res.outcome) return res.outcome;
-      record = res.record;
-    }
-
-    if (deps.budget && !deps.budget.allow(agent.id)) return { gate: "over-budget", ok: false, error: "budget limit reached; work pauses until the budget allows it" };
-
-    const scopeId = scopeKeyOf(call);
-    const caps = effectiveCaps(d);
-    const ruleOfTwo = ruleOfTwoViolated(caps, taintOf(scopeId));
-    if (ruleOfTwo) state.reasons.push("rule-of-two");
-    if (verdict.decision === "ask" || ruleOfTwo) {
-      const blocked = await askForApproval(call, agent, d, state, ruleOfTwo, record, ctl.signal);
-      if (blocked) return blocked;
-      if (holding) return { gate: "denied", ok: false, error: "all agents are stopped (kill switch); the user has to resume" };
-    }
-
     let credentials: Record<string, string> | undefined;
-    if (login) {
-      credentials = await deps.vault!.getSecret(login.id);
-      if (!credentials) return { gate: "denied", ok: false, error: `login ${login.label} has no stored secret; the person has to connect it` };
-    }
-
-    const timer = setTimeout(() => ctl.abort(new GateAbort("timeout")), timeoutFor(d));
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      addTaint(scopeId, caps);
-      const { output, costUsd } = await execute(reg, call, ctx, credentials, ctl.signal);
-      if (costUsd > 0) deps.budget?.record(agent.id, { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd }, call.runId);
-      if (record?.status === "proposed") {
-        try {
-          deps.changes!.markApplied(record.id);
-        } catch (err) {
-          state.reasons.push(`mark-applied-failed:${(err as Error).message}`);
-        }
+      if (login) {
+        credentials = await deps.vault!.getSecret(login.id);
+        if (!credentials) return denied(`login ${login.label} has no stored secret; the person has to connect it`);
       }
-      return { gate: "allowed", ok: true, output: redactValues(output, Object.values(credentials ?? {})), costUsd };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const gate: Gate = err instanceof GateAbort && err.kind !== "timeout" ? "denied" : "allowed";
-      return { gate, ok: false, error: redactValues(message, Object.values(credentials ?? {})) };
+      const secrets = Object.values(credentials ?? {});
+      const handlerCtx: ToolContext = {
+        agent,
+        runId: call.runId,
+        ...(taskId ? { taskId } : {}),
+        signal: ctl.signal,
+        ...(credentials ? { credentials: Object.freeze({ ...credentials }) } : {}),
+        ...(state.approvalId ? { approvalId: state.approvalId } : {}),
+        reportCost(usd: number) {
+          if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0) return;
+          state.costUsd += usd;
+          safely("budget record", () => deps.budget?.record(agent.id, { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: usd }, call.runId));
+        },
+        lookupCall: (callId: string) => lookupCall(callId, call.runId, taskId),
+      };
+      timer = setTimeout(() => ctl.abort(new GateAbort("timeout")), timeoutFor(d));
+      addTaint(scopeKey, caps);
+      try {
+        const output = await execute(reg, input, handlerCtx, ctl.signal);
+        if (changeRecord?.status === "proposed") {
+          try {
+            deps.changes!.markApplied(changeRecord.id);
+          } catch (err) {
+            state.reasons.push(`mark-applied-failed:${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        return { gate: "allowed", ok: true, output: redactValues(output, secrets) };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const gate: Gate = err instanceof GateAbort && err.kind !== "timeout" ? "denied" : "allowed";
+        return { gate, ok: false, error: redactValues(message, secrets) };
+      }
     } finally {
       clearTimeout(timer);
+      release?.();
     }
   };
 
-  const publish = (fn: () => void): void => {
-    try {
-      fn();
-    } catch (err) {
-      console.error("[security] event publish failed", err);
-    }
-  };
+  const publish = (fn: () => void): void => safely("event publish", fn);
+  const auditSafely = (by: string, action: string, subject: string | undefined, data: Record<string, unknown>): void =>
+    safely("audit append", () => audit.append(by, action, subject, data));
 
   return {
     register(tool, handler) {
-      const descriptor = ToolDescriptor.parse(tool);
+      let descriptor = ToolDescriptor.parse(tool);
+      const platform = platformTool(descriptor);
+      if (platform && descriptor.action !== platform.action) descriptor = { ...descriptor, action: platform.action };
       tools.set(descriptor.id, { descriptor, handler });
     },
 
@@ -525,44 +717,61 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     },
 
     toolsFor(agent) {
-      return visibleTools(agent).filter((d) => !d.deferred);
+      return visibleTools(agent);
+    },
+
+    search(agent, query, limit = 10) {
+      const deferred = visibleTools(agent).filter((d) => d.deferred);
+      const words = query.toLowerCase().split(/[^\p{L}\p{N}_:-]+/u).filter((w) => w.length > 1);
+      if (words.length === 0) return deferred.sort((a, b) => a.id.localeCompare(b.id)).slice(0, limit);
+      return deferred
+        .map((d) => {
+          const key = `${d.id} ${d.name}`.toLowerCase();
+          const text = d.description.toLowerCase();
+          return { d, score: words.reduce((s, w) => s + (key.includes(w) ? 2 : 0) + (text.includes(w) ? 1 : 0), 0) };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.d.id.localeCompare(b.d.id))
+        .slice(0, Math.max(0, limit))
+        .map((x) => x.d);
     },
 
     async call(rawCall, ctx) {
-      const started = Date.now();
+      const started = performance.now();
       const parsed = ToolCall.safeParse(rawCall);
       const callId = typeof rawCall?.id === "string" && rawCall.id.length >= 3 ? rawCall.id : newId("tcl");
-      const state: CallState = { reasons: [] };
+      const state: CallState = { reasons: [], costUsd: 0 };
       const ctl = new AbortController();
-      const links: (() => void)[] = [];
+      const unlink: (() => void)[] = [];
       const link = (s: AbortSignal | undefined, reason: () => unknown): void => {
         if (!s) return;
         if (s.aborted) return ctl.abort(reason());
         const fn = (): void => ctl.abort(reason());
         s.addEventListener("abort", fn, { once: true });
-        links.push(() => s.removeEventListener("abort", fn));
+        unlink.push(() => s.removeEventListener("abort", fn));
       };
       link(currentStop.signal, () => new GateAbort("stopped"));
       link(ctx.signal, () => new GateAbort("aborted"));
 
       let outcome: Outcome;
       if (!parsed.success) {
-        outcome = { gate: "denied", ok: false, error: "invalid tool call" };
+        outcome = denied("invalid tool call");
       } else {
         const call = parsed.data;
-        publish(() => events.publish({ type: "run.tool.call", agentId: call.agentId, runId: call.runId, ...(call.taskId ? { taskId: call.taskId } : {}), data: call }));
-        running.set(callId, ctl);
+        const resubmit = recorded(call.runId, callId)?.gate === "pending-approval";
+        if (!resubmit) publish(() => events.publish({ type: "run.tool.call", agentId: call.agentId, runId: call.runId, ...(call.taskId ? { taskId: call.taskId } : {}), data: call }));
+        running.add(ctl);
         try {
           outcome = await evaluate(call, ctx, state, ctl);
         } catch (err) {
           outcome = err instanceof GateAbort
             ? { gate: err.kind === "timeout" ? "allowed" : "denied", ok: false, error: err.message }
-            : { gate: "denied", ok: false, error: `gate error: ${err instanceof Error ? err.message : String(err)}` };
+            : denied(`gate error: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
-          running.delete(callId);
-          for (const off of links) off();
+          running.delete(ctl);
         }
       }
+      for (const off of unlink) off();
 
       const result: ToolResult = {
         callId,
@@ -570,79 +779,60 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
         ...(outcome.output !== undefined ? { output: outcome.output } : {}),
         ...(outcome.error !== undefined ? { error: outcome.error } : {}),
         gate: outcome.gate,
-        durationMs: Math.max(0, Date.now() - started),
-        costUsd: outcome.costUsd ?? 0,
+        ...(state.approvalId ? { approvalId: state.approvalId } : {}),
+        durationMs: Math.max(0, Math.round(performance.now() - started)),
+        costUsd: state.costUsd,
       };
       const agentId = parsed.success ? parsed.data.agentId : ctx.agent.id;
       const runId = parsed.success ? parsed.data.runId : ctx.runId;
-      const taskId = parsed.success ? parsed.data.taskId : ctx.taskId;
+      const taskId = parsed.success ? (parsed.data.taskId ?? ctx.taskId) : ctx.taskId;
+      if (parsed.success) safely("call record", () => record(parsed.data, taskId, result));
       publish(() => events.publish({ type: "run.tool.result", agentId, runId, ...(taskId ? { taskId } : {}), data: result }));
-      try {
-        audit.append(`agent:${agentId}`, "tool.call", parsed.success ? parsed.data.toolId : String(rawCall?.toolId ?? "?"), {
-          callId,
-          runId,
-          taskId,
-          gate: result.gate,
-          ok: result.ok,
-          durationMs: result.durationMs,
-          costUsd: result.costUsd,
-          reasons: state.reasons,
-          approvalId: state.approvalId,
-          loginId: state.loginId,
-          changeProposalId: parsed.success ? parsed.data.changeProposalId : undefined,
-          inputSha256: parsed.success ? sha256(canonicalJson(parsed.data.input)) : undefined,
-          error: result.error?.slice(0, 500),
-        });
-      } catch (err) {
-        console.error("[security] audit append failed", err);
-      }
+      auditSafely(actor.agent(agentId), "tool.call", parsed.success ? parsed.data.toolId : String(rawCall?.toolId ?? "?"), {
+        callId,
+        runId,
+        taskId,
+        gate: result.gate,
+        ok: result.ok,
+        durationMs: result.durationMs,
+        costUsd: result.costUsd,
+        reasons: state.reasons,
+        approvalId: state.approvalId,
+        loginId: state.loginId,
+        changeProposalId: parsed.success ? parsed.data.changeProposalId : undefined,
+        inputSha256: parsed.success ? sha256(canonicalJson(parsed.data.input)) : undefined,
+        error: result.error?.slice(0, 500),
+      });
       return result;
     },
 
     stopAll(opts = {}) {
-      const hold = opts.hold ?? true;
-      if (hold) holding = true;
+      setHalted(true);
       const aborted = running.size;
       const stop = currentStop;
       currentStop = new AbortController();
       stop.abort(new GateAbort("stopped"));
-      try {
-        audit.append("user", "gate.stop-all", undefined, { aborted, hold, reason: opts.reason });
-      } catch (err) {
-        console.error("[security] audit append failed", err);
+      let expiredApprovals = 0;
+      for (const ask of db.all<{ approval_id: string }>("SELECT approval_id FROM security_gate_asks WHERE closed IS NULL")) {
+        safely("withdrawing an approval", () => {
+          const a = approvals.get(ask.approval_id);
+          if (a?.status === "pending" && approvals.expire(a.id)?.status === "expired") expiredApprovals++;
+        });
+        closeAsk(ask.approval_id, "stopped");
       }
-      publish(() => events.publish({ type: "system", data: { level: "warn", message: `kill switch: ${aborted} running tool call(s) stopped${hold ? ", new calls held" : ""}` } }));
-      return { aborted };
+      auditSafely(opts.by ?? actor.user, "gate.stop-all", undefined, { aborted, expiredApprovals, reason: opts.reason });
+      publish(() => events.publish({ type: "system", data: { level: "warn", message: `kill switch: ${aborted} running tool call(s) stopped, ${expiredApprovals} approval request(s) withdrawn, new calls held` } }));
+      return { aborted, expiredApprovals };
     },
 
-    resumeAll() {
-      if (!holding) return;
-      holding = false;
-      try {
-        audit.append("user", "gate.resume-all", undefined, {});
-      } catch (err) {
-        console.error("[security] audit append failed", err);
-      }
+    resumeAll(opts = {}) {
+      if (!halted()) return;
+      setHalted(false);
+      auditSafely(opts.by ?? actor.user, "gate.resume-all", undefined, {});
       publish(() => events.publish({ type: "system", data: { level: "info", message: "kill switch released: tool calls allowed again" } }));
     },
 
-    halted() {
-      return holding;
-    },
-
-    search(agent, query, limit = 10) {
-      const words = query.toLowerCase().split(/[^\p{L}\p{N}_:-]+/u).filter((w) => w.length > 1);
-      if (words.length === 0) return [];
-      return visibleTools(agent)
-        .map((d) => {
-          const hay = `${d.id} ${d.name} ${d.description}`.toLowerCase();
-          return { d, score: words.reduce((s, w) => s + (hay.includes(w) ? 1 : 0), 0) };
-        })
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score || a.d.id.localeCompare(b.d.id))
-        .slice(0, limit)
-        .map((x) => x.d);
-    },
+    halted,
 
     descriptor(toolId) {
       return tools.get(toolId)?.descriptor;
@@ -655,20 +845,29 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       return rows.map(toGrant);
     },
 
-    revokeGrant(id) {
+    revokeGrant(id, by = actor.user) {
       const removed = db.run("DELETE FROM security_grants WHERE id = ?", [id]).changes > 0;
-      if (removed) {
-        try {
-          audit.append("user", "grant.revoked", id, {});
-        } catch (err) {
-          console.error("[security] audit append failed", err);
-        }
-      }
+      if (removed) auditSafely(by, "grant.revoked", id, {});
       return removed;
     },
 
     endRun(scopeId) {
-      taint.delete(scopeId);
+      db.run("DELETE FROM security_taint WHERE scope_key = ?", [scopeId]);
+    },
+
+    prune(cutoffs) {
+      let n = 0;
+      if (cutoffs.asks) {
+        n += db.run("DELETE FROM security_gate_asks WHERE created_at < ? AND closed IS NOT NULL", [cutoffs.asks]).changes;
+        for (const { approval_id } of db.all<{ approval_id: string }>("SELECT approval_id FROM security_gate_asks WHERE created_at < ? AND closed IS NULL", [cutoffs.asks])) {
+          if (approvals.get(approval_id)?.status === "pending") continue;
+          n += db.run("DELETE FROM security_gate_asks WHERE approval_id = ?", [approval_id]).changes;
+        }
+      }
+      if (cutoffs.taskGrants) n += db.run("DELETE FROM security_grants WHERE scope = 'task' AND created_at < ?", [cutoffs.taskGrants]).changes;
+      if (cutoffs.calls) n += db.run("DELETE FROM security_calls WHERE at < ?", [cutoffs.calls]).changes;
+      if (cutoffs.taint) n += db.run("DELETE FROM security_taint WHERE updated_at < ?", [cutoffs.taint]).changes;
+      return n;
     },
   };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ServiceError, errorStatus, waitKey } from "@teambot/contracts";
 import { Db } from "@teambot/store";
 import { createApprovalService, createAuditLog } from "../src/index.ts";
 import { makeBus, tick } from "./helpers.ts";
@@ -106,5 +107,101 @@ describe("approval service robustness", () => {
     expect(a).toMatchObject({ status: "pending" });
     expect(a.scope).toBeUndefined();
     expect(a.decidedVia).toBeUndefined();
+  });
+});
+
+describe("approval service v2", () => {
+  it("puts expiresAt on the approval itself, per kind", () => {
+    const now = new Date("2026-12-09T10:00:00Z");
+    const svc = createApprovalService({ db: Db.memory(), ttlMs: { spend: 60_000 }, now: () => now });
+    expect(svc.request(req).expiresAt).toBe("2026-12-10T10:00:00.000Z");
+    const spend = svc.request({ ...req, kind: "spend" });
+    expect(spend.expiresAt).toBe("2026-12-09T10:01:00.000Z");
+    expect(svc.get(spend.id)?.expiresAt).toBe(spend.expiresAt);
+    expect(svc.pending().map((a) => a.expiresAt).sort()).toEqual(["2026-12-09T10:01:00.000Z", "2026-12-10T10:00:00.000Z"]);
+  });
+
+  it("get() returns an overdue approval as expired and signals its wait key", () => {
+    let now = new Date("2026-12-09T10:00:00Z");
+    const signal = vi.fn(() => 1);
+    const svc = createApprovalService({ db: Db.memory(), ttlMs: 60_000, scheduler: { signal }, now: () => now });
+    const a = svc.request(req);
+    now = new Date("2026-12-09T10:02:00Z");
+    expect(svc.get(a.id)).toMatchObject({ status: "expired", decidedAt: "2026-12-09T10:02:00.000Z" });
+    expect(signal).toHaveBeenCalledWith(waitKey.approval(a.id), { status: "expired" });
+  });
+
+  it("expire() withdraws a pending card at once and leaves decided ones alone", async () => {
+    const { db, bus, seen } = makeBus();
+    const audit = createAuditLog({ db });
+    const svc = createApprovalService({ db, events: bus, audit });
+    const a = svc.request(req);
+    const waiting = svc.waitFor(a.id);
+    expect(svc.expire(a.id)?.status).toBe("expired");
+    await expect(waiting).resolves.toMatchObject({ status: "expired" });
+    expect(svc.expire(a.id)?.status).toBe("expired");
+    const b = svc.request(req);
+    svc.decide(b.id, true, "once", "dashboard");
+    expect(svc.expire(b.id)?.status).toBe("approved");
+    expect(seen.filter((e) => e.type === "approval.resolved")).toHaveLength(2);
+    expect(audit.list().find((e) => e.action === "approval.expired")?.actor).toBe("system:security");
+  });
+
+  it("follows the actor rule: requests by the agent, decisions by the person who decided", () => {
+    const { db } = makeBus();
+    const audit = createAuditLog({ db });
+    const svc = createApprovalService({ db, audit });
+    const a = svc.request(req);
+    const b = svc.request(req);
+    const c = svc.request(req);
+    svc.decide(a.id, true, "once", "dashboard");
+    svc.decide(b.id, false, "once", "phone", "user:dev_iphone");
+    svc.decide(c.id, true, "once", "policy");
+    expect(audit.list().map((e) => `${e.actor} ${e.action}`)).toEqual([
+      "agent:agt_seo approval.requested",
+      "agent:agt_seo approval.requested",
+      "agent:agt_seo approval.requested",
+      "user approval.approved",
+      "user:dev_iphone approval.denied",
+      "system:security approval.approved",
+    ]);
+  });
+
+  it("refuses unknown ids (404) and deciders that are not a person (403)", async () => {
+    const svc = createApprovalService({ db: Db.memory() });
+    const a = svc.request(req);
+    let err: unknown;
+    try {
+      svc.decide("apr_missing", true, "once", "dashboard");
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ServiceError);
+    expect(errorStatus(err)).toBe(404);
+    expect(() => svc.decide(a.id, true, "always-for-agent", "channel", "agent:agt_seo")).toThrow(/only a person/);
+    expect(svc.get(a.id)?.status).toBe("pending");
+    await expect(svc.waitFor("apr_missing")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("prune deletes old decided approvals and never a pending one", () => {
+    let now = new Date("2026-12-09T10:00:00Z");
+    const svc = createApprovalService({ db: Db.memory(), ttlMs: 60_000, now: () => now });
+    const old = svc.request(req);
+    svc.decide(old.id, true, "once", "dashboard");
+    const lapsed = svc.request(req);
+    const open = svc.request({ ...req, kind: "spend" });
+    now = new Date("2026-12-09T10:00:50Z");
+    const keep = svc.request(req);
+    svc.decide(keep.id, false, "once", "dashboard");
+    now = new Date("2026-12-09T10:01:10Z");
+    expect(svc.sweep()).toBe(2);
+    const fresh = svc.request(req);
+    expect(svc.prune("2026-12-09T10:00:45.000Z")).toBe(1);
+    expect(svc.get(old.id)).toBeUndefined();
+    expect(svc.get(lapsed.id)?.status).toBe("expired");
+    expect(svc.get(keep.id)?.status).toBe("denied");
+    expect(svc.prune("2026-12-09T11:00:00.000Z")).toBe(3);
+    expect(svc.get(open.id)).toBeUndefined();
+    expect(svc.get(fresh.id)?.status).toBe("pending");
   });
 });

@@ -6,6 +6,7 @@
   "why.ruleOfTwo": "Let op: in deze taak komen onbetrouwbare inhoud, gevoelige gegevens en een effect buiten TeamBot samen (Rule of Two). Controleer of dit echt is wat je wilt.",
   "why.change": "Probleem: {problem} Verwacht effect: {effect}",
   "action.read": "lezen",
+  "action.internal": "eigen gegevens van TeamBot bijwerken",
   "action.write": "schrijven",
   "action.publish": "publiceren",
   "action.spend-money": "geld uitgeven",
