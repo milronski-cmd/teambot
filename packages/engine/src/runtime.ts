@@ -38,7 +38,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
   const store = new RunStore(deps.db, clock);
   const ctx = new EngineCtx(deps, limits, store, clock);
   const registered = engineTools(ctx, Prompts.load(deps.promptsDir).toolDocs());
-  for (const t of registered) deps.tools.register(t.descriptor, t.handler);
+  for (const t of registered) deps.tools.register(t.descriptor, t.handler, t.describeCall ? { describeCall: t.describeCall } : {});
   const background = new Set<Promise<void>>();
   const running = new Map<string, Promise<Run>>();
   let closed = false;

@@ -23,7 +23,7 @@ describe("tool gate: approvals never block", () => {
     const again = await gate.call(callOf(agent, "write_file", { path: "a.md" }, { runId: "run_2" }), ctxOf(agent, { runId: "run_2" }));
     expect(again).toMatchObject({ gate: "pending-approval", approvalId: first.approvalId });
     expect(approvals.pending()).toHaveLength(1);
-    expect(approvals.pending()[0]).toMatchObject({ kind: "tool-call", title: "SEO wil write_file gebruiken", payload: { source: "tool-gate", toolId: "write_file", input: { path: "a.md" } } });
+    expect(approvals.pending()[0]).toMatchObject({ kind: "tool-call", title: "SEO wil via write_file iets schrijven of wijzigen (path: a.md)", payload: { source: "tool-gate", toolId: "write_file", input: { path: "a.md" } } });
     expect(approvals.pending()[0]!.expiresAt).toBeDefined();
 
     expect(await gate.call({ ...call, approvalId: first.approvalId }, ctxOf(agent))).toMatchObject({ gate: "pending-approval", approvalId: first.approvalId });

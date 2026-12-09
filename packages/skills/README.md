@@ -31,7 +31,7 @@ const skills = createSkillService({
   db, bus, models, tools: gate, scheduler, agents: registry, notifier: fwd.notifier,
   home, builtinDir: join(resourcesDir, "skills"), promptsDir: join(resourcesDir, "prompts", "skills"),
 });
-for (const t of createSkillTools(skills, { locale })) gate.register(t.descriptor, t.handler); // skill_load / skill_read / skill_feedback
+for (const t of createSkillTools(skills, { locale })) gate.register(t.descriptor, t.handler, t); // skill_load / skill_read / skill_feedback
 const stopWatching = skills.watch();                // optional: pick up folders edited while TeamBot runs
 // system job JOB_KIND.skillsCurate → skills.curate()
 // shutdown → skills.close()

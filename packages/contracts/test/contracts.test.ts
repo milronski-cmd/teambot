@@ -52,3 +52,20 @@ test("Settings.embeddings: downloading the local embedding model is off unless t
   expect(C.Api.embeddingModel).toMatchObject({ method: "GET", path: "/embeddings/model" });
   expect(C.Api.downloadEmbeddingModel).toMatchObject({ method: "POST", auth: "local" });
 });
+
+test("approval phrases: callValue, callFields and describeWith", () => {
+  expect(C.callValue("  a\n b  ")).toBe("a b");
+  expect(C.callValue("x".repeat(100), 10)).toBe(`${"x".repeat(9)}…`);
+  expect(C.callValue(["a", 2, { no: 1 }])).toBe("a, 2");
+  expect(C.callValue({ a: 1 })).toBeUndefined();
+  expect(C.callValue("   ")).toBeUndefined();
+  expect(C.callFields({ extra: 1, title: "T", url: "/p", nested: { a: 1 }, more: "m" })).toBe("url: /p, title: T, extra: 1");
+  expect(C.callFields({ changeProposalId: "chg_1", page: "/" }, 3, ["changeProposalId"])).toBe("page: /");
+  expect(C.callFields({})).toBeUndefined();
+  expect(C.callFields({ username: "ronni", password: "hunter22", api_key: "sk-1", accessToken: "t" })).toBe("username: ronni");
+  const d = C.describeWith({ nl: "{path} schrijven", en: "write {path}" }, { nl: "iets schrijven", en: "write something" });
+  expect(d({ path: "a.md" }, "en")).toBe("write a.md");
+  expect(d({ path: "" }, "nl")).toBe("iets schrijven");
+  expect(C.describeWith({ nl: "{x}", en: "{x}" })({}, "nl")).toBeUndefined();
+  expect(C.resourceLabel("site:example.nl/page:/kopen")).toBe("example.nl/kopen");
+});

@@ -12,6 +12,7 @@ import {
   type Run,
 } from "@teambot/contracts";
 import { paths } from "@teambot/store";
+import { cliApprovalText } from "./approval-text.ts";
 import { budgetAllows, escalate, noReport } from "./native.ts";
 import { historyAsContext, type PreparedPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
@@ -283,12 +284,16 @@ class TurnRecorder {
   }
 }
 
-const READ_TOOLS = new Set(["read", "glob", "grep", "ls", "list", "view", "search", "websearch", "webfetch", "notebookread", "todowrite", "todoread", "read_file", "list_dir", "list_directory", "search_files", "fetch"]);
-const WRITE_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch", "write_file", "edit_file", "create_file", "str_replace", "patch"]);
+/** Tool names without case, "-", "_" or spaces: the drivers send "web-search", a CLI may say "WebSearch" or "web_search". */
+const plain = (name: string): string => name.toLowerCase().replace(/[-_\s]/g, "");
+const READ_TOOLS = new Set(
+  ["read", "glob", "grep", "ls", "list", "view", "search", "web-search", "web-fetch", "notebookread", "todowrite", "todoread", "read_file", "list_dir", "list_directory", "search_files", "fetch"].map(plain),
+);
+const WRITE_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch", "write_file", "edit_file", "create_file", "str_replace", "patch"].map(plain));
 
 /** Policy kind for a CLI's own tool. Unknown tools count as system changes: the cautious default. */
 export function cliToolAction(toolId: string): ActionKind {
-  const name = toolId.toLowerCase().replace(/^.*[.:]/, "");
+  const name = plain(toolId.replace(/^.*[.:]/, ""));
   if (READ_TOOLS.has(name)) return "read";
   if (WRITE_TOOLS.has(name)) return "write";
   return "system-change";
@@ -317,8 +322,7 @@ async function permission(ctx: EngineCtx, st: ActiveRun, req: { toolId: string; 
       runId: st.run.id,
       ...(st.task ? { taskId: st.task.id } : {}),
       kind: "tool-call",
-      title: `${st.agent.name}: ${req.toolId}`,
-      explanation: req.description || req.toolId,
+      ...cliApprovalText({ agent: st.agent.name, toolId: req.toolId, input: req.input, description: req.description, action, locale: ctx.deps.locale?.() ?? "nl" }),
       payload: { toolId: req.toolId, input: req.input, action },
     });
     const decided = await ctx.waitingFor(st, approval.id, () => approvals.waitFor(approval.id, st.signal));

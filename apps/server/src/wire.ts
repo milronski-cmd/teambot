@@ -299,6 +299,7 @@ export function wireServices(opts: WireOptions): Wiring {
     mcp,
     promptsDir: prompts("engine"),
     workdirFor: (agent) => computer.workspace(agent.id),
+    locale,
     now,
   });
   // 20-21. goals, orchestrator; chat history comes from the thread store, not the orchestrator
@@ -369,7 +370,7 @@ export function wireServices(opts: WireOptions): Wiring {
   ];
   for (const t of tools) {
     try {
-      toolGate.register(t.descriptor, t.handler);
+      toolGate.register(t.descriptor, t.handler, t.describeCall ? { describeCall: t.describeCall } : {});
     } catch (err) {
       log(`[wire] tool ${t.descriptor.id} not registered: ${err instanceof Error ? err.message : String(err)}`);
     }

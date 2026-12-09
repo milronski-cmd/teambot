@@ -95,7 +95,9 @@ gets the stable prompt as `system`, the per-run parts as `context` (first turn o
 the run clearly when it does not come within 15 s). `onPermission`: `mcp:teambot:*` tools are allowed (the gate
 checks them); the CLI's own tools are classified read / write / system-change (unknown = system-change) and decided
 by `agent.access.policy` over `DEFAULT_POLICY` (`ask` → `ApprovalService`, without it denied; autonomy 0 only reads,
-autonomy 1 asks for everything else). The CLI session id is kept per agent + thread (or task) + driver and resumed;
+autonomy 1 asks for everything else; tool names count without case, `-` or `_`, so `web-search` is a read). The
+approval card says what the call will do in Settings.locale (`src/approval-text.ts`: "Sam wil de opdracht “npm test”
+uitvoeren op je pc"), with the CLI's own description as the explanation. The CLI session id is kept per agent + thread (or task) + driver and resumed;
 `onSession` lets a new session be steered during its first turn. Steers use `driver.steer` when possible, otherwise
 a follow-up turn on the same session. CLI usage is booked through `BudgetService.record`.
 
@@ -114,6 +116,7 @@ a follow-up turn on the same session. CLI usage is booked through `BudgetService
 | `threads: ThreadStore` | no | chat history |
 | `drivers: ExternalAgentDriver[]` | no | `cli:`/`acp:` agents |
 | `mcp: McpHub` | no | `issueRunAccess` for CLI agents |
+| `locale: () => Locale` | no | Settings.locale: the language of approval cards for a CLI's own tools (default `nl`) |
 | `promptsDir`, `workdirFor`, `limits`, `now` | no | overrides (see `src/types.ts`, `DEFAULT_LIMITS`) |
 
 `EngineRuntime` adds to the contract: `get(runId)`, `list({ agentId, taskId, status, limit })` (newest first, from

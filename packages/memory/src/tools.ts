@@ -2,7 +2,7 @@
  * The "memory" tool contract (one target + an operations batch, errors carried as data the model can act on) is
  * ported from Hermes Agent tools/memory_tool.py (MIT License, Copyright (c) 2025 Nous Research).
  */
-import { actor, PLATFORM_TOOLS, ToolFailure, type MemoryScope, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { actor, callValue, describeWith, PLATFORM_TOOLS, ToolFailure, type MemoryScope, type ToolCallDescriber, type ToolContext, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import type { CoreTarget } from "./core.ts";
 import { MemoryError } from "./errors.ts";
@@ -67,7 +67,24 @@ function scopeFor(level: "private" | "team" | "global", ctx: ToolContext): Memor
  * web pages come back fenced as untrusted and injection-flagged memories are never returned. Descriptions come from
  * prompts/memory/tools.md.
  */
-export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+/** Approval-card phrases (ToolCallDescriber): what the call will do, in the person's language. */
+const CORE_TARGET = { user: { nl: "jouw profiel", en: "your profile" }, memory: { nl: "zijn eigen kerngeheugen", en: "its own core memory" }, team: { nl: "het teamgeheugen", en: "the team memory" } } as const;
+const describeCore: ToolCallDescriber = (input, locale) => {
+  const target = CORE_TARGET[input.target as keyof typeof CORE_TARGET];
+  if (!target) return undefined;
+  const ops = Array.isArray(input.operations) ? (input.operations as Record<string, unknown>[]) : [];
+  const first = callValue(ops.map((o) => o.content ?? o.new_text ?? o.old_text));
+  const head = locale === "en" ? `update ${target.en}` : `${target.nl} bijwerken`;
+  return first ? `${head}: “${first}”` : head;
+};
+const DESCRIBE: Record<MemoryToolId, ToolCallDescriber> = {
+  memory: describeCore,
+  memory_save: describeWith({ nl: "onthouden: “{content}”", en: "remember: “{content}”" }),
+  memory_search: describeWith({ nl: "in het geheugen zoeken naar “{query}”", en: "search memory for “{query}”" }),
+  memory_source: describeWith({ nl: "de bron van herinnering {id} bekijken", en: "look up the source of memory {id}" }),
+};
+
+export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): ToolEntry[] {
   const text = createPrompts(opts.promptsDir).sections("tools");
   const describe = (id: string) => text[id] ?? id;
   const descriptor = (id: MemoryToolId, name: string, schema: z.ZodType): ToolDescriptor => ({
@@ -185,9 +202,9 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
   };
 
   return [
-    { descriptor: descriptor("memory", "Memory (core)", CoreOps), handler: editCore },
-    { descriptor: descriptor("memory_search", "Search memory", SearchInput), handler: search },
-    { descriptor: descriptor("memory_save", "Save memory", SaveInput), handler: save },
-    { descriptor: descriptor("memory_source", "Memory source", SourceInput), handler: source },
+    { descriptor: descriptor("memory", "Memory (core)", CoreOps), handler: editCore, describeCall: DESCRIBE.memory },
+    { descriptor: descriptor("memory_search", "Search memory", SearchInput), handler: search, describeCall: DESCRIBE.memory_search },
+    { descriptor: descriptor("memory_save", "Save memory", SaveInput), handler: save, describeCall: DESCRIBE.memory_save },
+    { descriptor: descriptor("memory_source", "Memory source", SourceInput), handler: source, describeCall: DESCRIBE.memory_source },
   ];
 }

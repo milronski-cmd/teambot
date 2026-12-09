@@ -25,7 +25,7 @@ const ledger = createChangeLedger({
   measure: (record) => latestKpiReadingAfter(record.metric, record.measureAt), // WIRING.md glue A
   decisions: council,
 });
-for (const { descriptor, handler } of createCouncilTools({ council, ledger, promptsDir, now })) gate.register(descriptor, handler);
+for (const t of createCouncilTools({ council, ledger, promptsDir, now })) gate.register(t.descriptor, t.handler, t); // t.describeCall titles the approval card
 ```
 
 Both factories share the `council` migration namespace in the same `Db` (migration 2 adds lookup columns and

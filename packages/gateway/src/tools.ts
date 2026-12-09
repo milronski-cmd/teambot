@@ -1,4 +1,4 @@
-import { PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { describeWith, PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import { promptSections } from "./prompts.ts";
 import type { TeamBotNotifier } from "./types.ts";
@@ -16,7 +16,7 @@ const NotifyInput = z.object({
  * approvals through the gate, so neither reason is offered here; urgent is not offered either (agents never break
  * through quiet hours). Limits per agent are enforced in the Notifier, not by the description.
  */
-export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAgent">, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAgent">, opts: { promptsDir?: string } = {}): ToolEntry[] {
   const text = promptSections("tools", opts.promptsDir);
   const say = (key: string) => text[key] ?? key;
   const descriptor: ToolDescriptor = {
@@ -46,5 +46,7 @@ export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAg
     const capped = status === "summary" && notice.reason === "important-change";
     return { success: true, status, note: say(capped ? "notify.summary-capped" : `notify.${status}`) };
   };
-  return [{ descriptor, handler }];
+  // Approval-card phrase (ToolCallDescriber): what the call will do, in the person's language.
+  const describeCall = describeWith({ nl: "je een melding sturen: “{title}”", en: "send you a notification: “{title}”" });
+  return [{ descriptor, handler, describeCall }];
 }

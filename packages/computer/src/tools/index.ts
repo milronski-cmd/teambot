@@ -5,6 +5,8 @@ import type { Page } from "playwright-core";
 import { z } from "zod";
 import {
   actor,
+  callValue,
+  describeWith,
   type ActionKind,
   type AgentAccess,
   type Approval,
@@ -13,6 +15,7 @@ import {
   type Capability,
   type Clock,
   type Locale,
+  type ToolCallDescriber,
   type ToolContext,
   type ToolDescriptor,
   type ToolHandler,
@@ -60,7 +63,48 @@ export interface Toolkit {
 export interface ToolEntry {
   descriptor: ToolDescriptor;
   handler: ToolHandler;
+  describeCall?: ToolCallDescriber;
 }
+
+const keyCombo = (input: Record<string, unknown>): string | undefined => {
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const keys = list(input.keys).length ? list(input.keys) : typeof input.key === "string" ? [...list(input.modifiers), input.key] : [];
+  return keys.length ? callValue(keys.join("+")) : undefined;
+};
+
+/**
+ * Approval-card phrases (ToolCallDescriber) per tool: what the call will do, in the person's language. Used by the
+ * gate's approval and by hostApproval below.
+ */
+const DESCRIBE: Record<string, ToolCallDescriber> = {
+  browser_navigate: describeWith({ nl: "{url} openen in de browser", en: "open {url} in the browser" }),
+  browser_snapshot: describeWith({ nl: "de open webpagina lezen", en: "read the open web page" }),
+  browser_click: describeWith({ nl: "op element {ref} van de open webpagina klikken", en: "click element {ref} on the open web page" }),
+  browser_type: (input, locale) => {
+    const text = callValue(input.text);
+    if (!text) return undefined;
+    const submit = input.submit === true;
+    if (locale === "en") return `fill in “${text}” on the open web page${submit ? " and submit it" : ""}`;
+    return `“${text}” invullen op de open webpagina${submit ? " en versturen" : ""}`;
+  },
+  browser_screenshot: describeWith({ nl: "een schermafbeelding van de open webpagina maken", en: "take a screenshot of the open web page" }),
+  browser_extract: describeWith({ nl: "de tekst van de open webpagina overnemen", en: "copy the text of the open web page" }),
+  file_read: describeWith({ nl: "het bestand {path} lezen", en: "read the file {path}" }),
+  file_write: describeWith({ nl: "het bestand {path} schrijven", en: "write the file {path}" }),
+  computer_screenshot: describeWith({ nl: "een schermafbeelding van je pc maken", en: "take a screenshot of your PC" }),
+  computer_accessibility_tree: describeWith({ nl: "de vensters op je pc uitlezen", en: "read the windows on your PC" }),
+  computer_click: describeWith({ nl: "op je pc klikken op ({x}, {y})", en: "click on your PC at ({x}, {y})" }, { nl: "op je pc op een element klikken", en: "click an element on your PC" }),
+  computer_type: describeWith({ nl: "“{text}” typen op je pc", en: "type “{text}” on your PC" }),
+  computer_key: (input, locale) => {
+    const combo = keyCombo(input);
+    if (!combo) return undefined;
+    return locale === "en" ? `press ${combo} on your PC` : `${combo} indrukken op je pc`;
+  },
+};
+const describeShell = (inContainer: boolean): ToolCallDescriber =>
+  inContainer
+    ? describeWith({ nl: "de opdracht “{command}” uitvoeren in zijn eigen container", en: "run the command “{command}” in its own container" })
+    : describeWith({ nl: "de opdracht “{command}” uitvoeren op je pc", en: "run the command “{command}” on your PC" });
 
 const REF = z.string().regex(/^[a-z]?\d*[a-z]\d+$/i, "a ref like e12 from browser_snapshot");
 const ACTION_TIMEOUT_MS = 15_000;
@@ -96,9 +140,10 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
   const def = <S extends z.ZodType>(
     id: string,
     schema: S,
-    meta: { action: ActionKind; capabilities: Capability[]; deferred?: boolean; timeoutMs?: number },
+    meta: { action: ActionKind; capabilities: Capability[]; deferred?: boolean; timeoutMs?: number; describeCall?: ToolCallDescriber },
     fn: (input: z.infer<S>, ctx: ToolContext) => Promise<unknown>,
   ) => {
+    const describeCall = meta.describeCall ?? DESCRIBE[id];
     const inputSchema = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
     delete inputSchema["$schema"];
     tools.push({
@@ -119,6 +164,7 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
         if (!parsed.success) throw new Error(`invalid input for ${id}: ${z.prettifyError(parsed.error)}`);
         return fn(parsed.data, ctx);
       },
+      ...(describeCall ? { describeCall } : {}),
     });
   };
 
@@ -219,8 +265,8 @@ export function buildTools(k: Toolkit, promptsDir: string): ToolEntry[] {
     "shell",
     z.object({ command: z.string().min(1), timeoutMs: z.number().int().positive().max(MAX_SHELL_MS).optional() }),
     inContainer
-      ? { action: "write", capabilities: [], timeoutMs: MAX_SHELL_MS + MARGIN_MS }
-      : { action: "system-change", capabilities: ["system-change"], timeoutMs: MAX_SHELL_MS + MARGIN_MS },
+      ? { action: "write", capabilities: [], timeoutMs: MAX_SHELL_MS + MARGIN_MS, describeCall: describeShell(true) }
+      : { action: "system-change", capabilities: ["system-change"], timeoutMs: MAX_SHELL_MS + MARGIN_MS, describeCall: describeShell(false) },
     async ({ command, timeoutMs }, ctx) => {
       const timeout = timeoutMs ?? k.cfg.shell.timeoutMs;
       let r;
@@ -316,7 +362,8 @@ async function hostApproval(k: Toolkit, toolId: string, args: Record<string, unk
   let approval: Approval | undefined = openId ? k.approvals.get(openId) : undefined;
   if (!approval || (approval.status !== "pending" && approval.status !== "approved")) {
     const lang = k.personLocale();
-    const vars = { agent: ctx.agent.name, tool: toolId, input: JSON.stringify(args).slice(0, 300) };
+    const action = DESCRIBE[toolId]?.(args, lang) ?? t(lang, "hostApproval.generic", { tool: toolId });
+    const vars = { agent: ctx.agent.name, tool: toolId, action, input: JSON.stringify(args).slice(0, 300) };
     approval = k.approvals.request({
       agentId: ctx.agent.id,
       runId: ctx.runId,

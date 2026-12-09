@@ -7,7 +7,7 @@ Knowledge from outside and learning after tasks (plan §3.5, §1.1 "kennis van b
 import { createKnowledgeService, createKnowledgeTools } from "@teambot/knowledge";
 
 const knowledge = createKnowledgeService({ db, models, events, scheduler, vault, agents, memory, skills, promptsDir });
-for (const t of createKnowledgeTools(knowledge)) gate.register(t.descriptor, t.handler);
+for (const t of createKnowledgeTools(knowledge)) gate.register(t.descriptor, t.handler, t);
 knowledge.upsertWatcher({ id: "w_seo_reddit", kind: "reddit", target: "r/SEO", agentIds: ["agt_seo"], cron: "0 */6 * * *", enabled: true });
 await knowledge.search("spam update", "agt_seo");
 await knowledge.reflect(run, transcript);            // [] is a normal answer

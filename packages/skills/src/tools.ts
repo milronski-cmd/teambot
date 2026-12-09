@@ -1,4 +1,4 @@
-import { PLATFORM_TOOLS, ServiceError, SkillFeedback, type Locale, type SkillMeta, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { describeWith, PLATFORM_TOOLS, ServiceError, SkillFeedback, type Locale, type SkillMeta, type ToolDescriptor, type ToolEntry } from "@teambot/contracts";
 import { DEFAULT_PROMPTS_DIR, Messages, Prompts, sections } from "./text.ts";
 import type { TeamBotSkillService } from "./types.ts";
 
@@ -14,7 +14,7 @@ function descriptor(id: SkillToolId, description: string, inputSchema: Record<st
  * skill_read (files of a loaded skill) and skill_feedback. Loading through the tool is what makes skill use
  * visible in the run trace.
  */
-export function createSkillTools(skills: TeamBotSkillService, opts: { promptsDir?: string; locale?: Locale } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+export function createSkillTools(skills: TeamBotSkillService, opts: { promptsDir?: string; locale?: Locale } = {}): ToolEntry[] {
   const docs = sections(new Prompts(opts.promptsDir ?? DEFAULT_PROMPTS_DIR).get("tools"));
   const doc = (k: string) => docs.get(k) ?? k;
   const msg = new Messages(opts.locale ?? "nl");
@@ -36,6 +36,7 @@ export function createSkillTools(skills: TeamBotSkillService, opts: { promptsDir
         required: ["skillId"],
       }),
       handler: async (input, ctx) => skills.load(text(input.skillId, "skillId"), ctx.runId, ctx.agent.id),
+      describeCall: describeWith({ nl: "de skill {skillId} laden", en: "load the skill {skillId}" }),
     },
     {
       descriptor: descriptor("skill_read", doc("skill_read"), {
@@ -44,6 +45,7 @@ export function createSkillTools(skills: TeamBotSkillService, opts: { promptsDir
         required: ["skillId", "path"],
       }),
       handler: async (input, ctx) => ({ content: await skills.readReference(text(input.skillId, "skillId"), text(input.path, "path"), ctx.runId) }),
+      describeCall: describeWith({ nl: "{path} uit de skill {skillId} lezen", en: "read {path} from the skill {skillId}" }),
     },
     {
       descriptor: descriptor("skill_feedback", doc("skill_feedback"), {
@@ -65,6 +67,7 @@ export function createSkillTools(skills: TeamBotSkillService, opts: { promptsDir
         const f = skills.feedback({ skillId: meta.id, version: loaded.version, runId: ctx.runId, agentId: ctx.agent.id, verdict, reason });
         return { recorded: f.id };
       },
+      describeCall: describeWith({ nl: "feedback geven op de skill {skillId}: “{reason}”", en: "give feedback on the skill {skillId}: “{reason}”" }),
     },
   ];
 }

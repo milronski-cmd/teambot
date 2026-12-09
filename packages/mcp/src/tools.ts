@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { Capability, McpServerConfig, ToolDescriptor } from "@teambot/contracts";
+import { CHANGE_PROPOSAL_FIELD, callFields, type Capability, type McpServerConfig, type ToolCallDescriber, type ToolDescriptor } from "@teambot/contracts";
 
 export const DEFAULT_DEFER_THRESHOLD = 20;
 const MAX_DESCRIPTION = 2_000;
@@ -48,6 +48,20 @@ export function toDescriptor(settings: McpServerConfig, tool: Tool, deferred: bo
     requiresChangeProposal,
     deferred,
     ...(timeoutMs ? { timeoutMs } : {}),
+  };
+}
+
+/**
+ * Approval-card phrase of an MCP tool's call: the tool's title (or name) and the server's label, then the main input
+ * fields. The title is the server's own label for the tool, quoted as such; the gate's explanation still names the
+ * tool id and its action.
+ */
+export function describeMcpCall(settings: Pick<McpServerConfig, "label">, tool: Pick<Tool, "name" | "title" | "annotations">): ToolCallDescriber {
+  const label = (tool.annotations?.title ?? tool.title ?? tool.name).replace(/\s+/g, " ").trim().slice(0, 80) || tool.name;
+  return (input, locale) => {
+    const detail = callFields(input, 3, [CHANGE_PROPOSAL_FIELD]);
+    const base = locale === "en" ? `use “${label}” from ${settings.label}` : `“${label}” van ${settings.label} gebruiken`;
+    return detail ? `${base} (${detail})` : base;
   };
 }
 

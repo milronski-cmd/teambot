@@ -33,6 +33,7 @@ import {
   type TaskStepRecord,
   type ThreadStore,
   type ToolDescriptor,
+  type ToolEntry,
   type ToolHandler,
   type Usage,
 } from "@teambot/contracts";
@@ -149,7 +150,7 @@ export interface OrchestratorImpl extends Orchestrator {
   subtasks(taskId: string): Task[];
   state(taskId: string): TaskState;
   /** Platform tools this package owns (register them in the ToolGate): task_create, task_status, resource_claim, kpi_record. */
-  tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[];
+  tools(): ToolEntry[];
 }
 
 export type { ClaimResult };

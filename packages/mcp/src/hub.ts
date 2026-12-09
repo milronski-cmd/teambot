@@ -33,7 +33,7 @@ import { ServerSecrets } from "./secrets.ts";
 import { TeamBotToolServer } from "./serve.ts";
 import { TreeStdioTransport } from "./stdio.ts";
 import { messages, promptLoader } from "./text.ts";
-import { definitionHash, DEFAULT_DEFER_THRESHOLD, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
+import { definitionHash, DEFAULT_DEFER_THRESHOLD, describeMcpCall, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
 import type { ImportCandidate, ImportOptions, ImportReport, McpServerState } from "./types.ts";
 
 export const STDIO_ENTRY = fileURLToPath(new URL("../bin/teambot-mcp-stdio.mjs", import.meta.url));
@@ -339,7 +339,7 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
       try {
         if (current.has(id)) gate.unregister(id);
         current.delete(id);
-        gate.register(descriptor, handlerFor(serverId, tool.name));
+        gate.register(descriptor, handlerFor(serverId, tool.name), { describeCall: describeMcpCall(s, tool) });
         current.set(id, { json, deferred });
       } catch {
         // One tool the gate refuses (e.g. a bad schema) must not take the server's other tools down.

@@ -97,7 +97,7 @@ const notifier = createNotifier({
   settings: () => settings.notifications,                         // { phone, quietHours } (+ alwaysPhone, summaryToChannels)
   locale: () => settings.locale,
 });
-for (const t of createGatewayTools(notifier, { promptsDir: join(resourcesDir, "prompts", "gateway") })) gate.register(t.descriptor, t.handler);
+for (const t of createGatewayTools(notifier, { promptsDir: join(resourcesDir, "prompts", "gateway") })) gate.register(t.descriptor, t.handler, t);
 scheduler.registerHandler(JOB_KIND.summaryFlush, createSummaryJob(notifier, { locale: () => settings.locale }));
 await gateway.configure(settings.channels);
 await gateway.start();

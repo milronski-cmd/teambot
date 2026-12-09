@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { describeWith, PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import { createPromptLoader, promptSections } from "./model.ts";
 import type { KnowledgeServiceImpl } from "./service.ts";
 
@@ -15,7 +15,7 @@ export const KNOWLEDGE_SEARCH = "knowledge_search" as const;
  * web pages, forums and feeds, so the gate's Rule of Two treats a run that read it like one that browsed the web.
  * The description comes from prompts/knowledge/tools.md.
  */
-export function createKnowledgeTools(knowledge: KnowledgeServiceImpl, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+export function createKnowledgeTools(knowledge: KnowledgeServiceImpl, opts: { promptsDir?: string } = {}): ToolEntry[] {
   const text = promptSections(createPromptLoader(opts.promptsDir)("tools"));
   const doc = (key: string) => text.get(key) ?? key;
   const descriptor: ToolDescriptor = {
@@ -53,5 +53,7 @@ export function createKnowledgeTools(knowledge: KnowledgeServiceImpl, opts: { pr
       })),
     };
   };
-  return [{ descriptor, handler }];
+  // Approval-card phrase (ToolCallDescriber): what the call will do, in the person's language.
+  const describeCall = describeWith({ nl: "in de kennisbank zoeken naar “{query}”", en: "search the knowledge base for “{query}”" });
+  return [{ descriptor, handler, describeCall }];
 }

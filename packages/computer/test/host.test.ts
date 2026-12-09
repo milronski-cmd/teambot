@@ -357,6 +357,14 @@ describe("host tools", () => {
 
   const tool = (id: string, s = svc) => s.tools().find((t) => t.descriptor.id === id)!;
 
+  it("every tool says what a call will do for its approval card", () => {
+    for (const t of svc.tools()) expect(t.describeCall, t.descriptor.id).toBeTypeOf("function");
+    expect(tool("file_write").describeCall?.({ path: "notes/plan.md", content: "x" }, "nl")).toBe("het bestand notes/plan.md schrijven");
+    expect(tool("browser_type").describeCall?.({ ref: "e4", text: "warmtepomp", submit: true }, "en")).toBe("fill in “warmtepomp” on the open web page and submit it");
+    expect(tool("shell").describeCall?.({ command: "dir" }, "nl")).toMatch(/^de opdracht “dir” uitvoeren /);
+    expect(tool("computer_key").describeCall?.({ keys: ["ctrl", "shift", "esc"] }, "en")).toBe("press ctrl+shift+esc on your PC");
+  });
+
   it("labels host tools by what they do and gives them room to wait", () => {
     expect(tool("computer_screenshot").descriptor).toMatchObject({ action: "read", capabilities: ["sensitive-data"], deferred: true });
     expect(tool("computer_click").descriptor).toMatchObject({ action: "system-change", deferred: true });
@@ -412,7 +420,7 @@ describe("host tools", () => {
     await tool("computer_click").handler({ x: 1, y: 2 }, ctxFor(op));
     await tool("computer_key").handler({ keys: ["ctrl", "s"] }, ctxFor(op));
     expect(approvals.requested).toHaveLength(2);
-    expect(approvals.requested[0]!.title).toContain("Agent agt_op");
+    expect(approvals.requested.map((a) => a.title)).toEqual(["Agent agt_op wil op je pc klikken op (1, 2)", "Agent agt_op wil op je pc klikken op (1, 2)"]);
     expect(calls.map((c) => c.name)).toEqual(["click", "hotkey"]);
   });
 
@@ -424,7 +432,7 @@ describe("host tools", () => {
     approvals.decision = { status: "approved", scope: "once" };
     await tool("computer_click").handler({ x: 1, y: 2 }, ctxFor(op));
     expect(op.language).toBe("nl");
-    expect(approvals.requested[0]!.title).toContain("wants to");
+    expect(approvals.requested[0]!.title).toBe("Agent agt_op wants to click on your PC at (1, 2)");
     expect(approvals.requested[0]!.explanation).toContain("operate with approval");
   });
 

@@ -5,6 +5,7 @@ import { ServiceError } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createDrivers, launchFromShim, locateCli } from "../src/index.ts";
 import { childEnv } from "../src/proc.ts";
+import { describeCall } from "../src/shared.ts";
 import type { ExternalAgentDriver } from "../src/types.ts";
 import { fixture, nodeLaunch, readLog, request, teambotHttp, teambotMcp, tempDir, waitUntil } from "./helpers.ts";
 
@@ -247,5 +248,16 @@ describe("finding CLIs on Windows", () => {
     });
     expect(childEnv({ https_proxy: "http://proxy:8080" }, {}, "win32")).toEqual({ https_proxy: "http://proxy:8080", NO_PROXY: "127.0.0.1,localhost,::1" });
     expect(childEnv({ PATH: "p" }, {}, "win32")).toEqual({ PATH: "p" });
+  });
+});
+
+describe("describeCall: the CLI's words on an approval card", () => {
+  it("names the command, path, URL or query, adds the CLI's reason, and never shows JSON", () => {
+    expect(describeCall("shell", { command: ["npm", "test"], description: "run tests" })).toBe("npm test\nrun tests");
+    expect(describeCall("web-search", { query: "isde subsidie 2027" })).toBe("isde subsidie 2027");
+    expect(describeCall("search", { pattern: "TODO", path: "src" })).toBe("TODO");
+    expect(describeCall("read", { path: "src/a.ts" })).toBe("src/a.ts");
+    expect(describeCall("claude:Thing", { mode: "fast", limit: 3, nested: { a: 1 } })).toBe("mode: fast, limit: 3");
+    expect(describeCall("claude:Thing", {})).toBe("claude:Thing");
   });
 });

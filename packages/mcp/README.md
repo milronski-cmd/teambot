@@ -50,6 +50,8 @@ driver.run({ ..., mcpServers: [access.http] });   // or access.stdio for stdio-o
   (bounded), each with its own startup timeout; `connectAll` returns after at most `startupTimeoutMs`. A failed server
   retries with exponential backoff + jitter; a crashed stdio process or dropped connection is restarted the same way.
   `tools/list_changed` re-registers. The last tool list is cached, so after a restart the tools are in the gate at once.
+- Approval cards: each tool registers a `describeCall` built from its title (or name), the server's label and the
+  main input fields (`describeMcpCall`), so a card reads "SEO wil “Update page” van Mijn site gebruiken (url: /kosten/)".
 - Results: text joined (capped at 100k chars), `structuredContent` kept, images/audio/blobs kept up to 2 MB each and
   8 MB per result; an MCP `isError` result becomes a failed call.
 - **Rug-pull guard.** The first tool list of a server is trusted and its definitions (description, title, schema,

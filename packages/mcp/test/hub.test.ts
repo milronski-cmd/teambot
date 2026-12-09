@@ -56,6 +56,16 @@ describe("McpHub connectAll", () => {
     expect(hub.status("github")[0]).toMatchObject({ state: "connected", toolCount: 3, attempts: 0 });
   });
 
+  it("gives each tool an approval-card phrase from its title, the server's label and the main input", async () => {
+    const tools: FakeTool[] = [{ name: "update_page", title: "Update page" }, { name: "ping" }];
+    const { hub, gate } = setup({ site: () => makeServer(tools) });
+    await hub.upsert({ ...stdioCfg("site"), label: "Mijn site" });
+    await hub.connectAll(gate);
+    const describe = (id: string) => gate.tools.get(id)!.describeCall!;
+    expect(describe("mcp:site:update_page")({ url: "/kosten/", title: "Warmtepomp kosten 2026" }, "nl")).toBe("“Update page” van Mijn site gebruiken (url: /kosten/, title: Warmtepomp kosten 2026)");
+    expect(describe("mcp:site:ping")({}, "en")).toBe("use “ping” from Mijn site");
+  });
+
   it("requires a change proposal for write tools when the server asks for it, or for listed tools only", async () => {
     const tools: FakeTool[] = [{ name: "read", readOnly: true }, { name: "publish" }, { name: "draft" }];
     const { hub, gate } = setup({ all: () => makeServer(tools), some: () => makeServer(tools) });

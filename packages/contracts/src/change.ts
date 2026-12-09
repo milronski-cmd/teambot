@@ -16,6 +16,11 @@ import { Evidence, Id, Timestamp } from "./common.ts";
 /** A stable key for the thing being changed, e.g. "site:warmtepompkopen.nl/page:/kopen" or "gbp:listing-123". */
 export const ResourceKey = z.string().min(3);
 
+/** A resource key as a person reads it: "site:example.nl/page:/kopen" becomes "example.nl/kopen". */
+export function resourceLabel(key: string): string {
+  return key.replace(/^site:/, "").replace(/\/page:/, "");
+}
+
 export const ChangeKind = z.enum([
   "page-content",
   "page-meta",

@@ -34,6 +34,7 @@ import type {
   SkillService,
   Task,
   ThreadStore,
+  ToolCallDescriber,
   ToolDescriptor,
   ToolGate,
   ToolHandler,
@@ -47,7 +48,8 @@ import type { LocalEmbeddingService, ServerApprovalService, ServerChannelGateway
  * `wiring/packages.ts` binds them to the real packages (`satisfies PackageFactories`); tests pass fakes. Methods are
  * declared in method syntax on purpose: a package may accept a wider deps object than the one passed here.
  */
-export type PlatformTool = { descriptor: ToolDescriptor; handler: ToolHandler };
+/** A tool and its approval-card phrase (describeCall), as its package hands it over. */
+export type PlatformTool = { descriptor: ToolDescriptor; handler: ToolHandler; describeCall?: ToolCallDescriber };
 type Locale = Settings["locale"];
 type Lifecycle = { close?(): void | Promise<void> };
 
@@ -260,6 +262,7 @@ export interface PackageFactories {
       drivers?: ExternalAgentDriver[];
       mcp?: McpHub;
       workdirFor?: (agent: AgentDefinition) => string;
+      locale?: PersonLocale;
     } & Promptable,
   ): RuntimeHandle;
   // @teambot/gateway

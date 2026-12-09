@@ -117,7 +117,7 @@ const computer = createComputerService({
   now,               // Clock
   config: { idleMs: 10 * 60_000, language: "nl", container: { enabled: false } },
 });
-for (const t of computer.tools()) gate.register(t.descriptor, t.handler);
+for (const t of computer.tools()) gate.register(t.descriptor, t.handler, t);
 // POST /presence           -> computer.reportPresence(p)
 // GET /host, /host/allow   -> computer.hostState(), computer.allowHost(ms)
 // stop-all                 -> computer.stopHost(); shutdown -> computer.close()

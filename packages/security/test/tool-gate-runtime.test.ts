@@ -133,6 +133,8 @@ describe("tool gate: change proposals", () => {
     const res = await gate.call(callOf(asking, "set_title", {}, { changeProposalId: "chg_1" }), ctxOf(asking));
     expect(res.gate).toBe("pending-approval");
     expect(approvals.get(res.approvalId!)?.explanation).toContain("CTR dropped 40% in 28 days");
+    // The title says which change: the kind and the resource of the proposal it carries out.
+    expect(approvals.get(res.approvalId!)?.title).toBe("SEO wil de titel of beschrijving van example.nl/kopen wijzigen");
   });
 });
 

@@ -27,7 +27,7 @@ import type { Job, Routine } from "./routine.ts";
 import type { CreateSkillInput, SkillAction, SkillFeedback, SkillMeta, SkillOffer, SkillScanReport, SkillStats } from "./skills.ts";
 import type { Presence, Where } from "./system.ts";
 import type { Assignment, Run, RunOutcome, RunStatus, Task, TaskStepRecord } from "./task.ts";
-import type { Approval, ApprovalScope, AuditEntry, RecordedCall, ToolCall, ToolDescriptor, ToolResult } from "./tools.ts";
+import type { Approval, ApprovalScope, AuditEntry, RecordedCall, ToolCall, ToolDescriptor, ToolEntry, ToolRegistration, ToolResult } from "./tools.ts";
 import type { z } from "zod";
 
 export type { Clock };
@@ -403,7 +403,8 @@ export interface ToolContext extends ToolCallContext {
 export type ToolHandler = (input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 
 export interface ToolGate {
-  register(tool: ToolDescriptor, handler: ToolHandler): void;
+  /** opts.describeCall: the tool's phrase for the title of its approval cards (ToolCallDescriber). */
+  register(tool: ToolDescriptor, handler: ToolHandler, opts?: ToolRegistration): void;
   unregister(toolId: string): void;
   /** Tools this agent may see: base platform tools + access list + login availability, minus the never-list. Deferred ones included (flagged). */
   toolsFor(agent: AgentDefinition): ToolDescriptor[];
@@ -491,7 +492,7 @@ export interface ComputerService {
   /** Desktop shell presence: user-idle signal and proof the indicator + stop hotkey are up. */
   reportPresence(p: Presence): void;
   /** Tools this package contributes (browser_*, computer_*, shell in the agent's sandbox). */
-  tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[];
+  tools(): ToolEntry[];
 }
 
 // ── MCP (packages/mcp) ────────────────────────────────────────────────────────────────────
