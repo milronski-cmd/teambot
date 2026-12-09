@@ -1,9 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const resourcesDir = tempDirs("tb-desktop-banner-");
+const repoDir = tempDirs("tb-desktop-stage-");
 
 const write = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -34,7 +37,7 @@ describe("engine bundle: import.meta of workspace sources", () => {
   });
 
   it("a bundle in resources/app.asar/dist resolves those paths under resources/", async () => {
-    const resources = mkdtempSync(join(tmpdir(), "tb-desktop-banner-"));
+    const resources = resourcesDir();
     const bundle = join(resources, "app.asar", "dist", "server.mjs");
     const code = relocateImportMeta(
       `export const i18n = new URL("../i18n/nl.json", import.meta.url).href;\nexport const dir = import.meta.dirname;\nexport const prompts = new URL("../../../prompts/memory/", import.meta.url).href;`,
@@ -51,7 +54,7 @@ describe("engine bundle: import.meta of workspace sources", () => {
 
 describe("engine bundle: staged files", () => {
   it("copies the workspace's run-time files and the externals' dependencies the way Node will look them up", () => {
-    const repo = mkdtempSync(join(tmpdir(), "tb-desktop-stage-"));
+    const repo = repoDir();
     const store = join(repo, "node_modules", ".pnpm");
     pkg(join(repo, "apps", "server"), "@teambot/server", "5.0.0");
     write(join(repo, "apps", "server", "i18n", "nl.json"), "{}");
@@ -107,7 +110,7 @@ describe("engine bundle: staged files", () => {
   });
 
   it("stops when an external package is not installed", () => {
-    const repo = mkdtempSync(join(tmpdir(), "tb-desktop-stage-"));
+    const repo = repoDir();
     mkdirSync(join(repo, "apps", "server"), { recursive: true });
     mkdirSync(join(repo, "packages", "memory"), { recursive: true });
     expect(() => stageEngineFiles({ repoRoot: repo, outDir: join(repo, "out"), externals: [{ name: "sqlite-vec", requiredBy: "packages/memory" }] })).toThrow(/sqlite-vec is not installed/);

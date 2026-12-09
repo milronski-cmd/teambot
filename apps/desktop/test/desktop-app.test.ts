@@ -1,5 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +7,10 @@ import {
 } from "../src/index.ts";
 import { startEngine, type FakeEngine } from "./fixtures/fake-engine.ts";
 import { ev, nl } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const appHome = tempDirs("tb-desktop-app-");
+const fakeHome = tempDirs("tb-desktop-fake-");
 
 const windowFake = () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), setLang: vi.fn(), destroy: vi.fn() });
 const trayFake = () => ({ update: vi.fn(), refresh: vi.fn(), destroy: vi.fn() });
@@ -22,7 +24,7 @@ const powerSaveFake = () => {
 /** The whole shell minus Electron: real client, supervisor, stream and models against the fake engine. */
 async function setup() {
   const engine: FakeEngine = await startEngine();
-  const home = mkdtempSync(join(tmpdir(), "tb-desktop-app-"));
+  const home = appHome();
   const config = resolveDesktopConfig({ env: { TEAMBOT_HOME: home, TEAMBOT_PORT: String(engine.port) }, argv: ["x", "--hidden"] });
   const client = createEngineClient({ baseUrl: config.baseUrl, home });
   const exitSpy = vi.fn();
@@ -98,7 +100,7 @@ function fakeShell(over: Partial<DesktopAppDeps> = {}) {
     stopAll: vi.fn(), resumeAll: vi.fn(), hostStop: vi.fn(), host: vi.fn(async () => ({ state: "free", queue: [] })), presence: vi.fn(async () => "pc"),
     settings: async () => undefined, agents: vi.fn(async () => []), approvals: async () => [], shutdown: async () => false,
   } as unknown as EngineClient & { agents: ReturnType<typeof vi.fn>; presence: ReturnType<typeof vi.fn> };
-  const home = mkdtempSync(join(tmpdir(), "tb-desktop-fake-"));
+  const home = fakeHome();
   const notices: DesktopNotice[] = [];
   const powerSave = powerSaveFake();
   let streamDeps: EventStreamDeps | undefined;
