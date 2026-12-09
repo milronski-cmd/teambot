@@ -154,10 +154,11 @@ describe("contract coverage", () => {
     };
 
     expect(Object.keys(calls).sort()).toEqual(Object.keys(Api).sort());
+    const notFound = new Set(["memoryUndoBatch"]);
     for (const [key, call] of Object.entries(calls)) {
       const res = await call();
       const body = await res.text();
-      expect(res.status, `${key}: ${body}`).toBe(200);
+      expect(res.status, `${key}: ${body}`).toBe(notFound.has(key) ? 404 : 200);
     }
     await vi.waitFor(() => expect(shutdown).toHaveBeenCalledOnce());
   });

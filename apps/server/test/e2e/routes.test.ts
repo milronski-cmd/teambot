@@ -112,6 +112,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       loginStation: { status: 400, why: "an api-key login has no browser to sign in with (opening a visible browser is not done in tests)" },
       mcpSignIn: { status: 400, why: "a stdio server has no OAuth sign-in" },
       learningAction: { status: 404, why: "there is no learning proposal yet" },
+      memoryUndoBatch: { status: 404, why: "no maintenance batch has this id" },
       revokeSender: { status: 404, why: "no channel sender is paired" },
       dashboardSession: { status: 403, why: "only a paired device's own page gets the dashboard cookie, not the local session" },
       pushTest: { status: 409, why: "APNs ids are not set: a configured test would call Apple" },

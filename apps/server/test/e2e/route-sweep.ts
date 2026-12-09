@@ -140,7 +140,7 @@ await check("memoryJournal", () => req("/memory/journal"));
 const forgetEntry = journal.find((j) => j.itemId === memoryItem.id && /forget|delete/.test(j.op));
 await check("memoryUndo", () => req(`/memory/journal/${forgetEntry?.id ?? "jrn_missing"}/undo`, { method: "POST" }), `undo of ${forgetEntry?.op}: 409 expected, forgetting is final`);
 await check("memoryItem", () => req(`/memory/items/${memoryItem.id}`), "forgotten item stays gone: 404 expected");
-await check("memoryUndoBatch", () => req(`/memory/batches/bat_none/undo`, { method: "POST" }), "no such batch");
+await check("memoryUndoBatch", () => req(`/memory/batches/bat_none/undo`, { method: "POST" }), "no such batch: 404 expected");
 // ── skills ──
 await check("skills", () => req("/skills"));
 await check("skill", () => req("/skills/domain-choice"));

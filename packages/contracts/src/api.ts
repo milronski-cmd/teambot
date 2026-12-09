@@ -276,7 +276,7 @@ export const Api = {
   memoryForget: r({ method: "DELETE", path: "/memory/items/:id", params: idParam, response: ok }),
   memoryJournal: r({ method: "GET", path: "/memory/journal", response: z.array(MemoryJournalEntry) }),
   memoryUndo: r({ method: "POST", path: "/memory/journal/:id/undo", params: idParam, response: ok }),
-  /** Undo one whole maintenance batch (a night of dreaming). */
+  /** Undo one whole maintenance batch (a night of dreaming). 404 "not-found" when no journal entry has this batch id. */
   memoryUndoBatch: r({
     method: "POST", path: "/memory/batches/:id/undo", params: idParam,
     response: z.object({ undone: z.number().int(), failed: z.array(z.object({ id: z.string(), error: z.string() })) }),

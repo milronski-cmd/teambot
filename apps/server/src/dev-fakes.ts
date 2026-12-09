@@ -489,9 +489,11 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       log("update", e.itemId, actor, e.after, e.before);
     },
     undoBatch(batchId, actor) {
+      const batch = journal.filter((j) => j.batchId === batchId);
+      if (batch.length === 0) throw notFound(`batch ${batchId}`);
       const failed: { id: string; error: string }[] = [];
       let undone = 0;
-      for (const e of journal.filter((j) => j.batchId === batchId && !j.undone)) {
+      for (const e of batch.filter((j) => !j.undone)) {
         try {
           memory.undo(e.id, actor);
           undone++;
