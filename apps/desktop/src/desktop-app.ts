@@ -329,13 +329,14 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
       keepAwake.dispose();
       indicator.destroy();
       pc.dispose();
+      // The window goes before the engine stops: its event streams would reconnect and fail while the engine closes.
+      mainWindow.destroy();
       try {
         await supervisor.stop();
       } catch (err) {
         log.error("engine stop failed", err);
       }
       tray.destroy();
-      mainWindow.destroy();
       deps.exit();
     },
   };

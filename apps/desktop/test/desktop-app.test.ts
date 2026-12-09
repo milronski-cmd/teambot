@@ -126,7 +126,7 @@ function fakeShell(over: Partial<DesktopAppDeps> = {}) {
     lastSeq = Math.max(lastSeq ?? -1, e.seq);
     streamDeps!.onEvent(e);
   };
-  return { app, client, notices, powerSave, emit, event, stream: () => streamDeps!, setLastSeq: (n: number) => (lastSeq = n) };
+  return { app, client, supervisor, notices, powerSave, emit, event, stream: () => streamDeps!, setLastSeq: (n: number) => (lastSeq = n) };
 }
 
 describe("createDesktopApp with fakes", () => {
@@ -140,6 +140,18 @@ describe("createDesktopApp with fakes", () => {
     shell.emit({ kind: "restarting", attempt: 1, delayMs: 1, detail: "crash" });
     shell.emit({ kind: "running", mode: "own" });
     expect(order).toEqual(["invalidate", "window:running", "window:restarting", "invalidate", "window:running"]);
+  });
+
+  it("quit closes the dashboard window before the engine stops, and the tray last", async () => {
+    const order: string[] = [];
+    const shell = fakeShell({
+      createWindow: () => ({ ...windowFake(), destroy: () => void order.push("window") }),
+      createTray: () => ({ ...trayFake(), destroy: () => void order.push("tray") }),
+      exit: () => void order.push("exit"),
+    });
+    (shell.supervisor.stop as ReturnType<typeof vi.fn>).mockImplementation(async () => void order.push("engine"));
+    await shell.app.quit();
+    expect(order).toEqual(["window", "engine", "tray", "exit"]);
   });
 
   it("re-registers a stop hotkey whose helper died, quietly; a second loss soon after is told to the user", async () => {
