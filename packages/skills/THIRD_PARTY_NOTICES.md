@@ -8,14 +8,17 @@ Designs, rules and logic ported from Python to TypeScript (no code copied verbat
 |---|---|---|
 | `src/scanner.ts` | `tools/skills_guard.py` | Threat pattern table (exfiltration, prompt injection, destructive commands, persistence, network, obfuscation, execution, traversal, mining, supply chain, privilege escalation, hardcoded secrets), invisible-unicode check, padded-code check, NUL-byte / invalid UTF-8 views, structural checks (binaries, file count/size, symlink escape), severity → verdict rule, Markdown demotion of `sudo` / bind-all notes |
 | `src/scanner.ts` (`introducedFindings`) | `tools/skill_manager_scan.py` | Only findings a write introduces count, keyed by file, rule, severity and source line instead of line number |
-| `src/scanner.ts` (`dynamic_import`, `js_new_function` hints) | `tools/skills_ast_audit.py` | Dynamic-loading review hints (regex stand-in for the AST audit) |
+| `src/audit.ts` | `tools/skills_ast_audit.py` | Dynamic-loading audit: `__import__` / `getattr` with non-literal names, `importlib.import_module`, `import importlib`, `__dict__[<computed>]`, computed `exec`/`eval`. Hermes walks the Python AST; this port works on a token stream that skips comments and string contents. The JavaScript checks (`new Function`, computed `eval`, `import()`, `require()`) are our own |
 | `src/frontmatter.ts` | `agent/skill_utils.py` (`parse_frontmatter`) | BOM stripping, `---` fence parsing, key/value fallback on malformed YAML |
 | `src/service.ts` (curation, archive rules) | `agent/curator.py`, `tools/skill_usage.py` | Only curator-managed skills are touched; never delete, only archive (recoverable); pinned skills and skills used by scheduled jobs are protected; never-used young skills are not archived |
 | `src/service.ts` (load, references) | `tools/skills_tool.py` (`skill_view`, linked files) | Progressive disclosure: index → SKILL.md body → files under references/, scripts/, assets/, templates/ |
-| `src/installer.ts` (`contentDigest`) | `tools/skills_guard.py` (`_content_digest`) | Content hash over (POSIX relative path, bytes) ordered by path string |
+| `src/folder.ts` (`contentDigest`) | `tools/skills_guard.py` (`_content_digest`) | Content hash over (POSIX relative path, bytes) ordered by path string |
+| `src/installer.ts` (skills.sh) | `tools/skills_hub_skillssh.py` | skills.sh page → GitHub repo resolution: standard skill folders (`skills/`, `.agents/skills/`, `.claude/skills/`) tried first, then a tree search by folder name; search API `api/search?q=` |
+| `src/installer.ts` (ClawHub) | `tools/skills_hub_clawhub.py` | ClawHub API v1: skill detail with nested `skill` payload coercion, owner check, latest version from `latestVersion` / `tags.latest` / versions list, `download?slug&version` archive with a fallback to the version's file list, listing search |
 
 Our own additions in those files are marked "(teambot)" (Windows/PowerShell and TeamBot-vault rules) or are new
-(shadow versions, trigger evals, verified merges with successor records, run-trace loads).
+(shadow versions with a z-test judgement, trigger evals, verified merges with successor records, run-trace loads,
+version file snapshots, the ZIP reader in `src/zip.ts`, candidate comparison).
 
 ```
 MIT License

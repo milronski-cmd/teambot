@@ -287,8 +287,9 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     const digest = contentDigest(dir);
     if (digest === rec.builtinBase) return;
     rec.builtinBase = digest;
+    // The local copy already has exactly this content (SKILL.md and support files).
+    if (digest === rec.folderHash) return;
     const content = readFileSync(join(dir, "SKILL.md"), "utf8");
-    if (activeRow(rec.id)?.content_hash === sha256(content)) return;
     const pinned = rec.meta.pinned;
     const state = pinned ? "proposed" : "shadow";
     const reason = msg.t("note.builtinUpdate");
@@ -811,6 +812,29 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
     });
   };
 
+  const actNow = (rec: SkillRecord, action: SkillAction): SkillMeta => {
+    switch (action) {
+      case "enable":
+        return update(rec, { status: "active" });
+      case "disable":
+        return update(rec, { status: "disabled" });
+      case "archive":
+        return update(rec, { status: "archived" });
+      case "pin":
+        return update(rec, { pinned: true });
+      case "unpin":
+        return update(rec, { pinned: false });
+      case "promote": {
+        const pending = rowWithStatus(rec.id, "shadow") ?? rowWithStatus(rec.id, "proposed") ?? fail("no-pending-version", 409, { skill: rec.id });
+        return promoteRow(rec, pending);
+      }
+      case "rollback":
+        return rollback(rec);
+      default:
+        return fail("invalid-action", 400, { action: String(action) });
+    }
+  };
+
   // ── the service ──────────────────────────────────────────────────────────────────────
   const service: TeamBotSkillService = {
     refresh,
@@ -1003,26 +1027,8 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
 
     async act(skillId, action: SkillAction) {
       const rec = getDirect(skillId);
-      switch (action) {
-        case "enable":
-          return update(rec, { status: "active" });
-        case "disable":
-          return update(rec, { status: "disabled" });
-        case "archive":
-          return update(rec, { status: "archived" });
-        case "pin":
-          return update(rec, { pinned: true });
-        case "unpin":
-          return update(rec, { pinned: false });
-        case "promote": {
-          const pending = rowWithStatus(rec.id, "shadow") ?? rowWithStatus(rec.id, "proposed") ?? fail("no-pending-version", 409, { skill: rec.id });
-          return promoteRow(rec, pending);
-        }
-        case "rollback":
-          return rollback(rec);
-        default:
-          return fail("invalid-action", 400, { action: String(action) });
-      }
+      // Waits for a proposal of this skill that is still being evaluated, so both see one consistent active version.
+      return locks.run(`skill:${rec.id}`, async () => actNow(rec, action));
     },
 
     async curate() {

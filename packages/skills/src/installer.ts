@@ -266,8 +266,11 @@ export async function fetchSkill(source: { kind: InstallKind; ref: string }, sta
     const sh = parseSkillsShRef(ref);
     if (sh) {
       const gh = { owner: sh.owner, repo: sh.repo, ref: "HEAD", path: "" };
-      const res = await fetchGithub(o, gh, staging, STANDARD_BASES.map((b) => `${b}${sh.skill}`), sh.skill.split("/").pop());
-      return { dir: staging, pin: res.pin, url: `https://skills.sh/${sh.owner}/${sh.repo}/${sh.skill}`, kind: "skills.sh", repo: `${sh.owner}/${sh.repo}`, ...(res.unchanged ? { unchanged: true } : {}) };
+      const url = `https://skills.sh/${sh.owner}/${sh.repo}/${sh.skill}`;
+      // The record keeps the skills.sh URL, so that is what "already installed at this commit" is checked against.
+      const viaPage: FetchOptions = { ...o, ...(o.isCurrent ? { isCurrent: (_github: string, pin: string) => o.isCurrent!(url, pin) } : {}) };
+      const res = await fetchGithub(viaPage, gh, staging, STANDARD_BASES.map((b) => `${b}${sh.skill}`), sh.skill.split("/").pop());
+      return { dir: staging, pin: res.pin, url, kind: "skills.sh", repo: `${sh.owner}/${sh.repo}`, ...(res.unchanged ? { unchanged: true } : {}) };
     }
     const claw = parseClawHubRef(ref);
     if (claw) {

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AgentDefinition, nowIso, type ModelGateway, type NotificationInput, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
+import { crc32, deflateRawSync } from "node:zlib";
 import { stringify } from "yaml";
 import { createSkillService } from "../src/index.ts";
 import type { SkillServiceDeps } from "../src/index.ts";
@@ -141,3 +142,77 @@ export function agent(skills: string[] = [], over: Partial<AgentDefinition> = {}
 export function toolCtx(runId: string, a: AgentDefinition = agent()): ToolContext {
   return { agent: a, runId, reportCost: () => {}, lookupCall: () => undefined };
 }
+
+export interface ZipEntry {
+  data: string | Buffer;
+  /** Stored instead of deflated. */
+  store?: boolean;
+  /** Unix symbolic link entry. */
+  symlink?: boolean;
+  /** Overrides written into the headers, to build broken archives. */
+  crc?: number;
+  size?: number;
+  flags?: number;
+}
+
+/** A minimal ZIP writer for tests (no data descriptors, no ZIP64). */
+export function makeZip(entries: Record<string, string | Buffer | ZipEntry>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, raw] of Object.entries(entries)) {
+    const e: ZipEntry = typeof raw === "string" || Buffer.isBuffer(raw) ? { data: raw } : raw;
+    const data = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data);
+    const body = e.store ? data : deflateRawSync(data);
+    const nameBuf = Buffer.from(name);
+    const method = e.store ? 0 : 8;
+    const crc = e.crc ?? crc32(data);
+    const size = e.size ?? data.length;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(e.flags ?? 0x800, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, body);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(e.symlink ? (3 << 8) | 20 : 20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(e.flags ?? 0x800, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(body.length, 20);
+    central.writeUInt32LE(size, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(e.symlink ? (0o120777 << 16) >>> 0 : 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += 30 + nameBuf.length + body.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(entries).length, 8);
+  end.writeUInt16LE(Object.keys(entries).length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+/** A fetch fake: routes by exact URL or predicate; records every call with its headers. Unknown URLs give 404. */
+export function fakeFetch(routes: [string | ((url: string) => boolean), () => Response][]) {
+  const calls: { url: string; headers: Record<string, string> }[] = [];
+  const fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, headers: { ...(init?.headers as Record<string, string> | undefined) } });
+    for (const [match, respond] of routes) if (typeof match === "string" ? match === url : match(url)) return respond();
+    return new Response("not found", { status: 404 });
+  }) as typeof globalThis.fetch;
+  return { fetch, calls };
+}
+
+export const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers });
