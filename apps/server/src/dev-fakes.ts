@@ -842,6 +842,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return { count: 0 };
     },
     notifyFromAgent: () => "summary",
+    async testPush() {
+      return gateway.devices().filter((d) => d.hasPush && !d.revoked).map((d) => ({ deviceId: d.id, name: d.name, ok: false, error: "demo: no notifications are sent" }));
+    },
     close() {},
   };
 

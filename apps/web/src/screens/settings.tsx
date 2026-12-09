@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.
 import { toast } from "../components/toaster.tsx";
 import { ChannelsTab, McpTab } from "./settings-integrations.tsx";
 import { QualityTab, SecurityTab } from "./settings-security.tsx";
-import { NetworkAccessSection, NetworkOffNote, displayHost } from "./settings-phone.tsx";
+import { NetworkAccessSection, NetworkOffNote, PushSection, displayHost } from "./settings-phone.tsx";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -476,6 +476,9 @@ function DevicesTab({ settings }: { settings: Settings }) {
             );
           })}
         </ul>
+      </Section>
+      <Section title={t("push.title")} id="push">
+        <PushSection settings={settings} />
       </Section>
     </div>
   );

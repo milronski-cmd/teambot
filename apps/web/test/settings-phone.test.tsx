@@ -30,3 +30,35 @@ describe("Instellingen › Apparaten: netwerktoegang", () => {
     expect(new URL(code.qrPayload).searchParams.getAll("host")).toEqual(code.hosts);
   });
 });
+
+describe("Instellingen › Apparaten: pushmeldingen", () => {
+  it("saves the Apple ids, puts the .p8 key in the vault without showing it, and sends a test notification", async () => {
+    const { user, mock } = renderApp("/settings?tab=devices");
+    const test = await screen.findByRole("button", { name: "Testmelding sturen" });
+    expect(test).toBeDisabled();
+    expect(screen.getByText("Nog geen sleutel")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bundle-id van de app")).toHaveValue("app.teambot.companion");
+
+    await user.type(screen.getByLabelText("Key ID"), "abc123defg");
+    await user.type(screen.getByLabelText("Team ID"), "TEAM12");
+    expect(screen.getByText(/zijn elk 10 tekens/)).toBeInTheDocument();
+    const save = within(screen.getByLabelText("Key ID").closest("form")!).getByRole("button", { name: "Opslaan" });
+    expect(save).toBeDisabled();
+    await user.type(screen.getByLabelText("Team ID"), "3456");
+    await user.click(save);
+    await waitFor(async () => expect((await mock.api.call("settings")).push.apns).toEqual({ keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false }));
+
+    const pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg\n-----END PRIVATE KEY-----\n";
+    await user.upload(screen.getByLabelText("Sleutel kiezen…"), new File([pem], "AuthKey_ABC123DEFG.p8", { type: "application/octet-stream" }));
+    expect(await screen.findByText("In de kluis")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("MIGHAgEA");
+    expect(JSON.stringify(await mock.api.call("settings"))).not.toContain("PRIVATE KEY");
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Testmelding sturen" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Testmelding sturen" }));
+    const results = await screen.findByRole("list", { name: "Resultaat van de testmelding" });
+    expect(within(results).getByText("iPhone")).toBeInTheDocument();
+    expect(within(results).getByText("Verstuurd")).toBeInTheDocument();
+  });
+});
+

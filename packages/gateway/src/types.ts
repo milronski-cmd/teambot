@@ -145,7 +145,19 @@ export interface TeamBotNotifier extends Notifier {
   flushSummary(): Promise<{ count: number; text?: string }>;
   /** Resolves when deliveries started so far are done (tests, shutdown). */
   idle(): Promise<void>;
+  /**
+   * Sends a test notification to every paired device with a push token, now: presence, quiet hours and the phone
+   * setting do not apply (the person asked for it). A token the push service reports gone is removed.
+   */
+  testPush(): Promise<PushTestLine[]>;
   close(): void;
+}
+
+export interface PushTestLine {
+  deviceId: string;
+  name: string;
+  ok: boolean;
+  error?: string;
 }
 
 export interface PushMessage {
@@ -154,7 +166,8 @@ export interface PushMessage {
   link?: string;
   /** Same tag replaces an earlier notification on the device. */
   tag: string;
-  kind: "needs-you" | "important-change" | "approval";
+  /** "test": the dashboard's test notification (no link; a tap just opens the app). */
+  kind: "needs-you" | "important-change" | "approval" | "test";
   approvalId?: string;
   urgent: boolean;
 }

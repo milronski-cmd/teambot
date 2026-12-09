@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  APNS_LOGIN_ID,
   JOB_KIND,
   WAKE_TASK_NAME,
   nowIso,
@@ -46,7 +47,7 @@ export interface WireOptions {
   wakeTimer?: WakeTimerHandle | false;
   /** Addresses phones can reach the engine at, best first (pairing QR codes); none while network access is off. */
   baseUrl?: () => string | string[] | undefined;
-  /** Phone push senders; without it the notifier sends no push (Settings has no place for this yet). */
+  /** Phone push senders; default: APNs from Settings.push.apns with the key in the vault (APNS_LOGIN_ID). */
   push?: PushConfig;
   timeZone?: string;
   log?: (line: string) => void;
@@ -321,6 +322,11 @@ export function wireServices(opts: WireOptions): Wiring {
     now,
     ...(opts.baseUrl ? { pairingBaseUrl: opts.baseUrl } : {}),
   });
+  // Read on every push: ids saved in the dashboard and a new key in the vault apply without a restart.
+  const apnsFromSettings = () => {
+    const a = settings.get().push.apns;
+    return a.keyId && a.teamId && a.bundleId ? { loginId: APNS_LOGIN_ID, keyId: a.keyId, teamId: a.teamId, topic: a.bundleId } : undefined;
+  };
   const notifier = f.createNotifier({
     db,
     bus,
@@ -331,7 +337,7 @@ export function wireServices(opts: WireOptions): Wiring {
     timeZone,
     locale,
     now,
-    ...(opts.push ? { push: opts.push } : {}),
+    push: { apns: apnsFromSettings, ...opts.push },
   });
   notifierRef = notifier;
 

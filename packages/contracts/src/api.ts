@@ -52,6 +52,32 @@ type Route = {
 const r = <R extends Route>(route: R) => route;
 const ok = z.object({ ok: z.literal(true) });
 
+/**
+ * Apple Push Notification service for the iPhone app (Settings.push.apns). The .p8 key itself is never in the
+ * settings: PUT /push/apns-key puts it in the vault (login APNS_LOGIN_ID, secret { key }). The engine pushes once
+ * keyId, teamId, bundleId and the key are there; the device token's "sandbox:" prefix picks Apple's sandbox host.
+ */
+export const ApnsSettings = z.object({
+  /** Key ID of the APNs auth key (developer.apple.com › Keys), 10 characters. */
+  keyId: z.string().regex(/^[A-Z0-9]{10}$/).optional(),
+  /** Apple Developer Team ID, 10 characters. */
+  teamId: z.string().regex(/^[A-Z0-9]{10}$/).optional(),
+  /** The iPhone app's bundle id, the APNs topic (the app's default is app.teambot.companion). */
+  bundleId: z.string().max(155).regex(/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/).optional(),
+  /** Whether the vault holds the .p8 key; set by the server, ignored on save. */
+  hasKey: z.boolean().default(false),
+});
+export type ApnsSettings = z.infer<typeof ApnsSettings>;
+
+/** Vault login of the APNs .p8 key (secret { key: <PEM> }), written by PUT /push/apns-key, read only by the gateway. */
+export const APNS_LOGIN_ID = "push-apns";
+
+/** POST /push/test: one line per paired device with notifications. A device whose token is gone loses it. */
+export const PushTestResult = z.object({
+  results: z.array(z.object({ deviceId: Id, name: z.string(), ok: z.boolean(), error: z.string().optional() })),
+});
+export type PushTestResult = z.infer<typeof PushTestResult>;
+
 /** "Today" screen: what waits for you, goal progress, what agents do now, today's cost. */
 export const TodaySummary = z.object({
   waitingForYou: z.array(Approval),
@@ -81,6 +107,8 @@ export const Settings = z.object({
    * addresses (see the auth notes above). Applied when saved, no restart.
    */
   network: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+  /** Phone push. Only identifiers here; the APNs key is in the vault (PUT /push/apns-key). */
+  push: z.object({ apns: ApnsSettings.prefault({}) }).prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -305,6 +333,13 @@ export const Api = {
    * dashboard's pages, assets and live views without a token in any URL. Device tokens only (403 otherwise).
    */
   dashboardSession: r({ method: "POST", path: "/devices/dashboard-session", response: ok }),
+  /** Stores the APNs .p8 key (PEM, EC P-256) in the vault; never readable through the API (Settings shows hasKey). */
+  setApnsKey: r({ method: "PUT", path: "/push/apns-key", auth: "local", body: z.object({ key: z.string() }), response: ok }),
+  /**
+   * Sends a test notification to every paired device with notifications, now (quiet hours and presence do not
+   * apply). 409 "push-not-configured" (detail.missing) while APNs lacks an id or the key.
+   */
+  pushTest: r({ method: "POST", path: "/push/test", auth: "local", response: PushTestResult }),
   /** VAPID public key for Web Push subscriptions; absent when Web Push is not configured. */
   pushKey: r({ method: "GET", path: "/devices/push-key", response: z.object({ publicKey: z.string().optional() }) }),
   channels: r({ method: "GET", path: "/channels", response: z.array(ChannelStatus) }),

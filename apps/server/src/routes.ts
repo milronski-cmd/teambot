@@ -1,4 +1,6 @@
+import { createPrivateKey } from "node:crypto";
 import {
+  APNS_LOGIN_ID,
   DEVICE_COOKIE,
   Job,
   PROVIDER_KEY_FIELD,
@@ -396,6 +398,38 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     return ok;
   });
   r.on("settings", () => withKeyFlags(need(s, "settings").get(), s));
+  r.on("setApnsKey", async ({ body, principal }) => {
+    const key = apnsKey(body.key);
+    const vault = need(s, "vault");
+    const existing = vault.logins().find((l) => l.id === APNS_LOGIN_ID);
+    const at = nowIso(d.now);
+    const by = actorOf(principal);
+    vault.upsertLogin(
+      {
+        id: APNS_LOGIN_ID,
+        label: existing?.label ?? "Apple Push Notifications (APNs)",
+        service: "push:apns",
+        kind: "api-key",
+        sites: [],
+        allowedAgentIds: [],
+        concurrency: "parallel",
+        status: "ok",
+        lastCheckedAt: at,
+        createdAt: existing?.createdAt ?? at,
+      },
+      by,
+    );
+    await vault.setSecret(APNS_LOGIN_ID, { key }, by);
+    return ok;
+  });
+  r.on("pushTest", async () => {
+    const apns = withKeyFlags(need(s, "settings").get(), s).push.apns;
+    const missing: string[] = [...(["keyId", "teamId", "bundleId"] as const).filter((k) => !apns[k]), ...(apns.hasKey ? [] : ["key"])];
+    if (missing.length) throw new ApiError("push-not-configured", 409, `APNs is not set up yet: ${missing.join(", ")} missing`, { missing });
+    const notifier = need(s, "notifier");
+    if (!notifier.testPush) throw new ApiError("not-implemented", 501, "this engine cannot send a test notification");
+    return { results: await notifier.testPush() };
+  });
   r.on("saveSettings", async ({ body }) => {
     const saved = need(s, "settings").save(body);
     // Network access goes on or off with the save (listeners opened or closed, phones cut off at once).
@@ -514,8 +548,25 @@ function idleStatus(id: string, label: string, disabled: boolean): McpServerStat
 /** `hasKey` always reflects the vault, never what a client sent (no vault wired: no keys). */
 export function withKeyFlags(settings: Settings, s: AvailableServices): Settings {
   const prefix = providerLoginId("");
-  const withKey = new Set((s.vault?.logins() ?? []).filter((l) => l.id.startsWith(prefix) && l.kind === "api-key").map((l) => l.id.slice(prefix.length)));
+  const logins = s.vault?.logins() ?? [];
+  const withKey = new Set(logins.filter((l) => l.id.startsWith(prefix) && l.kind === "api-key").map((l) => l.id.slice(prefix.length)));
   const providers = Object.fromEntries(Object.entries(settings.providers).map(([id, p]) => [id, { ...p, hasKey: withKey.has(id) }]));
   for (const id of withKey) if (!providers[id]) providers[id] = { enabled: true, hasKey: true };
-  return { ...settings, providers };
+  const apns = { ...settings.push.apns, hasKey: logins.some((l) => l.id === APNS_LOGIN_ID) };
+  return { ...settings, providers, push: { ...settings.push, apns } };
+}
+
+/** An APNs auth key as Apple hands it out: a PKCS#8 PEM of an EC P-256 private key. Never echoed in errors. */
+function apnsKey(raw: string): string {
+  const pem = raw.trim().replace(/\r\n/g, "\n");
+  if (pem.length > 4096 || !/^-----BEGIN PRIVATE KEY-----\n[\s\S]+\n-----END PRIVATE KEY-----$/.test(pem)) {
+    throw badRequest("invalid-apns-key", "paste the whole AuthKey_….p8 file, with the BEGIN and END lines");
+  }
+  try {
+    const key = createPrivateKey(pem);
+    if (key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1") return `${pem}\n`;
+  } catch {
+    // Same answer as a wrong key type below.
+  }
+  throw badRequest("invalid-apns-key", "this is not an APNs auth key (an EC P-256 private key from developer.apple.com › Keys)");
 }

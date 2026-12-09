@@ -25,7 +25,8 @@ export interface ApnsConfig {
 
 export interface ApnsSenderDeps {
   vault: Pick<Vault, "getSecret">;
-  config: ApnsConfig;
+  /** Read on every send, so settings saved in the dashboard (and a new key in the vault) apply without a restart. */
+  config: ApnsConfig | (() => ApnsConfig | undefined);
   now?: () => number;
 }
 
@@ -52,19 +53,28 @@ export function apnsJwt(key: crypto.KeyObject, keyId: string, teamId: string, no
 
 export function createApnsSender(deps: ApnsSenderDeps): ApnsSender {
   const now = deps.now ?? Date.now;
-  let creds: { key: crypto.KeyObject; keyId: string; teamId: string; topic: string } | undefined;
+  const config = () => (typeof deps.config === "function" ? deps.config() : deps.config);
+  let creds: { key: crypto.KeyObject; keyId: string; teamId: string; topic: string; config: ApnsConfig; fingerprint: string } | undefined;
   let jwt: { token: string; at: number } | undefined;
   const sessions = new Map<string, http2.ClientHttp2Session>();
 
+  /** The key and ids as they are now; the provider token is kept while they stay the same (Apple throttles new ones). */
   async function load() {
-    if (creds) return creds;
-    const s = await deps.vault.getSecret(deps.config.loginId);
+    const cfg = config();
+    if (!cfg) return undefined;
+    const s = await deps.vault.getSecret(cfg.loginId);
     const pem = s?.key ?? s?.p8;
-    const keyId = deps.config.keyId ?? s?.keyId;
-    const teamId = deps.config.teamId ?? s?.teamId;
-    const topic = deps.config.topic ?? s?.topic;
+    const keyId = cfg.keyId ?? s?.keyId;
+    const teamId = cfg.teamId ?? s?.teamId;
+    const topic = cfg.topic ?? s?.topic;
     if (!pem || !keyId || !teamId || !topic) return undefined;
-    creds = { key: crypto.createPrivateKey(pem), keyId, teamId, topic };
+    const fingerprint = crypto.createHash("sha256").update(`${keyId}\n${teamId}\n${pem}`).digest("hex");
+    if (creds?.fingerprint !== fingerprint) {
+      creds = { key: crypto.createPrivateKey(pem), keyId, teamId, topic, config: cfg, fingerprint };
+      jwt = undefined;
+    } else if (creds.topic !== topic || creds.config !== cfg) {
+      creds = { ...creds, topic, config: cfg };
+    }
     return creds;
   }
 
@@ -127,9 +137,11 @@ export function createApnsSender(deps: ApnsSenderDeps): ApnsSender {
       if (!c) return { ok: false, gone: false, error: "APNs not configured" };
       const m = TOKEN.exec(d.pushToken ?? "");
       if (!m) return { ok: false, gone: true, error: "not an APNs device token" };
-      const sandbox = !!m[1] || deps.config.environment === "sandbox";
-      const origin = deps.config.origin ?? (sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
+      const sandbox = !!m[1] || c.config.environment === "sandbox";
+      const origin = c.config.origin ?? (sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
       const tag = msg.tag.slice(0, 64);
+      // No category: a notification never carries actions, so nothing is approved from the lock screen; a tap opens
+      // the app at kind/approvalId/link (an approval always opens its screen with the explanation and buttons).
       const body = fitPayload(
         (text) =>
           JSON.stringify({
@@ -138,7 +150,6 @@ export function createApnsSender(deps: ApnsSenderDeps): ApnsSender {
               sound: "default",
               "thread-id": tag,
               "interruption-level": msg.urgent ? "time-sensitive" : "active",
-              ...(msg.approvalId ? { category: "TEAMBOT_APPROVAL" } : {}),
             },
             kind: msg.kind,
             ...(msg.link ? { link: msg.link } : {}),

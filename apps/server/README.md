@@ -161,10 +161,10 @@ the Windows background service.
   and a smoke start (`pnpm --filter @teambot/server start`).
 - Driver options (CLI paths) are not in `Settings` yet, so the drivers look their CLIs up on PATH. Needs a contracts
   change.
-- Phone push needs external setup. `wireServices({ push })` passes APNs and Web Push settings to the notifier, but
-  `startEngine` passes none, because `Settings` has no place for them yet (contracts change). Also needed: the APNs
-  `.p8` key in the vault, and a Web Push contact (`subject`). Until then the notifier sends no push and
-  `GET /devices/push-key` returns no `publicKey`.
+- APNs push is set up in Settings › Devices (Key ID, Team ID, bundle id in `Settings.push.apns`; the `.p8` key via
+  `PUT /push/apns-key` straight into the vault, login `push-apns`; `POST /push/test` sends a test notification).
+  The ids are read on every send, so no restart is needed. Web Push still has no place in `Settings` (it needs a
+  contact `subject`), so `GET /devices/push-key` returns no `publicKey` unless `wireServices({ push })` gets one.
 - HTTPS for phones: network access is plain HTTP on the LAN and Tailscale addresses. Outside the home network the
   phone needs Tailscale (or Tailscale Serve / an own tunnel for https). `--host 0.0.0.0` still binds every address,
   but other hosts get in only while network access is on.

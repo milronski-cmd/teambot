@@ -57,13 +57,24 @@ describe("wireServices", () => {
     expect(fw.deps.get("createAgentRuntime")).toMatchObject({ promptsDir: prompts("engine") });
     expect(fw.deps.get("createOrchestrator")).toMatchObject({ limits: { chatHistory: 0 } });
     expect(fw.deps.get("createDrivers")).toMatchObject({ promptsDir: prompts("drivers") });
-    expect(fw.deps.get("createNotifier")).not.toHaveProperty("push");
   });
 
   it("passes phone push settings through to the notifier", () => {
     fw = fakeFactories();
     wire(fw, { push: { webPush: { subject: "mailto:owner@example.com" } } });
     expect(fw.deps.get("createNotifier")).toMatchObject({ push: { webPush: { subject: "mailto:owner@example.com" } } });
+  });
+
+  it("APNs reads its ids from Settings.push on every send; the key stays in the vault", () => {
+    fw = fakeFactories();
+    const w = wire(fw);
+    const apns = (fw.deps.get("createNotifier") as { push: { apns: () => unknown } }).push.apns;
+    expect(apns()).toBeUndefined();
+    const cur = w.services.settings.get();
+    w.services.settings.save({ ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", hasKey: false } } });
+    expect(apns()).toBeUndefined();
+    w.services.settings.save({ ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } } });
+    expect(apns()).toEqual({ loginId: "push-apns", keyId: "ABC123DEFG", teamId: "TEAM123456", topic: "app.teambot.companion" });
   });
 
   it("models and the gate read the settings on every call", () => {

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,8 @@ import { Api, type ApiRoutes } from "@teambot/contracts";
 import { createApp } from "../src/app.ts";
 import { DEMO, DEMO_HOOK_TOKEN } from "../src/demo-data.ts";
 import { makeApp, pairPhone, TOKEN, type TestApp } from "./helpers.ts";
+
+const P8 = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
 
 let t: TestApp;
 const dirs: string[] = [];
@@ -131,6 +134,12 @@ describe("contract coverage", () => {
       },
       devices: () => t.req(`${P}/devices`),
       setPushToken: () => t.req(`${P}/devices/dev_demo_iphone/push-token`, { method: "PUT", json: { pushToken: "a".repeat(64) } }),
+      setApnsKey: () => t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: P8 } }),
+      pushTest: async () => {
+        const cur = (await (await t.req(`${P}/settings`)).json()) as object;
+        await t.req(`${P}/settings`, { method: "PUT", json: { ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion" } } } });
+        return t.req(`${P}/push/test`, { method: "POST" });
+      },
       pushKey: () => t.req(`${P}/devices/push-key`),
       revokeDevice: () => t.req(`${P}/devices/dev_demo_iphone`, { method: "DELETE" }),
       channels: () => t.req(`${P}/channels`),
@@ -362,6 +371,59 @@ describe("route behaviour", () => {
     expect(configure).toHaveBeenCalledWith(channels);
     const status = (await (await t.req(`${P}/channels`)).json()) as { kind: string }[];
     expect(status.map((c) => c.kind)).toContain("telegram");
+  });
+
+  it("setApnsKey keeps the .p8 key in the vault only; the settings show hasKey, never the key", async () => {
+    t = makeApp();
+    const bad = [
+      "not a key",
+      generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+      generateKeyPairSync("ec", { namedCurve: "secp384r1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+      "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+    ];
+    for (const key of bad) {
+      const res = await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key } });
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      expect(text).toContain("invalid-apns-key");
+      expect(text).not.toContain(key.replace(/-----[A-Z ]+-----/g, "").trim().slice(0, 12));
+    }
+    const before = (await (await t.req(`${P}/settings`)).json()) as { push: { apns: { hasKey: boolean } } };
+    expect(before.push.apns.hasKey).toBe(false);
+    expect((await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: `  ${P8.replace(/\n/g, "\r\n")}  ` } })).status).toBe(200);
+    expect(await t.fakes.services.vault.getSecret("push-apns")).toEqual({ key: P8 });
+    expect(t.fakes.services.vault.logins().find((l) => l.id === "push-apns")).toMatchObject({ kind: "api-key", allowedAgentIds: [] });
+    const after = await (await t.req(`${P}/settings`)).text();
+    expect(JSON.parse(after)).toMatchObject({ push: { apns: { hasKey: true } } });
+    expect(after).not.toContain("PRIVATE KEY");
+    const saved = (await (await t.req(`${P}/settings`, { method: "PUT", json: { ...JSON.parse(after), push: { apns: { keyId: "ABC123DEFG", hasKey: false } } } })).json()) as { push: { apns: object } };
+    expect(saved.push.apns).toEqual({ keyId: "ABC123DEFG", hasKey: true });
+    const wrongId = await t.req(`${P}/settings`, { method: "PUT", json: { ...JSON.parse(after), push: { apns: { keyId: "abc", hasKey: false } } } });
+    expect(wrongId.status).toBe(400);
+  });
+
+  it("pushTest says what is missing, then sends through the notifier; a phone may not use either push route", async () => {
+    t = makeApp();
+    const missing = await t.req(`${P}/push/test`, { method: "POST" });
+    expect(missing.status).toBe(409);
+    expect(await missing.json()).toMatchObject({ error: "push-not-configured", detail: { missing: ["keyId", "teamId", "bundleId", "key"] } });
+    const cur = (await (await t.req(`${P}/settings`)).json()) as object;
+    await t.req(`${P}/settings`, { method: "PUT", json: { ...cur, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion" } } } });
+    expect(await (await t.req(`${P}/push/test`, { method: "POST" })).json()).toMatchObject({ detail: { missing: ["key"] } });
+    await t.req(`${P}/push/apns-key`, { method: "PUT", json: { key: P8 } });
+    const results = [{ deviceId: "dev_demo_iphone", name: "iPhone", ok: true }];
+    const testPush = vi.fn(async () => results);
+    t.fakes.services.notifier.testPush = testPush;
+    const sent = await t.req(`${P}/push/test`, { method: "POST" });
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toEqual({ results });
+    expect(testPush).toHaveBeenCalledOnce();
+
+    const { token } = await pairPhone(t);
+    const phone = { authorization: `Bearer ${token}` };
+    expect((await t.anon(`${P}/push/test`, { method: "POST", headers: phone })).status).toBe(403);
+    expect((await t.anon(`${P}/push/apns-key`, { method: "PUT", headers: phone, json: { key: P8 } })).status).toBe(403);
+    expect(testPush).toHaveBeenCalledOnce();
   });
 
   it("presence goes to the notifier and the computer and answers where the person is", async () => {

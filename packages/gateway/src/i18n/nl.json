@@ -34,5 +34,8 @@
   "email.noCredentials": "Geen gebruikersnaam en wachtwoord in kluislogin {loginId}.",
   "email.imapError": "IMAP: {error}",
   "notify.agentTitle": "{agent}: {title}",
-  "summary.sent": "Dagsamenvatting verstuurd ({count})."
+  "summary.sent": "Dagsamenvatting verstuurd ({count}).",
+  "push.testTitle": "TeamBot-testmelding",
+  "push.testBody": "Pushmeldingen werken: TeamBot op je pc kan je hier bereiken.",
+  "push.noSender": "Geen pushdienst voor dit apparaat ingesteld"
 }

@@ -19,6 +19,7 @@ import type {
   ModelGateway,
   Notifier,
   Orchestrator,
+  PushTestResult,
   Scheduler,
   Settings,
   SkillService,
@@ -52,6 +53,9 @@ export type ServerChannelGateway = ChannelGateway & {
   redeemPairingCode(code: string, device: Omit<Device, "id" | "pairedAt" | "revoked">, opts?: { clientKey?: string }): { device: DeviceView; token: string } | undefined;
 };
 
+/** The contract Notifier plus the dashboard's test notification (the gateway's notifier has it). */
+export type ServerNotifier = Notifier & { testPush?(): Promise<PushTestResult["results"]> };
+
 /**
  * Every service the HTTP server talks to: the contract interfaces of the packages (wired in wire.ts, or the
  * in-memory demo backend in dev-fakes.ts) plus the settings store this package owns. Only `bus` is mandatory for
@@ -78,7 +82,7 @@ export interface Services {
   computer: ComputerService;
   mcp: McpHub;
   gateway: ServerChannelGateway;
-  notifier: Notifier;
+  notifier: ServerNotifier;
   toolGate: ServerToolGate;
 }
 

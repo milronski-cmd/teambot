@@ -1019,6 +1019,28 @@
     "turnedOn": "Network access is on",
     "turnedOff": "Network access is off"
   },
+  "push": {
+    "title": "Push notifications on your iPhone",
+    "intro": "TeamBot sends notifications to the iPhone app through Apple (APNs). Create a key with Apple Push Notifications service on developer.apple.com under Certificates, Identifiers & Profiles › Keys, then enter its Key ID, your Team ID and the app's bundle id here. A notification only opens the app; you always approve in the app itself.",
+    "keyId": "Key ID",
+    "teamId": "Team ID",
+    "bundleId": "App bundle id",
+    "idsHint": "Key ID and Team ID are 10 characters each (letters and digits).",
+    "saved": "Push settings saved",
+    "key": "APNs key (.p8)",
+    "keyHint": "The AuthKey_….p8 file you download from Apple. It goes encrypted into the vault on this PC and is not shown anywhere after that.",
+    "keyStored": "In the vault",
+    "noKey": "No key yet",
+    "chooseKey": "Choose key…",
+    "replaceKey": "Replace key…",
+    "keySaved": "APNs key saved in the vault",
+    "test": "Send test notification",
+    "notReady": "First enter Key ID, Team ID and bundle id, and choose the key.",
+    "results": "Test notification result",
+    "sent": "Sent",
+    "notSent": "Not sent: {error}",
+    "noDevices": "No paired device has notifications on. Allow notifications in the TeamBot app on your iPhone and try again."
+  },
   "channels": {
     "title": "Chat channels",
     "status": "Status",

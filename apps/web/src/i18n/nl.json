@@ -1019,6 +1019,28 @@
     "turnedOn": "Netwerktoegang staat aan",
     "turnedOff": "Netwerktoegang staat uit"
   },
+  "push": {
+    "title": "Pushmeldingen op je iPhone",
+    "intro": "TeamBot stuurt meldingen naar de iPhone-app via Apple (APNs). Maak daarvoor op developer.apple.com bij Certificates, Identifiers & Profiles › Keys een sleutel met Apple Push Notifications service aan, en vul hier de Key ID, je Team ID en de bundle-id van de app in. Een melding opent alleen de app; goedkeuren doe je altijd in de app zelf.",
+    "keyId": "Key ID",
+    "teamId": "Team ID",
+    "bundleId": "Bundle-id van de app",
+    "idsHint": "Key ID en Team ID zijn elk 10 tekens (letters en cijfers).",
+    "saved": "Push-instellingen opgeslagen",
+    "key": "APNs-sleutel (.p8)",
+    "keyHint": "Het bestand AuthKey_….p8 dat je bij Apple downloadt. Het gaat versleuteld in de kluis op deze pc en is daarna nergens meer te zien.",
+    "keyStored": "In de kluis",
+    "noKey": "Nog geen sleutel",
+    "chooseKey": "Sleutel kiezen…",
+    "replaceKey": "Sleutel vervangen…",
+    "keySaved": "APNs-sleutel opgeslagen in de kluis",
+    "test": "Testmelding sturen",
+    "notReady": "Vul eerst Key ID, Team ID en bundle-id in en kies de sleutel.",
+    "results": "Resultaat van de testmelding",
+    "sent": "Verstuurd",
+    "notSent": "Niet verstuurd: {error}",
+    "noDevices": "Geen gekoppeld apparaat met meldingen aan. Sta meldingen toe in de TeamBot-app op je iPhone en probeer het opnieuw."
+  },
   "channels": {
     "title": "Chatkanalen",
     "status": "Status",

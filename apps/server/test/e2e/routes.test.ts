@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -113,6 +114,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       learningAction: { status: 404, why: "there is no learning proposal yet" },
       revokeSender: { status: 404, why: "no channel sender is paired" },
       dashboardSession: { status: 403, why: "only a paired device's own page gets the dashboard cookie, not the local session" },
+      pushTest: { status: 409, why: "APNs ids are not set: a configured test would call Apple" },
     };
 
     let deviceId = "";
@@ -219,6 +221,8 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       },
       devices: () => req("/devices"),
       setPushToken: () => req(`/devices/${deviceId}/push-token`, { method: "PUT", json: { pushToken: "a".repeat(64) } }),
+      setApnsKey: () => req("/push/apns-key", { method: "PUT", json: { key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" }).toString() } }),
+      pushTest: () => req("/push/test", { method: "POST" }),
       pushKey: () => req("/devices/push-key"),
       revokeDevice: () => req(`/devices/${deviceId}`, { method: "DELETE" }),
       channels: () => req("/channels"),

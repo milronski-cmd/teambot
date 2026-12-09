@@ -28,6 +28,7 @@ import type {
   Orchestrator,
   OutboundMessage,
   ProviderSettings,
+  PushTestResult,
   Scheduler,
   Settings,
   SkillService,
@@ -87,6 +88,7 @@ export type NotifierHandle = Notifier & {
     notice: { title: string; body?: string; reason: "info" | "important-change"; priority?: "low" | "normal" | "high" },
     ctx?: { runId?: string; taskId?: string },
   ): "alert" | "summary" | "duplicate" | "rate-limited";
+  testPush?(): Promise<PushTestResult["results"]>;
   close(): void;
 };
 export type GatewayHandle = ServerChannelGateway & {
@@ -96,8 +98,10 @@ export type GatewayHandle = ServerChannelGateway & {
 };
 export type WakeTimerHandle = { set(at: Date): Promise<void>; clear(): Promise<void> };
 /** Phone push (gateway): APNs key and VAPID key pair live in the vault under these logins. */
+type ApnsConfig = { loginId: string; keyId?: string; teamId?: string; topic?: string; environment?: "production" | "sandbox" };
 export type PushConfig = {
-  apns?: { loginId: string; keyId?: string; teamId?: string; topic?: string; environment?: "production" | "sandbox" };
+  /** A getter is read on every send (Settings.push.apns, saved in the dashboard). */
+  apns?: ApnsConfig | (() => ApnsConfig | undefined);
   webPush?: { subject: string; loginId?: string; extraHosts?: string[] };
 };
 

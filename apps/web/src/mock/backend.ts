@@ -854,6 +854,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
         }
       }
       s.providers = s.providers.filter((x) => x.kind !== "api" || !s.settings.providers[x.id]?.compatible || next.providers[x.id]);
+      next.push.apns.hasKey = s.settings.push.apns.hasKey;
       s.settings = next;
       return s.settings;
     },
@@ -938,6 +939,18 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       return d;
     },
     dashboardSession: () => ({ ok: true }),
+    setApnsKey: (req) => {
+      const key = body<{ key: string }>(req).key.trim();
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----") || !key.endsWith("-----END PRIVATE KEY-----")) throw fail(req.key, 400, "invalid-apns-key", "this is not an APNs auth key");
+      s.settings.push.apns.hasKey = true;
+      return { ok: true };
+    },
+    pushTest: (req) => {
+      const a = s.settings.push.apns;
+      const missing = [...(["keyId", "teamId", "bundleId"] as const).filter((k) => !a[k]), ...(a.hasKey ? [] : ["key"])];
+      if (missing.length) throw fail(req.key, 409, "push-not-configured", `APNs is not set up yet: ${missing.join(", ")} missing`);
+      return { results: s.devices.filter((d) => d.hasPush && !d.revoked).map((d) => ({ deviceId: d.id, name: d.name, ok: true })) };
+    },
     pushKey: () => ({}),
     channels: () => channelStatus(),
     channelSenders: () => s.senders,

@@ -99,6 +99,8 @@ const INPUTS: Record<ApiKey, unknown> = {
   revokeDevice: { params: { id: "dev_laptop" } },
   setPushToken: { params: { id: "dev_laptop" }, body: { pushToken: "web-push-subscription" } },
   dashboardSession: {},
+  setApnsKey: { body: { key: "-----BEGIN PRIVATE KEY-----\nMIGH\n-----END PRIVATE KEY-----" } },
+  pushTest: {},
   pushKey: undefined,
   channels: undefined,
   channelSenders: undefined,
@@ -117,7 +119,9 @@ describe("mock backend routes", () => {
     inputs.saveAgent = { params: { id: "agt_rik" }, body: await api.call("getAgent", { params: { id: "agt_rik" } }) };
     const item = await api.call("memoryItem", { params: { id: "mem_profile" } });
     inputs.memorySave = { params: { id: item.id }, body: { ...item, pinned: true } };
-    inputs.saveSettings = { body: await api.call("settings") };
+    const settings = await api.call("settings");
+    // Saved before setApnsKey and pushTest (table order), so the test notification has what it needs.
+    inputs.saveSettings = { body: { ...settings, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } } } };
     const code = await api.call("pairingCode", { body: { purpose: "device" } });
     inputs.pair = { body: { code: code.code, name: "Tablet", platform: "android" } };
     const { run } = await api.call("chat", { body: { text: "Lang verhaal graag" } });

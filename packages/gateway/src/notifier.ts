@@ -4,6 +4,7 @@ import {
   type Approval,
   type ApprovalService,
   type Clock,
+  type Device,
   type EventBus,
   type Locale,
   type NotificationInput,
@@ -28,6 +29,7 @@ import {
   type PushMessage,
   type PushResult,
   type PushSender,
+  type PushTestLine,
   type SummaryItem,
   type TeamBotGateway,
   type TeamBotNotifier,
@@ -49,7 +51,8 @@ export interface NotifierDeps {
   approvals?: Pick<ApprovalService, "pending">;
   /** APNs key and VAPID keys live here. */
   vault?: Pick<Vault, "getSecret" | "setSecret" | "upsertLogin">;
-  push?: { apns?: ApnsConfig; webPush?: WebPushConfig };
+  /** APNs config may be a getter: the composition root reads it from Settings.push on every send. */
+  push?: { apns?: ApnsConfig | (() => ApnsConfig | undefined); webPush?: WebPushConfig };
   /** Overrides the senders built from `push` (tests, other push services). */
   pushSenders?: PushSender[];
   settings?: () => Partial<NotifierSettings>;
@@ -133,6 +136,14 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     ]);
   }
 
+  async function deliverPush(device: Device, sender: PushSender, msg: PushMessage): Promise<PushResult> {
+    const res: PushResult = await sender.send(device, msg).catch((err: unknown) => ({ ok: false, gone: false, error: err instanceof Error ? err.message : String(err) }));
+    if (res.ok) return res;
+    if (res.gone) deps.gateway?.setPushToken(device.id, undefined);
+    log.warn(`${sender.kind}: push failed`, { device: device.id, error: res.error });
+    return res;
+  }
+
   async function pushOut(a: Alert): Promise<void> {
     if (!stillWaiting(a.approvalId)) return;
     const msg: PushMessage = {
@@ -147,11 +158,7 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     if (settings().phone !== false && deps.gateway) {
       for (const device of deps.gateway.pushTargets()) {
         const sender = senders.find((s) => s.accepts(device));
-        if (!sender) continue;
-        const res: PushResult = await sender.send(device, msg).catch((err: unknown) => ({ ok: false, gone: false, error: err instanceof Error ? err.message : String(err) }));
-        if (res.ok) continue;
-        if (res.gone) deps.gateway.setPushToken(device.id, undefined);
-        log.warn(`${sender.kind}: push failed`, { device: device.id, error: res.error });
+        if (sender) await deliverPush(device, sender, msg);
       }
     }
     await deps.gateway?.sendToOwners({
@@ -354,6 +361,21 @@ export function createNotifier(deps: NotifierDeps): TeamBotNotifier {
     },
 
     webPushPublicKey: async () => (webPush ? await webPush.publicKey() : undefined),
+
+    async testPush() {
+      const msg: PushMessage = { title: t("push.testTitle"), body: t("push.testBody"), tag: "teambot-test", kind: "test", urgent: false };
+      const out: PushTestLine[] = [];
+      for (const device of deps.gateway?.pushTargets() ?? []) {
+        const sender = senders.find((s) => s.accepts(device));
+        if (!sender) {
+          out.push({ deviceId: device.id, name: device.name, ok: false, error: t("push.noSender") });
+          continue;
+        }
+        const res = await deliverPush(device, sender, msg);
+        out.push({ deviceId: device.id, name: device.name, ok: res.ok, ...(res.ok ? {} : { error: res.error }) });
+      }
+      return out;
+    },
 
     close() {
       closed = true;

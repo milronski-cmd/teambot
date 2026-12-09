@@ -42,7 +42,12 @@ Channels and the phone: implements `ChannelGateway` and `Notifier` from `@teambo
   pushed after a restart once nobody reports being at the PC.
 - **Push**: APNs (HTTP/2, ES256 provider token from the `.p8` key in the Vault, refreshed every 40 minutes and on
   `ExpiredProviderToken`) for the iPhone app; Web Push (VAPID + aes128gcm, keys created once in the Vault) for the
-  PWA. Tokens the service reports gone are removed. Web Push endpoints are limited to known push services.
+  PWA. Tokens the service reports gone are removed. Web Push endpoints are limited to known push services. The APNs
+  config may be a getter, read on every send (the server reads it from `Settings.push.apns`); a changed key or id
+  makes a new provider token. Payload: `aps` (alert, sound, `thread-id`, `interruption-level`) plus `kind`,
+  `approvalId?` and `link?` (a dashboard path), the fields the app routes on. No `category`: a notification has no
+  actions, an approval is only decided in the app. `testPush()` sends one test notification (`kind: "test"`) to
+  every push target now, regardless of presence, quiet hours and the phone setting, and reports per device.
 - **Notifier — quiet unless useful.** `info` and `summary` are never pushed: they go to the daily summary.
   `needs-you` and `important-change` publish a `notification` event (dashboard, desktop notification) and then:
   at the PC (desktop shell reports input in the last 3 minutes and the screen is unlocked) nothing more, but a
@@ -86,7 +91,7 @@ const gateway = createChannelGateway({
 const notifier = createNotifier({
   db, bus, gateway, approvals, vault,
   push: {
-    apns: { loginId: "apns-key", topic: "app.teambot.companion" }, // secret { key: <.p8 PEM>, keyId, teamId }
+    apns: () => ({ loginId: "push-apns", keyId, teamId, topic: "app.teambot.companion" }), // secret { key: <.p8 PEM> }
     webPush: { subject: "mailto:owner@example.com" },
   },
   settings: () => settings.notifications,                         // { phone, quietHours } (+ alwaysPhone, summaryToChannels)
