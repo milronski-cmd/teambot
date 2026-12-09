@@ -67,7 +67,7 @@
       "h2": "You say what you want. Your team works out how.",
       "lead": "You talk to one point of contact. It hands out the work, checks it and only comes to you when you are needed.",
       "steps": [
-        { "t": "You ask something or set a goal", "d": "In the chat, with Ctrl+K or through Telegram. A goal gets a number you can measure, like 50 leads a month." },
+        { "t": "You ask something or set a goal", "d": "A question in the chat, with Ctrl+K or through Telegram. A goal goes under Goals, with a number you can measure, like 50 leads a month." },
         { "t": "The chief of staff hands out the work", "d": "Understand, research, plan, delegate. Every task gets one owner, a *done when* and the evidence that goes with it." },
         { "t": "You get a result, or one question", "d": "Work is checked before it counts as done. You only hear something when a decision or approval from you is needed." }
       ]
@@ -140,7 +140,7 @@
       "kicker": "Phone",
       "h2": "Approve on the go",
       "lead": "Your team only comes to you when it needs something. At your PC, on your PC; away, on your phone.",
-      "points": ["Telegram: chat with your chief of staff and approve with one button.", "Push notifications to the iPhone app and through Web Push. Pair with a QR code.", "Quiet hours, and a daily summary instead of a stream of notifications."],
+      "points": ["Telegram: chat with your chief of staff and approve with one button.", "Push notifications to the iPhone app. Pair with a QR code.", "Quiet hours, and a daily summary instead of a stream of notifications."],
       "note": [
         { "if": "!iphone", "text": "The iPhone app (TestFlight) is still being adapted to TeamBot 5. There is no Android app." },
         { "if": "iphone", "text": "The iPhone app is on TestFlight. There is no Android app." }
@@ -153,7 +153,7 @@
         { "if": "!integrated", "text": "The parts are still being joined into one engine. Until then, many screens in the installed app do not do anything yet." },
         { "if": "!iphone", "text": "The iPhone app still talks to TeamBot 4. There is no Android app." },
         "WhatsApp, Discord, Slack and Signal are not there yet; Telegram and email are.",
-        "Creating or editing goals, numbers and routines is not possible in the dashboard yet.",
+        "Only Claude Code has been tested with a real subscription. Codex, Telegram, email and operating your PC have only been tested against simulated services so far.",
         "The installer is not signed and does not update itself yet. Windows only."
       ],
       "more": "The full list"
@@ -231,8 +231,8 @@
           "Which skills were used comes from the run's trace, not from what the agent reports about itself.",
           "Per skill and per version: how often loaded, how often successful, and reports from agents.",
           "A new version first runs on half of the runs. When it is as good or better, it becomes the fixed version; when results drop, it rolls back by itself.",
-          "Pinned skills are changed by no one. Every version is kept, with a diff and restore.",
-          "Install from GitHub (pinned to one commit), an address or a file. Every skill is scanned first for dangerous commands, data leaks and prompt injection.",
+          "Pinned skills are changed by no one. Every version is kept, and you restore the previous one with one click.",
+          "Install from GitHub (pinned to one commit), skills.sh, ClawHub, an address or a file, also as a zip. Every skill is scanned first for dangerous commands, data leaks and prompt injection.",
           "Four built-in skills: SEO audit, keyword research, domain choice and weekly report."
         ],
         "shot": "skills",
@@ -341,7 +341,7 @@
           "Telegram: chat with your chief of staff and approve with buttons. Voice notes and photos come along as attachments.",
           "Email as a channel, only from senders that pass DMARC. Approving by email is deliberately not possible.",
           "Anyone TeamBot does not know must pair first. Messages from strangers are not passed on.",
-          "Pair a phone with a code or QR code, valid for 5 minutes. Push notifications to the iPhone app and through Web Push.",
+          "Pair a phone with a code or QR code, valid for 5 minutes. The iPhone app reaches your PC over your home network or Tailscale; you turn that on yourself. Push notifications to the iPhone app go through Apple.",
           "At your PC, a notification on your PC only; away, on your phone. Quiet hours and a daily summary."
         ],
         "shot": "devices",
@@ -359,7 +359,7 @@
           "Screens: Today, Inbox, Chat, Tasks, Decisions, Goals, Routines, Team, Memory, Skills & knowledge, Computers, Logins and Settings.",
           "Replay every task, step by step and in plain sentences: model, skills, tools, approvals and evidence.",
           "Ctrl+K to ask something, start a task or go somewhere. Dutch and English, light and dark, also on a narrow screen.",
-          "Connections through MCP (stdio, HTTP, SSE, with OAuth). Existing servers from Claude Code, Claude Desktop and Cursor can be imported; they start switched off."
+          "Connections through MCP (stdio, HTTP, SSE, with OAuth), added under Settings › MCP servers. Every tool goes through the same gate as TeamBot's own tools."
         ],
         "shot": "goals",
         "manual": "het-dashboard"
@@ -371,9 +371,9 @@
         "h2": "Tested on behaviour, not just on code",
         "lead": "Next to the ordinary tests there is a measuring set that checks whether the team behaves as promised here.",
         "points": [
-          "33 scenarios in five families: contradicting, doing nothing, using skills, delegating and memory, in Dutch and English.",
+          "46 scenarios in seven families: contradicting, doing nothing, using skills, delegating, memory, the decision council and approvals, in Dutch and English.",
           "Every family has a threshold it must meet.",
-          "For now they run with fixed, scripted answers; a measurement with real models follows."
+          "For now they run with fixed, scripted answers, and all 46 pass; a measurement with real models follows."
         ]
       }
     ],
@@ -383,14 +383,15 @@
       "lead": "Honest and concrete, for version {version}.",
       "items": [
         { "if": "!integrated", "t": "One engine", "d": "The parts are built and tested, but not all joined together in the installed app yet. Until then, many screens show that the part is not available yet." },
-        { "t": "Phone", "d": "The iPhone app (TestFlight) is being adapted to TeamBot 5. There is no Android app. Connecting from outside your own network (a tunnel) is not built yet." },
-        { "t": "Channels", "d": "WhatsApp, Discord, Slack and Signal are not there yet. Linking Telegram and email is not possible from the dashboard yet. Voice notes are not transcribed yet." },
-        { "t": "Dashboard", "d": "Creating or editing goals, numbers and routines is not possible in the dashboard yet (routines only on and off). Which model does which work is shown, but cannot be chosen in the dashboard yet. Steering a running task and a screen for computers are still missing." },
+        { "if": "!iphone", "t": "Phone", "d": "The iPhone app (TestFlight) is being adapted to TeamBot 5. There is no Android app. From outside your home network it only works through Tailscale; there is no tunnel of its own." },
+        { "if": "iphone", "t": "Phone", "d": "There is no Android app. From outside your home network the iPhone app only works through Tailscale; there is no tunnel of its own. Push notifications to the iPhone need a key from Apple that you set up yourself." },
+        { "t": "Channels", "d": "WhatsApp, Discord, Slack and Signal are not there yet. Voice notes are not transcribed yet, and push notifications to your browser (Web Push) are not in the app yet. Telegram and email have only been tested against simulated services, not with real accounts yet." },
+        { "t": "Dashboard", "d": "Which model does which work is shown, but cannot be chosen in the dashboard yet. Routines that start on an email, a new file in a folder or an event in a connected app cannot be made in the dashboard yet. Your chief of staff cannot create goals or routines for you yet; you do that yourself." },
         { "t": "Browser and PC", "d": "Watching works, taking over does not yet. Filling in passwords and 2FA is not possible. Containers (Podman or Docker) and operating your PC have not been tested on a real PC yet." },
-        { "t": "CLIs and models", "d": "The links to Claude Code, Codex and other CLIs have not been tested with the real programs yet. The measuring set does not run with real models yet." },
-        { "t": "Skills", "d": "Installing from skills.sh, ClawHub or LobeHub and from a zip file is not possible yet." },
-        { "t": "Team", "d": "An ideas list with own initiative, team memory, team folders, a team budget and a version history of agents are still missing." },
-        { "t": "MCP", "d": "MCP Apps and the resources and prompts of MCP servers are not supported yet." },
+        { "t": "CLIs and models", "d": "Claude Code has been tested with a real subscription, on the smallest model (Haiku). Codex and other CLIs (ACP) have only been tested against simulated programs. The measuring set does not run with real models yet." },
+        { "t": "Skills", "d": "Installing from LobeHub is not possible. Installing from skills.sh and ClawHub has only been tested against simulated answers. Seeing the difference between two versions and restoring a version older than the previous one is not possible in the dashboard yet." },
+        { "t": "Team", "d": "An ideas list with own initiative, team folders and a version history of agents in the dashboard are still missing." },
+        { "t": "MCP", "d": "MCP Apps and the resources and prompts of MCP servers are not supported yet. Taking over existing servers from Claude Code, Claude Desktop or Cursor is not possible from the app yet; add them yourself." },
         { "t": "Installation", "d": "The installer is not signed (Windows says *unknown publisher*) and does not update itself yet. Windows only." },
         { "t": "Switching", "d": "Importing your data from TeamBot 4 comes later." }
       ]
@@ -480,7 +481,7 @@
         "bloks": "Configurable approval modes."
       },
       "phone": {
-        "teambot": "Telegram and push notifications; the iPhone app is being adapted. No Android app.",
+        "teambot": "Telegram and an iPhone app (TestFlight). No Android app.",
         "openclaw": "iOS app with Apple Watch, and an Android app.",
         "hermes": "Through the web app; own apps not found.",
         "openmausbot": "iOS and Android app.",
@@ -505,7 +506,7 @@
     },
     "notes": [
       { "t": "Not found anywhere else", "d": ["A critic on a model from a **different provider** that contradicts your idea with data, required skills enforced before a task, and a change ledger with a rest period, measurement and rollback.", "Other products do have a reviewer role or a model that reviews risky actions. That is in the table."] },
-      { "t": "Where others are ahead", "d": ["Phone apps that already work, Android included. More channels, such as WhatsApp and Discord. macOS and Linux. Signed installers and automatic updates. And above all: many people already use them."] },
+      { "t": "Where others are ahead", "d": ["Phone apps for both iPhone and Android. More channels, such as WhatsApp and Discord. macOS and Linux. Signed installers and automatic updates. And above all: many people already use them."] },
       { "t": "What TeamBot chooses", "d": ["Rather a team that does little and does it well than a team that keeps changing things. Everything local, without an account or a cloud of our own. And made for Windows, not as an afterthought."] }
     ],
     "sourcesTitle": "Sources",
@@ -530,7 +531,7 @@
       "h2": "What you bring along",
       "lead": "An automatic import from TeamBot 4 comes later. This you can bring along today.",
       "cards": [
-        { "icon": "plug", "t": "MCP servers", "d": "TeamBot 5 reads your existing MCP servers from Claude Code (`~/.claude.json`), Claude Desktop and Cursor. They come in switched *off*; you switch them on." },
+        { "icon": "plug", "t": "MCP servers", "d": "Add the MCP servers you already use under Settings › MCP servers: a program (stdio) or an address (HTTP). Taking them over from Claude Code, Claude Desktop or Cursor does not happen automatically yet." },
         { "icon": "verified", "t": "Skills", "d": "Skills in the Agent Skills format (a folder with `SKILL.md`) install from GitHub, an address or a file. Every skill is scanned first." },
         { "icon": "book", "t": "What your team should know", "d": "Tell your chief of staff in the chat what matters. Memory keeps it with you as the source. You can also edit your profile yourself in `USER.md`." }
       ]
@@ -586,8 +587,8 @@
   },
   "privacy": {
     "sections": [
-      { "id": "local", "icon": "monitor", "h2": "What stays on your PC", "text": ["Everything TeamBot keeps is in one folder on your PC: `%USERPROFILE%\\.teambot`. That holds the database, your agents, skills, memory (partly as Markdown), the vault, your agents' browser profiles and the logs."], "points": ["There is no TeamBot server and no account.", "No telemetry: TeamBot sends nothing to its makers.", "The dashboard only listens on your own PC."] },
-      { "id": "leaves", "icon": "globe", "h2": "What leaves your PC", "text": ["Only what the work you give needs:"], "points": ["What an agent asks a model goes to the provider you choose. With a local model nothing goes out.", "What an agent does on the internet: searching, reading pages, signing in to services you connect.", "Messages through the channels you connect (Telegram, email) and push notifications to your phone (through Apple or your browser).", "Only if you turn it on: once, the search model for skills and memory (about 130 MB, from Hugging Face). That is a download only; none of your data goes there."] },
+      { "id": "local", "icon": "monitor", "h2": "What stays on your PC", "text": ["Everything TeamBot keeps is in one folder on your PC: `%USERPROFILE%\\.teambot`. That holds the database, your agents, skills, memory (partly as Markdown), the vault, your agents' browser profiles and the logs."], "points": ["There is no TeamBot server and no account.", "No telemetry: TeamBot sends nothing to its makers.", "The dashboard only listens on your own PC. Turn on network access for your iPhone and it also listens on your home network and Tailscale, letting in paired devices only."] },
+      { "id": "leaves", "icon": "globe", "h2": "What leaves your PC", "text": ["Only what the work you give needs:"], "points": ["What an agent asks a model goes to the provider you choose. With a local model nothing goes out.", "What an agent does on the internet: searching, reading pages, signing in to services you connect.", "Messages through the channels you connect (Telegram, email) and push notifications to your phone (through Apple).", "Only if you turn it on: once, the search model for skills and memory (about 130 MB, from Hugging Face). That is a download only; none of your data goes there."] },
       { "id": "secrets", "icon": "lock", "h2": "Keys and passwords", "text": ["API keys, tokens and passwords live in a vault: encrypted with AES-256-GCM, with a master key protected by Windows (DPAPI), so only your Windows account can open it.", "Agents see no secrets. They use a login through TeamBot, and everything they return is checked for secrets. Signing in to a website is something you do yourself in a shielded browser; TeamBot only keeps the session."] },
       { "id": "control", "icon": "shield", "h2": "What agents may do", "text": ["Per agent and per kind of action you set: allowed, ask first or never. New agents TeamBot drafts for you may not publish, spend money, message people or change your system on their own by default."], "points": ["Approve once, for one task or always for that agent. A request expires after 24 hours.", "Once a task has read untrusted input and seen sensitive data, every outward action asks for approval.", "Every sensitive action is in a log with a hash chain that you can check yourself.", "Emergency stop: Ctrl+Alt+Pause or **Stop all agents** in the system tray."] },
       { "id": "remove", "icon": "undo", "h2": "Removing everything", "text": ["Remove TeamBot 5 through Windows Settings › Apps. Your data stays, so a reinstall can carry on. To remove everything, also delete the folder `%USERPROFILE%\\.teambot`.", "In memory you can also forget single things: that is real deletion, and it is not learned again."] },
@@ -631,7 +632,7 @@
         "h2": "Data and phone",
         "items": [
           { "q": "Where is my data?", "a": ["In `%USERPROFILE%\\.teambot` on your own PC. See [Security and privacy](page:privacy)."] },
-          { "q": "Can I use it on my phone?", "a": ["Through Telegram, and with push notifications to the iPhone app or your browser. The iPhone app (TestFlight) is still being adapted to TeamBot 5; there is no Android app. Connecting from outside your own network is not built yet."] },
+          { "q": "Can I use it on my phone?", "a": [{ "if": "!iphone", "text": "Through Telegram. The iPhone app (TestFlight) is still being adapted to TeamBot 5; there is no Android app." }, { "if": "iphone", "text": "Through Telegram, and with the iPhone app (TestFlight): pair with a QR code, approve and get notifications. There is no Android app. The app reaches your PC over your home network, or from outside through Tailscale." }] },
           { "q": "How do I update?", "a": ["Download the new installer and run it. Your data stays. Automatic updates come once the installer is signed."] }
         ]
       }
@@ -731,7 +732,7 @@
         ["apps/server", "The engine as a service, with the API."],
         ["apps/web", "The dashboard."],
         ["apps/desktop", "The Windows app and the installer."],
-        ["evals", "The measuring set with 33 scenarios."]
+        ["evals", "The measuring set with 46 scenarios."]
       ]
     },
     "build": {
