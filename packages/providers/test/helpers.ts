@@ -142,6 +142,7 @@ export function gatewayWith(models: Record<string, ScriptedModel>, routing: Rout
     fetch: offlineFetch,
     maxRetries: 0,
     timeouts: { firstChunkMs: 2000, chunkMs: 2000 },
+    locale: () => "en",
     ...extra,
   });
   return { gw, seenAuth };

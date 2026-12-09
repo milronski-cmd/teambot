@@ -151,6 +151,7 @@ export interface PackageFactories {
     modelsDir?: string;
     allowModelDownload?: () => boolean;
     imageDirs?: () => readonly string[];
+    locale?: PersonLocale;
     now?: Clock;
   }): ModelGateway & { localEmbedding?: LocalEmbeddingService };
   // @teambot/automation

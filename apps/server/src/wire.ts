@@ -173,6 +173,7 @@ export function wireServices(opts: WireOptions): Wiring {
       allowModelDownload: () => settings.get().embeddings.allowModelDownload,
       // Images may only be read from attachments and the agents' own workspaces.
       imageDirs: () => [home.media, home.computers],
+      locale,
       now,
     });
   // 7. scheduler; the root's system handlers go in first so a package that registers its own (computer) wins.
