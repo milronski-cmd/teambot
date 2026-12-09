@@ -8,6 +8,13 @@ const AUDIT_TEXT = "Doe een SEO-audit van example.nl.";
 const REMEMBER_TEXT = "Onthoud: onze nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.";
 const RECALL_TEXT = "Wanneer gaat de nieuwsbrief de deur uit?";
 const EXPIRED_TEXT = "Onthoud tot vorig jaar: de actie loopt nog.";
+const QUICK_TEXT = "Laat de robots.txt van example.nl even nakijken.";
+const QUICK_TASK = "Kijk de robots.txt van example.nl na.";
+
+/** The chief's reply to QUICK_TEXT is sent only once the task it created is done: a fast model, a slow chat turn. */
+async function quickTaskDone(): Promise<void> {
+  await waitFor("the quick task", async () => (await engine.api<Task[]>("/tasks")).find((t) => t.goal === QUICK_TASK && t.status === "done"));
+}
 
 const report = (args: Record<string, unknown>): Reply => ({ toolCalls: [{ name: "task_report", args }] });
 const lastError = (req: ModelRequest) => req.results.at(-1)?.content ?? "";
@@ -63,6 +70,13 @@ const brain: Brain = (req) => {
       return { toolCalls: [{ name: "memory_save", args: { kind: "fact", content: "De nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.", scope: "global" } }] };
     }
     return { text: "Genoteerd." };
+  }
+  if (req.agent === "Chef-staf" && req.userText === QUICK_TEXT && !req.taskTitle) {
+    if (!req.results.some((r) => r.name === "task_create")) return { toolCalls: [{ name: "task_create", args: { text: QUICK_TASK, toAgent: "seo" } }] };
+    return { text: "Ik heb er een taak van gemaakt.", hold: quickTaskDone() };
+  }
+  if (req.agent === "SEO-specialist" && req.userText === QUICK_TASK) {
+    return report({ outcome: "succeeded", summary: "robots.txt is in orde.", evidence: [{ claim: "robots.txt opgehaald", source: "https://example.nl/robots.txt" }] });
   }
   if (req.agent === "Chef-staf" && req.userText === EXPIRED_TEXT) {
     const saved = req.results.find((r) => r.name === "memory_save");
@@ -162,6 +176,20 @@ describe("anti-busy rules, enforced by the real engine and change ledger", () =>
       return (s.stats?.runsSucceeded ?? 0) > 0 ? s : undefined;
     });
     expect(skill.stats).toMatchObject({ loads: 1, runsSucceeded: 1 });
+  }, 60_000);
+
+  test("a task that finishes before the chat turn that created it reports below the chief's reply", async () => {
+    const chat = await engine.api<{ run: Run; threadId: string }>("/chat", { json: { text: QUICK_TEXT } });
+    const thread = await waitFor("reply and result", async () => {
+      const m = await engine.api<Message[]>(`/threads/${chat.threadId}/messages`);
+      return m.filter((x) => x.role === "agent").length >= 2 ? m : undefined;
+    });
+    expect(thread.map((m) => [m.role, m.text])).toEqual([
+      ["user", QUICK_TEXT],
+      ["agent", "Ik heb er een taak van gemaakt."],
+      ["agent", "robots.txt is in orde."],
+    ]);
+    expect(thread[2]!.cards[0]).toMatchObject({ type: "task-result", data: { outcome: "succeeded" } });
   }, 60_000);
 
   test("a failed memory call is a failed step in the run timeline, and the model gets the reason", async () => {

@@ -30,7 +30,7 @@ export interface AgentToolDeps {
   store: TaskStore;
   prompts: () => Prompts;
   now: Clock;
-  submit(a: Assignment, from: string): Promise<Task>;
+  submit(a: Assignment, from: string, opts?: { createdInRun?: string }): Promise<Task>;
   claim(taskId: string, resources: string[]): ClaimResult;
   /** mayContact and team access allow `from` to hand work to `to`. */
   mayHandWork(from: AgentDefinition, to: AgentDefinition): boolean;
@@ -85,6 +85,7 @@ export function createAgentTools(d: AgentToolDeps): { descriptor: ToolDescriptor
         attachments: [],
       },
       ctx.agent.id,
+      { createdInRun: ctx.runId },
     );
     return { taskId: task.id, owner: target.slug, title: task.title, doneWhen: task.doneWhen };
   };

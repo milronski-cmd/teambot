@@ -65,6 +65,11 @@ export interface OrchestratorLimits {
   heartbeatMs: number;
   /** How long chat() waits for the turn that a chat answer to a waiting task starts. */
   answerTurnWaitMs: number;
+  /**
+   * How long a task created in a chat turn holds its own thread posts back for that turn's reply. The reply normally
+   * comes first anyway; this only bounds the wait when the turn hangs.
+   */
+  replyWaitMs: number;
   /** Generations of scheduled follow-ups (a follow-up of a follow-up is 2). */
   maxFollowUpDepth: number;
   /** Scheduled follow-ups per finished task. */
@@ -84,6 +89,7 @@ const DEFAULT_LIMITS: OrchestratorLimits = {
   staleMs: 30 * 60_000,
   heartbeatMs: 20_000,
   answerTurnWaitMs: 30_000,
+  replyWaitMs: 10 * 60_000,
   maxFollowUpDepth: 3,
   maxFollowUps: 3,
   maxRestarts: 5,
@@ -115,6 +121,11 @@ export interface OrchestratorDeps {
 export interface SubmitOptions {
   /** Skip the cheap classification (subtasks the chief already specified). */
   understanding?: Understanding;
+  /**
+   * The run that creates the task (task_create passes its own). When that run is a chat turn still running, the task's
+   * own posts in the thread wait for the turn's reply, so the thread reads in created order with fast models too.
+   */
+  createdInRun?: string;
 }
 
 export interface OrchestratorImpl extends Orchestrator {
@@ -304,6 +315,39 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     } catch (err) {
       events.publish({ type: "system", data: { level: "warn", message: `could not post in thread ${threadId}: ${errorText(err)}` } });
     }
+  };
+
+  /** Chat turns still running, by run id: settles once the turn's reply (or failure message) is in its thread. */
+  const chatReplies = new Map<string, Promise<void>>();
+  /** Thread posts of a task created in a running chat turn, chained behind that turn's reply (in memory only). */
+  const postsAfterReply = new Map<string, Promise<void>>();
+
+  const holdPostsBehindReply = (taskId: string, runId: string | undefined) => {
+    const turn = runId ? chatReplies.get(runId) : undefined;
+    if (!turn) return;
+    const reply = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, limits.replyWaitMs);
+      timer.unref?.();
+      void turn.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    postsAfterReply.set(taskId, reply);
+    void reply.then(() => {
+      if (postsAfterReply.get(taskId) === reply) postsAfterReply.delete(taskId);
+    });
+  };
+
+  /** A task's own message in its thread, in created order: after the reply of the chat turn that created the task. */
+  const postForTask = (task: Task, m: Omit<Parameters<ThreadStore["append"]>[0], "threadId">) => {
+    const before = postsAfterReply.get(task.id);
+    if (!before) return appendToThread(task.threadId, m);
+    const posted = before.then(() => appendToThread(task.threadId, m));
+    postsAfterReply.set(task.id, posted);
+    void posted.then(() => {
+      if (postsAfterReply.get(task.id) === posted) postsAfterReply.delete(task.id);
+    });
   };
 
   /** Writes from inside a job only while the job is still the task's current one. */
@@ -509,6 +553,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     const review = a.type === "goal-review" && a.goalId ? goalReviewUnderstanding(a.goalId, owner) : undefined;
     const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner);
     const task = store.tx(() => insertTask({ a, owner, from, u, usage }));
+    if (a.threadId) holdPostsBehindReply(task.id, opts.createdInRun);
     announce(task);
     return task;
   }
@@ -684,7 +729,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     releaseClaims(task.id);
     signalEnded(done);
     // Subtasks report to their parent, not to the person; routines report their own results (quiet when nothing).
-    if (!task.parentTaskId) appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
+    if (!task.parentTaskId) postForTask(task, { role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
     if (!task.parentTaskId && !task.routineId) {
       const map = {
         "needs-decision": { key: "notify.needsDecision", reason: "needs-you", priority: "high" },
@@ -742,7 +787,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     updateTask(task, { status: "waiting-user" });
     releaseClaims(task.id);
     const options = question.options.length ? `\n${question.options.map((o) => `- ${o}`).join("\n")}` : "";
-    appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: `${question.text}${options}`, cards: [{ type: "task-question", data: { taskId: task.id, options: question.options } }] });
+    postForTask(task, { role: "agent", agentId: task.ownerAgentId, text: `${question.text}${options}`, cards: [{ type: "task-question", data: { taskId: task.id, options: question.options } }] });
     notify({ title: t(loc, "notify.question", { title: task.title }), body: question.text, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
     return wait(answerKey(task.id, seq));
   }
@@ -1489,13 +1534,19 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (files.length) context.push(p().render("attachments", { files: fileList }));
     if (history.length) context.push(p().render("chat-history", { history: history.map((m) => `${m.role}: ${m.text}`).join("\n") }));
     const { run, done } = runtime.start({ agent, input: input.text, threadId, context });
-    done.then(
-      (final) => replyInThread(threadId, agent, final),
-      (err) => {
-        events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
-        replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
-      },
-    );
+    const replied = done
+      .then(
+        (final) => replyInThread(threadId, agent, final),
+        (err) => {
+          events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
+          replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
+        },
+      )
+      .catch((err: unknown) => {
+        events.publish({ type: "system", data: { level: "warn", message: `chat reply of run ${run.id} failed: ${errorText(err)}` } });
+      });
+    chatReplies.set(run.id, replied);
+    void replied.then(() => chatReplies.delete(run.id));
     return { run, threadId };
   }
 
@@ -1511,7 +1562,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         store,
         prompts: p,
         now,
-        submit: (a, from) => submit(a, from),
+        submit: (a, from, opts) => submit(a, from, opts),
         claim,
         mayHandWork,
         isAncestor,
