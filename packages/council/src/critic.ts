@@ -1,4 +1,4 @@
-import type { AgentDefinition, ChatMessage, Evidence, GenerateRequest, ModelGateway, ModelRef } from "@teambot/contracts";
+import type { AgentDefinition, ChatMessage, Evidence, GenerateRequest, ModelGateway, ModelRef, ModelRole } from "@teambot/contracts";
 import type { z } from "zod";
 
 const MODEL_FAMILIES: [RegExp, string][] = [
@@ -8,25 +8,47 @@ const MODEL_FAMILIES: [RegExp, string][] = [
   [/^grok/, "xai"],
   [/^(llama|meta-llama)/, "meta"],
   [/^(qwen|qwq)/, "alibaba"],
-  [/^(mistral|mixtral|magistral|devstral|codestral|ministral)/, "mistral"],
+  [/^(mistral|mixtral|magistral|devstral|codestral|ministral|pixtral)/, "mistral"],
   [/^deepseek/, "deepseek"],
   [/^phi/, "microsoft"],
-  [/^command/, "cohere"],
+  [/^(command|aya)/, "cohere"],
   [/^(kimi|moonshot)/, "moonshot"],
   [/^glm/, "zhipu"],
+  [/^nemotron/, "nvidia"],
+  [/^granite/, "ibm"],
+  [/^minimax/, "minimax"],
 ];
 
 const VENDOR_ALIASES: Record<string, string> = {
-  "meta-llama": "meta",
+  anthropic: "anthropic",
+  openai: "openai",
+  google: "google",
+  xai: "xai",
   "x-ai": "xai",
+  meta: "meta",
+  "meta-llama": "meta",
+  mistral: "mistral",
   mistralai: "mistral",
   qwen: "alibaba",
+  alibaba: "alibaba",
+  deepseek: "deepseek",
+  "deepseek-ai": "deepseek",
+  cohere: "cohere",
+  moonshot: "moonshot",
   moonshotai: "moonshot",
+  zhipu: "zhipu",
   "z-ai": "zhipu",
-  "google-vertex": "google",
-  vertex: "google",
-  azure: "openai",
+  "zai-org": "zhipu",
+  microsoft: "microsoft",
+  nvidia: "nvidia",
+  ibm: "ibm",
+  "ibm-granite": "ibm",
+  minimax: "minimax",
+  minimaxai: "minimax",
 };
+
+/** Providers that only serve their own models: the provider id is the vendor. */
+const FIRST_PARTY = new Set(["anthropic", "openai", "google", "xai", "mistral", "deepseek", "cohere", "moonshot", "zhipu"]);
 
 const AGENT_CLIS: [RegExp, string][] = [
   [/claude/, "anthropic"],
@@ -36,33 +58,42 @@ const AGENT_CLIS: [RegExp, string][] = [
   [/grok/, "xai"],
 ];
 
-const LOCAL_PROVIDERS = new Set(["ollama", "openai-compatible", "lmstudio", "llamacpp", "llama-cpp", "vllm", "local"]);
-
-function familyOfModelName(name: string): string | undefined {
-  const base = name.toLowerCase().split("/").pop() ?? "";
-  return MODEL_FAMILIES.find(([re]) => re.test(base))?.[1];
+/**
+ * The vendor family of a model name as hosts write it: "meta-llama/Llama-4-Maverick", "Qwen/Qwen3-235B",
+ * "accounts/fireworks/models/llama-v3p1-70b", "us.anthropic.claude-sonnet-4" (Bedrock), "gpt-oss-120b".
+ */
+export function familyOfModelName(name: string): string | undefined {
+  const segments = name.toLowerCase().split("/").filter(Boolean);
+  if (segments.length > 1 && VENDOR_ALIASES[segments[0]!]) return VENDOR_ALIASES[segments[0]!];
+  const last = segments.at(-1) ?? "";
+  const dotted = /^(?:[a-z]{2}\.)?([a-z-]+)\.(.+)$/.exec(last);
+  if (dotted && VENDOR_ALIASES[dotted[1]!]) return VENDOR_ALIASES[dotted[1]!];
+  return MODEL_FAMILIES.find(([re]) => re.test(last))?.[1];
 }
 
 /**
  * The vendor family behind a model reference. Two refs with the same family are "the same provider" for the
- * council's independence rule, even when routed differently (openrouter:anthropic/... vs anthropic:...).
+ * council's independence rule, even when routed differently (openrouter:anthropic/... = cli:claude-code =
+ * anthropic:...). Hosts of open models (groq, together, fireworks, deepinfra, ollama, local and custom
+ * OpenAI-compatible endpoints, bedrock, vertex, azure) count by the family of the model they serve, so
+ * "groq:llama-4" and "ollama:llama3.3" are both "meta". An unknown model keeps its own ref as family.
+ * "role:<role>" refs must be resolved first (resolveRef).
  */
 export function providerFamily(ref: string): string {
   const i = ref.indexOf(":");
   const provider = (i < 0 ? ref : ref.slice(0, i)).toLowerCase();
   const rest = i < 0 ? "" : ref.slice(i + 1);
-  if (provider === "openrouter") {
-    const vendor = rest.split("/")[0]?.toLowerCase() ?? "";
-    return VENDOR_ALIASES[vendor] ?? (vendor || provider);
-  }
   if (provider === "cli" || provider === "acp") {
     return AGENT_CLIS.find(([re]) => re.test(rest.toLowerCase()))?.[1] ?? `${provider}:${rest}`;
   }
-  if (LOCAL_PROVIDERS.has(provider)) {
-    const model = rest.includes("#") ? rest.slice(rest.lastIndexOf("#") + 1) : rest;
-    return familyOfModelName(model) ?? `${provider}:${model}`;
+  if (provider === "openrouter") {
+    const vendor = rest.split("/")[0]?.toLowerCase() ?? "";
+    return VENDOR_ALIASES[vendor] ?? familyOfModelName(rest) ?? `${provider}:${rest}`;
   }
-  return VENDOR_ALIASES[provider] ?? (provider === "bedrock" ? (familyOfModelName(rest.replace(/^[a-z]+\./, "")) ?? provider) : provider);
+  const vendor = VENDOR_ALIASES[provider];
+  if (vendor && FIRST_PARTY.has(vendor)) return vendor;
+  const model = rest.includes("#") ? rest.slice(rest.lastIndexOf("#") + 1) : rest;
+  return familyOfModelName(model) ?? `${provider}:${model}`;
 }
 
 export function sameProvider(a: string, b: string): boolean {
@@ -74,6 +105,35 @@ export function hasData(evidence: readonly Evidence[]): boolean {
   return evidence.some((e) => e.source.kind !== "agent");
 }
 
+const ROLE_PREFIX = "role:";
+
+/** Resolves a "role:<role>" ref to the model routing picks; other refs pass through. undefined when unresolvable. */
+export async function resolveRef(models: Pick<ModelGateway, "resolve">, ref: ModelRef | undefined): Promise<ModelRef | undefined> {
+  if (!ref?.startsWith(ROLE_PREFIX)) return ref;
+  try {
+    return await models.resolve(ref.slice(ROLE_PREFIX.length) as ModelRole);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The models the proposing agent may have run on: its primary and its fallbacks, role refs resolved. */
+export interface ProposerModels {
+  primary: ModelRef | undefined;
+  fallbacks: ModelRef[];
+}
+
+export async function proposerModels(models: Pick<ModelGateway, "resolve">, agent: AgentDefinition | undefined): Promise<ProposerModels> {
+  if (!agent) return { primary: undefined, fallbacks: [] };
+  const primary = await resolveRef(models, agent.model.primary);
+  const fallbacks: ModelRef[] = [];
+  for (const ref of agent.model.fallback) {
+    const resolved = await resolveRef(models, ref);
+    if (resolved) fallbacks.push(resolved);
+  }
+  return { primary, fallbacks };
+}
+
 /** Candidate critic models in preference order: the agent's criticModel, configured extras, then role "critic". */
 export async function criticCandidates(
   models: Pick<ModelGateway, "resolve">,
@@ -81,13 +141,12 @@ export async function criticCandidates(
   extra: readonly ModelRef[] = [],
 ): Promise<ModelRef[]> {
   const out: ModelRef[] = [];
-  if (agent?.criticModel) out.push(agent.criticModel);
-  out.push(...extra);
-  try {
-    out.push(await models.resolve("critic"));
-  } catch {
-    // No critic role configured; the remaining candidates decide.
+  for (const ref of [agent?.criticModel, ...extra]) {
+    const resolved = await resolveRef(models, ref);
+    if (resolved) out.push(resolved);
   }
+  const role = await resolveRef(models, `${ROLE_PREFIX}critic`);
+  if (role) out.push(role);
   return [...new Set(out)];
 }
 
@@ -105,30 +164,34 @@ export type CriticRun<T> =
   | { ok: false; errors: string[]; tried: ModelRef[] };
 
 /**
- * Runs a critic call on the first candidate from another provider than the proposer; falls back to
- * same-provider candidates only when no independent one works. `independent` reports what actually ran:
- * when the gateway substitutes a model from the proposer's provider, the next independent candidate is tried
- * and the substituted answer is kept only as the same-provider fallback.
+ * Runs a critic call, preferring candidates from another vendor family than every model the proposer may have run
+ * on (primary and fallbacks), then candidates that differ from the primary only, and a same-provider candidate only
+ * when no independent one works. `independent` reports what actually ran: when the gateway substitutes a model from
+ * the proposer's provider, the next independent candidate is tried and the substituted answer is kept only as the
+ * same-provider fallback.
  */
 export async function runCritic<T>(opts: {
   models: Pick<ModelGateway, "generate">;
   candidates: readonly ModelRef[];
-  proposer: ModelRef | undefined;
+  proposer: ProposerModels;
   schema: z.ZodType<T>;
   jsonSchema: Record<string, unknown>;
   system: string;
   user: string;
   agentId?: string;
 }): Promise<CriticRun<T>> {
-  const { proposer } = opts;
-  const independent = proposer ? opts.candidates.filter((c) => !sameProvider(c, proposer)) : [...opts.candidates];
-  const fallback = proposer ? opts.candidates.filter((c) => sameProvider(c, proposer)) : [];
+  const primary = opts.proposer.primary;
+  const proposerFamilies = new Set([primary, ...opts.proposer.fallbacks].filter((r): r is ModelRef => !!r).map(providerFamily));
+  const ofPrimary = (ref: ModelRef): boolean => !!primary && sameProvider(ref, primary);
+  const fullyIndependent = opts.candidates.filter((c) => !proposerFamilies.has(providerFamily(c)));
+  const independentOfPrimary = opts.candidates.filter((c) => !ofPrimary(c) && proposerFamilies.has(providerFamily(c)));
+  const samePrimary = opts.candidates.filter(ofPrimary);
   const errors: string[] = [];
   const tried: ModelRef[] = [];
   const messages: ChatMessage[] = [{ role: "user", parts: [{ type: "text", text: opts.user }] }];
   let substituted: CriticRun<T> | undefined;
-  for (const model of [...independent, ...fallback]) {
-    if (substituted && proposer && sameProvider(model, proposer)) break;
+  for (const model of [...fullyIndependent, ...independentOfPrimary, ...samePrimary]) {
+    if (substituted && ofPrimary(model)) break;
     tried.push(model);
     const req: GenerateRequest = { model, system: opts.system, messages, responseSchema: opts.jsonSchema, maxOutputTokens: 2000 };
     if (opts.agentId) req.agentId = opts.agentId;
@@ -141,8 +204,8 @@ export async function runCritic<T>(opts: {
         continue;
       }
       const used = res.model || model;
-      const run: CriticRun<T> = { ok: true, value: parsed.data, model: used, independent: proposer ? !sameProvider(used, proposer) : false };
-      if (proposer && !run.independent && !sameProvider(model, proposer)) {
+      const run: CriticRun<T> = { ok: true, value: parsed.data, model: used, independent: primary ? !sameProvider(used, primary) : false };
+      if (primary && !run.independent && !ofPrimary(model)) {
         substituted ??= run;
         continue;
       }
