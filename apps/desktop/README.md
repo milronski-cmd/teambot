@@ -59,7 +59,7 @@ pnpm --filter @teambot/desktop start            # Electron op de .ts-bronnen (No
 pnpm --filter @teambot/desktop smoke            # echte Electron + nep-Engine: lampje, Stop-knop, sneltoets
 TEAMBOT_SMOKE_KEYS=1 pnpm --filter @teambot/desktop smoke   # ook een echte Ctrl+Alt+Pause (synthetisch) sturen
 pnpm --filter @teambot/desktop pack             # bundel (esbuild) + electron-builder --dir
-pnpm --filter @teambot/desktop dist             # bundel + NSIS-setup in apps/desktop/release
+pnpm --filter @teambot/desktop dist             # bundel + NSIS-setup: apps/desktop/release/TeamBot-Setup-<versie>.exe
 ```
 
 Omgevingsvariabelen: `TEAMBOT_HOME`, `TEAMBOT_PORT` (standaard 8790), `TEAMBOT_ENGINE_MODULE`,
@@ -119,6 +119,12 @@ code-signing-certificaat (bij voorkeur Azure Trusted Signing) in `win.azureSignO
 zonder echte ondertekening, en houd daarna het certificaat-onderwerp stabiel. Er is bewust **geen auto-updater**:
 een nieuwe versie is een nieuwe setup (de per-gebruiker-NSIS sluit de draaiende app en vervangt hem; gegevens in
 `~/.teambot` blijven staan).
+
+Uitbrengen: zet de versie in `apps/desktop/package.json` en push de tag `v<versie>` (bijv. `v5.0.0-alpha.1`).
+`.github/workflows/release.yml` bouwt dan op Windows de setup en publiceert `TeamBot-Setup-<versie>.exe` met
+`SHA256SUMS.txt` als GitHub Release (prerelease zolang de versie alpha of beta bevat; nooit "latest", omdat
+geïnstalleerde TeamBot 4-apps de laatste release van deze repo als update lezen). Met de hand starten op een branch
+is een proefrit: de bestanden worden dan alleen een workflow-artefact.
 
 ## Nog niet gedaan
 

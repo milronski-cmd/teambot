@@ -58,7 +58,8 @@ nsis:
   perMachine: false
   allowElevation: false
   shortcutName: TeamBot 5
-  artifactName: TeamBot-${version}-setup.${ext}
+  # .github/workflows/release.yml publishes this exact name.
+  artifactName: TeamBot-Setup-${version}.${ext}
   # User data lives in %USERPROFILE%\.teambot (TEAMBOT_HOME), never in the install folder; uninstall keeps it.
   deleteAppDataOnUninstall: false
   runAfterFinish: true

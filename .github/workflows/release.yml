@@ -1,0 +1,114 @@
+name: Release
+
+# Builds the per-user Windows installer (apps/desktop, electron-builder NSIS) and publishes it with SHA256SUMS.txt as
+# a GitHub Release; a prerelease while the version contains alpha or beta. The tag must be v<version of
+# apps/desktop/package.json>. The installer is not code-signed yet (apps/desktop/README.md, "Ondertekenen en updates").
+# Run by hand on a branch: a dry run, the files only become a workflow artifact.
+# Run by hand on a v5* tag: builds that tag again and replaces the files of its release.
+on:
+  push:
+    tags: ['v5*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Version
+        id: meta
+        run: |
+          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Output "::error::Tag $env:GITHUB_REF_NAME does not match apps/desktop/package.json (version $version): expected v$version."
+            exit 1
+          }
+          $prerelease = if ($version -match 'alpha|beta') { 'true' } else { 'false' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version", "prerelease=$prerelease"
+          Write-Output "TeamBot $version, prerelease: $prerelease"
+      # allowBuilds and minimumReleaseAge come from pnpm-workspace.yaml; do not override them here.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm vitest run
+      # The installer ships apps/web/dist as resources/web; electron-builder only warns when it is missing.
+      - run: pnpm --filter @teambot/web build
+      - run: pnpm --filter @teambot/desktop dist --publish never
+      - name: Check the app and write SHA256SUMS.txt
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $release = 'apps/desktop/release'
+          foreach ($required in 'web/index.html', 'prompts', 'templates', 'win-hotkey.ps1') {
+            if (-not (Test-Path "$release/win-unpacked/resources/$required")) {
+              Write-Output "::error::The packed app lacks resources/$required."
+              exit 1
+            }
+          }
+          $exe = Get-Item "$release/TeamBot-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = Join-Path $exe.DirectoryName 'SHA256SUMS.txt'
+          [IO.File]::WriteAllText($sums, "$hash  $($exe.Name)`n")
+          Get-Content $sums
+      - uses: actions/upload-artifact@v7
+        with:
+          name: teambot-windows
+          path: |
+            apps/desktop/release/TeamBot-Setup-${{ steps.meta.outputs.version }}.exe
+            apps/desktop/release/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: teambot-windows
+          path: release
+      - name: Verify checksum
+        working-directory: release
+        run: sha256sum --check SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: TeamBot ${{ needs.build.outputs.version }}
+          prerelease: ${{ needs.build.outputs.prerelease }}
+          # Installed TeamBot 4 apps update from this repository's latest release, and v5 publishes no latest.yml.
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          body: |
+            Windows installer for TeamBot ${{ needs.build.outputs.version }}: per user, no admin rights, installs next to TeamBot 4.
+            Not code-signed yet, so SmartScreen shows "unknown publisher" (More info, Run anyway).
+            Check the download against SHA256SUMS.txt: `(Get-FileHash TeamBot-Setup-${{ needs.build.outputs.version }}.exe).Hash`.
+          files: |
+            release/TeamBot-Setup-${{ needs.build.outputs.version }}.exe
+            release/SHA256SUMS.txt
