@@ -1,10 +1,9 @@
 {
-  "usage": "Gebruik:\n  teambot serve [--port <poort>] [--host <adres>] [--fake] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
+  "usage": "Gebruik:\n  teambot serve [--port <poort>] [--host <adres>] [--fake] [--dev] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
   "unknownCommand": "Onbekende opdracht: {cmd}",
   "alreadyRunning": "TeamBot draait al (proces {pid}, poort {port}).",
   "listening": "TeamBot luistert op {url}",
   "fakeMode": "Demo-modus: nepdata in het geheugen, er wordt niets opgeslagen of uitgevoerd.",
-  "pendingServices": "Nog niet gekoppeld (antwoorden 503 tot de integratie): {list}",
   "stopping": "TeamBot stopt…",
   "stopped": "TeamBot is gestopt.",
   "portInUse": "Poort {port} is al in gebruik.",
@@ -19,5 +18,14 @@
   "yes": "ja",
   "no": "nee",
   "notRunning": "TeamBot draait niet.",
-  "notInstalled": "De achtergronddienst is niet geïnstalleerd. Installeer hem met: teambot service install"
+  "notInstalled": "De achtergronddienst is niet geïnstalleerd. Installeer hem met: teambot service install",
+  "routineMemoryDream": "Geheugenonderhoud",
+  "routineSkillsCurate": "Vaardigheden opschonen",
+  "routineSummary": "Dagelijkse samenvatting",
+  "routineSecuritySweep": "Beveiligingsronde",
+  "routineLoginsCheck": "Inlogcontrole",
+  "dreamSummary": "Geheugen: {merged} samengevoegd, {promoted} gepromoveerd, {expired} verlopen, {lessons} lessen geleerd",
+  "curateSummary": "Vaardigheden: {merged} samengevoegd, {archived} gearchiveerd, {proposals} voorstellen",
+  "loginsNeedYou": "Deze logins hebben je nodig: {list}",
+  "installedStartup": "Achtergronddienst geïnstalleerd via je Opstarten-map (Taakplanner was niet toegestaan): TeamBot start als je inlogt ({path})."
 }

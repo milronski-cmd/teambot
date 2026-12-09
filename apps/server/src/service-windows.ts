@@ -1,12 +1,14 @@
 // Design ported from Hermes Agent hermes_cli/gateway_windows.py (MIT License, Copyright (c) 2025 Nous Research):
 // per-user logon Scheduled Task from XML (InteractiveToken + LeastPrivilege, no admin), a wscript.exe .vbs
 // launcher that runs the engine with a hidden window and waits for it so RestartOnFailure sees real exits,
-// always delete + create instead of /Change, and a fatal-config exit code that is not restarted.
+// always delete + create instead of /Change, a fatal-config exit code that is not restarted, and the Startup-folder
+// fallback when schtasks is denied (one autostart mechanism at a time).
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { ENGINE_TASK_NAME } from "@teambot/contracts";
 
-export const TASK_NAME = "TeamBot Engine";
+export const TASK_NAME = ENGINE_TASK_NAME;
 const TASK_DESCRIPTION = "TeamBot engine: local AI agent platform (starts at logon, runs in the background)";
 const LOGON_DELAY = "PT30S";
 const RESTART_INTERVAL = "PT1M";
@@ -165,6 +167,61 @@ export interface ServiceDeps {
   user?: string;
   taskName?: string;
   spawnDetached?: (cmd: string, args: string[]) => void;
+  /** The user's Startup folder (startupFolder(env)); without it there is no fallback when schtasks is denied. */
+  startupDir?: string;
+}
+
+/** schtasks output that means "use the Startup folder instead": access denied (localized), timeouts, no output. */
+const FALLBACK_PATTERN =
+  /access is denied|toegang geweigerd|zugriff verweigert|accès refusé|acceso denegado|accesso negato|acesso negado|schtasks timed out|timed out/i;
+
+export function shouldFallBack(res: { code: number; stdout: string; stderr: string }): boolean {
+  const detail = `${res.stderr}\n${res.stdout}`;
+  return res.code === 124 || FALLBACK_PATTERN.test(detail) || (res.code !== 0 && detail.trim() === "");
+}
+
+/** %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup of the given environment, if it can be resolved. */
+export function startupFolder(env: Record<string, string | undefined>): string | undefined {
+  if (env.APPDATA) return join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+  if (env.USERPROFILE) return join(env.USERPROFILE, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+  return undefined;
+}
+
+export const startupEntryPath = (startupDir: string) => join(startupDir, "TeamBot Engine.vbs");
+
+/** The Startup-folder chainer: starts the hidden launcher without waiting; quits quietly when TeamBot is gone. */
+export function buildStartupLauncher(launcher: string): string {
+  return [
+    `' ${TASK_DESCRIPTION}`,
+    "Option Explicit",
+    "Dim fso, sh, target",
+    `target = ${quoteVbs(launcher)}`,
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    "If Not fso.FileExists(target) Then WScript.Quit 0",
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.Run ${quoteVbs(commandLine(["wscript.exe", "//B", "//Nologo", launcher]))}, 0, False`,
+  ].join("\r\n") + "\r\n";
+}
+
+/**
+ * Windows opens every file in the Startup folder at logon, so the staging file must never be left behind there
+ * (a stray .tmp would pop up in Notepad after each sign-in).
+ */
+function writeStartupEntry(startupDir: string, launcher: string): string {
+  const entry = startupEntryPath(startupDir);
+  const staging = `${entry}.tmp`;
+  mkdirSync(startupDir, { recursive: true });
+  try {
+    writeFileSync(staging, utf16le(buildStartupLauncher(launcher)));
+    renameSync(staging, entry);
+  } finally {
+    rmSync(staging, { force: true });
+  }
+  return entry;
+}
+
+function removeStartupEntry(startupDir: string | undefined): void {
+  if (startupDir) rmSync(startupEntryPath(startupDir), { force: true });
 }
 
 export const launcherPath = (home: string) => join(home, "service", "teambot-engine.vbs");
@@ -176,7 +233,7 @@ export function currentUser(env: Record<string, string | undefined>): string | u
   return env.USERDOMAIN ? `${env.USERDOMAIN}\\${name}` : name;
 }
 
-export async function installService(deps: ServiceDeps): Promise<{ ok: boolean; detail: string; launcher: string }> {
+export async function installService(deps: ServiceDeps): Promise<{ ok: boolean; detail: string; launcher: string; mode?: "task" | "startup-folder" }> {
   const exec = deps.exec ?? execFile;
   const name = deps.taskName ?? TASK_NAME;
   const launcher = launcherPath(deps.home);
@@ -187,23 +244,30 @@ export async function installService(deps: ServiceDeps): Promise<{ ok: boolean; 
   try {
     await exec("schtasks", ["/Delete", "/F", "/TN", name]);
     const res = await exec("schtasks", ["/Create", "/F", "/TN", name, "/XML", xmlPath]);
-    if (res.code !== 0) return { ok: false, detail: (res.stderr || res.stdout).trim() || `schtasks exit ${res.code}`, launcher };
-    return { ok: true, detail: name, launcher };
+    if (res.code === 0) {
+      removeStartupEntry(deps.startupDir);
+      return { ok: true, detail: name, launcher, mode: "task" };
+    }
+    if (deps.startupDir && shouldFallBack(res)) return { ok: true, detail: writeStartupEntry(deps.startupDir, launcher), launcher, mode: "startup-folder" };
+    return { ok: false, detail: (res.stderr || res.stdout).trim() || `schtasks exit ${res.code}`, launcher };
   } finally {
     rmSync(xmlPath, { force: true });
   }
 }
 
-export async function uninstallService(deps: Pick<ServiceDeps, "home" | "exec" | "taskName">): Promise<{ ok: boolean; detail: string }> {
+export async function uninstallService(deps: Pick<ServiceDeps, "home" | "exec" | "taskName" | "startupDir">): Promise<{ ok: boolean; detail: string }> {
   const exec = deps.exec ?? execFile;
   const name = deps.taskName ?? TASK_NAME;
   const res = await exec("schtasks", ["/Delete", "/F", "/TN", name]);
+  removeStartupEntry(deps.startupDir);
   rmSync(launcherPath(deps.home), { force: true });
   const missing = !(await isRegistered({ ...deps, exec }));
   return res.code === 0 || missing ? { ok: true, detail: name } : { ok: false, detail: (res.stderr || res.stdout).trim() };
 }
 
-export async function isRegistered(deps: Pick<ServiceDeps, "exec" | "taskName">): Promise<boolean> {
+/** Starts at logon through the Scheduled Task or the Startup-folder fallback. */
+export async function isRegistered(deps: Pick<ServiceDeps, "exec" | "taskName" | "startupDir">): Promise<boolean> {
+  if (deps.startupDir && existsSync(startupEntryPath(deps.startupDir))) return true;
   const exec = deps.exec ?? execFile;
   return (await exec("schtasks", ["/Query", "/TN", deps.taskName ?? TASK_NAME])).code === 0;
 }

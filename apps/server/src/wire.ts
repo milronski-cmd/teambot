@@ -1,58 +1,510 @@
-import { Db, EventLog } from "@teambot/store";
-import { createEventIndex } from "./event-index.ts";
+import { join } from "node:path";
+import {
+  JOB_KIND,
+  WAKE_TASK_NAME,
+  nowIso,
+  systemClock,
+  systemRoutineId,
+  type ChangeRecord,
+  type Clock,
+  type EventBus,
+  type ExternalAgentDriver,
+  type JobHandler,
+  type KpiReading,
+  type ModelGateway,
+  type Notifier,
+  type Orchestrator,
+  type Routine,
+  type RoutineResult,
+} from "@teambot/contracts";
+import { EventLog, type Db } from "@teambot/store";
+import { createTranslator, type Locale, type Translate } from "./i18n.ts";
+import { homePaths, resourcePaths } from "./paths.ts";
+import type { Services, SettingsStore } from "./services.ts";
 import { createSettingsStore } from "./settings-store.ts";
-import type { AvailableServices, ServiceName } from "./services.ts";
-import { createTemplateCatalog } from "./templates.ts";
+import type { GoalsHandle, OrchestratorHandle, PackageFactories, PlatformTool, PushConfig, RegistryHandle, WakeTimerHandle } from "./wiring/types.ts";
 
-/**
- * The real factories the composition root calls, in dependency order. The integration phase replaces
- * `pending` entries with calls; until then wireServices() wires only what this package owns, and every
- * route that needs a pending service answers 503 (service-unavailable).
- *
- * Each factory takes ONE deps object typed with contract interfaces (see the package READMEs).
- */
-export const REAL_FACTORIES: readonly { provides: ServiceName[]; factory: string; from: string; needs: string }[] = [
-  { provides: ["models"], factory: "createModelGateway", from: "@teambot/providers", needs: "db, bus, vault (provider-<id> logins hold API keys), settings.routing" },
-  { provides: ["audit"], factory: "createAuditLog", from: "@teambot/security", needs: "db" },
-  { provides: ["vault"], factory: "createVault", from: "@teambot/security", needs: "db, home (paths.vault)" },
-  { provides: ["budget"], factory: "createBudgetService", from: "@teambot/security", needs: "db, bus, registry" },
-  { provides: ["approvals"], factory: "createApprovalService", from: "@teambot/security", needs: "db, bus, scheduler (durable waits), notifier" },
-  { provides: ["toolGate"], factory: "createToolGate", from: "@teambot/security", needs: "bus, approvals, vault, audit, budget, ledger" },
-  { provides: ["scheduler"], factory: "createScheduler", from: "@teambot/automation", needs: "db, bus" },
-  { provides: ["memory"], factory: "createMemoryService", from: "@teambot/memory", needs: "db, bus, models" },
-  { provides: ["skills"], factory: "createSkillService", from: "@teambot/skills", needs: "db, bus, models, home (paths.skills)" },
-  { provides: ["knowledge"], factory: "createKnowledgeService", from: "@teambot/knowledge", needs: "db, bus, models, memory, skills, scheduler" },
-  { provides: ["registry"], factory: "createAgentRegistry", from: "@teambot/orchestrator", needs: "db, bus, home (paths.agents)" },
-  { provides: ["threads"], factory: "createThreadStore", from: "@teambot/orchestrator", needs: "db, bus" },
-  { provides: ["council", "ledger"], factory: "createDecisionCouncil / createChangeLedger", from: "@teambot/council", needs: "db, bus, models, approvals" },
-  { provides: ["runtime"], factory: "createAgentRuntime", from: "@teambot/engine", needs: "bus, models, toolGate, skills, memory, budget, drivers (createDrivers from @teambot/drivers)" },
-  { provides: ["orchestrator"], factory: "createOrchestrator", from: "@teambot/orchestrator", needs: "db, bus, runtime, registry, threads, council, skills, memory, scheduler" },
-  { provides: ["computer"], factory: "createComputerService", from: "@teambot/computer", needs: "bus, vault, home (paths.computers)" },
-  { provides: ["mcp"], factory: "createMcpHub", from: "@teambot/mcp", needs: "db, bus, toolGate" },
-  { provides: ["gateway", "notifier"], factory: "createChannelGateway / createNotifier", from: "@teambot/gateway", needs: "db, bus, orchestrator, approvals, vault" },
-  { provides: ["drafter"], factory: "createAgentDrafter (this package)", from: "@teambot/server", needs: "models, registry, promptsDir" },
+export type { PackageFactories, PlatformTool } from "./wiring/types.ts";
+
+export interface WireOptions {
+  db: Db;
+  /** TEAMBOT_HOME: agents/, skills/, memory/, vault/, computers/, media/ live under it. */
+  home: string;
+  /** Root with prompts/<package>/, templates/agents/ and skills/ (repo root in dev, resources/ when installed). */
+  resourcesDir: string;
+  factories: PackageFactories;
+  now?: Clock;
+  bus?: EventBus;
+  settings?: SettingsStore;
+  /** Replaces the real ModelGateway (evals pass a scripted one). */
+  models?: ModelGateway;
+  /** Replaces createDrivers() (tests and evals pass none). */
+  drivers?: ExternalAgentDriver[];
+  /** Windows wake timers for routines with wakePc; default on win32 only. false = none. */
+  wakeTimer?: WakeTimerHandle | false;
+  /** The engine's URL once it listens (pairing QR codes). */
+  baseUrl?: () => string | undefined;
+  /** Phone push senders; without it the notifier sends no push (Settings has no place for this yet). */
+  push?: PushConfig;
+  timeZone?: string;
+  log?: (line: string) => void;
+}
+
+export interface Wiring {
+  services: Services;
+  /** Startup order of WIRING.md section 3 (steps 2-7); the caller holds the lock and listens afterwards. */
+  start(): Promise<void>;
+  /** Shutdown order of WIRING.md section 4 (steps 2-6); the caller closes HTTP before and the db after. */
+  stop(): Promise<void>;
+}
+
+/** System jobs the composition root owns, each with a routine (no agent, quiet when there is nothing). */
+export const SYSTEM_ROUTINES: readonly { kind: string; nameKey: string; cron: string }[] = [
+  { kind: JOB_KIND.memoryDream, nameKey: "routineMemoryDream", cron: "30 3 * * *" },
+  { kind: JOB_KIND.skillsCurate, nameKey: "routineSkillsCurate", cron: "0 4 * * 0" },
+  { kind: JOB_KIND.summaryFlush, nameKey: "routineSummary", cron: "0 8 * * *" },
+  { kind: JOB_KIND.approvalsSweep, nameKey: "routineSecuritySweep", cron: "15 * * * *" },
+  { kind: JOB_KIND.loginsCheck, nameKey: "routineLoginsCheck", cron: "0 7 * * *" },
 ];
 
-export interface WireDeps {
-  db: Db;
-  templatesDir: string;
+/** RoutineResult of a maintenance job: quiet when every count is zero, else one summary line. */
+export function quietResult(counts: Record<string, number>, summary: string): RoutineResult {
+  const busy = Object.values(counts).some((v) => v !== 0);
+  return busy ? { nothing: false, important: false, needsYou: false, summary } : { nothing: true, important: false, needsYou: false };
 }
 
-export interface Wired {
-  services: AvailableServices;
-  /** Contract services no factory has been called for yet. */
-  pending: ServiceName[];
+/**
+ * Glue A: the measured value of a change = the newest KpiReading of a goal KPI whose `measure` equals the change's
+ * metric, taken at or after measureAt. undefined when there is none (the ledger then asks the owning agent).
+ */
+export function measureFromReadings(goals: Pick<GoalsHandle, "list" | "readings">, record: Pick<ChangeRecord, "metric" | "measureAt">): number | undefined {
+  const from = record.measureAt ? Date.parse(record.measureAt) : Number.NEGATIVE_INFINITY;
+  let best: KpiReading | undefined;
+  for (const goal of goals.list()) {
+    for (const kpi of goal.kpis) {
+      if (kpi.measure !== record.metric) continue;
+      for (const r of goals.readings(goal.id, kpi.id)) {
+        if (Date.parse(r.at) < from) continue;
+        if (!best || Date.parse(r.at) > Date.parse(best.at)) best = r;
+      }
+    }
+  }
+  return best?.value;
 }
 
-/** Server-owned parts, all real and persistent in the given database. */
-export function wireServices(deps: WireDeps): Wired {
-  const bus = new EventLog(deps.db);
-  const services: AvailableServices = {
-    bus,
-    events: createEventIndex({ db: deps.db }),
-    settings: createSettingsStore({ db: deps.db }),
-    templates: createTemplateCatalog({ dir: deps.templatesDir }),
+const notSet = (what: string) => new Error(`${what} is used before the engine started`);
+
+/**
+ * The one composition of all platform packages (WIRING.md), used by startEngine and by evals. Factories only store
+ * their deps; cycles go through forwarding objects that are set before start().
+ */
+export function wireServices(opts: WireOptions): Wiring {
+  const f = opts.factories;
+  const now = opts.now ?? systemClock;
+  const log = opts.log ?? ((line: string) => console.log(line));
+  const db = opts.db;
+  const home = homePaths(opts.home);
+  const res = resourcePaths(opts.resourcesDir);
+  const prompts = (pkg: string) => join(res.prompts, pkg);
+  const timeZone = opts.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  // 1. db, bus, settings
+  const bus = opts.bus ?? new EventLog(db, { now });
+  const settings = opts.settings ?? createSettingsStore({ db, now });
+  const locale = () => settings.get().locale;
+  const translators = new Map<Locale, Translate>();
+  const t: Translate = (key, vars) => {
+    const l = locale();
+    let tr = translators.get(l);
+    if (!tr) translators.set(l, (tr = createTranslator(l)));
+    return tr(key, vars);
   };
-  const pending = REAL_FACTORIES.flatMap((f) => f.provides).filter((name) => services[name] === undefined);
-  return { services, pending };
+
+  // Forwarding objects (cycles): nothing calls them before start().
+  let registryRef: RegistryHandle | undefined;
+  let orchestratorRef: OrchestratorHandle | undefined;
+  let goalsRef: GoalsHandle | undefined;
+  let notifierRef: Notifier | undefined;
+  const orch = () => orchestratorRef ?? (() => { throw notSet("orchestrator"); })();
+  const fwd = {
+    registry: { get: (id: string) => registryRef?.get(id), teams: () => registryRef?.teams() ?? [] },
+    orchestrator: {
+      submit: ((a, from) => orch().submit(a, from)) as Orchestrator["submit"],
+      getTask: (id: string) => orchestratorRef?.getTask(id),
+      cancel: (id: string) => orch().cancel(id),
+      listTasks: ((filter) => orchestratorRef?.listTasks(filter) ?? []) as Orchestrator["listTasks"],
+    },
+    goals: { get: (id: string) => goalsRef?.get(id) },
+    notifier: { notify: (n: Parameters<Notifier["notify"]>[0]) => notifierRef?.notify(n) },
+  };
+
+  // 2-4. audit, vault, budget
+  const audit = f.createAuditLog({ db, now });
+  const vault = f.createVault({ db, dir: home.vault, events: bus, audit, now });
+  const budget = f.createBudgetService({ db, events: bus, agents: fwd.registry, now });
+  // 5-6. drivers, models
+  // Settings hold no per-driver options yet, so the drivers look their CLIs up on PATH.
+  const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now });
+  const models =
+    opts.models ??
+    f.createModelGateway({
+      getRouting: () => ({ roles: settings.get().routing }),
+      getProviders: () => settings.get().providers,
+      getSecret: (loginId) => vault.getSecret(loginId),
+      events: bus,
+      budget,
+      drivers,
+      db,
+      modelsDir: home.models,
+      now,
+    });
+  // 7. scheduler; the root's system handlers go in first so a package that registers its own (computer) wins.
+  const wakeTimer = opts.wakeTimer === undefined ? (process.platform === "win32" ? f.createWindowsWakeTimer({ taskName: WAKE_TASK_NAME }) : undefined) : opts.wakeTimer || undefined;
+  const scheduler = f.createScheduler({
+    db,
+    bus,
+    notifier: fwd.notifier,
+    orchestrator: fwd.orchestrator,
+    goals: fwd.goals,
+    locale: locale(),
+    timezone: timeZone,
+    promptsDir: prompts("automation"),
+    now,
+    ...(wakeTimer ? { wakeTimer } : {}),
+  });
+  const late: { [K in "memory" | "skills" | "computer" | "summary" | "sweep"]?: JobHandler } = {};
+  for (const [kind, key] of [
+    [JOB_KIND.memoryDream, "memory"],
+    [JOB_KIND.skillsCurate, "skills"],
+    [JOB_KIND.loginsCheck, "computer"],
+    [JOB_KIND.summaryFlush, "summary"],
+    [JOB_KIND.approvalsSweep, "sweep"],
+  ] as const) {
+    scheduler.registerHandler(kind, (job, ctl) => {
+      const h = late[key];
+      if (!h) throw notSet(kind);
+      return h(job, ctl);
+    });
+  }
+
+  // 8-11. approvals, registry, threads, memory
+  const approvals = f.createApprovalService({ db, events: bus, audit, scheduler, now });
+  const registry = f.createAgentRegistry({ db, events: bus, models, agentsDir: home.agents, templatesDir: res.templates, promptsDir: prompts("orchestrator"), now });
+  registryRef = registry;
+  const threads = f.createThreadStore({ db, events: bus, now });
+  const memory = f.createMemoryService({ db, models, events: bus, agents: registry, memoryDir: home.memory, promptsDir: prompts("memory"), now });
+  // 12-13. council before the ledger (the ledger marks decisions executed)
+  const council = f.createDecisionCouncil({ db, events: bus, models, agents: registry, approvals, memory, promptsDir: prompts("council"), now });
+  const ledger = f.createChangeLedger({
+    db,
+    events: bus,
+    createTask: fwd.orchestrator.submit,
+    scheduler,
+    memory,
+    agents: registry,
+    measure: async (record) => (goalsRef ? measureFromReadings(goalsRef, record) : undefined),
+    decisions: council,
+    models,
+    promptsDir: prompts("council"),
+    now,
+  });
+  // 14. gate; the person's never-list is read on every call
+  const toolGate = f.createToolGate({
+    db,
+    events: bus,
+    audit,
+    approvals,
+    budget,
+    vault,
+    changes: ledger,
+    agents: registry,
+    policy: () => ({ denyTools: settings.get().security.denyTools }),
+    now,
+  });
+  // 15-18. skills, knowledge, computer, mcp
+  const skills = f.createSkillService({
+    db,
+    home: opts.home,
+    bus,
+    models,
+    tools: toolGate,
+    scheduler,
+    agents: registry,
+    notifier: fwd.notifier,
+    builtinDir: res.skills,
+    promptsDir: prompts("skills"),
+    locale: locale(),
+    now,
+  });
+  const knowledge = f.createKnowledgeService({
+    db,
+    models,
+    events: bus,
+    scheduler,
+    vault,
+    agents: registry,
+    memory,
+    skills,
+    promptsDir: prompts("knowledge"),
+    language: locale(),
+    timeZone,
+    now,
+  });
+  const computer = f.createComputerService({
+    events: bus,
+    vault,
+    agents: registry,
+    approvals,
+    audit,
+    scheduler,
+    config: { home: home.computers, language: locale() },
+    promptsDir: prompts("computer"),
+    now,
+  });
+  const mcp = f.createMcpHub({ db, vault, events: bus, agents: registry, approvals, notifier: fwd.notifier, now, locale: locale() });
+  // 19. runtime
+  const runtime = f.createAgentRuntime({
+    bus,
+    db,
+    models,
+    tools: toolGate,
+    skills,
+    memory,
+    knowledge,
+    budget,
+    approvals,
+    threads,
+    drivers,
+    mcp,
+    promptsDir: prompts("engine"),
+    workdirFor: (agent) => computer.workspace(agent.id),
+    now,
+  });
+  // 20-21. goals, orchestrator; chat history comes from the thread store, not the orchestrator
+  const goals = f.createGoalService({ db, events: bus, scheduler, registry, promptsDir: prompts("orchestrator"), locale: locale(), now });
+  goalsRef = goals;
+  const orchestrator = f.createOrchestrator({
+    db,
+    events: bus,
+    registry,
+    runtime,
+    scheduler,
+    models,
+    threads,
+    goals,
+    memory,
+    notifier: fwd.notifier,
+    budget,
+    promptsDir: prompts("orchestrator"),
+    locale: locale(),
+    limits: { chatHistory: 0 },
+    now,
+  });
+  orchestratorRef = orchestrator;
+  registry.useStatusSources?.({ runtime, tasks: orchestrator, budget });
+  // 22-23. gateway, notifier
+  const gateway = f.createChannelGateway({
+    db,
+    bus,
+    vault,
+    orchestrator,
+    approvals,
+    audit,
+    channels: settings.get().channels,
+    locale,
+    mediaDir: home.media,
+    promptsDir: prompts("gateway"),
+    now,
+    ...(opts.baseUrl ? { pairingBaseUrl: opts.baseUrl } : {}),
+  });
+  const notifier = f.createNotifier({
+    db,
+    bus,
+    gateway,
+    approvals,
+    vault,
+    settings: () => settings.get().notifications,
+    timeZone,
+    locale,
+    now,
+    ...(opts.push ? { push: opts.push } : {}),
+  });
+  notifierRef = notifier;
+
+  // Platform tools from their owners (the engine registers task_report and ask_user itself; MCP tools come at start).
+  const tools: PlatformTool[] = [
+    ...f.createMemoryTools(memory, { promptsDir: prompts("memory") }),
+    ...f.createSkillTools(skills, { promptsDir: prompts("skills"), locale: locale() }),
+    ...f.createCouncilTools({ council, ledger, promptsDir: prompts("council"), now }),
+    ...orchestrator.tools(),
+    ...f.createKnowledgeTools(knowledge, { promptsDir: prompts("knowledge") }),
+    ...f.createGatewayTools(notifier, { promptsDir: prompts("gateway") }),
+    ...computer.tools(),
+  ];
+  for (const t of tools) {
+    try {
+      toolGate.register(t.descriptor, t.handler);
+    } catch (err) {
+      log(`[wire] tool ${t.descriptor.id} not registered: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  late.memory = async () => {
+    const r = await memory.dream();
+    const counts = { merged: r.merged, promoted: r.promoted, expired: r.expired, lessons: r.lessons };
+    return quietResult(counts, t("dreamSummary", counts));
+  };
+  late.skills = async () => {
+    const r = await skills.curate();
+    return quietResult(r, t("curateSummary", r));
+  };
+  late.computer = async (): Promise<RoutineResult> => {
+    const broken = (await computer.checkLogins()).filter((c) => c.changed && c.status !== "ok");
+    if (broken.length === 0) return { nothing: true, important: false, needsYou: false };
+    return { nothing: false, important: false, needsYou: true, summary: t("loginsNeedYou", { list: broken.map((b) => `${b.loginId} (${b.status})`).join(", ") }) };
+  };
+  late.summary = f.createSummaryJob(notifier, { locale });
+  late.sweep = f.createSecuritySweep({ approvals, gate: toolGate, budget, now }).handler;
+
+  const services: Services = {
+    bus,
+    settings,
+    models,
+    runtime,
+    orchestrator,
+    registry,
+    threads,
+    council,
+    ledger,
+    memory,
+    skills,
+    knowledge,
+    scheduler,
+    approvals,
+    vault,
+    audit,
+    budget,
+    computer,
+    mcp,
+    gateway,
+    notifier,
+    toolGate,
+  };
+
+  const ensureSystemRoutines = () => {
+    const existing = new Set(scheduler.routines().map((r) => r.id));
+    for (const sys of SYSTEM_ROUTINES) {
+      const id = systemRoutineId(sys.kind);
+      if (existing.has(id)) continue;
+      const routine: Routine = {
+        id,
+        name: t(sys.nameKey),
+        trigger: { kind: "cron", expr: sys.cron, tz: timeZone },
+        instruction: "",
+        job: { kind: sys.kind, payload: {} },
+        budget: {},
+        catchUp: "run-once",
+        wakePc: false,
+        quietWhenNothing: true,
+        enabled: true,
+        createdAt: nowIso(now),
+      };
+      scheduler.upsertRoutine(routine);
+    }
+  };
+
+  const unwatch: (() => void)[] = [];
+  const step = async (name: string, fn: () => unknown, critical = false) => {
+    try {
+      await fn();
+    } catch (err) {
+      if (critical) throw err;
+      log(`[wire] ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  let started = false;
+  return {
+    services,
+    async start() {
+      if (started) return;
+      started = true;
+      await step("runtime.recover", () => runtime.recover(), true);
+      await step("registry.sync", () => registry.sync?.());
+      await step("registry.chief-of-staff", () => registry.ensureChiefOfStaff?.());
+      await step("registry.watch", () => registry.watch && unwatch.push(registry.watch()));
+      await step("skills.refresh", () => skills.refresh?.());
+      await step("skills.watch", () => skills.watch && unwatch.push(skills.watch()));
+      await step("knowledge.routines", () => knowledge.syncRoutines?.());
+      await step("mcp.connect", () => mcp.connectAll(toolGate));
+      await step("mcp.serve", () => mcp.serveTeamBotTools(toolGate));
+      await step("gateway.configure", () => gateway.configure(settings.get().channels));
+      await step("gateway.start", () => gateway.start());
+      await step("orchestrator.start", () => orchestrator.start(), true);
+      await step("system routines", ensureSystemRoutines);
+      await step("scheduler.start", () => scheduler.start(), true);
+    },
+    async stop() {
+      await step("scheduler.stop", () => scheduler.stop());
+      await step("orchestrator.stop", () => orchestrator.stop());
+      for (const run of runtime.list({ status: ["running", "waiting-approval"] })) await step(`run ${run.id}`, () => runtime.stop(run.id));
+      await step("runtime.close", () => runtime.close());
+      await step("gateway.stop", () => gateway.stop());
+      await step("notifier.close", () => notifier.close());
+      await step("mcp.close", () => mcp.close());
+      for (const d of drivers) await step(`driver ${d.id}`, () => d.close());
+      await step("computer.close", () => computer.close());
+      for (const u of unwatch.splice(0)) await step("unwatch", u);
+      await step("memory.flush", () => memory.flush?.());
+      await step("skills.close", () => skills.close?.());
+      await step("knowledge.close", () => knowledge.close?.());
+      await step("council.close", () => council.close?.());
+    },
+  };
+}
+
+/** Required exports of wiring/packages.ts; checked at load so a missing one fails at start, not at first use. */
+export const FACTORY_NAMES = [
+  "createAuditLog",
+  "createVault",
+  "createBudgetService",
+  "createApprovalService",
+  "createToolGate",
+  "createSecuritySweep",
+  "createDrivers",
+  "createModelGateway",
+  "createScheduler",
+  "createWindowsWakeTimer",
+  "createAgentRegistry",
+  "createThreadStore",
+  "createGoalService",
+  "createOrchestrator",
+  "createMemoryService",
+  "createMemoryTools",
+  "createDecisionCouncil",
+  "createChangeLedger",
+  "createCouncilTools",
+  "createSkillService",
+  "createSkillTools",
+  "createKnowledgeService",
+  "createKnowledgeTools",
+  "createComputerService",
+  "createMcpHub",
+  "createAgentRuntime",
+  "createChannelGateway",
+  "createNotifier",
+  "createGatewayTools",
+  "createSummaryJob",
+] as const satisfies readonly (keyof PackageFactories)[];
+
+/**
+ * Loads the real package factories (wiring/packages.ts). The specifier is computed so this package's typecheck does
+ * not pull in every package; `pnpm --filter @teambot/server typecheck:wiring` checks that file on its own.
+ */
+export async function loadPackageFactories(specifier = new URL("./wiring/packages.ts", import.meta.url).href): Promise<PackageFactories> {
+  const mod = (await import(specifier)) as { factories?: Partial<Record<string, unknown>> };
+  const factories = mod.factories ?? {};
+  const missing = FACTORY_NAMES.filter((name) => typeof factories[name] !== "function");
+  if (missing.length > 0) throw new Error(`platform packages are missing factories: ${missing.join(", ")}`);
+  return factories as unknown as PackageFactories;
 }

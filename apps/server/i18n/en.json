@@ -1,10 +1,9 @@
 {
-  "usage": "Usage:\n  teambot serve [--port <port>] [--host <address>] [--fake] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
+  "usage": "Usage:\n  teambot serve [--port <port>] [--host <address>] [--fake] [--dev] [--service]\n  teambot service install [--start] | uninstall | start | stop | status",
   "unknownCommand": "Unknown command: {cmd}",
   "alreadyRunning": "TeamBot is already running (process {pid}, port {port}).",
   "listening": "TeamBot is listening on {url}",
   "fakeMode": "Demo mode: fake data in memory, nothing is stored or executed.",
-  "pendingServices": "Not wired yet (answer 503 until integration): {list}",
   "stopping": "TeamBot is stopping…",
   "stopped": "TeamBot has stopped.",
   "portInUse": "Port {port} is already in use.",
@@ -19,5 +18,14 @@
   "yes": "yes",
   "no": "no",
   "notRunning": "TeamBot is not running.",
-  "notInstalled": "The background service is not installed. Install it with: teambot service install"
+  "notInstalled": "The background service is not installed. Install it with: teambot service install",
+  "routineMemoryDream": "Memory maintenance",
+  "routineSkillsCurate": "Skill curation",
+  "routineSummary": "Daily summary",
+  "routineSecuritySweep": "Security sweep",
+  "routineLoginsCheck": "Login check",
+  "dreamSummary": "Memory: {merged} merged, {promoted} promoted, {expired} expired, {lessons} lessons learned",
+  "curateSummary": "Skills: {merged} merged, {archived} archived, {proposals} proposals",
+  "loginsNeedYou": "These logins need you: {list}",
+  "installedStartup": "Background service installed through your Startup folder (Task Scheduler was not allowed): TeamBot starts when you log in ({path})."
 }

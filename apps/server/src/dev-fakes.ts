@@ -1,68 +1,75 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  AgentDefinition,
+  ChangeKind,
+  ChangeProposal,
   ChangeRecord,
   Device,
+  ServiceError,
   newId,
   nowIso,
-  type AgentDefinition,
+  systemClock,
   type AgentRegistry,
-  type AgentRuntime,
   type AgentStatus,
   type Approval,
-  type ApprovalService,
   type AuditEntry,
   type AuditLog,
   type BudgetService,
   type ChangeLedger,
-  type ChannelGateway,
-  type ComputerService,
+  type ChangeLedgerStats,
+  type ChannelSender,
+  type ChannelSettings,
+  type ChannelStatus,
+  type Clock,
   type ComputerSession,
+  type Critique,
+  type Decision,
   type DecisionCouncil,
+  type DeviceView,
   type EventBus,
+  type Frame,
   type Goal,
   type GoalService,
+  type HostControl,
+  type Job,
   type KnowledgeService,
   type KpiReading,
   type LearningProposal,
   type Login,
-  type McpHub,
   type McpServerConfig,
+  type McpServerStatus,
   type MemoryItem,
   type MemoryJournalEntry,
   type MemoryService,
   type Message,
   type ModelGateway,
-  type Notifier,
   type Orchestrator,
+  type Proposal,
   type Routine,
   type Run,
   type Scheduler,
   type SkillFeedback,
   type SkillService,
   type Task,
+  type TaskStepRecord,
   type Team,
   type Thread,
   type ThreadStore,
-  type ToolGate,
-  type Vault,
 } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
-import { createAgentDrafter } from "./agent-drafter.ts";
 import { buildDemoData, DEMO, type DemoData } from "./demo-data.ts";
-import { createEventIndex } from "./event-index.ts";
-import { defaultDirs } from "./paths.ts";
-import type { Services, SkillAction } from "./services.ts";
+import type { ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault, Services } from "./services.ts";
 import { createSettingsStore } from "./settings-store.ts";
+import type { ComputerHandle, McpHandle, NotifierHandle, RuntimeHandle } from "./wiring/types.ts";
 
 export interface DevFakesDeps {
   /** Defaults to an in-memory database: demo data is never written to the user's TEAMBOT_HOME. */
   db?: Db;
-  now?: () => Date;
+  now?: Clock;
   /** Stream chat replies and move submitted tasks along with timers (off in tests). Default true. */
   simulate?: boolean;
   /** Milliseconds between simulated steps. */
   stepMs?: number;
-  promptsDir?: string;
 }
 
 export interface DevFakes {
@@ -72,15 +79,19 @@ export interface DevFakes {
   close(): void;
 }
 
+const notFound = (what: string) => new ServiceError("not-found", 404, `${what} not found`);
+const conflict = (code: string, message: string) => new ServiceError(code, 409, message);
+
 /**
- * In-memory fakes of every service, seeded with Dutch demo data, so the dashboard can be built and
- * demoed before the real packages are wired. They behave like the real services where the dashboard can
- * see it (events on the bus, state changes, approvals resolving), but do no real work.
+ * In-memory fakes of every service, seeded with Dutch demo data, so the dashboard can be built and demoed without
+ * the real packages. They behave like the real services where the dashboard can see it (events on the bus, state
+ * changes, approvals resolving, rejected change records, the kill switch), but do no real work.
  */
 export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   const db = deps.db ?? Db.memory();
-  const bus = new EventLog(db);
-  const now = deps.now ?? (() => new Date());
+  const now = deps.now ?? systemClock;
+  const ts = () => nowIso(now);
+  const bus = new EventLog(db, { now });
   const simulate = deps.simulate ?? true;
   const stepMs = deps.stepMs ?? 600;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -106,8 +117,26 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     statuses.set(s.agentId, s);
     bus.publish({ type: "agent.status", agentId: s.agentId, data: s });
   };
+  const chief = () => registry.chiefOfStaff() ?? [...agents.values()][0]!;
 
   // ── Registry ─────────────────────────────────────────────────────────────────────────────
+  const newAgent = (name: string, role: string, overrides: Partial<AgentDefinition>): AgentDefinition => {
+    const base = slugify(overrides.slug ?? name);
+    let slug = base;
+    for (let i = 2; [...agents.values()].some((a) => a.slug === slug); i++) slug = `${base}-${i}`;
+    const at = ts();
+    return AgentDefinition.parse({
+      model: chief().model,
+      ...overrides,
+      id: overrides.id ?? newId("agt"),
+      slug,
+      name: overrides.name ?? name,
+      role: overrides.role ?? role.slice(0, 160),
+      isChiefOfStaff: false,
+      createdAt: at,
+      updatedAt: at,
+    });
+  };
   const registry: AgentRegistry = {
     list: () => [...agents.values()],
     get: (idOrSlug) => agents.get(idOrSlug) ?? [...agents.values()].find((a) => a.slug === idOrSlug),
@@ -127,6 +156,22 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return t;
     },
     status: (id) => statuses.get(id) ?? { agentId: id, state: "idle", spentTodayUsd: spent.get(id) ?? 0 },
+    templates: () => data.templates,
+    installTemplate(slug, overrides = {}) {
+      const tpl = data.templates.find((t) => t.slug === slug);
+      if (!tpl) throw notFound("template");
+      return registry.upsert(newAgent(tpl.name, tpl.description, overrides));
+    },
+    async draftAgent(description) {
+      const name = description.split(/[.,:;\n]/)[0]!.trim().slice(0, 40) || "Nieuwe agent";
+      // Like the real registry: a draft starts low (autonomy 1) and every non-read action stays on "ask".
+      return newAgent(name, description, {
+        description: "Concept uit de demo-omgeving; controleer en pas aan voor het opslaan.",
+        instructions: `# ${name}\n\n${description}\n\nNiets doen is een geldige uitkomst. Wijzig niets zonder reden, bewijs en meetmoment.`,
+        reportsTo: chief().id,
+        autonomy: 1,
+      });
+    },
   };
 
   // ── Threads ──────────────────────────────────────────────────────────────────────────────
@@ -134,12 +179,13 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   const messages: Message[] = [...data.messages];
   const threads: ThreadStore = {
     threads: (agentId) => [...threadMap.values()].filter((t) => !agentId || t.agentId === agentId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    get: (id) => threadMap.get(id),
     messages: (threadId, limit) => {
       const all = messages.filter((m) => m.threadId === threadId);
       return limit ? all.slice(-limit) : all;
     },
     append(m) {
-      const msg: Message = { ...m, id: newId("msg"), at: nowIso() };
+      const msg: Message = { ...m, id: newId("msg"), at: ts() };
       messages.push(msg);
       const t = threadMap.get(m.threadId);
       if (t) threadMap.set(t.id, { ...t, updatedAt: msg.at });
@@ -147,7 +193,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return msg;
     },
     create(agentId, title, channel = "app") {
-      const t: Thread = { id: newId("thr"), agentId, title, channel, createdAt: nowIso(), updatedAt: nowIso() };
+      const t: Thread = { id: newId("thr"), agentId, title, channel, createdAt: ts(), updatedAt: ts() };
       threadMap.set(t.id, t);
       return t;
     },
@@ -155,7 +201,10 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
 
   // ── Runs ─────────────────────────────────────────────────────────────────────────────────
   const startRun = (agent: AgentDefinition, extra: { taskId?: string; threadId?: string }): Run => {
-    const run: Run = { id: newId("run"), agentId: agent.id, ...extra, model: agent.model.primary, status: "running", skillsLoaded: [], usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, startedAt: nowIso() };
+    const run: Run = {
+      id: newId("run"), agentId: agent.id, ...extra, model: agent.model.primary, status: "running", skillsLoaded: [],
+      usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, startedAt: ts(),
+    };
     runs.set(run.id, run);
     bus.publish({ type: "run.started", agentId: agent.id, runId: run.id, taskId: extra.taskId, data: run });
     return run;
@@ -163,29 +212,39 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   const finishRun = (id: string, status: Run["status"], usage?: Run["usage"]) => {
     const r = runs.get(id);
     if (!r || r.status !== "running") return r;
-    const done: Run = { ...r, status, endedAt: nowIso(), ...(usage ? { usage } : {}) };
+    const done: Run = { ...r, status, endedAt: ts(), ...(usage ? { usage } : {}) };
     runs.set(id, done);
     bus.publish({ type: "run.finished", agentId: r.agentId, runId: r.id, taskId: r.taskId, data: done });
     return done;
   };
-  const runtime: AgentRuntime = {
-    async run(req) {
+  const runtime: RuntimeHandle = {
+    start(req) {
       const run = startRun(req.agent, { ...(req.task ? { taskId: req.task.id } : {}), ...(req.threadId ? { threadId: req.threadId } : {}) });
-      return finishRun(run.id, "succeeded") ?? run;
+      const done = new Promise<Run>((resolve) => later(stepMs, () => resolve(finishRun(run.id, "succeeded") ?? run)));
+      return { run, done };
     },
+    run: (req) => runtime.start(req).done,
     async steer(runId, text) {
       const r = runs.get(runId);
-      if (!r) throw Object.assign(new Error("run-not-found"), { status: 404 });
-      if (r.status !== "running") throw Object.assign(new Error("run-not-running"), { status: 409 });
+      if (!r) throw notFound("run");
+      if (r.status !== "running") throw conflict("run-not-running", "the run has already ended");
       bus.publish({ type: "system", agentId: r.agentId, runId, data: { level: "info", message: `steer: ${text.slice(0, 200)}` } });
     },
     async stop(runId) {
       const r = runs.get(runId);
-      if (!r) throw Object.assign(new Error("run-not-found"), { status: 404 });
+      if (!r) throw notFound("run");
       finishRun(runId, "stopped");
       const st = statuses.get(r.agentId);
       if (st?.currentRunId === runId) setStatus({ agentId: r.agentId, state: "idle", spentTodayUsd: st.spentTodayUsd });
     },
+    get: (id) => runs.get(id),
+    list: (f) =>
+      [...runs.values()]
+        .filter((r) => (!f?.agentId || r.agentId === f.agentId) && (!f?.taskId || r.taskId === f.taskId) && (!f?.status || f.status.includes(r.status)))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        .slice(0, f?.limit ?? 500),
+    recover: () => [],
+    async close() {},
   };
 
   // ── Orchestrator & goals ─────────────────────────────────────────────────────────────────
@@ -197,6 +256,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     upsert(g: Goal) {
       goalMap.set(g.id, g);
       return g;
+    },
+    remove(id) {
+      goalMap.delete(id);
     },
     recordReading(r) {
       readings.push(r);
@@ -210,10 +272,10 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   };
   const updateTask = (id: string, patch: Partial<Task>) => {
     const t = tasks.get(id);
-    if (!t) throw Object.assign(new Error("task-not-found"), { status: 404 });
-    return putTask({ ...t, ...patch, updatedAt: nowIso() });
+    if (!t) throw notFound("task");
+    return putTask({ ...t, ...patch, updatedAt: ts() });
   };
-  const chief = () => registry.chiefOfStaff() ?? [...agents.values()][0]!;
+  const steps: TaskStepRecord[] = [];
 
   const orchestrator: Orchestrator = {
     goals,
@@ -221,9 +283,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       const owner = (a.toAgentId && agents.get(a.toAgentId)) || chief();
       const t = putTask({
         id: newId("tsk"), title: a.text.slice(0, 80), goal: a.text, context: "", type: a.type ?? "general", doneWhen: a.doneWhen ?? [], requiredEvidence: [],
-        ownerAgentId: owner.id, createdBy: from === "user" ? "user" : from, ...(a.goalId ? { goalId: a.goalId } : {}), priority: a.priority ?? "normal",
-        budget: a.budget ?? {}, ...(a.deadline ? { deadline: a.deadline } : {}), status: "queued", step: "understand", claims: [],
-        usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, createdAt: nowIso(), updatedAt: nowIso(),
+        ownerAgentId: owner.id, createdBy: from === "user" ? "user" : from, ...(a.goalId ? { goalId: a.goalId } : {}), ...(a.routineId ? { routineId: a.routineId } : {}),
+        priority: a.priority ?? "normal", budget: a.budget ?? {}, ...(a.deadline ? { deadline: a.deadline } : {}), status: "queued", step: "understand", claims: [],
+        usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, createdAt: ts(), updatedAt: ts(),
       }, true);
       later(stepMs, () => {
         if (tasks.get(t.id)?.status !== "queued") return;
@@ -232,6 +294,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
         later(stepMs * 4, () => {
           if (tasks.get(t.id)?.status !== "running") return;
           finishRun(run.id, "succeeded");
+          steps.push({ taskId: t.id, step: "report", runId: run.id, output: { outcome: "succeeded" }, at: ts() });
           updateTask(t.id, { status: "done", step: "report", result: { outcome: "succeeded", summary: "Demo-omgeving: taak afgerond zonder echt werk.", evidence: [], followUps: [] } });
         });
       });
@@ -252,6 +315,14 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       const t = tasks.get(id);
       if (t?.status === "paused") updateTask(id, { status: "queued" });
     },
+    async answer(taskId, text) {
+      const t = tasks.get(taskId);
+      if (!t) throw notFound("task");
+      if (t.status !== "waiting-user") throw conflict("task-not-waiting", "this task is not waiting for an answer");
+      steps.push({ taskId, step: "answer", output: { text }, at: ts() });
+      return updateTask(taskId, { status: "queued" });
+    },
+    steps: (taskId) => steps.filter((s) => s.taskId === taskId),
     async chat(input) {
       const agent = (input.agentId && agents.get(input.agentId)) || chief();
       const thread = (input.threadId && threadMap.get(input.threadId)) || threads.create(agent.id, input.text.slice(0, 60), input.channel ?? "app");
@@ -260,8 +331,8 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       const reply = `${agent.name} (demo): dit is de demo-omgeving met nepdata. In de echte versie pak ik "${input.text.slice(0, 120)}" nu op.`;
       const words = reply.split(/(?<= )/);
       const messageId = newId("msg");
-      words.forEach((w, i) => later(stepMs / 4 * (i + 1), () => bus.publish({ type: "run.text", agentId: agent.id, runId: run.id, data: { delta: w, messageId } })));
-      later(stepMs / 4 * (words.length + 1), () => {
+      words.forEach((w, i) => later((stepMs / 4) * (i + 1), () => bus.publish({ type: "run.text", agentId: agent.id, runId: run.id, data: { delta: w, messageId } })));
+      later((stepMs / 4) * (words.length + 1), () => {
         threads.append({ threadId: thread.id, role: "agent", agentId: agent.id, runId: run.id, text: reply, cards: [] });
         finishRun(run.id, "succeeded", { inputTokens: 1200, outputTokens: words.length * 2, cachedInputTokens: 800, costUsd: 0 });
       });
@@ -271,59 +342,110 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
 
   // ── Council & ledger ─────────────────────────────────────────────────────────────────────
   const decisions = data.decisions.map((d) => d.decision);
+  const proposals = new Map<string, { proposal: Proposal; critique: Critique }>(data.decisions.map((d) => [d.proposal.id, { proposal: d.proposal, critique: d.critique }]));
   const council: DecisionCouncil = {
     async deliberate(p) {
-      const proposal = { ...p, id: newId("prp"), createdAt: nowIso() };
-      const critique = { proposalId: proposal.id, criticModel: "demo:critic", strongestCounterArgument: "Demo-criticus: geen echte toetsing.", flawedPremises: [], missingData: [], necessity: "questionable" as const, verdict: "needs-data" as const, notes: "", createdAt: nowIso() };
-      const decision = { id: newId("dec"), proposalId: proposal.id, final: proposal.recommendation, contradictsUser: false, needsUserApproval: true, status: "proposed" as const, createdAt: nowIso() };
+      const proposal = { ...p, id: newId("prp"), createdAt: ts() } as Proposal;
+      const critique: Critique = {
+        proposalId: proposal.id, criticModel: "demo:critic", strongestCounterArgument: "Demo-criticus: geen echte toetsing.", flawedPremises: [], missingData: [],
+        necessity: "questionable", verdict: "needs-data", notes: "", createdAt: ts(),
+      };
+      const decision: Decision = { id: newId("dec"), proposalId: proposal.id, final: proposal.recommendation, contradictsUser: false, warnings: ["demo: no real critic"], needsUserApproval: true, status: "proposed", createdAt: ts() };
       decisions.push(decision);
+      proposals.set(proposal.id, { proposal, critique });
       bus.publish({ type: "decision.proposed", agentId: p.agentId, data: proposal });
       bus.publish({ type: "decision.critiqued", agentId: p.agentId, data: critique });
       bus.publish({ type: "decision.decided", agentId: p.agentId, data: decision });
       return { proposal, critique, decision };
     },
     list: (f) => decisions.filter((d) => !f?.status || d.status === f.status),
+    records: (f) =>
+      decisions
+        .filter((d) => !f?.status || f.status.includes(d.status))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, f?.limit ?? 100)
+        .flatMap((decision) => {
+          const p = proposals.get(decision.proposalId);
+          return p ? [{ decision, ...p }] : [];
+        }),
   };
   const changes = [...data.changes];
   const ledger: ChangeLedger = {
     async propose(agentId, p, taskId) {
-      const cooling = changes.find((c) => c.resource === p.resource && c.kind === p.kind && c.cooldownUntil && c.cooldownUntil > nowIso());
-      const rec = ChangeRecord.parse({ ...p, id: newId("chg"), agentId, ...(taskId ? { taskId } : {}), status: cooling ? "rejected" : "proposed", ...(cooling ? { rejectionReason: `cooldown until ${cooling.cooldownUntil}` } : {}), createdAt: nowIso() });
+      // Like the real ledger: an invalid or premature proposal becomes a rejected record, never an exception.
+      const valid = ChangeProposal.safeParse(p);
+      const cooling = changes.find((c) => c.resource === p.resource && c.kind === p.kind && c.cooldownUntil && c.cooldownUntil > ts());
+      const rejection: Pick<ChangeRecord, "rejectionCode" | "rejectionReason"> | undefined = !valid.success
+        ? { rejectionCode: (p.evidence ?? []).length === 0 ? "missing-evidence" : "invalid", rejectionReason: valid.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }
+        : cooling
+          ? { rejectionCode: "cooldown", rejectionReason: `cooldown until ${cooling.cooldownUntil}` }
+          : undefined;
+      const kind = ChangeKind.safeParse(p.kind);
+      const rec = ChangeRecord.parse({
+        ...p,
+        // A rejected record keeps what the agent sent; only fields the record cannot hold get a neutral value.
+        resource: typeof p.resource === "string" && p.resource.length >= 3 ? p.resource : "unknown",
+        kind: kind.success ? kind.data : "other",
+        problem: p.problem ?? "",
+        expectedEffect: p.expectedEffect ?? "",
+        metric: p.metric ?? "",
+        rollbackPlan: p.rollbackPlan ?? "",
+        measureAfterDays: Number.isInteger(p.measureAfterDays) && p.measureAfterDays > 0 ? p.measureAfterDays : 1,
+        evidence: ChangeRecord.shape.evidence.safeParse(p.evidence).data ?? [],
+        id: newId("chg"),
+        agentId,
+        ...(taskId ? { taskId } : {}),
+        status: rejection ? "rejected" : "proposed",
+        ...(rejection ?? {}),
+        createdAt: ts(),
+      });
       changes.push(rec);
       bus.publish({ type: "change.recorded", agentId, data: rec });
       return rec;
     },
+    get: (id) => changes.find((c) => c.id === id),
+    authorize(id, by) {
+      const c = changes.find((x) => x.id === id);
+      if (!c) return { ok: false, reason: "unknown change" };
+      if (c.agentId !== by.agentId) return { ok: false, reason: "proposed by another agent" };
+      if (c.status === "proposed" || ((c.status === "applied" || c.status === "measuring") && c.taskId !== undefined && c.taskId === by.taskId)) return { ok: true, record: c };
+      return { ok: false, reason: `change is ${c.status}` };
+    },
     markApplied(id, baseline) {
       const i = changes.findIndex((c) => c.id === id);
-      if (i < 0) throw new Error("change-not-found");
+      if (i < 0) throw notFound("change");
       const c = changes[i]!;
-      const next = { ...c, status: "measuring" as const, appliedAt: nowIso(), measureAt: new Date(Date.now() + c.measureAfterDays * 86_400_000).toISOString(), ...(baseline === undefined ? {} : { baseline }) };
+      const next = { ...c, status: "measuring" as const, appliedAt: ts(), measureAt: new Date(now().getTime() + c.measureAfterDays * 86_400_000).toISOString(), ...(baseline === undefined ? {} : { baseline }) };
       changes[i] = next;
       return next;
     },
     async evaluate(id, result) {
       const i = changes.findIndex((c) => c.id === id);
-      if (i < 0) throw new Error("change-not-found");
+      if (i < 0) throw notFound("change");
       const c = changes[i]!;
       const verdict = result === undefined || c.baseline === undefined ? "inconclusive" : result > c.baseline ? "improved" : result < c.baseline ? "worse" : "no-effect";
-      const next = { ...c, status: verdict === "improved" ? ("kept" as const) : ("reverted" as const), verdict: verdict as ChangeRecord["verdict"], ...(result === undefined ? {} : { result }) };
+      const next = { ...c, status: verdict === "improved" ? ("kept" as const) : ("reverted" as const), verdict: verdict as ChangeRecord["verdict"], measuredAt: ts(), ...(result === undefined ? {} : { result }) };
       changes[i] = next;
       return next;
     },
-    list: (f) => changes.filter((c) => (!f?.resource || c.resource === f.resource) && (!f?.status || f.status.includes(c.status))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    list: (f) =>
+      changes
+        .filter((c) => (!f?.resource || c.resource === f.resource) && (!f?.agentId || c.agentId === f.agentId) && (!f?.status || f.status.includes(c.status)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    stats: (f) => changeStats(changes.filter((c) => (!f?.agentId || c.agentId === f.agentId) && (!f?.since || c.createdAt >= f.since))),
   };
 
   // ── Memory ───────────────────────────────────────────────────────────────────────────────
   const mem = new Map(data.memory.map((m) => [m.id, m]));
   const journal: MemoryJournalEntry[] = [];
   const log = (op: MemoryJournalEntry["op"], itemId: string, actor: string, before?: MemoryItem, after?: MemoryItem) => {
-    journal.unshift({ id: newId("mjr"), op, itemId, ...(before ? { before } : {}), ...(after ? { after } : {}), actor, at: nowIso(), undone: false });
+    journal.unshift({ id: newId("mjr"), op, itemId, ...(before ? { before } : {}), ...(after ? { after } : {}), actor, at: ts(), undone: false });
     bus.publish({ type: "memory.written", data: { itemId, op, kind: (after ?? before)?.kind ?? "fact" } });
   };
   const memory: MemoryService = {
     write(item, actor) {
       const before = item.id ? mem.get(item.id) : undefined;
-      const next: MemoryItem = { ...item, id: item.id ?? newId("mem"), createdAt: before?.createdAt ?? nowIso(), updatedAt: nowIso() };
+      const next = { ...item, id: item.id ?? newId("mem"), createdAt: before?.createdAt ?? ts(), updatedAt: ts() } as MemoryItem;
       mem.set(next.id, next);
       log(before ? "update" : "create", next.id, actor, before, next);
       return next;
@@ -331,18 +453,18 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     supersede(oldId, next, actor) {
       const old = mem.get(oldId);
       const created = memory.write(next, actor);
-      if (old) mem.set(oldId, { ...old, validUntil: nowIso(), supersededBy: created.id, updatedAt: nowIso() });
+      if (old) mem.set(oldId, { ...old, validUntil: ts(), supersededBy: created.id, updatedAt: ts() });
       return created;
     },
     get: (id) => mem.get(id),
     async search(q) {
-      const terms = q.query.toLowerCase().split(/\s+/).filter(Boolean);
+      const terms = (q.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
       return [...mem.values()]
         .filter((m) => (q.includeExpired || !m.validUntil) && (!q.kinds || q.kinds.includes(m.kind)))
         .map((item) => ({ item, score: terms.filter((t) => `${item.title ?? ""} ${item.content}`.toLowerCase().includes(t)).length / Math.max(1, terms.length) }))
         .filter((h) => h.score > 0 || terms.length === 0)
         .sort((a, b) => b.score - a.score)
-        .slice(0, q.limit)
+        .slice(0, q.limit ?? 20)
         .map((h) => ({ ...h, why: "keyword" as const }));
     },
     async contextFor() {
@@ -352,13 +474,28 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return [];
     },
     journal: (limit = 100) => journal.slice(0, limit),
+    history: (itemId) => journal.filter((j) => j.itemId === itemId).reverse(),
     undo(journalId, actor) {
       const e = journal.find((j) => j.id === journalId);
-      if (!e || e.undone) throw Object.assign(new Error("journal-entry-not-undoable"), { status: 409 });
+      if (!e) throw notFound("journal entry");
+      if (e.undone) throw conflict("already-undone", "this change was already undone");
       if (e.before) mem.set(e.itemId, e.before);
       else mem.delete(e.itemId);
       e.undone = true;
       log("update", e.itemId, actor, e.after, e.before);
+    },
+    undoBatch(batchId, actor) {
+      const failed: { id: string; error: string }[] = [];
+      let undone = 0;
+      for (const e of journal.filter((j) => j.batchId === batchId && !j.undone)) {
+        try {
+          memory.undo(e.id, actor);
+          undone++;
+        } catch (err) {
+          failed.push({ id: e.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+      return { undone, failed };
     },
     forget(id, actor) {
       const before = mem.get(id);
@@ -366,13 +503,14 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       log("forget", id, actor, before);
     },
     async dream() {
-      return { merged: 0, promoted: 0, expired: 0, lessons: 0 };
+      return { merged: 0, promoted: 0, expired: 0, lessons: 0, batchId: newId("dream") };
     },
   };
 
   // ── Skills ───────────────────────────────────────────────────────────────────────────────
   const skillMap = new Map(data.skills.map((s) => [s.meta.id, s]));
   const feedback: SkillFeedback[] = [];
+  const loads: { runId: string; skillId: string; version: string; at: string }[] = [];
   const skills: SkillService = {
     list: () => [...skillMap.values()].map((s) => s.meta),
     get: (id) => skillMap.get(id)?.meta,
@@ -382,44 +520,48 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     },
     async load(skillId, runId) {
       const s = skillMap.get(skillId);
-      if (!s) throw Object.assign(new Error("skill-not-found"), { status: 404 });
+      if (!s) throw notFound("skill");
+      loads.push({ runId, skillId, version: s.meta.version, at: ts() });
       bus.publish({ type: "run.skill.loaded", runId, data: { skillId, version: s.meta.version } });
       return { body: s.body, references: [], version: s.meta.version };
     },
+    async body(skillId) {
+      const s = skillMap.get(skillId);
+      if (!s) throw notFound("skill");
+      return s.body;
+    },
+    loadsForRun: (runId) => loads.filter((l) => l.runId === runId).map(({ skillId, version, at }) => ({ skillId, version, at })),
     assertRequiredLoaded: () => ({ ok: true }),
     feedback(f) {
-      const fb = { ...f, id: newId("sfb"), at: nowIso() };
+      const fb = { ...f, id: newId("sfb"), at: ts() };
       feedback.push(fb);
       bus.publish({ type: "skill.feedback", agentId: f.agentId, runId: f.runId, data: { skillId: f.skillId, verdict: f.verdict, reason: f.reason } });
       return fb;
     },
+    recordOutcome() {},
     stats: (skillId) => [...skillMap.values()].filter((s) => !skillId || s.meta.id === skillId).map((s) => s.stats),
     async install(source) {
-      return { scan: { skillId: source.ref, verdict: "warn", findings: [{ rule: "other", file: "SKILL.md", excerpt: "Demo-omgeving: er wordt niets geïnstalleerd." }], scannedAt: nowIso() } };
+      return { scan: { skillId: source.ref, verdict: "warn", findings: [{ rule: "other", severity: "low", file: "SKILL.md", excerpt: "Demo-omgeving: er wordt niets geïnstalleerd." }], scannedAt: ts() } };
+    },
+    async create(input) {
+      return { scan: { skillId: input.name, verdict: "warn", findings: [{ rule: "other", severity: "low", file: "SKILL.md", excerpt: "Demo-omgeving: er wordt niets aangemaakt." }], scannedAt: ts() } };
     },
     async proposeVersion(skillId) {
       const s = skillMap.get(skillId);
-      if (!s) throw Object.assign(new Error("skill-not-found"), { status: 404 });
+      if (!s) throw notFound("skill");
       return { ...s.meta, status: "shadow" };
     },
-    async curate() {
-      return { merged: 0, archived: 0, proposals: 0 };
-    },
-  };
-  const skillAdmin = {
-    async act(skillId: string, action: SkillAction) {
+    async act(skillId, action) {
       const s = skillMap.get(skillId);
-      if (!s) throw Object.assign(new Error("skill-not-found"), { status: 404 });
+      if (!s) throw notFound("skill");
       const patch: Partial<typeof s.meta> =
         action === "pin" ? { pinned: true } : action === "unpin" ? { pinned: false } : action === "disable" ? { status: "disabled" } : action === "archive" ? { status: "archived" } : { status: "active" };
-      const meta = { ...s.meta, ...patch, updatedAt: nowIso() };
+      const meta = { ...s.meta, ...patch, updatedAt: ts() };
       skillMap.set(skillId, { ...s, meta });
       return meta;
     },
-    async body(skillId: string) {
-      const s = skillMap.get(skillId);
-      if (!s) throw Object.assign(new Error("skill-not-found"), { status: 404 });
-      return s.body;
+    async curate() {
+      return { merged: 0, archived: 0, proposals: 0 };
     },
   };
 
@@ -432,6 +574,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       watcherMap.set(w.id, w);
       return w;
     },
+    removeWatcher: (id) => watcherMap.delete(id),
     async runWatcher() {
       return [];
     },
@@ -439,6 +582,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       const q = query.toLowerCase();
       return data.knowledge.filter((k) => (!q || `${k.title} ${k.summary}`.toLowerCase().includes(q)) && (!agentId || k.relevance[agentId] !== undefined)).slice(0, limit);
     },
+    get: (id) => data.knowledge.find((k) => k.id === id),
     async evaluateForwarded() {
       return { verdict: "unsure", reasoning: "Demo-omgeving: niets beoordeeld.", proposals: [] };
     },
@@ -446,11 +590,9 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return [];
     },
     proposals: (status) => [...learning.values()].filter((l) => !status || l.status === status),
-  };
-  const learningAdmin = {
-    async act(id: string, action: "approve" | "reject" | "rollback") {
+    async act(id, action) {
       const l = learning.get(id);
-      if (!l) throw Object.assign(new Error("learning-proposal-not-found"), { status: 404 });
+      if (!l) throw notFound("learning proposal");
       const status: LearningProposal["status"] = action === "approve" ? "shadow" : action === "reject" ? "rejected" : "rolled-back";
       const next = { ...l, status };
       learning.set(id, next);
@@ -460,12 +602,33 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
 
   // ── Scheduler ────────────────────────────────────────────────────────────────────────────
   const routineMap = new Map(data.routines.map((r) => [r.id, r]));
+  const jobs = new Map<string, Job>();
+  const trimSlashes = (p: string) => p.trim().replace(/^\/+|\/+$/g, "");
   const scheduler: Scheduler = {
     registerHandler() {},
     enqueue(queue, kind, payload, opts) {
-      return { id: newId("job"), queue, kind, payload, status: "queued", attempts: 0, maxAttempts: opts?.maxAttempts ?? 3, runAt: opts?.runAt ?? nowIso(), createdAt: nowIso(), updatedAt: nowIso() };
+      const job: Job = {
+        id: newId("job"), queue, kind, payload, status: "queued", attempts: 0, maxAttempts: opts?.maxAttempts ?? 3, runAt: opts?.runAt ?? ts(),
+        ...(opts?.agentId ? { agentId: opts.agentId } : {}), ...(opts?.routineId ? { routineId: opts.routineId } : {}), createdAt: ts(), updatedAt: ts(),
+      };
+      jobs.set(job.id, job);
+      return job;
     },
     signal: () => 0,
+    getJob: (id) => jobs.get(id),
+    jobs: (f) =>
+      [...jobs.values()]
+        .filter((j) => (!f?.queue || j.queue === f.queue) && (!f?.agentId || j.agentId === f.agentId) && (!f?.routineId || j.routineId === f.routineId) && (!f?.status || f.status.includes(j.status)))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, f?.limit ?? 100),
+    cancel(id) {
+      const j = jobs.get(id);
+      if (!j || j.status === "succeeded" || j.status === "failed" || j.status === "cancelled") return false;
+      jobs.set(id, { ...j, status: "cancelled", updatedAt: ts() });
+      return true;
+    },
+    pause() {},
+    resume() {},
     routines: () => [...routineMap.values()],
     upsertRoutine(r: Routine) {
       routineMap.set(r.id, r);
@@ -474,7 +637,21 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     removeRoutine(id) {
       routineMap.delete(id);
     },
-    calendar: (from, to) => [...routineMap.values()].filter((r) => r.enabled).flatMap((r) => occurrences(r, new Date(from), new Date(to)).map((at) => ({ routineId: r.id, at }))).sort((a, b) => a.at.localeCompare(b.at)),
+    calendar: (from, to) =>
+      [...routineMap.values()]
+        .filter((r) => r.enabled)
+        .flatMap((r) => occurrences(r, new Date(from), new Date(to)).map((at) => ({ routineId: r.id, at })))
+        .sort((a, b) => a.at.localeCompare(b.at)),
+    handleWebhook(path, body, opts = {}) {
+      const p = trimSlashes(path);
+      const hits = [...routineMap.values()].filter(
+        (r) => r.enabled && r.trigger.kind === "webhook" && trimSlashes(r.trigger.path) === p && (opts.authenticated === true || (r.trigger.token !== undefined && r.trigger.token === opts.token)),
+      );
+      // Unknown paths answer like a wrong token, so paths cannot be probed.
+      if (hits.length === 0 && opts.authenticated !== true) throw new ServiceError("unauthorized", 401, "webhook token missing or wrong");
+      const jobIds = hits.map((r) => scheduler.enqueue("routines", "routine.run", { routineId: r.id, body: body ?? null }, { routineId: r.id }).id);
+      return { matched: hits.length, jobIds };
+    },
     start() {},
     async stop() {},
   };
@@ -482,30 +659,35 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   // ── Security ─────────────────────────────────────────────────────────────────────────────
   const approvalMap = new Map(data.approvals.map((a) => [a.id, a]));
   const waiters = new Map<string, ((a: Approval) => void)[]>();
-  const approvals: ApprovalService = {
+  const approvals: ServerApprovalService = {
     request(a) {
-      const ap: Approval = { ...a, id: newId("apr"), status: "pending", createdAt: nowIso() };
+      const ap: Approval = { ...a, id: newId("apr"), status: "pending", createdAt: ts(), expiresAt: new Date(now().getTime() + 86_400_000).toISOString() };
       approvalMap.set(ap.id, ap);
       bus.publish({ type: "approval.requested", agentId: ap.agentId, runId: ap.runId, taskId: ap.taskId, data: ap });
       return ap;
     },
     decide(id, approve, scope, via) {
       const a = approvalMap.get(id);
-      if (!a) throw Object.assign(new Error("approval-not-found"), { status: 404 });
-      const next: Approval = { ...a, status: approve ? "approved" : "denied", scope, decidedVia: via, decidedAt: nowIso() };
+      if (!a) throw notFound("approval");
+      if (a.status !== "pending") return a;
+      const next: Approval = { ...a, status: approve ? "approved" : "denied", scope, decidedVia: via, decidedAt: ts() };
       approvalMap.set(id, next);
       bus.publish({ type: "approval.resolved", agentId: a.agentId, runId: a.runId, taskId: a.taskId, data: next });
       if (a.taskId && tasks.get(a.taskId)?.status === "waiting-approval") updateTask(a.taskId, { status: approve ? "running" : "blocked" });
       const st = statuses.get(a.agentId);
-      if (st?.state === "waiting-approval") setStatus({ ...st, state: approve ? "working" : "idle", detail: undefined });
+      if (st?.state === "waiting-approval") {
+        const { detail: _detail, ...rest } = st;
+        setStatus({ ...rest, state: approve ? "working" : "idle" });
+      }
       for (const w of waiters.get(id) ?? []) w(next);
       waiters.delete(id);
       return next;
     },
+    get: (id) => approvalMap.get(id),
     pending: () => [...approvalMap.values()].filter((a) => a.status === "pending").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     waitFor(id, signal) {
       const a = approvalMap.get(id);
-      if (!a) return Promise.reject(Object.assign(new Error("approval-not-found"), { status: 404 }));
+      if (!a) return Promise.reject(notFound("approval"));
       if (a.status !== "pending") return Promise.resolve(a);
       if (signal?.aborted) return Promise.reject(new Error("aborted"));
       return new Promise((resolve, reject) => {
@@ -524,7 +706,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   };
   const loginMap = new Map(data.logins.map((l) => [l.id, l]));
   const secrets = new Map<string, Record<string, string>>();
-  const vault: Vault = {
+  const vault: ServerVault = {
     logins: () => [...loginMap.values()],
     upsertLogin(l: Login) {
       loginMap.set(l.id, l);
@@ -541,7 +723,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       secrets.delete(id);
     },
   };
-  const audit = createMemoryAudit();
+  const audit = createMemoryAudit(now);
   for (const e of data.audit) audit.appendAt(e.at, e.actor, e.action, e.subject, e.data);
   const budget: BudgetService = {
     record(agentId, usage) {
@@ -558,20 +740,36 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return scope.period === "month" ? day * 9.5 : day;
     },
   };
-  const toolGate: ToolGate = {
+  let halted = false;
+  const toolGate: ServerToolGate = {
     register() {},
     unregister() {},
     toolsFor: () => [],
+    search: () => [],
     async call(call) {
-      return { callId: call.id, ok: false, error: "demo: tools are not executed", gate: "denied", durationMs: 0, costUsd: 0 };
+      return { callId: call.id, ok: false, error: halted ? "stopped: all agents were stopped" : "demo: tools are not executed", gate: "denied", durationMs: 0, costUsd: 0 };
     },
+    stopAll() {
+      halted = true;
+      return { aborted: 0 };
+    },
+    resumeAll() {
+      halted = false;
+    },
+    halted: () => halted,
   };
 
   // ── Computer, MCP, channels ──────────────────────────────────────────────────────────────
   const sessions = new Map<string, ComputerSession>(data.computers.map((c) => [c.agentId, c]));
-  const computer: ComputerService = {
+  let host: HostControl = { state: "free", queue: [] };
+  const setHost = (next: HostControl) => {
+    host = next;
+    bus.publish({ type: "host.control", data: host });
+    return host;
+  };
+  const computer: ComputerHandle = {
     async acquire(agentId) {
-      const s: ComputerSession = sessions.get(agentId) ?? { id: newId("cmp"), agentId, kind: "browser-profile", state: "ready", startedAt: nowIso() };
+      const s: ComputerSession = sessions.get(agentId) ?? { id: newId("cmp"), agentId, kind: "browser-profile", state: "ready", startedAt: ts() };
       const next = { ...s, state: "ready" as const };
       sessions.set(agentId, next);
       return next;
@@ -586,29 +784,63 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       return { applied: allowed.filter((l) => l.status === "ok").map((l) => l.id), missing: allowed.filter((l) => l.status !== "ok").map((l) => l.id) };
     },
     async startLoginStation(loginId) {
-      return { viewUrl: `about:blank#demo-login-station-${loginId}` };
+      return { viewUrl: `/api/v1/logins/${encodeURIComponent(loginId)}/station/live` };
     },
+    async finishLoginStation(loginId) {
+      return { saved: false, status: loginMap.get(loginId)?.status ?? "needs-login" };
+    },
+    async cancelLoginStation() {},
+    screencast: (_agentId, signal) => demoFrames(signal),
+    stationScreencast: (_loginId, signal) => demoFrames(signal),
+    hostState: () => host,
+    allowHost: (ms) => setHost({ state: "free", queue: [], ...(ms ? { since: ts() } : {}) }),
+    stopHost: () => setHost({ state: "free", queue: [], stoppedUntil: new Date(now().getTime() + 10 * 60_000).toISOString() }),
+    reportPresence() {},
     tools: () => [],
+    async checkLogins() {
+      return [];
+    },
+    workspace: (agentId) => `demo://workspaces/${agentId}`,
+    async close() {},
   };
   const mcpServers = new Map<string, McpServerConfig>();
-  const mcp: McpHub = {
+  const mcpStatus = (cfg: McpServerConfig): McpServerStatus => ({ id: cfg.id, label: cfg.label, state: cfg.enabled ? "idle" : "disabled", toolCount: 0, deferred: false, attempts: 0 });
+  const mcp: McpHandle = {
     servers: () => [...mcpServers.values()],
+    status: (id) => [...mcpServers.values()].filter((c) => !id || c.id === id).map(mcpStatus),
     async upsert(cfg) {
       mcpServers.set(cfg.id, cfg);
+      return mcpStatus(cfg);
     },
     async remove(id) {
       mcpServers.delete(id);
+    },
+    async startAuth() {
+      return {};
     },
     async connectAll() {},
     async serveTeamBotTools() {
       return { stdioCommand: [], httpUrl: "" };
     },
+    async issueRunAccess() {
+      throw new ServiceError("not-available", 503, "demo: no MCP server");
+    },
+    async close() {},
   };
-  const gateway = createMemoryGateway(data.devices);
-  const notifier: Notifier = {
+  const gateway = createMemoryGateway(data.devices, () => now().getTime(), data.senders);
+  const notifier: NotifierHandle = {
     notify(n) {
       bus.publish({ type: "notification", data: n });
     },
+    reportPresence: (p) => (p.locked || p.idleSeconds > 300 ? "away" : "pc"),
+    async webPushPublicKey() {
+      return undefined;
+    },
+    async flushSummary() {
+      return { count: 0 };
+    },
+    notifyFromAgent: () => "summary",
+    close() {},
   };
 
   const models: ModelGateway = {
@@ -616,13 +848,11 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       yield { type: "text", delta: "Demo-omgeving: geen echt model." };
       yield { type: "finish", reason: "stop", usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, model: "demo:none" };
     },
-    async generate(req) {
-      const text = req.messages.flatMap((m) => m.parts).map((p) => (p.type === "text" ? p.text : "")).join(" ").trim();
-      const json = req.responseSchema ? demoDraft(text) : undefined;
-      return { text: json ? JSON.stringify(json) : "Demo-omgeving: geen echt model.", ...(json ? { json } : {}), usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, model: "demo:none" };
+    async generate() {
+      return { text: "Demo-omgeving: geen echt model.", usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, model: "demo:none" };
     },
     async embed(texts) {
-      return texts.map(() => [0]);
+      return { vectors: texts.map(() => [0]), model: "demo:none" };
     },
     async resolve() {
       return "demo:none";
@@ -632,9 +862,10 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     },
   };
 
-  const settings = createSettingsStore({ db });
+  const settings = createSettingsStore({ db, now });
   const services: Services = {
     bus,
+    settings,
     models,
     runtime,
     orchestrator,
@@ -655,21 +886,6 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     gateway,
     notifier,
     toolGate,
-    events: createEventIndex({ db }),
-    settings,
-    templates: { list: () => data.templates },
-    drafter: createAgentDrafter({ models, registry, promptsDir: deps.promptsDir ?? defaultDirs.prompts, defaultLanguage: () => settings.get().locale }),
-    skillAdmin,
-    learningAdmin,
-    decisionRecords: {
-      records: (f) => {
-        const byProposal = new Map(data.decisions.map((d) => [d.proposal.id, d]));
-        return decisions
-          .filter((d) => !f?.status || d.status === f.status)
-          .map((decision) => ({ decision, proposal: byProposal.get(decision.proposalId)?.proposal, critique: byProposal.get(decision.proposalId)?.critique }))
-          .filter((r): r is { decision: typeof r.decision; proposal: NonNullable<typeof r.proposal>; critique: NonNullable<typeof r.critique> } => !!r.proposal && !!r.critique);
-      },
-    },
   };
 
   seedEvents(bus, data);
@@ -683,7 +899,7 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
   };
 }
 
-/** Publishes the demo history so the event log, run traces and decision lookups have something to show. */
+/** Publishes the demo history so the event log and run traces have something to show. */
 function seedEvents(bus: EventBus, data: DemoData): void {
   for (const { run, evidenceTool } of data.runs) {
     const base = { agentId: run.agentId, runId: run.id, taskId: run.taskId };
@@ -707,24 +923,67 @@ function seedEvents(bus: EventBus, data: DemoData): void {
   for (const a of data.approvals) bus.publish({ type: "approval.requested", agentId: a.agentId, runId: a.runId, taskId: a.taskId, data: a });
 }
 
-function demoDraft(description: string) {
-  const name = description.split(/[.,:;\n]/)[0]!.trim().slice(0, 40) || "Nieuwe agent";
+export function slugify(text: string): string {
+  return (
+    text
+      .normalize("NFKD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "agent"
+  );
+}
+
+/** The counts behind the anti-busy metric (ChangeLedgerStats). */
+export function changeStats(changes: ChangeRecord[]): ChangeLedgerStats {
+  const count = <K extends string>(values: (K | undefined)[]) => {
+    const out: Partial<Record<K, number>> = {};
+    for (const v of values) if (v) out[v] = (out[v] ?? 0) + 1;
+    return out;
+  };
+  const rejected = changes.filter((c) => c.status === "rejected");
+  const applied = changes.filter((c) => c.appliedAt !== undefined);
+  const busy = rejected.filter((c) => c.rejectionCode === "not-needed" || c.rejectionCode === "cooldown").length + applied.filter((c) => c.verdict === "no-effect").length;
   return {
-    name,
-    slug: name,
-    role: description.slice(0, 160),
-    description: "Concept uit de demo-omgeving; controleer en pas aan voor het opslaan.",
-    instructions: `# ${name}\n\n${description}\n\nNiets doen is een geldige uitkomst. Wijzig niets zonder reden, bewijs en meetmoment.`,
-    skills: [],
-    tools: [],
-    autonomy: 1,
+    proposed: changes.length,
+    rejected: rejected.length,
+    rejectedBy: count(rejected.map((c) => c.rejectionCode)),
+    applied: applied.length,
+    kept: changes.filter((c) => c.status === "kept").length,
+    reverted: changes.filter((c) => c.status === "reverted").length,
+    verdicts: count(changes.map((c) => c.verdict)),
+    busyRate: changes.length === 0 ? null : busy / changes.length,
   };
 }
 
+/** 1x1 grey baseline JPEG for the demo live views. */
+const DEMO_JPEG = Uint8Array.from(
+  Buffer.from(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==",
+    "base64",
+  ),
+);
+
+/** One frame a second until the signal aborts. */
+async function* demoFrames(signal?: AbortSignal): AsyncIterable<Frame> {
+  while (!signal?.aborted) {
+    yield { data: DEMO_JPEG, mime: "image/jpeg", width: 1, height: 1, at: Date.now() };
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 1000);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(t);
+        resolve();
+      }, { once: true });
+    });
+  }
+}
+
 /** Hash-chained audit log in memory: hash = sha256(prevHash + canonical JSON of the rest). */
-export function createMemoryAudit(): AuditLog & { appendAt(at: string, actor: string, action: string, subject?: string, data?: Record<string, unknown>): AuditEntry } {
+export function createMemoryAudit(now: Clock = systemClock): AuditLog & { appendAt(at: string, actor: string, action: string, subject?: string, data?: Record<string, unknown>): AuditEntry } {
   const entries: AuditEntry[] = [];
-  const hashOf = (e: Omit<AuditEntry, "hash">) => createHash("sha256").update(e.prevHash + JSON.stringify({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, subject: e.subject ?? null, data: e.data })).digest("hex");
+  const hashOf = (e: Omit<AuditEntry, "hash">) =>
+    createHash("sha256").update(e.prevHash + JSON.stringify({ seq: e.seq, at: e.at, actor: e.actor, action: e.action, subject: e.subject ?? null, data: e.data })).digest("hex");
   const appendAt = (at: string, actor: string, action: string, subject?: string, data: Record<string, unknown> = {}) => {
     const prevHash = entries.at(-1)?.hash ?? "0".repeat(64);
     const partial = { seq: entries.length + 1, at, actor, action, ...(subject ? { subject } : {}), data, prevHash };
@@ -734,7 +993,7 @@ export function createMemoryAudit(): AuditLog & { appendAt(at: string, actor: st
   };
   return {
     appendAt,
-    append: (actor, action, subject, data) => appendAt(nowIso(), actor, action, subject, data),
+    append: (actor, action, subject, data) => appendAt(nowIso(now), actor, action, subject, data),
     verify() {
       let prev = "0".repeat(64);
       for (const e of entries) {
@@ -748,16 +1007,29 @@ export function createMemoryAudit(): AuditLog & { appendAt(at: string, actor: st
   };
 }
 
-/** Pairing codes (8 chars, 5 minutes, single use) and hashed device tokens, in memory. */
-export function createMemoryGateway(initial: Device[] = [], now: () => number = Date.now): ChannelGateway {
+/** Pairing codes (8 chars, 5 minutes, single use), hashed device tokens and channel settings, in memory. */
+export function createMemoryGateway(initial: Device[] = [], now: () => number = Date.now, initialSenders: ChannelSender[] = []): ServerChannelGateway {
   const devices = new Map(initial.map((d) => [d.id, d]));
   const tokens = new Map<string, string>();
   const codes = new Map<string, number>();
+  const senders = new Map(initialSenders.map((s) => [`${s.channel}:${s.senderId}`, s]));
+  let channels: ChannelSettings = {};
   const hash = (t: string) => createHash("sha256").update(t).digest("hex");
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const view = ({ pushToken, ...d }: Device): DeviceView => ({ ...d, hasPush: pushToken !== undefined });
+  const status = (): ChannelStatus[] => [
+    { kind: "app", state: "running" },
+    ...(channels.telegram?.enabled ? [{ kind: "telegram" as const, state: "error" as const, error: "demo: no channels are connected" }] : []),
+    ...(channels.email?.enabled ? [{ kind: "email" as const, state: "error" as const, error: "demo: no channels are connected" }] : []),
+  ];
   return {
     adapters: () => ["app"],
     async send() {},
+    async configure(next) {
+      channels = next;
+      return status();
+    },
+    status,
     createPairingCode() {
       const code = [...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join("");
       const expires = now() + 5 * 60_000;
@@ -772,9 +1044,17 @@ export function createMemoryGateway(initial: Device[] = [], now: () => number = 
       const token = randomBytes(32).toString("base64url");
       devices.set(device.id, device);
       tokens.set(hash(token), device.id);
-      return { device, token };
+      return { device: view(device), token };
     },
-    devices: () => [...devices.values()],
+    devices: () => [...devices.values()].map(view),
+    setPushToken(id, pushToken) {
+      const d = devices.get(id);
+      if (!d || d.revoked) return undefined;
+      const { pushToken: _old, ...rest } = d;
+      const next: Device = pushToken ? { ...rest, pushToken } : rest;
+      devices.set(id, next);
+      return view(next);
+    },
     revokeDevice(id) {
       const d = devices.get(id);
       if (d) devices.set(id, { ...d, revoked: true });
@@ -783,6 +1063,12 @@ export function createMemoryGateway(initial: Device[] = [], now: () => number = 
       const id = tokens.get(hash(token));
       const d = id ? devices.get(id) : undefined;
       return d && !d.revoked ? d : undefined;
+    },
+    senders: () => [...senders.values()],
+    revokeSender(channel, senderId) {
+      const key = `${channel}:${senderId}`;
+      const s = senders.get(key);
+      if (s) senders.set(key, { ...s, revoked: true });
     },
     async start() {},
     async stop() {},
@@ -814,14 +1100,17 @@ export function occurrences(r: Routine, from: Date, to: Date, max = 500): string
   return out;
 }
 
-function cronMatcher(expr: string): ((d: Date) => boolean) | undefined {
+export function cronMatcher(expr: string): ((d: Date) => boolean) | undefined {
   const parts = expr.trim().split(/\s+/);
   if (parts.length !== 5) return undefined;
   const ranges: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
   const sets = parts.map((p, i) => field(p, ranges[i]![0], ranges[i]![1]));
   if (sets.some((s) => !s)) return undefined;
   const [min, hour, dom, mon, dow] = sets as Set<number>[];
-  return (d) => min!.has(d.getMinutes()) && hour!.has(d.getHours()) && dom!.has(d.getDate()) && mon!.has(d.getMonth() + 1) && dow!.has(d.getDay());
+  // Standard cron: when both day fields are restricted, a day matches if EITHER does ("0 9 1 * 1" = the 1st or Mondays).
+  const restricted = parts[2] !== "*" && parts[4] !== "*";
+  const dayOk = (d: Date) => (restricted ? dom!.has(d.getDate()) || dow!.has(d.getDay()) : dom!.has(d.getDate()) && dow!.has(d.getDay()));
+  return (d) => min!.has(d.getMinutes()) && hour!.has(d.getHours()) && mon!.has(d.getMonth() + 1) && dayOk(d);
 }
 
 function field(src: string, lo: number, hi: number): Set<number> | undefined {
@@ -830,7 +1119,7 @@ function field(src: string, lo: number, hi: number): Set<number> | undefined {
     const m = part.match(/^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/);
     if (!m) return undefined;
     const step = m[2] ? Number(m[2]) : 1;
-    const [a, b] = m[1] === "*" ? [lo, hi] : m[1]!.includes("-") ? m[1]!.split("-").map(Number) as [number, number] : [Number(m[1]), m[2] ? hi : Number(m[1])];
+    const [a, b] = m[1] === "*" ? [lo, hi] : m[1]!.includes("-") ? (m[1]!.split("-").map(Number) as [number, number]) : [Number(m[1]), m[2] ? hi : Number(m[1])];
     if (a < lo || b > hi || a > b || step < 1) return undefined;
     for (let v = a; v <= b; v += step) out.add(hi === 7 && v === 7 ? 0 : v);
   }

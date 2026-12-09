@@ -1,17 +1,31 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Api, type ApiRoutes } from "@teambot/contracts";
 import { createApp } from "../src/app.ts";
-import { DEMO } from "../src/demo-data.ts";
-import { makeApp, TOKEN, type TestApp } from "./helpers.ts";
+import { DEMO, DEMO_HOOK_TOKEN } from "../src/demo-data.ts";
+import { makeApp, pairPhone, TOKEN, type TestApp } from "./helpers.ts";
 
 let t: TestApp;
-afterEach(() => t?.fakes.close());
+const dirs: string[] = [];
+afterEach(() => {
+  t?.fakes.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const tempHome = () => {
+  const d = mkdtempSync(join(tmpdir(), "tb5-server-"));
+  dirs.push(d);
+  return d;
+};
 
 const P = "/api/v1";
+const mcpConfig = { id: "files", label: "Bestanden", transport: { kind: "stdio", command: "node", args: ["server.js"] }, enabled: true };
 
 describe("contract coverage", () => {
   it("answers every route in contracts/src/api.ts with a response that matches its schema", async () => {
-    t = makeApp();
+    const shutdown = vi.fn();
+    t = makeApp({ onShutdownRequest: shutdown });
     const d = t.fakes.data;
     const agent = d.agents.find((a) => a.id === DEMO.seo)!;
     const goal = d.goals[0]!;
@@ -25,7 +39,9 @@ describe("contract coverage", () => {
 
     const calls: Record<keyof ApiRoutes, () => Promise<Response>> = {
       health: () => t.anon(`${P}/health`),
+      session: () => t.anon(`${P}/session`),
       today: () => t.req(`${P}/today`),
+      presence: () => t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 12, locked: false } }),
       listAgents: () => t.req(`${P}/agents`),
       getAgent: () => t.req(`${P}/agents/${agent.slug}`),
       draftAgent: () => t.req(`${P}/agents/draft`, { method: "POST", json: { description: "Iemand die elke week mijn agenda opruimt" } }),
@@ -34,32 +50,39 @@ describe("contract coverage", () => {
       listTeams: () => t.req(`${P}/teams`),
       saveTeam: () => t.req(`${P}/teams/${team.id}`, { method: "PUT", json: team }),
       templates: () => t.req(`${P}/templates`),
+      installTemplate: () => t.req(`${P}/templates/agenda-assistent/install`, { method: "POST", json: { overrides: { name: "Agenda" } } }),
       chat: () => t.req(`${P}/chat`, { method: "POST", json: { text: "Hoe staan de sites ervoor?" } }),
       threads: () => t.req(`${P}/threads?agentId=${DEMO.chief}`),
       messages: () => t.req(`${P}/threads/thr_demo_chief/messages`),
+      listRuns: () => t.req(`${P}/runs?agentId=${DEMO.seo}&limit=10`),
       steer: () => t.req(`${P}/runs/${runningRun.id}/steer`, { method: "POST", json: { text: "Neem ook december mee" } }),
       stopRun: () => t.req(`${P}/runs/${runningRun.id}/stop`, { method: "POST" }),
       getRun: () => t.req(`${P}/runs/run_demo_seo_week`),
       submitTask: () => t.req(`${P}/tasks`, { method: "POST", json: { text: "Controleer de laadsnelheid van de homepage" } }),
       listTasks: () => t.req(`${P}/tasks?status=done,failed`),
       getTask: () => t.req(`${P}/tasks/tsk_demo_seo_week`),
+      answerTask: () => t.req(`${P}/tasks/tsk_demo_lead_followup/answer`, { method: "POST", json: { text: "Gebruik de prijslijst van november." } }),
       taskAction: () => t.req(`${P}/tasks/tsk_demo_lead_followup/pause`, { method: "POST" }),
       listGoals: () => t.req(`${P}/goals`),
       saveGoal: () => t.req(`${P}/goals/${goal.id}`, { method: "PUT", json: goal }),
       goalReadings: () => t.req(`${P}/goals/${goal.id}/readings`),
+      deleteGoal: () => t.req(`${P}/goals/${DEMO.goalSolar}`, { method: "DELETE" }),
       approvals: () => t.req(`${P}/approvals`),
       decide: () => t.req(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: true } }),
-      decisions: () => t.req(`${P}/decisions`),
+      decisions: () => t.req(`${P}/decisions?status=proposed`),
       changes: () => t.req(`${P}/changes`),
+      changeStats: () => t.req(`${P}/changes/stats?agentId=${DEMO.seo}`),
       memorySearch: () => t.req(`${P}/memory/search`, { method: "POST", json: { query: "WordPress" } }),
       memoryItem: () => t.req(`${P}/memory/items/${memItem.id}`),
       memorySave: () => t.req(`${P}/memory/items/${memItem.id}`, { method: "PUT", json: { ...memItem, content: "Korte updates graag." } }),
+      memoryHistory: () => t.req(`${P}/memory/items/${memItem.id}/history`),
       memoryForget: () => t.req(`${P}/memory/items/mem_demo_region`, { method: "DELETE" }),
       memoryJournal: () => t.req(`${P}/memory/journal`),
       memoryUndo: async () => {
         const journal = (await (await t.req(`${P}/memory/journal`)).json()) as { id: string; undone: boolean }[];
         return t.req(`${P}/memory/journal/${journal.find((j) => !j.undone)!.id}/undo`, { method: "POST" });
       },
+      memoryUndoBatch: () => t.req(`${P}/memory/batches/dream_demo/undo`, { method: "POST" }),
       skills: () => t.req(`${P}/skills`),
       skill: () => t.req(`${P}/skills/seo-audit`),
       installSkill: () => t.req(`${P}/skills/install`, { method: "POST", json: { kind: "github", ref: "owner/repo/skill" } }),
@@ -67,28 +90,52 @@ describe("contract coverage", () => {
       knowledge: () => t.req(`${P}/knowledge?q=core`),
       watchers: () => t.req(`${P}/knowledge/watchers`),
       saveWatcher: () => t.req(`${P}/knowledge/watchers/${watcher.id}`, { method: "PUT", json: { ...watcher, enabled: false } }),
+      deleteWatcher: () => t.req(`${P}/knowledge/watchers/${watcher.id}`, { method: "DELETE" }),
+      forwardLink: () => t.req(`${P}/knowledge/forward`, { method: "POST", json: { url: "https://example.com/new-tool" } }),
       learning: () => t.req(`${P}/learning`),
       learningAction: () => t.req(`${P}/learning/lrn_demo_title_year/approve`, { method: "POST" }),
       routines: () => t.req(`${P}/routines`),
       saveRoutine: () => t.req(`${P}/routines/${routine.id}`, { method: "PUT", json: { ...routine, enabled: false } }),
       deleteRoutine: () => t.req(`${P}/routines/rtn_demo_goal_leads`, { method: "DELETE" }),
       calendar: () => t.req(`${P}/routines/calendar?from=2026-12-07T00:00:00Z&to=2026-12-14T00:00:00Z`),
+      hook: () => t.anon(`${P}/hooks/forms/contact`, { method: "POST", json: { name: "Test" }, headers: { "x-teambot-hook-token": DEMO_HOOK_TOKEN } }),
+      jobs: () => t.req(`${P}/jobs?status=queued&limit=5`),
       logins: () => t.req(`${P}/logins`),
       saveLogin: () => t.req(`${P}/logins/${login.id}`, { method: "PUT", json: login }),
+      setLoginSecret: () => t.req(`${P}/logins/${login.id}/secret`, { method: "PUT", json: { secret: { password: "demo-secret" } } }),
       loginStation: () => t.req(`${P}/logins/${login.id}/station`, { method: "POST" }),
+      finishLoginStation: () => t.req(`${P}/logins/${login.id}/station/finish`, { method: "POST" }),
+      cancelLoginStation: () => t.req(`${P}/logins/${login.id}/station/cancel`, { method: "POST" }),
       computers: () => t.req(`${P}/computers`),
+      host: () => t.req(`${P}/host`),
+      hostAllow: () => t.req(`${P}/host/allow`, { method: "POST", json: { ms: 60_000 } }),
+      hostStop: () => t.req(`${P}/host/stop`, { method: "POST" }),
       providers: () => t.req(`${P}/providers`),
       setProviderKey: () => t.req(`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-not-a-real-key" } }),
       settings: () => t.req(`${P}/settings`),
       saveSettings: () => t.req(`${P}/settings`, { method: "PUT", json: { ...settings, theme: "dark" } }),
+      mcpServers: () => t.req(`${P}/mcp/servers`),
+      saveMcpServer: () => t.req(`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }),
+      mcpSignIn: () => t.req(`${P}/mcp/servers/files/auth`, { method: "POST" }),
+      deleteMcpServer: () => t.req(`${P}/mcp/servers/files`, { method: "DELETE" }),
       audit: () => t.req(`${P}/audit?from=0`),
-      pairingCode: () => t.req(`${P}/devices/pairing-code`, { method: "POST" }),
+      auditVerify: () => t.req(`${P}/audit/verify`),
+      evalsLatest: () => t.req(`${P}/evals/latest`),
+      pairingCode: () => t.req(`${P}/devices/pairing-code`, { method: "POST", json: { purpose: "device" } }),
       pair: async () => {
         const { code } = (await (await t.req(`${P}/devices/pairing-code`, { method: "POST" })).json()) as { code: string };
         return t.anon(`${P}/devices/pair`, { method: "POST", json: { code, name: "Test-iPhone", platform: "ios" } });
       },
       devices: () => t.req(`${P}/devices`),
+      setPushToken: () => t.req(`${P}/devices/dev_demo_iphone/push-token`, { method: "PUT", json: { pushToken: "a".repeat(64) } }),
+      pushKey: () => t.req(`${P}/devices/push-key`),
       revokeDevice: () => t.req(`${P}/devices/dev_demo_iphone`, { method: "DELETE" }),
+      channels: () => t.req(`${P}/channels`),
+      channelSenders: () => t.req(`${P}/channels/senders`),
+      revokeSender: () => t.req(`${P}/channels/senders/telegram/100200300`, { method: "DELETE" }),
+      stopAll: () => t.req(`${P}/stop-all`, { method: "POST" }),
+      resumeAll: () => t.req(`${P}/resume-all`, { method: "POST" }),
+      shutdown: () => t.req(`${P}/system/shutdown`, { method: "POST" }),
     };
 
     expect(Object.keys(calls).sort()).toEqual(Object.keys(Api).sort());
@@ -97,13 +144,76 @@ describe("contract coverage", () => {
       const body = await res.text();
       expect(res.status, `${key}: ${body}`).toBe(200);
     }
+    await vi.waitFor(() => expect(shutdown).toHaveBeenCalledOnce());
   });
 
-  it("refuses to build an app when a contract route has no handler", () => {
-    // Guard is exercised indirectly: createApp throws when Router misses a key; here we check it does not throw for the full set.
+  it("createApp checks that every contract route has a handler", () => {
     const fakes = makeApp().fakes;
     expect(() => createApp({ services: fakes.services, sessionToken: TOKEN })).not.toThrow();
     fakes.close();
+  });
+});
+
+describe("auth from the contract", () => {
+  it("local routes refuse a paired phone; shared routes accept it", async () => {
+    t = makeApp();
+    const { token } = await pairPhone(t);
+    const phone = { authorization: `Bearer ${token}` };
+    const agent = t.fakes.data.agents[1]!;
+    // A phone must not raise an agent's autonomy or change settings, keys, logins, MCP servers or pairing.
+    const local: [string, RequestInit & { json?: unknown }][] = [
+      [`${P}/agents/${agent.id}`, { method: "PUT", json: { ...agent, autonomy: 3 } }],
+      [`${P}/agents/${agent.id}`, { method: "DELETE" }],
+      [`${P}/settings`, { method: "PUT", json: {} }],
+      [`${P}/providers/openai/key`, { method: "PUT", json: { key: "sk-test-1234567890" } }],
+      [`${P}/logins/lgn_demo_wp/secret`, { method: "PUT", json: { secret: { a: "b" } } }],
+      [`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig }],
+      [`${P}/skills/install`, { method: "POST", json: { kind: "github", ref: "a/b" } }],
+      [`${P}/devices/pairing-code`, { method: "POST" }],
+      [`${P}/presence`, { method: "POST", json: { idleSeconds: 1, locked: false } }],
+      [`${P}/system/shutdown`, { method: "POST" }],
+      [`${P}/channels/senders/telegram/100200300`, { method: "DELETE" }],
+    ];
+    for (const [path, init] of local) {
+      const res = await t.req(path, { ...init, headers: phone });
+      expect(res.status, path).toBe(403);
+      expect(await res.json()).toMatchObject({ error: "local-only" });
+    }
+    expect((await t.req(`${P}/today`, { headers: phone })).status).toBe(200);
+    expect((await t.req(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: true }, headers: phone })).status).toBe(200);
+    expect((await t.req(`${P}/stop-all`, { method: "POST", headers: phone })).status).toBe(200);
+  });
+
+  it("decide from a phone records via=phone and the device as actor", async () => {
+    t = makeApp();
+    const { token, deviceId } = await pairPhone(t);
+    const a = (await (await t.req(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: true }, headers: { authorization: `Bearer ${token}` } })).json()) as { decidedVia: string };
+    expect(a.decidedVia).toBe("phone");
+    expect(t.fakes.services.audit.list().at(-1)).toMatchObject({ actor: `user:${deviceId}`, action: "api.decide" });
+  });
+
+  it("a phone only manages its own device", async () => {
+    t = makeApp();
+    const { token, deviceId } = await pairPhone(t);
+    const phone = { authorization: `Bearer ${token}` };
+    expect((await t.req(`${P}/devices/dev_demo_iphone/push-token`, { method: "PUT", json: { pushToken: "x".repeat(64) }, headers: phone })).status).toBe(403);
+    expect((await t.req(`${P}/devices/dev_demo_iphone`, { method: "DELETE", headers: phone })).status).toBe(403);
+    const own = await t.req(`${P}/devices/${deviceId}/push-token`, { method: "PUT", json: { pushToken: "y".repeat(64) }, headers: phone });
+    expect(await own.json()).toMatchObject({ id: deviceId, hasPush: true });
+    expect(JSON.stringify(await (await t.req(`${P}/devices`)).json())).not.toContain("y".repeat(64));
+  });
+
+  it("errors are { error, message } with the service's status", async () => {
+    t = makeApp();
+    const res = await t.req(`${P}/agents/agt_missing`);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not-found", message: "agent not found", detail: { what: "agent" } });
+    const unauth = await t.anon(`${P}/today`);
+    expect(unauth.status).toBe(401);
+    expect(await unauth.json()).toMatchObject({ error: "unauthenticated", message: expect.any(String) });
+    const conflict = await t.req(`${P}/tasks/tsk_demo_seo_week/answer`, { method: "POST", json: { text: "ja" } });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ error: "task-not-waiting" });
   });
 });
 
@@ -129,33 +239,27 @@ describe("route behaviour", () => {
   it("decide: resolves the approval, records via=dashboard and audits the user action", async () => {
     t = makeApp();
     const res = await t.req(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: false, scope: "once" } });
-    const a = (await res.json()) as { status: string; decidedVia: string };
-    expect(a).toMatchObject({ status: "denied", decidedVia: "dashboard" });
+    expect(await res.json()).toMatchObject({ status: "denied", decidedVia: "dashboard" });
     const again = await t.req(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: true } });
     expect(again.status).toBe(409);
-    const audit = t.fakes.services.audit.list();
-    expect(audit.at(-1)).toMatchObject({ actor: "user", action: "api.decide", subject: "apr_demo_meta_title" });
+    expect((await t.req(`${P}/approvals/apr_missing`, { method: "POST", json: { approve: true } })).status).toBe(404);
+    expect(t.fakes.services.audit.list().at(-1)).toMatchObject({ actor: "user", action: "api.decide", subject: "apr_demo_meta_title" });
     expect(t.fakes.services.audit.verify()).toEqual({ ok: true });
   });
 
-  it("decisions: shows the contradiction with the user and the critic's strongest counter-argument", async () => {
+  it("decisions come from council.records, filtered by status", async () => {
     t = makeApp();
-    const list = (await (await t.req(`${P}/decisions`)).json()) as { decision: { contradictsUser: boolean }; proposal: { userIdea?: string }; critique: { strongestCounterArgument: string } }[];
-    const c = list.find((x) => x.decision.contradictsUser)!;
+    const all = (await (await t.req(`${P}/decisions`)).json()) as { decision: { contradictsUser: boolean; status: string }; proposal: { userIdea?: string }; critique: { strongestCounterArgument: string } }[];
+    const c = all.find((x) => x.decision.contradictsUser)!;
     expect(c.proposal.userIdea).toBeTruthy();
     expect(c.critique.strongestCounterArgument.length).toBeGreaterThan(10);
+    const records = vi.spyOn(t.fakes.services.council, "records");
+    await t.req(`${P}/decisions?status=approved`);
+    expect(records).toHaveBeenCalledWith({ status: ["approved"] });
+    expect((await t.req(`${P}/decisions?status=bogus`)).status).toBe(400);
   });
 
-  it("decisions: rebuilds proposal and critique from the event log when the council has no records()", async () => {
-    t = makeApp();
-    const { decisionRecords: _omit, ...rest } = t.fakes.services;
-    const app = createApp({ services: rest, sessionToken: TOKEN, responseValidation: "strict", remoteAddress: () => "127.0.0.1" });
-    const res = await app.request(`http://127.0.0.1${P}/decisions`, { headers: { authorization: `Bearer ${TOKEN}` } });
-    const list = (await res.json()) as unknown[];
-    expect(list).toHaveLength(2);
-  });
-
-  it("getRun: returns the run with its trace, including skills loaded and tool evidence", async () => {
+  it("getRun: the run from the runtime with its trace from the bus", async () => {
     t = makeApp();
     const { run, events } = (await (await t.req(`${P}/runs/run_demo_seo_week`)).json()) as { run: { status: string; skillsLoaded: unknown[] }; events: { type: string }[] };
     expect(run.status).toBe("succeeded");
@@ -164,11 +268,28 @@ describe("route behaviour", () => {
     expect((await t.req(`${P}/runs/run_does_not_exist`)).status).toBe(404);
   });
 
-  it("getTask: includes runs from the event log and subtasks", async () => {
+  it("listRuns filters by agent, task and status", async () => {
     t = makeApp();
-    const r = (await (await t.req(`${P}/tasks/tsk_demo_seo_week`)).json()) as { runs: { id: string }[]; subtasks: { id: string }[] };
+    const runs = (await (await t.req(`${P}/runs?taskId=tsk_demo_seo_week&status=succeeded`)).json()) as { id: string }[];
+    expect(runs.map((r) => r.id)).toEqual(["run_demo_seo_week"]);
+    expect((await t.req(`${P}/runs?limit=0`)).status).toBe(400);
+  });
+
+  it("getTask: runs from the runtime, subtasks and the step records", async () => {
+    t = makeApp();
+    const r = (await (await t.req(`${P}/tasks/tsk_demo_seo_week`)).json()) as { runs: { id: string }[]; subtasks: { id: string }[]; steps: unknown[] };
     expect(r.runs.map((x) => x.id)).toEqual(["run_demo_seo_week"]);
     expect(r.subtasks.map((x) => x.id)).toEqual(["tsk_demo_meta_title"]);
+    expect(r.steps).toEqual([]);
+  });
+
+  it("answerTask: the waiting task continues and the answer becomes a step", async () => {
+    t = makeApp();
+    const task = (await (await t.req(`${P}/tasks/tsk_demo_lead_followup/answer`, { method: "POST", json: { text: "Prijslijst november" } })).json()) as { status: string };
+    expect(task.status).toBe("queued");
+    const detail = (await (await t.req(`${P}/tasks/tsk_demo_lead_followup`)).json()) as { steps: { step: string }[] };
+    expect(detail.steps.map((s) => s.step)).toEqual(["answer"]);
+    expect((await t.req(`${P}/tasks/tsk_demo_lead_followup/answer`, { method: "POST", json: { text: "" } })).status).toBe(400);
   });
 
   it("validates bodies, params and actions", async () => {
@@ -176,13 +297,26 @@ describe("route behaviour", () => {
     expect((await t.req(`${P}/tasks`, { method: "POST", json: { text: "" } })).status).toBe(400);
     expect((await t.req(`${P}/tasks`, { method: "POST", body: "{not json", headers: { "content-type": "application/json" } })).status).toBe(400);
     expect((await t.req(`${P}/tasks?status=bogus`)).status).toBe(400);
+    expect((await t.req(`${P}/jobs?status=bogus`)).status).toBe(400);
     expect((await t.req(`${P}/tasks/tsk_demo_seo_week/explode`, { method: "POST" })).status).toBe(400);
     expect((await t.req(`${P}/skills/seo-audit/explode`, { method: "POST" })).status).toBe(400);
+    expect((await t.req(`${P}/learning/lrn_demo_title_year/explode`, { method: "POST" })).status).toBe(400);
     const agent = t.fakes.data.agents[1]!;
     expect((await t.req(`${P}/agents/agt_other`, { method: "PUT", json: agent })).status).toBe(400);
     expect((await t.req(`${P}/routines/calendar?from=2026-12-01&to=2027-06-01`)).status).toBe(400);
     expect((await t.req(`${P}/agents/agt_missing`)).status).toBe(404);
     expect((await t.req(`${P}/nope`)).status).toBe(404);
+    expect((await t.req(`${P}/knowledge/forward`, { method: "POST", json: { url: "javascript:alert(1)" } })).status).toBe(400);
+    expect((await t.req(`${P}/knowledge/watchers/wat_missing`, { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("refuses __proto__ keys in bodies", async () => {
+    t = makeApp();
+    const s = (await (await t.req(`${P}/settings`)).json()) as Record<string, unknown>;
+    const body = JSON.stringify({ ...s, providers: {} }).replace('"providers":{}', '"providers":{"__proto__":{"enabled":true}}');
+    const res = await t.req(`${P}/settings`, { method: "PUT", body, headers: { "content-type": "application/json" } });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid-key" });
   });
 
   it("does not delete the chief of staff", async () => {
@@ -190,33 +324,67 @@ describe("route behaviour", () => {
     expect((await t.req(`${P}/agents/${DEMO.chief}`, { method: "DELETE" })).status).toBe(409);
   });
 
-  it("setProviderKey: stores the key in the vault only, never echoes it, and settings show hasKey", async () => {
+  it("setProviderKey: the key goes to vault login provider-<id> as { apiKey }, is never echoed, and settings derive hasKey", async () => {
     t = makeApp();
     const key = "sk-live-abcdefghijklmnop";
     const res = await t.req(`${P}/providers/anthropic/key`, { method: "PUT", json: { key } });
     expect(await res.text()).not.toContain(key);
     expect(await t.fakes.services.vault.getSecret("provider-anthropic")).toEqual({ apiKey: key });
-    const settings = (await (await t.req(`${P}/settings`)).json()) as { providers: Record<string, { hasKey: boolean }> };
-    expect(settings.providers.anthropic?.hasKey).toBe(true);
+    expect(t.fakes.services.vault.logins().find((l) => l.id === "provider-anthropic")).toMatchObject({ kind: "api-key", service: "provider:anthropic" });
+    const settings = (await (await t.req(`${P}/settings`)).json()) as { providers: Record<string, { hasKey: boolean; enabled: boolean }> };
+    expect(settings.providers.anthropic).toMatchObject({ hasKey: true, enabled: true });
     expect(JSON.stringify(t.fakes.services.audit.list())).not.toContain(key);
-    const logins = await (await t.req(`${P}/logins`)).text();
-    expect(logins).not.toContain(key);
+    expect(await (await t.req(`${P}/logins`)).text()).not.toContain(key);
+    expect((await t.req(`${P}/providers/Bad%20Id/key`, { method: "PUT", json: { key } })).status).toBe(400);
   });
 
-  it("saveSettings ignores a client-sent hasKey", async () => {
+  it("setLoginSecret writes the secret for an existing login only and never returns it", async () => {
     t = makeApp();
-    const s = (await (await t.req(`${P}/settings`)).json()) as Record<string, unknown>;
-    const saved = (await (await t.req(`${P}/settings`, { method: "PUT", json: { ...s, providers: { openai: { enabled: true, hasKey: true } } } })).json()) as { providers: Record<string, { hasKey: boolean }> };
-    expect(saved.providers.openai?.hasKey).toBe(false);
+    const res = await t.req(`${P}/logins/lgn_demo_wp/secret`, { method: "PUT", json: { secret: { password: "hunter2-demo" } } });
+    expect(await res.json()).toEqual({ ok: true });
+    expect(await t.fakes.services.vault.getSecret("lgn_demo_wp")).toEqual({ password: "hunter2-demo" });
+    expect((await t.req(`${P}/logins/lgn_missing/secret`, { method: "PUT", json: { secret: { a: "b" } } })).status).toBe(404);
+    expect((await t.req(`${P}/logins/lgn_demo_wp/secret`, { method: "PUT", json: { secret: {} } })).status).toBe(400);
   });
 
-  it("draftAgent: returns an unsaved draft that reports to the chief of staff", async () => {
+  it("saveSettings ignores a client-sent hasKey and applies the channel settings", async () => {
+    t = makeApp();
+    const configure = vi.spyOn(t.fakes.services.gateway, "configure");
+    const s = (await (await t.req(`${P}/settings`)).json()) as Record<string, unknown>;
+    const channels = { telegram: { enabled: true, loginId: "lgn_demo_tg", takesNotifications: true } };
+    const saved = (await (await t.req(`${P}/settings`, { method: "PUT", json: { ...s, channels, providers: { openai: { enabled: true, hasKey: true } } } })).json()) as {
+      providers: Record<string, { hasKey: boolean }>;
+    };
+    expect(saved.providers.openai?.hasKey).toBe(false);
+    expect(configure).toHaveBeenCalledWith(channels);
+    const status = (await (await t.req(`${P}/channels`)).json()) as { kind: string }[];
+    expect(status.map((c) => c.kind)).toContain("telegram");
+  });
+
+  it("presence goes to the notifier and the computer and answers where the person is", async () => {
+    t = makeApp();
+    const computer = vi.spyOn(t.fakes.services.computer, "reportPresence");
+    const away = await t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 900, locked: true } });
+    expect(await away.json()).toEqual({ where: "away" });
+    expect(computer).toHaveBeenCalledWith({ idleSeconds: 900, locked: true, shell: "desktop" });
+  });
+
+  it("draftAgent: an unsaved draft from the registry", async () => {
     t = makeApp();
     const before = t.fakes.services.registry.list().length;
     const draft = (await (await t.req(`${P}/agents/draft`, { method: "POST", json: { description: "Agenda-assistent die afspraken plant" } })).json()) as { reportsTo: string; autonomy: number };
     expect(draft.reportsTo).toBe(DEMO.chief);
     expect(draft.autonomy).toBeLessThanOrEqual(2);
     expect(t.fakes.services.registry.list()).toHaveLength(before);
+    expect((await t.req(`${P}/agents/draft`, { method: "POST", json: { description: "  " } })).status).toBe(400);
+  });
+
+  it("installTemplate saves a new agent from a template; unknown slugs are 404", async () => {
+    t = makeApp();
+    const agent = (await (await t.req(`${P}/templates/agenda-assistent/install`, { method: "POST", json: {} })).json()) as { id: string; slug: string };
+    expect(agent.slug).toBe("agenda-assistent");
+    expect(t.fakes.services.registry.get(agent.id)).toBeDefined();
+    expect((await t.req(`${P}/templates/nope/install`, { method: "POST", json: {} })).status).toBe(404);
   });
 
   it("chat: starts a run on the chief of staff and writes both messages", async () => {
@@ -225,26 +393,83 @@ describe("route behaviour", () => {
     expect(run.agentId).toBe(DEMO.chief);
     const msgs = (await (await t.req(`${P}/threads/${threadId}/messages`)).json()) as { role: string }[];
     expect(msgs.map((m) => m.role)).toEqual(["user", "agent"]);
+    expect((await t.req(`${P}/threads/thr_missing/messages`)).status).toBe(404);
   });
 
-  it("answers 503 for services that are not wired yet and 501 for missing contract extensions", async () => {
+  it("hook: routine token from header, query or bearer; wrong or missing token is 401; a session counts as authenticated", async () => {
     t = makeApp();
-    const { memory: _m, skillAdmin: _s, ...rest } = t.fakes.services;
+    const ok = (await (await t.anon(`${P}/hooks/forms/contact`, { method: "POST", json: { a: 1 }, headers: { "x-teambot-hook-token": DEMO_HOOK_TOKEN } })).json()) as { matched: number; jobIds: string[] };
+    expect(ok.matched).toBe(1);
+    expect(t.fakes.services.scheduler.getJob(ok.jobIds[0]!)).toMatchObject({ routineId: "rtn_demo_contact_form" });
+    expect((await t.anon(`${P}/hooks/forms/contact?token=${DEMO_HOOK_TOKEN}`, { method: "POST", json: {} })).status).toBe(200);
+    expect((await t.anon(`${P}/hooks/forms/contact`, { method: "POST", json: {}, headers: { authorization: `Bearer ${DEMO_HOOK_TOKEN}` } })).status).toBe(200);
+    expect((await t.anon(`${P}/hooks/forms/contact`, { method: "POST", json: {}, headers: { "x-teambot-hook-token": "wrong-token-000000000" } })).status).toBe(401);
+    expect((await t.anon(`${P}/hooks/unknown/path`, { method: "POST", json: {} })).status).toBe(401);
+    const asUser = (await (await t.req(`${P}/hooks/unknown/path`, { method: "POST", json: {} })).json()) as { matched: number };
+    expect(asUser.matched).toBe(0);
+  });
+
+  it("evalsLatest: the newest report in TEAMBOT_HOME/evals/reports as EvalSummary, baselines skipped", async () => {
+    const home = tempHome();
+    t = makeApp({ home });
+    expect(await (await t.req(`${P}/evals/latest`)).json()).toBeNull();
+    const dir = join(home, "evals", "reports");
+    mkdirSync(dir, { recursive: true });
+    const report = (runId: string, pass: boolean) => ({
+      version: 1, runId, mode: "offline", startedAt: "2026-12-08T10:00:00Z", finishedAt: "2026-12-08T10:05:00Z", durationMs: 300000, pass,
+      summary: { total: 3, passed: pass ? 3 : 2, failed: pass ? 0 : 1, errors: 0, skipped: 0 },
+      metrics: [{ name: "busy-rate", description: "share of needless changes", direction: "down", value: 0.1, samples: 3, pass: true }],
+      regressions: [], scenarios: [{ id: "x" }],
+    });
+    writeFileSync(join(dir, "run-old.json"), JSON.stringify(report("run-old", false)));
+    utimesSync(join(dir, "run-old.json"), new Date("2026-12-01"), new Date("2026-12-01"));
+    writeFileSync(join(dir, "run-new.json"), JSON.stringify(report("run-new", true)));
+    writeFileSync(join(dir, "latest-offline.json"), JSON.stringify(report("baseline", false)));
+    utimesSync(join(dir, "latest-offline.json"), new Date("2027-01-01"), new Date("2027-01-01"));
+    writeFileSync(join(dir, "broken.json"), "{");
+    utimesSync(join(dir, "broken.json"), new Date("2027-01-02"), new Date("2027-01-02"));
+    const latest = (await (await t.req(`${P}/evals/latest`)).json()) as Record<string, unknown>;
+    expect(latest).toMatchObject({ runId: "run-new", pass: true, mode: "offline" });
+    expect(latest).not.toHaveProperty("scenarios");
+  });
+
+  it("mcp: servers with their status, save, sign-in and delete", async () => {
+    t = makeApp();
+    expect(await (await t.req(`${P}/mcp/servers/files`, { method: "PUT", json: mcpConfig })).json()).toMatchObject({ id: "files", state: "idle" });
+    const list = (await (await t.req(`${P}/mcp/servers`)).json()) as { config: { id: string }; status: { state: string } }[];
+    expect(list).toEqual([{ config: expect.objectContaining({ id: "files" }), status: expect.objectContaining({ state: "idle" }) }]);
+    expect((await t.req(`${P}/mcp/servers/other/auth`, { method: "POST" })).status).toBe(404);
+    expect((await t.req(`${P}/mcp/servers/files`, { method: "DELETE" })).status).toBe(200);
+    expect((await t.req(`${P}/mcp/servers/files`, { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("pair passes the caller as clientKey and answers 400 for a wrong code", async () => {
+    t = makeApp({ remote: "192.168.1.20" });
+    const redeem = vi.spyOn(t.fakes.services.gateway, "redeemPairingCode");
+    const res = await t.anon(`${P}/devices/pair`, { method: "POST", json: { code: "abcd2345", name: "Telefoon", platform: "ios" } });
+    expect(res.status).toBe(400);
+    expect(redeem).toHaveBeenCalledWith("ABCD2345", { name: "Telefoon", platform: "ios" }, { clientKey: "192.168.1.20" });
+  });
+
+  it("answers 503 for services that are not wired", async () => {
+    t = makeApp();
+    const { memory: _m, ...rest } = t.fakes.services;
     const app = createApp({ services: rest, sessionToken: TOKEN, remoteAddress: () => "127.0.0.1" });
     const auth = { headers: { authorization: `Bearer ${TOKEN}` } };
     const mem = await app.request(`http://127.0.0.1${P}/memory/journal`, auth);
     expect(mem.status).toBe(503);
-    expect(await mem.json()).toEqual({ error: "service-unavailable", detail: { service: "memory" } });
-    expect((await app.request(`http://127.0.0.1${P}/skills/seo-audit/pin`, { method: "POST", ...auth })).status).toBe(501);
+    expect(await mem.json()).toEqual({ error: "service-unavailable", message: "memory is not available", detail: { service: "memory" } });
     expect((await app.request(`http://127.0.0.1${P}/agents`, auth)).status).toBe(200);
   });
 
   it("works with only the event bus wired", async () => {
     t = makeApp();
     const app = createApp({ services: { bus: t.fakes.services.bus }, sessionToken: TOKEN, responseValidation: "strict", remoteAddress: () => "127.0.0.1" });
-    const res = await app.request(`http://127.0.0.1${P}/today`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    const headers = { authorization: `Bearer ${TOKEN}` };
+    const res = await app.request(`http://127.0.0.1${P}/today`, { headers });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ waitingForYou: [], agents: [], costTodayUsd: 0 });
+    expect(await (await app.request(`http://127.0.0.1${P}/presence`, { method: "POST", headers, body: JSON.stringify({ idleSeconds: 0, locked: false }) })).json()).toEqual({ where: "unknown" });
   });
 
   it("settings never report a key the vault does not hold, also before the vault is wired", async () => {
@@ -256,7 +481,5 @@ describe("route behaviour", () => {
     const body = JSON.stringify({ ...cur, providers: { openai: { enabled: true, hasKey: true } } });
     const saved = (await (await app.request(`http://127.0.0.1${P}/settings`, { method: "PUT", headers, body })).json()) as { providers: Record<string, { hasKey: boolean }> };
     expect(saved.providers.openai?.hasKey).toBe(false);
-    const read = (await (await app.request(`http://127.0.0.1${P}/settings`, { headers })).json()) as { providers: Record<string, { hasKey: boolean }> };
-    expect(read.providers.openai?.hasKey).toBe(false);
   });
 });

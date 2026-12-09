@@ -222,9 +222,48 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@5.0.0)
+      '@teambot/automation':
+        specifier: workspace:*
+        version: link:../../packages/automation
+      '@teambot/computer':
+        specifier: workspace:*
+        version: link:../../packages/computer
       '@teambot/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@teambot/council':
+        specifier: workspace:*
+        version: link:../../packages/council
+      '@teambot/drivers':
+        specifier: workspace:*
+        version: link:../../packages/drivers
+      '@teambot/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
+      '@teambot/gateway':
+        specifier: workspace:*
+        version: link:../../packages/gateway
+      '@teambot/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
+      '@teambot/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
+      '@teambot/memory':
+        specifier: workspace:*
+        version: link:../../packages/memory
+      '@teambot/orchestrator':
+        specifier: workspace:*
+        version: link:../../packages/orchestrator
+      '@teambot/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
+      '@teambot/security':
+        specifier: workspace:*
+        version: link:../../packages/security
+      '@teambot/skills':
+        specifier: workspace:*
+        version: link:../../packages/skills
       '@teambot/store':
         specifier: workspace:*
         version: link:../../packages/store

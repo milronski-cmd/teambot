@@ -1,43 +1,65 @@
 import type {
-  AgentDefinition,
   AgentRegistry,
   AgentRuntime,
+  Approval,
   ApprovalService,
   AuditLog,
   BudgetService,
   ChangeLedger,
   ChannelGateway,
   ComputerService,
-  Critique,
-  Decision,
   DecisionCouncil,
+  Device,
+  DeviceView,
   EventBus,
   KnowledgeService,
-  LearningProposal,
+  Login,
   McpHub,
   MemoryService,
   ModelGateway,
   Notifier,
   Orchestrator,
-  Proposal,
-  Run,
   Scheduler,
   Settings,
-  SkillMeta,
   SkillService,
-  TeamBotEvent,
   ThreadStore,
   ToolGate,
   Vault,
 } from "@teambot/contracts";
 
 /**
- * Every service the HTTP server talks to. The real implementations come from the packages listed in
- * wire.ts; dev-fakes.ts provides in-memory ones. Only `bus` is mandatory for createApp: routes whose
- * service is missing answer 503 so the engine can be brought up piece by piece during integration.
+ * The deciding actor for the audit log (contracts `actor.*`). The security package accepts it as an optional last
+ * argument on its write methods; services that do not take it simply ignore the extra argument.
+ */
+type By = { by?: string };
+
+export type ServerApprovalService = ApprovalService & {
+  decide(id: string, approve: boolean, scope: Approval["scope"], via: NonNullable<Approval["decidedVia"]>, by?: string): Approval;
+};
+
+export type ServerVault = Vault & {
+  upsertLogin(l: Login, by?: string): Login;
+  setSecret(loginId: string, secret: Record<string, string>, by?: string): Promise<void>;
+};
+
+export type ServerToolGate = ToolGate & {
+  stopAll(opts?: { reason?: string } & By): { aborted: number };
+  resumeAll(opts?: By): void;
+};
+
+export type ServerChannelGateway = ChannelGateway & {
+  /** clientKey: per-client attempt limit inside the gateway (the remote address); ServiceError 429 when exceeded. */
+  redeemPairingCode(code: string, device: Omit<Device, "id" | "pairedAt" | "revoked">, opts?: { clientKey?: string }): { device: DeviceView; token: string } | undefined;
+};
+
+/**
+ * Every service the HTTP server talks to: the contract interfaces of the packages (wired in wire.ts, or the
+ * in-memory demo backend in dev-fakes.ts) plus the settings store this package owns. Only `bus` is mandatory for
+ * createApp: a route whose service is missing answers 503, so tests and partial setups still serve the rest.
  */
 export interface Services {
   bus: EventBus;
+  settings: SettingsStore;
   models: ModelGateway;
   runtime: AgentRuntime;
   orchestrator: Orchestrator;
@@ -49,77 +71,24 @@ export interface Services {
   skills: SkillService;
   knowledge: KnowledgeService;
   scheduler: Scheduler;
-  approvals: ApprovalService;
-  vault: Vault;
+  approvals: ServerApprovalService;
+  vault: ServerVault;
   audit: AuditLog;
   budget: BudgetService;
   computer: ComputerService;
   mcp: McpHub;
-  gateway: ChannelGateway;
+  gateway: ServerChannelGateway;
   notifier: Notifier;
-  toolGate: ToolGate;
-
-  /** Server-owned helpers (implemented in this package). */
-  events: EventIndex;
-  settings: SettingsStore;
-  templates: TemplateCatalog;
-  drafter: AgentDrafter;
-
-  /** Optional extensions the contract does not have yet; routes answer 501 without them. */
-  skillAdmin: SkillAdmin;
-  learningAdmin: LearningAdmin;
-  decisionRecords: DecisionRecords;
+  toolGate: ServerToolGate;
 }
 
 export type ServiceName = keyof Services;
 
-/** What createApp accepts: the bus plus whatever is wired so far. */
+/** What createApp accepts: the bus plus whatever is wired. */
 export type AvailableServices = Pick<Services, "bus"> & Partial<Omit<Services, "bus">>;
-
-// CONTRACT-PROPOSAL: run and decision lookups on the durable event log (EventLog has forRun only).
-// GET /runs/:id, GET /tasks/:id (runs), GET /decisions (proposal + critique) and the kill switch need them.
-export interface EventIndex {
-  run(runId: string): Run | undefined;
-  runEvents(runId: string, limit?: number): TeamBotEvent[];
-  runsForTask(taskId: string): Run[];
-  /** Runs with a run.started but no run.finished event. */
-  activeRuns(): Run[];
-  proposal(proposalId: string): Proposal | undefined;
-  critique(proposalId: string): Critique | undefined;
-}
-
-// CONTRACT-PROPOSAL: DecisionCouncil.records() returning the full decision record, so the server does
-// not have to rebuild it from events.
-export interface DecisionRecords {
-  records(filter?: { status?: Decision["status"] }): { decision: Decision; proposal: Proposal; critique: Critique }[];
-}
-
-// CONTRACT-PROPOSAL: SkillService has no way to change a skill's status or pin it (POST /skills/:id/:action).
-export type SkillAction = "enable" | "disable" | "archive" | "pin" | "unpin" | "promote" | "rollback";
-export interface SkillAdmin {
-  act(skillId: string, action: SkillAction): Promise<SkillMeta>;
-  /** SKILL.md body without recording a load in a run trace (GET /skills/:id is a view, not a use). */
-  body(skillId: string): Promise<string>;
-}
-
-// CONTRACT-PROPOSAL: KnowledgeService has no way to accept/reject a learning proposal (POST /learning/:id/:action).
-export type LearningAction = "approve" | "reject" | "rollback";
-export interface LearningAdmin {
-  act(proposalId: string, action: LearningAction): Promise<LearningProposal>;
-}
 
 /** Dashboard settings, persisted by the server (settings-store.ts). */
 export interface SettingsStore {
   get(): Settings;
   save(s: Settings): Settings;
-}
-
-/** Agent templates gallery (templates/agents/*.agent.md). */
-export interface TemplateCatalog {
-  list(): { slug: string; name: string; description: string }[];
-}
-
-/** "Describe what it should do" -> a draft agent definition to review (not saved). */
-export interface AgentDrafter {
-  draft(description: string): Promise<AgentDefinition>;
 }
