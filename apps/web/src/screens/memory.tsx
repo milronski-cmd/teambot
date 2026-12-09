@@ -177,7 +177,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
   });
   const expired = !!item.supersededBy || (item.validUntil !== undefined && Date.parse(item.validUntil) < Date.now());
   return (
-    <article className={cn("rounded-xl border border-line bg-surface p-4", expired && "opacity-70")} aria-label={item.title ?? item.content.slice(0, 60)}>
+    <article className={cn("rounded-xl border border-line bg-surface p-4 shadow-raised", expired && "opacity-70")} aria-label={item.title ?? item.content.slice(0, 60)}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="outline">{t(`memoryKind.${item.kind}`)}</Badge>
         <span className="text-xs text-ink-3">
@@ -222,22 +222,26 @@ function MemoryCard({ item }: { item: MemoryItem }) {
           ) : null}
         </div>
         {!editing ? (
-          <div className="flex gap-1">
+          <div className="flex items-center gap-1">
             <Button size="sm" variant="ghost" onClick={() => setHistory(true)}>
               <CircleHelp aria-hidden="true" />
               {t("memory.why")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => save.mutate({ params: { id: item.id }, body: { ...item, pinned: !item.pinned } })} aria-pressed={item.pinned}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => save.mutate({ params: { id: item.id }, body: { ...item, pinned: !item.pinned } })}
+              aria-pressed={item.pinned}
+              aria-label={item.pinned ? t("memory.unpin") : t("memory.pin")}
+              title={item.pinned ? t("memory.unpin") : t("memory.pin")}
+            >
               <Pin aria-hidden="true" />
-              {item.pinned ? t("memory.unpin") : t("memory.pin")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+            <Button size="icon-sm" variant="ghost" onClick={() => setEditing(true)} aria-label={t("memory.edit")} title={t("memory.edit")}>
               <Pencil aria-hidden="true" />
-              {t("memory.edit")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+            <Button size="icon-sm" variant="ghost" onClick={() => setConfirm(true)} aria-label={t("memory.forget")} title={t("memory.forget")}>
               <Trash2 aria-hidden="true" />
-              {t("memory.forget")}
             </Button>
           </div>
         ) : null}

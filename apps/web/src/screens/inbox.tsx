@@ -31,7 +31,7 @@ function QuestionItem({ q, agents }: { q: Message; agents: Parameters<typeof age
         <MessageCircleQuestion className="size-4 text-warning-text" aria-hidden="true" />
         {t("today.questionFrom", { name: agentName(agents, q.agentId) })} · {fmt.relative(q.at)}
       </p>
-      <p className="mt-1.5 text-base text-ink">{q.text}</p>
+      <p className="mt-1.5 whitespace-pre-line text-base text-ink">{q.text}</p>
       <form
         className="mt-3 flex gap-2"
         onSubmit={(e) => {

@@ -206,7 +206,7 @@ export function TodayScreen() {
           <Button onClick={openCommandBar} aria-keyshortcuts="Control+K">
             <MessageSquare aria-hidden="true" />
             {t("today.askChief")}
-            <KeyHint className="ms-1">Ctrl K</KeyHint>
+            <KeyHint className="ms-1 hidden sm:inline">Ctrl K</KeyHint>
           </Button>
         }
       />
