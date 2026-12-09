@@ -124,6 +124,7 @@ await check("deleteGoal", () => req(`/goals/${goal.id}`, { method: "DELETE" }));
 // ── approvals, decisions ──
 await check("approvals", () => req("/approvals"));
 await check("decide", () => req(`/approvals/${approval.id}`, { json: { approve: true, scope: "once" } }));
+await check("approvals", () => req("/approvals?status=decided&limit=5"), "recently decided ones, the decided approval first");
 await check("decisions", () => req("/decisions"));
 await check("decisions", () => req("/decisions?status=proposed"));
 await check("changes", () => req("/changes"));

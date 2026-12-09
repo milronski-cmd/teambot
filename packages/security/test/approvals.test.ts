@@ -26,6 +26,33 @@ describe("approval service", () => {
     expect(audit.verify()).toEqual({ ok: true });
   });
 
+  it("decided(): approved, denied and expired ones, the most recently decided first, with since and limit", () => {
+    let now = new Date("2026-12-09T10:00:00Z");
+    const svc = createApprovalService({ db: Db.memory(), ttlMs: { spend: 60_000 }, now: () => now });
+    const approved = svc.request(req);
+    const denied = svc.request(req);
+    const expiring = svc.request({ ...req, kind: "spend" });
+    const open = svc.request(req);
+    svc.decide(approved.id, true, "once", "phone");
+    now = new Date("2026-12-09T10:00:30Z");
+    svc.decide(denied.id, false, "once", "dashboard");
+    now = new Date("2026-12-09T10:02:00Z");
+    expect(svc.decided().map((a) => [a.id, a.status])).toEqual([
+      [expiring.id, "expired"],
+      [denied.id, "denied"],
+      [approved.id, "approved"],
+    ]);
+    expect(svc.decided({ limit: 2 }).map((a) => a.id)).toEqual([expiring.id, denied.id]);
+    expect(svc.decided({ since: "2026-12-09T10:00:30.000Z" }).map((a) => a.id)).toEqual([expiring.id, denied.id]);
+    expect(svc.pending().map((a) => a.id)).toEqual([open.id]);
+  });
+
+  it("decided() is empty when nothing was decided", () => {
+    const svc = createApprovalService({ db: Db.memory() });
+    svc.request(req);
+    expect(svc.decided()).toEqual([]);
+  });
+
   it("the first decision wins; a second one changes nothing", () => {
     const svc = createApprovalService({ db: Db.memory() });
     const a = svc.request(req);

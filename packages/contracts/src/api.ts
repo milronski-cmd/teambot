@@ -260,7 +260,16 @@ export const Api = {
   deleteGoal: r({ method: "DELETE", path: "/goals/:id", params: idParam, response: ok }),
   goalReadings: r({ method: "GET", path: "/goals/:id/readings", params: idParam, response: z.array(KpiReading) }),
 
-  approvals: r({ method: "GET", path: "/approvals", response: z.array(Approval) }),
+  /**
+   * Without status (or "pending"): what waits for the person, oldest first (what the iPhone app reads). status
+   * "decided": approved, denied and expired ones, the most recently decided first (ApprovalService.decided); since and
+   * limit (default 20) apply to those only.
+   */
+  approvals: r({
+    method: "GET", path: "/approvals",
+    query: z.object({ status: z.enum(["pending", "decided"]).optional(), since: z.string().optional(), limit: z.coerce.number().int().positive().max(200).optional() }),
+    response: z.array(Approval),
+  }),
   /** Also decides council decisions: their approval has kind "decision" and payload { decisionId }. */
   decide: r({ method: "POST", path: "/approvals/:id", params: idParam, body: z.object({ approve: z.boolean(), scope: z.enum(["once", "task", "always-for-agent"]).default("once") }), response: Approval }),
   decisions: r({ method: "GET", path: "/decisions", query: z.object({ status: Decision.shape.status.optional() }), response: z.array(DecisionRecord) }),

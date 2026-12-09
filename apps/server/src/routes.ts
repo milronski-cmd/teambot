@@ -212,7 +212,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   });
 
   // ── Approvals, decisions, changes ──────────────────────────────────────────────────────
-  r.on("approvals", () => need(s, "approvals").pending());
+  r.on("approvals", ({ query }) =>
+    query.status === "decided" ? need(s, "approvals").decided(defined({ since: query.since, limit: query.limit })) : need(s, "approvals").pending());
   r.on("decide", ({ params, body, principal }) => {
     const a = need(s, "approvals");
     const current = found(a.get(params.id), "approval");

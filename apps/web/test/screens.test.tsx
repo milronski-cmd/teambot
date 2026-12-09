@@ -14,8 +14,9 @@ describe("Vandaag", () => {
     await user.click(within(item).getByRole("button", { name: "Goedkeuren" }));
     expect(await screen.findByText("Goedgekeurd")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("article", { name: "Herschreven pagina /warmtepomp-kopen publiceren" })).not.toBeInTheDocument());
-    const approvals = await mock.api.call("approvals");
-    expect(approvals.find((a) => a.id === "apr_publish")).toMatchObject({ status: "approved", scope: "once", decidedVia: "dashboard" });
+    const decided = await mock.api.call("approvals", { query: { status: "decided" } });
+    expect(decided.find((a) => a.id === "apr_publish")).toMatchObject({ status: "approved", scope: "once", decidedVia: "dashboard" });
+    expect((await mock.api.call("approvals")).some((a) => a.id === "apr_publish")).toBe(false);
   });
 
   it("reports results where doing nothing was the right answer", async () => {
@@ -128,6 +129,24 @@ describe("Runs", () => {
     await user.click(screen.getByRole("button", { name: "Vorige stap" }));
     expect(Number((slider as HTMLInputElement).value)).toBe(Number((slider as HTMLInputElement).max) - 1);
     expect(screen.getByText("Skills gebruikt:")).toBeInTheDocument();
+  });
+});
+
+describe("Inbox", () => {
+  it("shows recently handled approvals, which the engine only sends for ?status=decided", async () => {
+    const base = { agentId: "agt_noor", kind: "tool-call" as const, explanation: "", payload: {}, createdAt: "2026-12-09T08:00:00.000Z" };
+    const open = { ...base, id: "apr_open", title: "Pagina /a publiceren", status: "pending" as const };
+    const done = { ...base, id: "apr_done", title: "Pagina /b publiceren", status: "denied" as const, decidedVia: "phone" as const, decidedAt: "2026-12-09T09:00:00.000Z" };
+    const asked: (string | undefined)[] = [];
+    renderWith("/inbox", (mock) => async (req) => {
+      if (req.key !== "approvals") return mock.transport(req);
+      asked.push(req.query?.status);
+      return req.query?.status === "decided" ? [done] : [open];
+    });
+    expect(await screen.findByRole("heading", { name: "Recent afgehandeld" })).toBeInTheDocument();
+    expect(await screen.findByText("Pagina /b publiceren")).toBeInTheDocument();
+    expect(screen.getByText("Pagina /a publiceren")).toBeInTheDocument();
+    expect(asked).toContain("decided");
   });
 });
 

@@ -429,6 +429,11 @@ export interface ApprovalService {
   get(id: string): Approval | undefined;
   pending(): Approval[];
   /**
+   * Approved, denied and expired approvals (expiry counts as a decision), the most recently decided first. since: only
+   * those decided at or after it; limit: at most this many (default 20). Old ones are pruned by the security sweep.
+   */
+  decided(opts?: { since?: string; limit?: number }): Approval[];
+  /**
    * Resolves when decided or expired (in process). Durability comes from the stored approval: after a restart the
    * same call finds the same pending approval again.
    */

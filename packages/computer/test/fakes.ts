@@ -291,6 +291,9 @@ export class FakeApprovals implements ApprovalService {
   pending() {
     return this.requested.filter((r) => r.status === "pending");
   }
+  decided() {
+    return this.requested.filter((r) => r.status !== "pending");
+  }
   async waitFor(id: string, signal?: AbortSignal): Promise<Approval> {
     const current = this.get(id)!;
     if (current.status !== "pending") return current;
