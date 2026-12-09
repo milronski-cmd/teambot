@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEFAULT_POLICY,
+  driverRefParts,
   newId,
   TEAMBOT_MCP,
   type ActionKind,
@@ -22,8 +23,10 @@ import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage, withTime
 const SAFE_SLUG = /^[a-z0-9-]+$/;
 const USAGE_EVENT_PERSIST_MS = 2000;
 
+/** The driver of a cli:/acp: ref; "cli:<name>/<model>" names the driver "cli:<name>". */
 export function findDriver(drivers: ExternalAgentDriver[] | undefined, ref: string): ExternalAgentDriver | undefined {
-  return drivers?.find((d) => d.id === ref);
+  const id = driverRefParts(ref).driver;
+  return drivers?.find((d) => d.id === id);
 }
 
 /** A tool of TeamBot's own MCP server, as a CLI reports it; such calls already went through the ToolGate. */
@@ -54,7 +57,15 @@ export async function exhaustedWindows(ctx: EngineCtx, driver: ExternalAgentDriv
  * policy and, for "ask", the ApprovalService. Steers become follow-up turns on the same session when the driver
  * cannot steer a running turn.
  */
-export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts, driver: ExternalAgentDriver, prompt: PreparedPrompt, continued: Run | undefined): Promise<void> {
+export async function externalLoop(
+  ctx: EngineCtx,
+  st: ActiveRun,
+  prompts: Prompts,
+  driver: ExternalAgentDriver,
+  prompt: PreparedPrompt,
+  continued: Run | undefined,
+  model?: string,
+): Promise<void> {
   const { deps, limits, store } = ctx;
   const agent = st.agent;
   const sessionKey = st.threadId ?? (st.task ? `task:${st.task.id}` : undefined);
@@ -98,6 +109,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
           cwd,
           mcpServers: access ? [access.http, access.stdio] : [],
           ...(st.external.sessionId ? { resumeSessionId: st.external.sessionId } : {}),
+          ...(model ? { model } : {}),
           signal: turn.signal,
           onEvent: (e) => recorder.onEvent(e),
           onSession: remember,
@@ -112,7 +124,7 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
       }
       context = undefined;
       st.modelCalls++;
-      st.run.model = driver.id;
+      st.run.model = model ? `${driver.id}/${model}` : driver.id;
       if (!recorder.sawUsage) recorder.addUsage(res.usage);
       if (res.sessionId) remember(res.sessionId);
       ctx.syncSkills(st);
@@ -153,7 +165,19 @@ export async function externalLoop(ctx: EngineCtx, st: ActiveRun, prompts: Promp
     }
   } finally {
     access?.revoke();
+    forgetTaskSession(st, driver, cwd);
   }
+}
+
+/**
+ * A task turn's CLI session is only resumed by the next run when this one paused (a question, an approval, a limit) or
+ * delegated; otherwise TeamBot never uses it again and the CLI's stored copy goes. Chat sessions stay for their thread.
+ */
+function forgetTaskSession(st: ActiveRun, driver: ExternalAgentDriver, cwd: string): void {
+  const sessionId = st.external?.sessionId;
+  if (!st.task || st.threadId || !sessionId || !driver.forgetSession) return;
+  if (st.end?.status === "paused" || st.run.report?.outcome === "delegate" || st.run.report?.outcome === "ask-user") return;
+  void driver.forgetSession(sessionId, cwd).catch(() => {});
 }
 
 /** Per-run access to TeamBot's MCP server, bound to this agent, run and task by the hub. */

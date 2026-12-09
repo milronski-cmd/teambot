@@ -1,4 +1,5 @@
 import {
+  driverRefParts,
   ModelRole,
   newId,
   ServiceError,
@@ -24,7 +25,7 @@ const OUTPUT_CHARS = 20_000;
 
 type Execution =
   | { kind: "native"; choice: ModelChoice }
-  | { kind: "external"; driver: ExternalAgentDriver }
+  | { kind: "external"; driver: ExternalAgentDriver; model?: string }
   | { kind: "paused"; summary: string; reason: "paused-for-model" | "usage-limit"; retryAt?: string }
   | { kind: "unavailable"; reason: string };
 
@@ -101,7 +102,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       } else {
         const prompt = await untilAborted(preparePrompt(ctx, st, prompts, req.context ?? []), st.signal);
         st.signal.throwIfAborted();
-        if (plan.kind === "external") await externalLoop(ctx, st, prompts, plan.driver, prompt, continued);
+        if (plan.kind === "external") await externalLoop(ctx, st, prompts, plan.driver, prompt, continued, plan.model);
         else await nativeLoop(ctx, st, prompts, prompt, plan.choice);
       }
     } catch (err) {
@@ -197,7 +198,8 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
         return { kind: "native", choice: { primary: ref, fallback: rest, pauseInsteadOfWeakerFallback: model.pauseInsteadOfWeakerFallback } };
       }
       const check = await checkDriver(resolved);
-      if (check.ok) return { kind: "external", driver: check.driver };
+      const cliModel = driverRefParts(resolved).model;
+      if (check.ok) return { kind: "external", driver: check.driver, ...(cliModel ? { model: cliModel } : {}) };
       reasons.push(check.reason);
       if (check.limited) limited = { ...(check.retryAt ? { retryAt: check.retryAt } : {}) };
       if (model.pauseInsteadOfWeakerFallback) {

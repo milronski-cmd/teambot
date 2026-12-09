@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { TEAMBOT_MCP, type DriverEvent } from "@teambot/contracts";
 import { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost.ts";
+import { claudeOneShot, forgetClaudeSession } from "./claude-oneshot.ts";
 import { readJsonLines } from "./jsonl.ts";
 import { childEnv, killTree, locateCli, runCapture, spawnCli, Tail, type Launch } from "./proc.ts";
 import {
@@ -16,7 +17,7 @@ import {
   type McpMount, type SessionLock, type Shared,
 } from "./shared.ts";
 import { sha256 } from "./state.ts";
-import type { ClaudeCodeOptions, CommonDeps, DriverRunRequest, DriverRunResult, ExternalAgentDriver, UsageWindow } from "./types.ts";
+import type { ClaudeCodeOptions, CommonDeps, DriverGenerateRequest, DriverGenerateResult, DriverRunRequest, DriverRunResult, ExternalAgentDriver, UsageWindow } from "./types.ts";
 
 export const CLAUDE_DRIVER_ID = "cli:claude-code";
 const LABEL = "Claude Code";
@@ -143,7 +144,9 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
   const env = (): Record<string, string> =>
     childEnv(shared.env, {
       keep: opts.useApiKey ? ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] : [],
-      set: { DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...(opts.env ?? {}) },
+      // ENABLE_TOOL_SEARCH=false: TeamBot's MCP tools are loaded with the session, not fetched by a ToolSearch round
+      // trip every turn (TeamBot's server already lists only the agent's direct tools plus its own search).
+      set: { DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_TOOL_SEARCH: "false", ...(opts.env ?? {}) },
     });
   const billsKey = (p: Proc): boolean => !!p.apiKeySource && p.apiKeySource !== "none";
 
@@ -566,9 +569,36 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
     });
   };
 
+  const smallModel = opts.smallModel === false ? undefined : (opts.smallModel ?? "haiku");
+
   return {
     id: CLAUDE_DRIVER_ID,
     label: LABEL,
+    ...(smallModel ? { smallModel } : {}),
+
+    async generate(req: DriverGenerateRequest): Promise<DriverGenerateResult> {
+      if (closed) return { text: "", usage: zeroUsage(), finish: "error", error: `${LABEL} driver is closed` };
+      const l = launch();
+      if (!l) return { text: "", usage: zeroUsage(), finish: "error", error: `${LABEL} (claude) not found on PATH` };
+      return claudeOneShot(l, req, {
+        env: env(),
+        prompts: shared.prompts,
+        settingSources: opts.settingSources ?? [],
+        billsKey: opts.useApiKey === true,
+        timeoutMs: opts.generateTimeoutMs ?? 300_000,
+      });
+    },
+
+    async forgetSession(sessionId: string, cwd: string): Promise<void> {
+      const warm = [...procs].filter((p) => p.sessionId === sessionId && !p.exited);
+      if (warm.some((p) => p.turn)) return;
+      for (const p of warm) closeProc(p);
+      try {
+        forgetClaudeSession(sessionId, cwd, shared.env);
+      } catch (err) {
+        warn(shared, `${LABEL}: could not remove the finished session ${sessionId}: ${(err as Error).message}`);
+      }
+    },
 
     async available() {
       const l = launch();

@@ -1,4 +1,4 @@
-import { ModelRole as ModelRoleSchema, type GenerateRequest, type ModelChoice, type ModelRef, type ModelRole, type RoutingPolicy } from "@teambot/contracts";
+import { driverRefParts, ModelRole as ModelRoleSchema, type GenerateRequest, type ModelChoice, type ModelRef, type ModelRole, type RoutingPolicy } from "@teambot/contracts";
 import { InvalidModelRefError, NoModelForRoleError, type CandidateFailure } from "./errors.ts";
 import { DEFAULT_EMBEDDING_MODEL } from "./model-ref.ts";
 
@@ -12,6 +12,23 @@ export const ROLE_INHERITANCE: Readonly<Partial<Record<ModelRole, readonly Model
   act: ["plan"],
   critic: ["plan", "act"],
 };
+
+/**
+ * A subscription-only setup: act or plan run on an agent CLI and cheap has no model of its own. cheap then borrows that
+ * CLI's small model ("cli:claude-code/haiku", ExternalAgentDriver.smallModel), so classify, verify, capture and the
+ * other side roles run on the subscription instead of failing. cheap still never borrows an API model.
+ */
+export function withCliSideRoles(policy: RoutingPolicy, smallModelOf: (driverId: string) => string | undefined): RoutingPolicy {
+  if (policy.roles?.cheap) return policy;
+  for (const parent of ["act", "plan"] as const) {
+    const primary = policy.roles?.[parent]?.primary;
+    if (!primary?.startsWith("cli:")) continue;
+    const { driver } = driverRefParts(primary);
+    const small = smallModelOf(driver);
+    if (small) return { ...policy, roles: { ...policy.roles, cheap: { primary: `${driver}/${small}`, fallback: [], pauseInsteadOfWeakerFallback: false } } };
+  }
+  return policy;
+}
 
 export function choiceForRole(policy: RoutingPolicy, role: ModelRole): ModelChoice | undefined {
   const own = policy.roles?.[role];

@@ -6,11 +6,21 @@ import { z } from "zod";
  *  - "ollama:qwen3.8-27b", "openai-compatible:http://127.0.0.1:18434/v1#model"                         (local)
  *  - "<custom-id>:<model>" for an OpenAI-compatible endpoint declared in Settings.providers (compatible "openai")
  *  - "cli:claude-code", "cli:codex", "acp:<command>"                                                  (subscription CLIs)
+ *  - "cli:<name>/<model>": that CLI with one of its models or aliases, e.g. "cli:claude-code/haiku" (cli refs only:
+ *    an acp command may itself contain "/")
  *  - "role:<ModelRole>": let routing pick the model for that role. The gateway resolves it inside any ModelChoice;
  *    the engine calls ModelGateway.resolve first to learn whether the agent runs natively or through a driver.
  */
 export const ModelRef = z.string().regex(/^[a-z0-9-]+:.+$/);
 export type ModelRef = z.infer<typeof ModelRef>;
+
+/** Splits a driver ref into the driver id (ExternalAgentDriver.id) and the CLI model, if the ref names one. */
+export function driverRefParts(ref: string): { driver: string; model?: string } {
+  const slash = ref.startsWith("cli:") ? ref.indexOf("/") : -1;
+  if (slash < 0) return { driver: ref };
+  const model = ref.slice(slash + 1);
+  return model ? { driver: ref.slice(0, slash), model } : { driver: ref.slice(0, slash) };
+}
 
 /** Which job a model call does; routing picks a model per role. */
 export const ModelRole = z.enum(["plan", "act", "critic", "cheap", "local", "embedding", "vision"]);

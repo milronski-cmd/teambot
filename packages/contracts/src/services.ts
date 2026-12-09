@@ -166,6 +166,7 @@ export interface DriverRunRequest {
   mcpServers: McpServerConfig[];
   /** Resume the CLI's own session (prompt cache, history). One run per session at a time (else ServiceError 409). */
   resumeSessionId?: string;
+  /** The CLI's model name or alias (the model part of "cli:<name>/<model>"). */
   model?: string;
   signal?: AbortSignal;
   onEvent: (e: DriverEvent) => void;
@@ -174,12 +175,44 @@ export interface DriverRunRequest {
   onPermission: (req: { toolId: string; input: Record<string, unknown>; description: string }) => Promise<boolean>;
 }
 
+/** One-shot completion through an agent CLI: no tools, no session kept. Side roles (classify, verify, capture) on a subscription. */
+export interface DriverGenerateRequest {
+  system?: string;
+  /** The whole conversation as one prompt (the gateway renders multi-message requests). */
+  prompt: string;
+  /** The CLI's model name or alias (the model part of "cli:<name>/<model>"); default the CLI's own default. */
+  model?: string;
+  /** Answer with JSON matching this JSON Schema; the driver returns it parsed as `json` when it can. */
+  responseSchema?: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+export interface DriverGenerateResult {
+  text: string;
+  json?: unknown;
+  usage: Usage;
+  finish: "stop" | "error" | "stopped" | "limit";
+  error?: string;
+}
+
 export interface ExternalAgentDriver {
   /** "cli:claude-code", "cli:codex", "acp:<command>" */
   id: string;
   label: string;
   available(): Promise<{ ok: boolean; detail?: string; loggedIn?: boolean }>;
   run(req: DriverRunRequest): Promise<{ sessionId?: string; usage: Usage; finish: "stop" | "error" | "stopped" | "limit"; error?: string }>;
+  /** One-shot completion without tools; with it the ModelGateway can route plain generate calls to this CLI. */
+  generate?(req: DriverGenerateRequest): Promise<DriverGenerateResult>;
+  /**
+   * A small, cheap model of this CLI (e.g. "haiku"). With generate, the "cheap" role borrows "<id>/<smallModel>" when
+   * act or plan run on this CLI and cheap has no model of its own, so a subscription-only setup runs every side role.
+   */
+  smallModel?: string;
+  /**
+   * TeamBot will not resume this session again (its task turn ended): the CLI's own stored copy of it may go. Only that
+   * session's files in the CLI's folder for `cwd` are removed, nothing else.
+   */
+  forgetSession?(sessionId: string, cwd: string): Promise<void>;
   steer?(sessionId: string, text: string): Promise<void>;
   /** Subscription usage windows (5-hour, weekly…) when the CLI exposes them. */
   usageWindows?(): Promise<ProviderStatus["usageWindows"]>;

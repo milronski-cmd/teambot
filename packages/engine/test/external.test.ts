@@ -35,6 +35,10 @@ class FakeDriver implements ExternalAgentDriver {
     const usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
     return { usage, ...res };
   }
+  readonly forgotten: [string, string][] = [];
+  async forgetSession(sessionId: string, cwd: string) {
+    this.forgotten.push([sessionId, cwd]);
+  }
   async close() {}
   get steer(): ExternalAgentDriver["steer"] {
     return this.steerable ? async (sessionId: string, text: string) => void this.steered.push([sessionId, text]) : undefined;
@@ -275,6 +279,41 @@ describe("external agent CLIs", () => {
     await h.runtime.run({ agent: cliAgent({ autonomy: 3, access: { tools: ["*"], policy: { write: "always", "system-change": "always" } } }), input: "x", threadId: "thr_1" });
     expect(answers).toEqual({ Read: true, Grep: true, Edit: false, Write: false, Bash: false, "mcp:teambot:task_create": true });
     expect(requested).toBe(0);
+  });
+
+  it("runs a cli:<name>/<model> ref on that driver with that model and records the model on the run", async () => {
+    const driver = new FakeDriver(async () => ({ finish: "stop" }));
+    const h = harness([], { drivers: [driver], workdirFor: () => workdir() });
+    const run = await h.runtime.run({ agent: makeAgent({ model: { primary: "cli:fake/haiku" } }), input: "x", threadId: "thr_1" });
+    expect(run.status).toBe("succeeded");
+    expect(driver.requests[0]?.model).toBe("haiku");
+    expect(run.model).toBe("cli:fake/haiku");
+    await h.runtime.run({ agent: cliAgent(), input: "y", threadId: "thr_2" });
+    expect(driver.requests[1]?.model).toBeUndefined();
+  });
+
+  it("lets the CLI forget a finished task turn's session, but keeps paused task sessions and chat sessions", async () => {
+    let h: Harness | undefined;
+    const dir = workdir();
+    const driver = new FakeDriver(async (req, turn) => {
+      const runId = h?.runtime.active()[0] ?? "";
+      if (turn === 0) {
+        await h?.gate.call({ id: newId("tcl"), runId, agentId: req.agent.id, toolId: "ask_user", input: { question: "Which page?" }, at: nowIso() }, { agent: req.agent, runId });
+        return { sessionId: "sess_ask", finish: "stop" };
+      }
+      if (turn === 1) {
+        await h?.gate.call({ id: newId("tcl"), runId, agentId: req.agent.id, toolId: "task_report", input: { outcome: "nothing-needed", summary: "Stable", evidence: [{ claim: "No 404s", source: "crawler" }] }, at: nowIso() }, { agent: req.agent, runId });
+        return { sessionId: "sess_ask", finish: "stop" };
+      }
+      return { sessionId: "sess_chat", finish: "stop" };
+    });
+    h = harness([], { drivers: [driver], workdirFor: () => dir });
+    await h.runtime.run({ agent: cliAgent(), input: "check", task: makeTask() });
+    expect(driver.forgotten).toEqual([]);
+    await h.runtime.run({ agent: cliAgent(), input: "The prices page", task: makeTask() });
+    expect(driver.forgotten).toEqual([["sess_ask", dir]]);
+    await h.runtime.run({ agent: cliAgent(), input: "hi", threadId: "thr_1" });
+    expect(driver.forgotten).toHaveLength(1);
   });
 
   it("keeps the run waiting-approval until the last of concurrent permission waits is decided", async () => {

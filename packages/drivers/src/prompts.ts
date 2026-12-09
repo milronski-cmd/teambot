@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 export const DEFAULT_PROMPTS_DIR = fileURLToPath(new URL("../../../prompts/drivers/", import.meta.url));
 
-export type PromptName = "system-update" | "turn-context" | "acp-instructions" | "permission-denied" | "question-unavailable";
+export type PromptName = "system-update" | "turn-context" | "acp-instructions" | "permission-denied" | "question-unavailable" | "json-answer";
 
 /** Loads prompts/drivers/*.md at runtime; the leading HTML comment documents the prompt and is not sent. */
 export class Prompts {
