@@ -75,6 +75,7 @@ export async function bootEngine(model: FakeModelServer, opts: BootOptions = {})
   const res: EngineStartResult = await startEngineWith(
     { home, port: 0, launchedBy: "cli", webDistDir: opts.webDistDir ?? join(home, "no-web") },
     {
+      ...opts.extra,
       env: {},
       log: (l) => logs.push(l),
       wire: { wakeTimer: false, drivers: [], ...opts.extra?.wire },
@@ -88,7 +89,6 @@ export async function bootEngine(model: FakeModelServer, opts: BootOptions = {})
           });
         }
       },
-      ...opts.extra,
     },
   );
   if (!res.ok) throw new Error(`engine did not start: ${res.reason}`);
