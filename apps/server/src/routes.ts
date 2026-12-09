@@ -2,6 +2,7 @@ import { createPrivateKey } from "node:crypto";
 import {
   APNS_LOGIN_ID,
   DEVICE_COOKIE,
+  DEVICE_COOKIE_MAX_AGE_S,
   Job,
   PROVIDER_KEY_FIELD,
   SESSION_COOKIE,
@@ -521,7 +522,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     if (principal?.kind !== "device" || principal.via !== "bearer") throw new ApiError("device-only", 403, "only a paired device can open the dashboard this way");
     if (!sameOrigin(c.req.header("origin"), requestHosts(c)[0])) throw new ApiError("origin-not-allowed", 403, "only a page of this engine may ask for the dashboard cookie");
     const token = c.req.header("authorization")!.replace(/^Bearer\s+/i, "").trim();
-    c.header("Set-Cookie", `${DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+    // Max-Age: the web view keeps the cookie across app restarts; revoking the device still ends it on the next request.
+    c.header("Set-Cookie", `${DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${DEVICE_COOKIE_MAX_AGE_S}; HttpOnly; SameSite=Strict`);
     c.header("Cache-Control", "no-store");
     return ok;
   });

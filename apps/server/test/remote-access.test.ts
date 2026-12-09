@@ -241,6 +241,9 @@ describe("the dashboard and other hosts", () => {
     expect(cookie).toContain("SameSite=Strict");
     expect(cookie).toContain("Path=/");
     expect(cookie).not.toMatch(/Domain=/i);
+    // It survives an app restart: a persistent cookie of 30 days, not a session cookie.
+    expect(cookie).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
+    expect(cookie).not.toMatch(/Expires=/i);
     const jar = { cookie: cookie.split(";")[0]! };
 
     const page = await fromPhone("/team", { headers: jar });
