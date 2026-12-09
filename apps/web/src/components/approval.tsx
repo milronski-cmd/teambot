@@ -5,12 +5,14 @@ import { useApiMutation, useApiQuery } from "../api/hooks.ts";
 import { useI18n } from "../i18n/i18n.tsx";
 import { cn } from "../lib/cn.ts";
 import { AgentAvatar } from "./common.tsx";
-import { Badge } from "./ui/badge.tsx";
+import { Badge, type BadgeTone } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 import { NativeSelect } from "./ui/input.tsx";
 import { toast } from "./toaster.tsx";
 
 type Scope = NonNullable<Approval["scope"]>;
+
+const CRITIC_TONE: Record<NonNullable<Approval["critic"]>["necessity"], BadgeTone> = { needed: "neutral", questionable: "warning", "not-needed": "danger" };
 
 /** The exact input of a gated tool call (the gate puts it in payload.input), so the person sees what they approve. */
 function toolInput(a: Approval): [string, string][] {
@@ -42,6 +44,11 @@ export function ApprovalItem({ approval, compact = false, className }: { approva
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className="text-base font-semibold text-ink">{approval.title}</h3>
             <Badge tone="outline">{t(`approvalKind.${approval.kind}`)}</Badge>
+            {approval.critic ? (
+              <Badge tone={CRITIC_TONE[approval.critic.necessity]} title={approval.critic.reason}>
+                {t("approval.critic", { verdict: t(`necessity.${approval.critic.necessity}`).toLowerCase() })}
+              </Badge>
+            ) : null}
             {!pending ? <Badge tone={approval.status === "approved" ? "success" : "neutral"}>{t(`approvalStatus.${approval.status}`)}</Badge> : null}
           </div>
           <p className="mt-0.5 text-xs text-ink-3">

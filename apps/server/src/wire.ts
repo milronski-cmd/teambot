@@ -319,6 +319,7 @@ export function wireServices(opts: WireOptions): Wiring {
     skills,
     notifier: fwd.notifier,
     budget,
+    changes: ledger,
     promptsDir: prompts("orchestrator"),
     locale,
     limits: { chatHistory: 0 },

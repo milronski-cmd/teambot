@@ -65,6 +65,7 @@ streak; `noticeDue` once, at the 2nd review in a row without data).
 | `memory` | `Pick<MemoryService, "contextFor">` | only for classifying a new assignment (turn recall is the engine's) |
 | `notifier` | `Pick<Notifier, "notify">` | without it nobody is notified (only the Notifier publishes `notification`) |
 | `budget` | `Pick<BudgetService, "allow" \| "spent">` | over budget → task paused + needs-you; `spent` for agent status |
+| `changes` | `Pick<ChangeLedger, "list">` | verification sees the changes a task made (status, critic, applied and measure dates, rollback plan) |
 | `promptsDir`, `locale`, `limits`, `now` | | see `OrchestratorLimits` |
 
 `limits`: maxTurns 8, maxSubtasks 8, maxDepth 3, maxDelegationRounds 2, **chatHistory 0** (the engine loads thread
@@ -93,7 +94,12 @@ Extras: `start({ watchdogMs })`, `stop()`, `recover()`, `sweep()`, `claim(taskId
 1. **understand** (in `submit`): cheap model with a response schema and the user's memory recall → title, type,
    doneWhen, requiredEvidence, workAlone, resources (= `Task.claims`). Without a model, "do it yourself / without
    colleagues" is recognised by an nl/en pattern (`understand.workAlonePattern`). Assignment fields win. Goal-review
-   tasks are understood in code (no model call). Owner = `toAgentId` or the chief of staff.
+   tasks are understood in code (no model call). Owner = `toAgentId` or the chief of staff. The known task types are
+   listed in the prompt, not as a schema enum, so an unknown type becomes `general` and the rest of the answer stays.
+   Conditions are for this task only (`forTask()`): tool call and run ids (`tcl_…`, `run_…`) are cut out, and a check
+   after the task ends ("CTR na 4 weken", nl/en `understand.laterPattern`, or the model's `later`) moves to
+   `Understanding.later`, shown to the agent as "measured later"; the change ledger measures applied changes. The
+   chief's `task_create` doneWhen are proposals the classifier rewrites, not given conditions.
 2. The task is a durable job (`enqueue("tasks", "task.run", { taskId, gen }, { agentId, runAt })`). The handler is
    re-entrant: it reads task + private state from the DB and continues at `task.step`. `gen` is bumped on every
    enqueue, pause and cancel; a job with an older `gen` exits at once. Pause and cancel also `scheduler.cancel()` the
@@ -122,13 +128,18 @@ Extras: `start({ watchdogMs })`, `stop()`, `recover()`, `sweep()`, `claim(taskId
 5. **verify**: summary present; for `succeeded`/`partially` each required evidence item needs its own evidence entry
    from a checkable source (tool, web, api, document, user, import; the agent's own claims do not count), matched by
    word stems in code, or judged by the cheap model when one is configured (against doneWhen and requiredEvidence).
+   The model also gets what TeamBot itself recorded for the task, when there is any: its changes in the ledger
+   (`changes`) and the approvals decided in its runs (from `approval.resolved` events). An approved change and its
+   `measureAt` count as facts, so the agent is not sent back for a decision the person made or a later measurement.
    Sent back once with the gaps; failing again → `partially` with the gaps in the summary. `failed` and
    `needs-decision` are not second-guessed.
 6. **report**: `Task.result`, claims released, `task:<id>` signalled. Top-level tasks post the result in their thread
    and notify (needs-decision/failed → needs-you, partially → important-change, succeeded/nothing-needed → summary);
    routine tasks do not notify (the automation reports routine results, quiet when nothing happened). Follow-ups with a
    future `at` (done, non-routine tasks, at most 3, at most 3 generations) become check tasks for the same agent that
-   start at that time.
+   start at that time (`Task.startAt`, shown as the planned date). A follow-up within 3 days of the `measureAt` of a
+   change the task (or a subtask) carried out is skipped (step `follow-up` with `skipped: "measured-by-ledger"`): the
+   change ledger measures that change itself, so it is not measured twice.
 
 **Stuck ladder:** retry → other approach → ask a colleague (consult subtask to the agent's lead or the chief) → ask
 the user → failed. Agents that may not contact the user fail honestly instead. `maxTurns` caps everything, except that

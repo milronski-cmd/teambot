@@ -186,6 +186,7 @@ export interface PackageFactories {
       skills?: Pick<SkillService, "list">;
       notifier?: Pick<Notifier, "notify">;
       budget?: Pick<BudgetService, "allow" | "spent">;
+      changes?: Pick<ChangeLedger, "list">;
       locale?: LocaleOrGetter;
       limits?: { chatHistory?: number };
     } & Promptable,

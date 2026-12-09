@@ -92,6 +92,7 @@
   },
   "taskStatus": {
     "queued": "In de wachtrij",
+    "planned": "Gepland voor {date}",
     "running": "Bezig",
     "waiting-approval": "Wacht op akkoord",
     "waiting-user": "Wacht op jou",
@@ -125,7 +126,8 @@
     "deny": "Afwijzen",
     "scope": "Geldt voor",
     "decidedVia": "via {via}, {when}",
-    "input": "Wat er precies gebeurt"
+    "input": "Wat er precies gebeurt",
+    "critic": "Criticus: {verdict}"
   },
   "approvalKind": {
     "tool-call": "Actie",

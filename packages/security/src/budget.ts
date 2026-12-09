@@ -47,6 +47,9 @@ export function periodStart(period: "day" | "month", now: Date): Date {
     : new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
+/** Budget.tokensPerDay counts input + output without cache reads (inputTokens includes them, cachedInputTokens is that part). */
+const COUNTED_TOKENS = "MAX(input_tokens - cached_tokens, 0) + output_tokens";
+
 const nonNegative = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
 /**
@@ -66,8 +69,8 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
     if (scope.agentId) { where.push("agent_id = ?"); params.push(scope.agentId); }
     if (scope.teamId) { where.push("team_id = ?"); params.push(scope.teamId); }
     const row = db.get<{ usd: number | null; tokens: number | null; sub: number | null; turns: number | null }>(
-      `SELECT SUM(cost_usd) AS usd, SUM(input_tokens + output_tokens) AS tokens,
-         SUM(CASE WHEN billing = 'subscription' THEN input_tokens + output_tokens ELSE 0 END) AS sub, SUM(turns) AS turns
+      `SELECT SUM(cost_usd) AS usd, SUM(${COUNTED_TOKENS}) AS tokens,
+         SUM(CASE WHEN billing = 'subscription' THEN ${COUNTED_TOKENS} ELSE 0 END) AS sub, SUM(turns) AS turns
        FROM security_usage WHERE ${where.join(" AND ")}`,
       params,
     );

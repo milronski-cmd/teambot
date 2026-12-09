@@ -118,8 +118,9 @@ used it like one that browsed). Input `{ query, limit? 1..20 }`; output results 
   know and the agent's most related skills; proposals only when the verdict is `useful`. Proposals have no `runId`
   and `source: "forwarded"`; memory records the link as a web source.
 - Activation (`src/learning.ts`):
-  - `lesson`/`memory` → `MemoryService.write` as `system:knowledge`, kind lesson/fact, scope from `target`
-    (`private:<agentId>`, `team:<teamId>` only for agents in a team), tags `learning`, `learning:<id>`.
+  - `lesson`/`memory` → `MemoryService.remember` (else `write`) as `system:knowledge`, kind lesson/fact, scope from
+    `target` (`private:<agentId>`, `team:<teamId>` only for agents in a team), tags `learning`, `learning:<id>`. When
+    memory already holds the same fact in that scope, the proposal is rejected with a note naming the item.
   - `skill-patch` → `SkillService.proposeVersion` with the patched body; the skills service decides (trigger evals,
     shadow); its `skill.version` events move the proposal to shadow / active (`testResult: passed`) / rejected /
     rolled-back (`failed`).
@@ -128,6 +129,11 @@ used it like one that browsed). Input `{ query, limit? 1..20 }`; output results 
   - Lessons, memories and skill patches activate at once when the agent's `access.policy.internal` is `always`
     (the default); with `ask` they wait for approve. A refusal by memory/skills (4xx) rejects the proposal; an outage
     leaves it proposed with a warn event.
+  - A skill patch from a run also needs more than one task (`limits.skillPatchMinTasks`, default 2; a run without a
+    task counts as its own): patches to that skill from distinct tasks within 30 days. Until then it stays proposed
+    with a note (the person can approve it). When a later task proposes the same patch (same or similar title), it is
+    not stored again: that task is added as support to the waiting one, which `reflect` then returns and settles.
+    Another run of the same task (rework) adds nothing.
 - `act(id, action)`: approve from proposed (or rejected); reject from proposed, or a shadow new skill (archived);
   rollback from active: forget the memory item, roll back the skill version (409 when a newer version replaced it),
   archive a created skill.

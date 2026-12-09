@@ -7,5 +7,7 @@
   "watch.routineInstruction": "Haalt nieuwe items op uit {source} en bewaart wat de agents kunnen gebruiken.",
   "warn.watcherFailed": "Kennisbron {id} ({kind} {target}) is mislukt: {error}",
   "warn.watcherNote": "Kennisbron {id} ({kind} {target}): {warning}",
-  "warn.learningNotActivated": "Leervoorstel {id} ({kind}) kon niet worden geactiveerd: {error}"
+  "warn.learningNotActivated": "Leervoorstel {id} ({kind}) kon niet worden geactiveerd: {error}",
+  "learning.waitsForSecondTask": "Wacht op een tweede taak die {skill} ook wil aanpassen: één taak is te weinig bewijs om een skill te veranderen. Je kunt het zelf goedkeuren.",
+  "learning.alreadyKnown": "Staat al in het geheugen ({id}): niet dubbel opgeslagen."
 }

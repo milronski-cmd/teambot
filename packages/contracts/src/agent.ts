@@ -120,9 +120,9 @@ export const AgentStatus = z.object({
   currentRunId: Id.optional(),
   detail: z.string().optional(),
   spentTodayUsd: z.number().default(0),
-  /** Input + output tokens today (BudgetService.usage), including an agent CLI's on a subscription. */
+  /** Input + output tokens today without cache reads (BudgetService.usage), including an agent CLI's on a subscription. */
   tokensToday: z.number().optional(),
-  /** Agent CLI turns today. */
+  /** Agent turns on an agent CLI today; one-shot side calls (classify, verify, memory, critic) are not turns. */
   turnsToday: z.number().optional(),
 });
 export type AgentStatus = z.infer<typeof AgentStatus>;

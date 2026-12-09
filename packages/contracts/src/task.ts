@@ -49,6 +49,8 @@ export const Task = z.object({
   priority: z.enum(["low", "normal", "high", "important"]).default("normal"),
   budget: Budget.default({}),
   deadline: Timestamp.optional(),
+  /** Planned start: a queued task does not start before it (a follow-up check). Optional; older clients ignore it. */
+  startAt: Timestamp.optional(),
   status: TaskStatus.default("queued"),
   step: TaskStep.default("understand"),
   /** Resource keys this task has claimed (see change.ts); others wait or coordinate. */

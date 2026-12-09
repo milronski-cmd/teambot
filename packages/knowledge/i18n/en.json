@@ -7,5 +7,7 @@
   "watch.routineInstruction": "Fetches new items from {source} and keeps what the agents can use.",
   "warn.watcherFailed": "Knowledge watcher {id} ({kind} {target}) failed: {error}",
   "warn.watcherNote": "Knowledge watcher {id} ({kind} {target}): {warning}",
-  "warn.learningNotActivated": "Learning proposal {id} ({kind}) could not be activated: {error}"
+  "warn.learningNotActivated": "Learning proposal {id} ({kind}) could not be activated: {error}",
+  "learning.waitsForSecondTask": "Waits for a second task that also wants to change {skill}: one task is too little evidence to change a skill. You can approve it yourself.",
+  "learning.alreadyKnown": "Already in memory ({id}): not stored twice."
 }

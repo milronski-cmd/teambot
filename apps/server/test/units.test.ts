@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChangeRecord, Goal, Kpi, Routine, Task } from "@teambot/contracts";
-import { Db } from "@teambot/store";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ChangeRecord, Goal, Kpi, Routine, Run, RunReport, Task } from "@teambot/contracts";
+import { createAgentRegistry, createThreadStore } from "@teambot/orchestrator";
+import { Db, EventLog } from "@teambot/store";
 import { changeStats, createDevFakes, createMemoryAudit, cronMatcher, occurrences, slugify, type DevFakes } from "../src/dev-fakes.ts";
 import { DEMO } from "../src/demo-data.ts";
 import { homePaths, resourcePaths } from "../src/paths.ts";
@@ -69,6 +72,39 @@ describe("today", () => {
     const today = buildToday(s, now);
     expect(today.quietLines).toEqual(["404-check: run 0: niets gevonden", "Sitemap-check: run 2: niets gevonden"]);
     expect(today.recentResults).toEqual([]);
+  });
+});
+
+describe("today: questions in a chat", () => {
+  it("counts a question the chief asks in a chat as waiting for you, and drops it once the person answered there (run 2)", () => {
+    const db = Db.memory();
+    const bus = new EventLog(db);
+    const home = mkdtempSync(join(tmpdir(), "tb5-today-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const registry = createAgentRegistry({ db, events: bus, agentsDir: join(home, "agents") });
+    const chief = registry.ensureChiefOfStaff();
+    const threads = createThreadStore({ db, events: bus });
+    const thread = threads.create(chief.id, "SEO", "app");
+    const runs: Run[] = [];
+    const runtime = { list: (f: { agentId?: string } = {}) => runs.filter((r) => !f.agentId || r.agentId === f.agentId).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), get: (id: string) => runs.find((r) => r.id === id) };
+    registry.useStatusSources({ runtime });
+    const run = (id: string, at: string, extra: Partial<Run>): Run =>
+      Run.parse({ id, agentId: chief.id, threadId: thread.id, model: "cli:claude-code", status: "succeeded", startedAt: at, endedAt: at, ...extra });
+    runs.push(run("run_task", "2026-12-09T06:14:00.000Z", { taskId: "tsk_1", threadId: undefined }));
+    runs.push(run("run_ask", "2026-12-09T06:14:52.000Z", { status: "paused", report: RunReport.parse({ outcome: "ask-user", summary: "", question: { text: "Wil je de titel toch veranderen?", options: ["Nee", "Ja"] }, by: "agent" }) }));
+    threads.append({ threadId: thread.id, role: "user", text: "Verander de titel.", cards: [] });
+    const asked = threads.append({ threadId: thread.id, role: "agent", agentId: chief.id, runId: "run_ask", text: "Wil je de titel toch veranderen?\n- Nee\n- Ja", cards: [] });
+    const s = { bus, registry, runtime: runtime as never, threads, orchestrator: { listTasks: () => [], getTask: () => undefined, goals: { list: () => [] } } as never };
+
+    const today = buildToday(s, new Date("2026-12-09T06:20:00Z"));
+    expect(today.questions.map((q) => q.id)).toEqual([asked.id]);
+    expect(today.agents[0]?.status).toMatchObject({ state: "waiting-user", currentRunId: "run_ask" });
+
+    threads.append({ threadId: thread.id, role: "user", text: "Nee, laat staan.", cards: [] });
+    runs.push(run("run_answer", "2026-12-09T06:21:00.000Z", {}));
+    const after = buildToday(s, new Date("2026-12-09T06:22:00Z"));
+    expect(after.questions).toEqual([]);
+    expect(after.agents[0]?.status.state).toBe("idle");
   });
 });
 

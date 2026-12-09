@@ -1,6 +1,6 @@
 import type { AgentDefinition, ChatMessage, Clock, DreamResult, Entity, MemoryHit, MemoryItem, MemoryKind, MemorySearch, MemoryService } from "@teambot/contracts";
 import type { z } from "zod";
-import { captureFromTurn } from "./capture.ts";
+import { captureFromTurn, storeChecked } from "./capture.ts";
 import { MemoryCore, type CoreOp, type CoreTarget, type EntityInput, type MemoryDeps, type MemoryLimits } from "./core.ts";
 import { dream } from "./dream.ts";
 import { MemoryError } from "./errors.ts";
@@ -139,6 +139,18 @@ export function createMemoryService(deps: MemoryDeps): TeamBotMemory {
       return core.clock;
     },
     write: (item, actor) => core.write(item, actor),
+    remember: (item, actor) =>
+      core.exclusive(async () => {
+        const scope = item.scope;
+        const res = await storeChecked(core, item, {
+          filter: { now: core.iso(), scope },
+          ...(scope.level === "private" ? { agentId: scope.agentId } : {}),
+          fromUser: item.source.kind === "user",
+          actor,
+        });
+        if (res.stored) await core.embedNow(res.item.id);
+        return res;
+      }),
     supersede: (oldId, next, actor) => core.supersede(oldId, next, actor),
     get: (id) => core.repo.byId(id)?.item,
     search: (q, opts) => hybridSearch(core, q, opts),

@@ -23,6 +23,33 @@ describe("Noodknop", () => {
   });
 });
 
+describe("Waiting for you", () => {
+  it("counts the open questions in the menu badge next to the approvals, like the Inbox and Today", async () => {
+    const { mock } = renderApp("/");
+    const pending = (await mock.api.call("approvals")).filter((a) => a.status === "pending").length;
+    const questions = (await mock.api.call("today")).questions.length;
+    expect(questions).toBeGreaterThan(0);
+    const nav = await screen.findByRole("navigation", { name: "Hoofdmenu" });
+    expect(await within(nav).findByLabelText(`${pending + questions} wachten op jou`)).toBeInTheDocument();
+  });
+});
+
+describe("Planned follow-up", () => {
+  it("shows the planned date of a queued follow-up check instead of 'in de wachtrij'", async () => {
+    const { I18nProvider } = await import("../src/i18n/i18n.tsx");
+    const { TaskStatusBadge } = await import("../src/components/common.tsx");
+    const startAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    render(
+      <I18nProvider locale="nl">
+        <TaskStatusBadge status="queued" startAt={startAt} />
+        <TaskStatusBadge status="queued" />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/^Gepland voor /)).toBeInTheDocument();
+    expect(screen.getByText("In de wachtrij")).toBeInTheDocument();
+  });
+});
+
 describe("Computers", () => {
   it("shows who waits for the PC, lets it go ahead and says the live view needs a server in demo mode", async () => {
     const { user, mock } = renderApp("/computers");
@@ -282,5 +309,34 @@ describe("Approval details", () => {
     const details = screen.getByLabelText("Wat er precies gebeurt");
     expect(within(details).getByText("title")).toBeInTheDocument();
     expect(within(details).getByText("Zonnepanelen vergelijken | example.nl")).toBeInTheDocument();
+  });
+
+  it("shows the critic's verdict on the card, with its reason, in the inbox and on Today (compact)", async () => {
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const { ServicesContext } = await import("../src/api/hooks.ts");
+    const { I18nProvider } = await import("../src/i18n/i18n.tsx");
+    const { LiveReplies } = await import("../src/live/live-replies.ts");
+    const { ApprovalItem } = await import("../src/components/approval.tsx");
+    const { createMockBackend } = await import("../src/mock/backend.ts");
+    const mock = createMockBackend();
+    const reason = "Het effect is onzeker; meet over 28 dagen.";
+    const approval = {
+      id: "apr_critic", agentId: "agt_mila", kind: "tool-call" as const, title: "Mila wil de titel of beschrijving van example.nl/kosten wijzigen",
+      explanation: `Mila wil de tool "site_update_page" uitvoeren (publiceren). Let op: de criticus twijfelt of deze wijziging nodig is. ${reason}`,
+      status: "pending" as const, createdAt: new Date().toISOString(), payload: {}, critic: { necessity: "questionable" as const, reason },
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ServicesContext.Provider value={{ api: mock.api, events: mock.events, replies: new LiveReplies(), demo: true, liveUrl: () => undefined }}>
+          <I18nProvider locale="nl">
+            <ApprovalItem approval={approval} />
+            <ApprovalItem approval={{ ...approval, id: "apr_critic_compact" }} compact />
+          </I18nProvider>
+        </ServicesContext.Provider>
+      </QueryClientProvider>,
+    );
+    const badges = screen.getAllByText("Criticus: twijfelachtig");
+    expect(badges).toHaveLength(2);
+    expect(badges[0]).toHaveAttribute("title", reason);
   });
 });

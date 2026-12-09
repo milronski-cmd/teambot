@@ -1,4 +1,5 @@
-import type { Goal, Kpi, Message, Task, TodaySummary } from "@teambot/contracts";
+import type { AgentDefinition, AgentStatus, Goal, Kpi, Message, Task, TodaySummary } from "@teambot/contracts";
+import { chatQuestions } from "@teambot/orchestrator";
 import type { AvailableServices } from "./services.ts";
 
 /** Progress of one KPI from baseline to target, 0..1; undefined when it cannot be judged. */
@@ -45,7 +46,7 @@ export function buildToday(s: AvailableServices, now: Date, maxResults = 10): To
 
   return {
     waitingForYou: s.approvals?.pending() ?? [],
-    questions: openQuestions(s, agents.filter((a) => a.status.state === "waiting-user").map((a) => a.agent.id)),
+    questions: openQuestions(s, agents),
     goals: (s.orchestrator?.goals.list() ?? []).filter((g) => g.status === "active").map((goal) => ({ goal, progress: goalProgress(goal) })),
     agents,
     costTodayUsd: s.budget?.spent({ period: "day" }) ?? 0,
@@ -55,15 +56,27 @@ export function buildToday(s: AvailableServices, now: Date, maxResults = 10): To
   };
 }
 
-/** The latest agent message in the most recent thread of each agent that waits for the user. */
-function openQuestions(s: AvailableServices, agentIds: string[]): Message[] {
-  if (!s.threads) return [];
-  const out: Message[] = [];
-  for (const agentId of agentIds) {
-    const thread = [...s.threads.threads(agentId)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    if (!thread) continue;
-    const last = [...s.threads.messages(thread.id)].sort((a, b) => b.at.localeCompare(a.at))[0];
-    if (last && last.role === "agent") out.push(last);
+/**
+ * Questions that wait for the person, as the agent messages that asked them: every chat question still unanswered in
+ * its thread (chatQuestions), and for an agent whose task waits for the user the latest agent message in that task's
+ * thread (else in the agent's most recent thread). Newest first.
+ */
+function openQuestions(s: AvailableServices, agents: { agent: AgentDefinition; status: AgentStatus }[]): Message[] {
+  const threads = s.threads;
+  if (!threads) return [];
+  const out = new Map<string, Message>();
+  const newest = <T>(list: T[], at: (x: T) => string) => [...list].sort((a, b) => at(b).localeCompare(at(a)))[0];
+  for (const { agent, status } of agents) {
+    for (const run of chatQuestions(s.runtime, agent.id)) {
+      const asked = newest(threads.messages(run.threadId as string).filter((m) => m.runId === run.id && m.role === "agent"), (m) => m.at);
+      if (asked) out.set(asked.id, asked);
+    }
+    if (status.state !== "waiting-user" || status.currentRunId) continue;
+    const taskThread = status.currentTaskId ? s.orchestrator?.getTask(status.currentTaskId)?.threadId : undefined;
+    const threadId = taskThread ?? newest(threads.threads(agent.id), (x) => x.updatedAt)?.id;
+    if (!threadId) continue;
+    const last = newest(threads.messages(threadId), (m) => m.at);
+    if (last && last.role === "agent") out.set(last.id, last);
   }
-  return out;
+  return [...out.values()].sort((a, b) => b.at.localeCompare(a.at));
 }

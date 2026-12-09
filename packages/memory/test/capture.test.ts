@@ -1,6 +1,6 @@
 import type { ChatMessage } from "@teambot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { agent, fact, fakeModels, makeEnv, userSource, type Env, type GenerateHandler } from "./helpers.ts";
+import { agent, agentSource, fact, fakeModels, makeEnv, userSource, type Env, type GenerateHandler } from "./helpers.ts";
 
 let env: Env;
 afterEach(() => env?.cleanup());
@@ -88,6 +88,43 @@ describe("captureFromTurn", () => {
     env.memory.write(fact("Hosting van de site draait bij TransIP."), "user");
     env.memory.write(fact("Sitemap staat op /sitemap.xml."), "user");
     expect(await env.memory.captureFromTurn(seo, turn("De hosting van de site draait bij TransIP."), "run_1")).toEqual([]);
+  });
+
+  it("an episode told again by a second run of the same task is not stored twice; a later one is another event (run 2)", async () => {
+    const first = "Op 2026-12-09 zijn de title en meta description van /warmtepomp-kosten/ op warmtewijzer.example aangepast, met een nulmeting van 1,23% CTR over 8 weken; de meting na 4 weken staat gepland.";
+    const again = "Title en meta description van /warmtepomp-kosten/ op warmtewijzer.example zijn aangepast en live geverifieerd; de meting van de CTR na 4 weken kan pas op 2027-01-06.";
+    let content = first;
+    const models = fakeModels({ embed: "fail", generate: (req, kind, input) => scripted([{ kind: "episode", content, confidence: 0.8 }], "duplicate")(req, kind, input) });
+    env = makeEnv({ models });
+    const [stored] = await env.memory.captureFromTurn(seo, turn("Verbeter de zoekweergave van /warmtepomp-kosten/."), "run_ad");
+    expect(stored).toMatchObject({ kind: "episode", content: first });
+
+    content = again;
+    expect(await env.memory.captureFromTurn(seo, turn("Verbeter de zoekweergave van /warmtepomp-kosten/."), "run_55")).toEqual([]);
+    const episodes = () => env.memory.search({ query: "warmtepomp-kosten title meta description aangepast", kinds: ["episode"] });
+    expect((await episodes()).map((h) => h.item.id)).toEqual([stored!.id]);
+
+    // Weeks later the same words describe another event: episodes are only compared within a short time.
+    env.clock.now = new Date(env.clock.now.getTime() + 30 * 86_400_000);
+    const [later] = await env.memory.captureFromTurn(seo, turn("Verbeter de zoekweergave van /warmtepomp-kosten/."), "run_later");
+    expect(later?.kind).toBe("episode");
+  });
+
+  it("remember() keeps one copy of the same lesson per scope, and stores it in another scope (run 2)", async () => {
+    const models = fakeModels({ embed: "fail", generate: scripted([], "duplicate") });
+    env = makeEnv({ models });
+    const lesson = (content: string, agentId: string) => ({ kind: "lesson" as const, scope: { level: "private" as const, agentId }, content, source: agentSource(), tags: ["learning"] });
+    const asked =
+      'If change_propose returns necessity "questionable", do not publish the change. Report the proposal, its changeId and the reason to the owner, and wait for explicit approval.';
+    const escalate =
+      "If the change ledger or change_propose returns a questionable or negative necessity verdict, do not apply the change to the live site. Report the verdict and its reason to the owner and wait for approval.";
+    const a = await env.memory.remember!(lesson(asked, "agt_seo"), "system:knowledge");
+    expect(a.stored).toBe(true);
+    const b = await env.memory.remember!(lesson(escalate, "agt_seo"), "system:knowledge");
+    expect(b).toEqual({ item: a.item, stored: false });
+    const c = await env.memory.remember!(lesson(escalate, "agt_other"), "system:knowledge");
+    expect(c.stored).toBe(true);
+    expect(c.item.scope).toEqual({ level: "private", agentId: "agt_other" });
   });
 
   it("supersedes a contradicted fact instead of deleting it", async () => {

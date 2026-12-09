@@ -14,7 +14,7 @@ The outcome is one of: succeeded, nothing-needed, partially, failed, needs-decis
 - `findings`: Optional list of short findings (what you learned).
 - `plan`: Optional list of next steps, in order.
 - `subtasks`: Only with outcome "delegate": list of {agent, title, goal, context?, type?, doneWhen?, requiredEvidence?, claims?}. agent is the id or slug of the colleague; claims are keys of things the subtask will change.
-- `followUps`: Optional list of follow-ups: {title, at?} where at is an ISO date, e.g. when to measure an effect.
+- `followUps`: Optional list of follow-ups: {title, at?} where at is an ISO date, e.g. a later check. A change from change_propose needs none: the change ledger measures it at its measurement date.
 
 ## ask_user
 Ask the user a question when you cannot continue without their decision or information. Your turn ends with the question; you continue when they answer. Ask one clear question; offer options when that helps.

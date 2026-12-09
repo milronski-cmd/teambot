@@ -136,6 +136,19 @@ describe("tool gate: change proposals", () => {
     // The title says which change: the kind and the resource of the proposal it carries out.
     expect(approvals.get(res.approvalId!)?.title).toBe("SEO wil de titel of beschrijving van example.nl/kopen wijzigen");
   });
+
+  it("shows the critic's verdict and reason on the approval card, so the person approves knowing it (run 2)", async () => {
+    const reason = "Het effect is onzeker; behandel het als experiment en meet over 28 dagen.";
+    const changes = ledger([ChangeRecord.parse({ ...base, id: "chg_1", status: "proposed", necessity: "questionable", necessityReason: reason })]);
+    const { gate, approvals } = setup({ extra: { changes } });
+    gate.register(tool("set_title", { action: "publish", requiresChangeProposal: true }), ok);
+    const asking = makeAgent();
+    const res = await gate.call(callOf(asking, "set_title", {}, { changeProposalId: "chg_1" }), ctxOf(asking));
+    const card = approvals.get(res.approvalId!)!;
+    expect(card.critic).toEqual({ necessity: "questionable", reason });
+    expect(card.explanation).toContain(`Let op: de criticus twijfelt of deze wijziging nodig is. ${reason}`);
+    expect(approvals.pending()[0]?.critic?.necessity).toBe("questionable");
+  });
 });
 
 describe("tool gate: credentials and logins", () => {

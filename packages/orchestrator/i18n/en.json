@@ -67,5 +67,6 @@
   "runReason.budget-exceeded": "the budget limit was reached",
   "runReason.paused-for-model": "no suitable model was available",
   "runReason.usage-limit": "the subscription's usage limit was reached",
-  "runReason.interrupted": "TeamBot stopped during the run"
+  "runReason.interrupted": "TeamBot stopped during the run",
+  "understand.laterPattern": "\\bafter\\s+(\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\\s+(days?|weeks?|months?)\\b|\\b(\\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\\s+(days?|weeks?|months?)\\s+(after|later|from now)\\b"
 }

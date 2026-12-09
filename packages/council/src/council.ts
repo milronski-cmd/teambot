@@ -422,6 +422,7 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
           .filter(Boolean)
           .join("\n"),
         payload: { decisionId: decision.id },
+        ...(criticFailed ? {} : { critic: { necessity: crit.necessity, reason: crit.strongestCounterArgument } }),
       });
       const current = get(decision.id) ?? record;
       current.decision = { ...current.decision, approvalId: approval.id };

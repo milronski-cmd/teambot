@@ -34,6 +34,8 @@ const MAX_CANDIDATES = 8;
 const MAX_CONTENT = 1000;
 const MAX_TITLE = 120;
 const MAX_ENTITIES = 8;
+/** Episodes this close in time and in the same scope may be one event told twice (a second run of the same task). */
+const SAME_EVENT_MS = 2 * 86_400_000;
 
 /** A candidate as the model returned it (contract CapturedFact), cut to the sizes memory stores. */
 function bounded(c: CapturedFact): CapturedFact | undefined {
@@ -314,39 +316,72 @@ export function mayOverride(next: { confidence: number; fromUser: boolean }, old
 async function storeCandidate(core: MemoryCore, agent: AgentDefinition, c: CapturedFact, runId: string): Promise<MemoryItem | undefined> {
   if (core.repo.isForgotten(contentHash(c.content))) return undefined;
   if (scanThreats(c.content, "strict").length > 0) return undefined;
-  const draft = draftFor(core, agent, c, runId);
-  const by = actor.system("memory");
-  const filter: Filter = { now: core.iso(), visibleTo: { agentId: agent.id, teamId: agent.teamId } };
-  if (core.repo.findByHash(contentHash(c.content), filter).length > 0) return undefined;
+  const res = await storeChecked(core, draftFor(core, agent, c, runId), {
+    filter: { now: core.iso(), visibleTo: { agentId: agent.id, teamId: agent.teamId } },
+    agentId: agent.id,
+    runId,
+    fromUser: c.fromUser || c.correction,
+    actor: actor.system("memory"),
+    prepare: (d) => withEntities(core, d, c),
+  });
+  return res.stored ? res.item : undefined;
+}
 
-  const near = await neighbours(core, c.content, filter, 5);
+/** The item that holds a fact: written (or superseding an older one) now, or an existing one that already says it. */
+export type CheckedWrite = { item: MemoryItem; stored: boolean };
+
+const sameScope = (a: MemoryScope, b: MemoryDraft["scope"]): boolean =>
+  a.level === b.level && (a.level !== "private" || a.agentId === (b as { agentId?: string }).agentId) && (a.level !== "team" || a.teamId === (b as { teamId?: string }).teamId);
+
+/**
+ * Writes `draft` unless the same fact is already stored among the items `filter` selects: the same text, a
+ * near-identical neighbour, or what the relation model calls a duplicate. An update (or a contradiction) supersedes the
+ * old item. Episodes are events: only a recent episode in the same scope can be the same one (told again by a second
+ * run of the task), and a "contradiction" between two events is just another event.
+ */
+export async function storeChecked(
+  core: MemoryCore,
+  draft: MemoryDraft,
+  o: { filter: Filter; agentId?: string; runId?: string; fromUser: boolean; actor: string; prepare?: (d: MemoryDraft) => MemoryDraft },
+): Promise<CheckedWrite> {
+  const prepare = o.prepare ?? ((d: MemoryDraft) => d);
+  const same = core.repo.findByHash(contentHash(draft.content), o.filter)[0];
+  if (same) return { item: same.item, stored: false };
+
+  const near = await neighbours(core, draft.content, o.filter, 5);
   const vectors = near[0]?.semantic === true;
   const dupAt = vectors ? core.limits.duplicateSimilarity : 0.8;
   const relAt = vectors ? core.limits.relatedSimilarity : 0.3;
-  const sig = numberSignature(c.content);
-  if (near.some((n) => n.sim >= dupAt && numberSignature(n.stored.item.content) === sig)) return undefined;
+  const sig = numberSignature(draft.content);
+  const twin = near.find((n) => n.sim >= dupAt && numberSignature(n.stored.item.content) === sig);
+  if (twin) return { item: twin.stored.item, stored: false };
 
   // Paraphrases ("verzin geen bedragen" / "geen bedragen verzinnen") share word forms even when vectors or exact
   // keywords miss them; the model then decides whether they say the same thing.
-  const words = keywords(c.content);
+  const words = keywords(draft.content);
   const close = (n: Neighbour) => n.sim >= relAt || stemOverlap(words, keywords(n.stored.item.content)) >= 0.6;
-  const related = draft.kind === "episode" ? [] : near.filter((n) => close(n) && n.stored.item.kind !== "episode").slice(0, 3);
+  const episode = draft.kind === "episode";
+  const since = core.clock().getTime() - SAME_EVENT_MS;
+  const candidate = (n: Neighbour) =>
+    episode ? n.stored.item.kind === "episode" && sameScope(n.stored.item.scope, draft.scope) && Date.parse(n.stored.item.createdAt) >= since : n.stored.item.kind !== "episode";
+  const related = near.filter((n) => candidate(n) && close(n)).slice(0, 3);
   if (related.length > 0 && core.models) {
-    const rel = await relations(core, c.content, related.map((n) => n.stored.item), agent.id, runId);
-    if (rel.includes("duplicate")) return undefined;
-    const idx = rel.findIndex((r) => r === "updates" || r === "contradicts");
+    const rel = await relations(core, draft.content, related.map((n) => n.stored.item), o.agentId, o.runId);
+    const dup = rel.indexOf("duplicate");
+    if (dup >= 0) return { item: related[dup]!.stored.item, stored: false };
+    const idx = rel.findIndex((r) => r === "updates" || (!episode && r === "contradicts"));
     const target = idx >= 0 ? related[idx]!.stored.item : undefined;
     if (target) {
-      if (!mayOverride({ confidence: draft.confidence ?? 0.7, fromUser: c.fromUser || c.correction }, target)) return undefined;
+      if (!mayOverride({ confidence: draft.confidence ?? 0.7, fromUser: o.fromUser }, target)) return { item: target, stored: false };
       // The new version takes the old one's place: a shared fact corrected in one agent's chat stays shared.
       const next: MemoryDraft = isCoreKind(target.kind) ? { ...draft, kind: target.kind, scope: target.scope } : { ...draft, scope: target.scope };
       try {
-        return core.supersede(target.id, withEntities(core, next, c), by);
+        return { item: core.supersede(target.id, prepare(next), o.actor), stored: true };
       } catch (err) {
         if (!(err instanceof MemoryError)) throw err;
-        return core.write(withEntities(core, { ...draft, tags: [...(draft.tags ?? []), `contradicts:${target.id}`] }, c), by);
+        return { item: core.write(prepare({ ...draft, tags: [...(draft.tags ?? []), `contradicts:${target.id}`] }), o.actor), stored: true };
       }
     }
   }
-  return core.write(withEntities(core, draft, c), by);
+  return { item: core.write(prepare(draft), o.actor), stored: true };
 }

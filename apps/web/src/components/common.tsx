@@ -230,8 +230,10 @@ const TASK_TONE: Record<Task["status"], BadgeTone> = {
   queued: "neutral", running: "accent", "waiting-approval": "warning", "waiting-user": "warning", blocked: "danger", paused: "neutral", done: "success", failed: "danger", cancelled: "neutral",
 };
 
-export function TaskStatusBadge({ status }: { status: Task["status"] }) {
-  const { t } = useI18n();
+/** A queued task with a planned start in the future (a follow-up check) shows that date instead of "queued". */
+export function TaskStatusBadge({ status, startAt }: { status: Task["status"]; startAt?: string | undefined }) {
+  const { t, fmt } = useI18n();
+  if (status === "queued" && startAt && Date.parse(startAt) > Date.now()) return <Badge tone="outline">{t("taskStatus.planned", { date: fmt.date(startAt) })}</Badge>;
   return <Badge tone={TASK_TONE[status]}>{t(`taskStatus.${status}`)}</Badge>;
 }
 

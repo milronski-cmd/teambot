@@ -150,13 +150,19 @@ export interface AcceptOptions {
   /** Bodies of the skills a skill-patch may change. */
   skills: Map<string, string>;
   runId?: string;
+  /** The task of that run: a skill patch needs proposals from more than one task (see settle). */
+  taskId?: string;
   sourceUrl?: string;
 }
+
+/** The task a proposal's evidence came from; a run without a task counts as its own. */
+export const taskKeyOf = (taskId: string | undefined, runId: string | undefined): string | undefined => taskId ?? (runId ? `run:${runId}` : undefined);
 
 /**
  * Turns validated drafts into stored proposals. Enforced here: grounding quote, skill patches only for the given
  * skills and only with edits that apply exactly, per-run cap, no repeat of a kept or recently rejected proposal, and a
- * cap on the open queue per agent.
+ * cap on the open queue per agent. A skill patch that repeats one still waiting for a second task (settle) from another
+ * task is not stored again: it adds this task as support to the waiting one, which is returned for settling.
  */
 export function acceptDrafts(ctx: Ctx, drafts: ProposalDraft[], opts: AcceptOptions): LearningProposal[] {
   const { store, limits } = ctx;
@@ -170,7 +176,7 @@ export function acceptDrafts(ctx: Ctx, drafts: ProposalDraft[], opts: AcceptOpti
 
     let diff: string;
     let target: string | undefined;
-    const extra: ProposalExtra = opts.sourceUrl ? { sourceUrl: opts.sourceUrl } : {};
+    const extra: ProposalExtra = { ...(opts.sourceUrl ? { sourceUrl: opts.sourceUrl } : {}), ...(opts.taskId ? { taskId: opts.taskId } : {}) };
     if (d.kind === "skill-patch") {
       const body = d.skillId ? opts.skills.get(d.skillId) : undefined;
       if (!d.skillId || body === undefined || !d.edits?.length || applyEdits(body, d.edits) === undefined) continue;
@@ -190,6 +196,18 @@ export function acceptDrafts(ctx: Ctx, drafts: ProposalDraft[], opts: AcceptOpti
     }
 
     const key = dedupeKey(d.kind, d.title);
+    const taskKey = taskKeyOf(opts.taskId, opts.runId);
+    if (d.kind === "skill-patch" && taskKey) {
+      const waiting = earlier.find((p) => p.kind === "skill-patch" && p.status === "proposed" && p.target === target && (dedupeKey(p.kind, p.title) === key || jaccard(p.title, d.title) >= 0.7));
+      const held = waiting ? store.proposal(waiting.id) : undefined;
+      if (held) {
+        const support = held.extra.support ?? [];
+        if (taskKeyOf(held.extra.taskId, held.proposal.runId) !== taskKey && !support.includes(taskKey) && !out.some((p) => p.id === held.proposal.id)) {
+          out.push(store.updateProposal(held.proposal, { ...held.extra, support: [...support, taskKey] }));
+        }
+        continue;
+      }
+    }
     if (store.hasDuplicateProposal(opts.agentId, key)) continue;
     if ([...earlier, ...out].some((p) => p.kind === d.kind && jaccard(p.title, d.title) >= 0.7)) continue;
     const proposal: LearningProposal = {
@@ -255,7 +273,7 @@ export async function reflectOnRun(ctx: Ctx, run: Run, transcript: ChatMessage[]
   });
   // A concurrent reflect() of the same run may have finished while the model answered.
   if (ctx.store.reflected(run.id)) return ctx.store.proposalsForRun(run.id);
-  const accepted = acceptDrafts(ctx, validDrafts(res.proposals), { runId: run.id, agentId: run.agentId, material, skills: bodies });
+  const accepted = acceptDrafts(ctx, validDrafts(res.proposals), { runId: run.id, ...(run.taskId ? { taskId: run.taskId } : {}), agentId: run.agentId, material, skills: bodies });
   ctx.store.markReflected(run.id, ctx.nowIso(), accepted.length);
   return accepted;
 }

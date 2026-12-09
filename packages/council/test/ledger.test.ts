@@ -161,6 +161,35 @@ describe("ChangeLedger.propose", () => {
     expect(ledger.stats().rejectedBy.cooldown).toBe(1);
   });
 
+  it("stores one key per page, so the cooldown holds however the agent writes the page (run 2: '/warmtepomp-kosten/:title')", async () => {
+    const { ledger, clock } = setup();
+    const first = await ledger.propose("agt_seo", titleChange({ resource: "site:warmtewijzer.example/warmtepomp-kosten/:title" }));
+    expect(first.resource).toBe("site:warmtewijzer.example/page:/warmtepomp-kosten");
+    ledger.markApplied(first.id, 1.2);
+    clock.advanceDays(3);
+    const again = await ledger.propose("agt_seo", titleChange({ resource: "site:warmtewijzer.example/page:/warmtepomp-kosten/" }));
+    expect(again).toMatchObject({ status: "rejected", rejectionCode: "cooldown" });
+    expect(ledger.list({ resource: "site:https://www.warmtewijzer.example/warmtepomp-kosten/" }).map((r) => r.id)).toEqual([again.id, first.id]);
+  });
+
+  it("gives records stored before normalisation the normalised key when it starts", async () => {
+    const first = setup();
+    const r = await first.ledger.propose("agt_seo", titleChange());
+    first.ledger.markApplied(r.id, 1.2);
+    first.db.run("UPDATE change_records SET resource = ?, json = json_set(json, '$.resource', ?) WHERE id = ?", ["site:warmtepompkopen.nl/kopen/:title", "site:warmtepompkopen.nl/kopen/:title", r.id]);
+    const ledger = createChangeLedger({ db: first.db, events: first.events, createTask: first.tasks.submit, scheduler: first.scheduler, necessityCheck: needed, now: first.clock.now });
+    expect(ledger.get(r.id)?.resource).toBe("site:warmtepompkopen.nl/page:/kopen");
+    expect((await ledger.propose("agt_seo", titleChange())).rejectionCode).toBe("cooldown");
+  });
+
+  it("keeps the critic's verdict and reason with the proposal", async () => {
+    const reason = "Het effect is onzeker; meet over 28 dagen.";
+    const { ledger } = setup({ necessityCheck: async () => ({ necessity: "questionable", reason }) });
+    const r = await ledger.propose("agt_seo", titleChange());
+    expect(r).toMatchObject({ status: "proposed", necessity: "questionable", necessityReason: reason });
+    expect(ledger.get(r.id)?.necessityReason).toBe(reason);
+  });
+
   it("only lets tool data lift the cooldown: not the agent's claim, not other kinds, not future dates", async () => {
     const { ledger, clock } = setup();
     const first = await ledger.propose("agt_seo", titleChange());

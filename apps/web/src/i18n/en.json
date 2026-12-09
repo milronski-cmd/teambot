@@ -92,6 +92,7 @@
   },
   "taskStatus": {
     "queued": "Queued",
+    "planned": "Planned for {date}",
     "running": "Running",
     "waiting-approval": "Waiting for approval",
     "waiting-user": "Waiting for you",
@@ -125,7 +126,8 @@
     "deny": "Deny",
     "scope": "Applies to",
     "decidedVia": "via {via}, {when}",
-    "input": "What exactly happens"
+    "input": "What exactly happens",
+    "critic": "Critic: {verdict}"
   },
   "approvalKind": {
     "tool-call": "Action",

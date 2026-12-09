@@ -67,5 +67,6 @@
   "runReason.budget-exceeded": "de budgetgrens was bereikt",
   "runReason.paused-for-model": "er was geen geschikt model beschikbaar",
   "runReason.usage-limit": "de gebruikslimiet van het abonnement was bereikt",
-  "runReason.interrupted": "TeamBot stopte tijdens de run"
+  "runReason.interrupted": "TeamBot stopte tijdens de run",
+  "understand.laterPattern": "\\bna\\s+(\\d+|een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|twaalf)\\s+(dag|dagen|week|weken|maand|maanden)\\b|\\b(\\d+|een|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|twaalf)\\s+(dag|dagen|week|weken|maand|maanden)\\s+(na|later)\\b"
 }

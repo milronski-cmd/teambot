@@ -12,8 +12,41 @@ export const Understanding = z.object({
   workAlone: z.boolean().prefault(false),
   /** Stable keys of things this task will change ("site:example.com/page:/prices"). */
   resources: z.array(z.string().min(3)).max(10).prefault([]),
+  /** Checks that can only happen after the task ends (an effect weeks after a change); never done-when conditions. */
+  later: z.array(z.string()).max(8).prefault([]),
 });
 export type Understanding = z.infer<typeof Understanding>;
+
+export const AnyObject = z.record(z.string(), z.unknown());
+
+const LIMITS = { title: 120, type: 60, doneWhen: 8, requiredEvidence: 8, deliverables: 8, resources: 10, later: 8 } as const;
+
+/**
+ * A model's Understanding cut to the schema's sizes (title, list lengths, empty or non-text entries), so one field over a
+ * limit does not void the rest of the answer.
+ */
+export function cutToSize(raw: unknown): unknown {
+  const parsed = AnyObject.safeParse(raw);
+  if (!parsed.success) return raw;
+  const o: Record<string, unknown> = { ...parsed.data };
+  for (const key of ["title", "type"] as const) if (typeof o[key] === "string") o[key] = (o[key] as string).trim().slice(0, LIMITS[key]);
+  for (const key of ["doneWhen", "requiredEvidence", "deliverables", "resources", "later"] as const) {
+    const list = o[key];
+    if (!Array.isArray(list)) continue;
+    o[key] = list.filter((x): x is string => typeof x === "string" && x.trim().length >= (key === "resources" ? 3 : 1)).slice(0, LIMITS[key]);
+  }
+  return o;
+}
+
+/** A JSON schema without maxItems/maxLength, for an answer that cutToSize() trims in code. */
+export function withoutLimits(schema: Record<string, unknown>): Record<string, unknown> {
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).filter(([k]) => k !== "maxItems" && k !== "maxLength").map(([k, x]) => [k, strip(x)]));
+  };
+  return strip(schema) as Record<string, unknown>;
+}
 
 export const Verification = z.object({
   verdict: z.enum(["pass", "fail"]),

@@ -94,6 +94,11 @@ export interface KnowledgeLimits {
   maxPendingPerAgent: number;
   /** Open proposals older than this are expired (status "rejected"). */
   proposalTtlDays: number;
+  /**
+   * Distinct tasks (a run without a task counts as its own) that must propose a patch to the same skill, within
+   * proposalTtlDays, before one is handed to the skills service on its own; until then it waits for the person.
+   */
+  skillPatchMinTasks: number;
   /** Rejected and rolled-back proposals and reflection records are kept this long (they also stop re-proposals). */
   historyDays: number;
   /** Most recent vectors of the current embedding model compared per search. */
@@ -112,6 +117,7 @@ export const DEFAULT_LIMITS: KnowledgeLimits = {
   maxProposalsPerRun: 3,
   maxPendingPerAgent: 25,
   proposalTtlDays: 30,
+  skillPatchMinTasks: 2,
   historyDays: 180,
   searchVectorCandidates: 2000,
   reembedPerRun: 50,

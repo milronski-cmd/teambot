@@ -1,5 +1,7 @@
 import { actor, errorStatus, ServiceError, type LearningAction, type LearningProposal, type MemoryDraft, type MemoryScope, type SkillVersionState } from "@teambot/contracts";
 import type { Ctx } from "./context.ts";
+import { t } from "./i18n.ts";
+import { taskKeyOf } from "./reflect.ts";
 import { applyEdits, parseSkillMd } from "./skillpatch.ts";
 import type { Activation, ProposalExtra, StoredProposal } from "./store.ts";
 import { t } from "./i18n.ts";
@@ -16,7 +18,9 @@ export interface SkillVersionEvent {
 export interface Learning {
   /**
    * New proposals: memory, lesson and skill-patch are activated at once when the agent's policy for "internal"
-   * actions is "always" (the default); otherwise, and always for new-skill, they wait for the person (approve).
+   * actions is "always" (the default); otherwise, and always for new-skill, they wait for the person (approve). A
+   * skill-patch from a run also waits until patches to that skill came from more than one task
+   * (limits.skillPatchMinTasks): one task is too little evidence to change how every later task is done.
    */
   settle(proposals: LearningProposal[]): Promise<LearningProposal[]>;
   act(id: string, action: LearningAction): Promise<LearningProposal>;
@@ -83,8 +87,10 @@ export function createLearning(ctx: Ctx): Learning {
         confidence: 0.7,
         tags: ["learning", `learning:${p.id}`],
       };
-      const item = memory.write(draft, ACTOR);
-      return save({ ...p, status: "active" }, activation(extra, { memoryItemId: item.id }));
+      // The same lesson from another run (two runs of one task reflect alike) is not stored twice.
+      const res = memory.remember ? await memory.remember(draft, ACTOR) : { item: memory.write(draft, ACTOR), stored: true };
+      if (!res.stored) return save({ ...p, status: "rejected" }, activation(extra, { memoryItemId: res.item.id, note: t(ctx.personLanguage(), "learning.alreadyKnown", { id: res.item.id }) }));
+      return save({ ...p, status: "active" }, activation(extra, { memoryItemId: res.item.id }));
     }
 
     if (p.kind === "skill-patch") {
@@ -173,12 +179,24 @@ export function createLearning(ctx: Ctx): Learning {
     return save({ ...p, status: "rolled-back" }, activation(extra, { note: "rolled back" }));
   }
 
+  /** Distinct tasks behind the live patches to this skill (the proposal itself and their support included). */
+  const tasksBehind = (skillId: string): number => {
+    const since = new Date(ctx.now().getTime() - ctx.limits.proposalTtlDays * 86_400_000).toISOString();
+    const live = store.skillPatchesFor(skillId, since).filter((sp) => sp.proposal.status !== "rejected" && sp.proposal.status !== "rolled-back");
+    return new Set(live.flatMap((sp) => [taskKeyOf(sp.extra.taskId, sp.proposal.runId) ?? sp.proposal.id, ...(sp.extra.support ?? [])])).size;
+  };
+
   return {
     async settle(proposals) {
       const out: LearningProposal[] = [];
       for (const p of proposals) {
         if (p.kind === "new-skill" || ctx.internalPolicy(p.agentId) !== "always") {
           out.push(p);
+          continue;
+        }
+        if (p.kind === "skill-patch" && p.source === "run" && p.target && tasksBehind(p.target) < ctx.limits.skillPatchMinTasks) {
+          const sp = load(p.id);
+          out.push(save(sp.proposal, activation(sp.extra, { note: t(ctx.personLanguage(), "learning.waitsForSecondTask", { skill: p.target }) })));
           continue;
         }
         try {

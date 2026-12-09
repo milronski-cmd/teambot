@@ -107,4 +107,27 @@ describe("claude code driver: sessions and tools", () => {
     expect(existsSync(dir)).toBe(false);
     expect(existsSync(other)).toBe(true);
   });
+
+  it("removes TeamBot's project folder when Claude Code left only empty folders in it (memory/), and keeps it with a file", async () => {
+    const config = tempDir();
+    const cwd = join(tempDir(), "agents", "chief", "work");
+    const { driver } = make({ CLAUDE_CONFIG_DIR: config });
+    const dir = claudeProjectDir(cwd, { CLAUDE_CONFIG_DIR: config });
+    const session = "0b9f6c1e-2222-4333-8444-955566667777";
+    const next = "0b9f6c1e-3333-4444-8555-966677778888";
+    mkdirSync(join(dir, "memory"), { recursive: true });
+    writeFileSync(join(dir, `${session}.jsonl`), "{}\n");
+    const other = join(config, "projects", "C--Users-someone-project");
+    mkdirSync(join(other, "memory"), { recursive: true });
+
+    await driver.forgetSession!(session, cwd);
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(join(other, "memory"))).toBe(true);
+
+    mkdirSync(join(dir, "memory"), { recursive: true });
+    writeFileSync(join(dir, "memory", "MEMORY.md"), "# notes\n");
+    writeFileSync(join(dir, `${next}.jsonl`), "{}\n");
+    await driver.forgetSession!(next, cwd);
+    expect(readdirSync(join(dir, "memory"))).toEqual(["MEMORY.md"]);
+  });
 });

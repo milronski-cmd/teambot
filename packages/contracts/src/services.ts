@@ -312,6 +312,12 @@ export interface AgentRegistry {
 // ── Memory (packages/memory) ──────────────────────────────────────────────────────────────
 export interface MemoryService {
   write(item: MemoryDraft, actor: string): MemoryItem;
+  /**
+   * write(), unless the same fact is already stored in the draft's scope (the dedupe captureFromTurn uses: the same
+   * text, a near-identical item, or what the relation model calls a duplicate); an update supersedes the old item.
+   * Returns the item that holds the fact and whether it was stored now. Optional: callers without it use write().
+   */
+  remember?(item: MemoryDraft, actor: string): Promise<{ item: MemoryItem; stored: boolean }>;
   supersede(oldId: string, next: MemoryDraft, actor: string): MemoryItem;
   get(id: string): MemoryItem | undefined;
   search(q: z.input<typeof MemorySearch>): Promise<MemoryHit[]>;
@@ -507,11 +513,14 @@ export interface AuditLog {
 export interface UsageMeta {
   /** "subscription": an agent CLI on the user's own login (costUsd is 0, the tokens count); default "api". */
   billing?: "api" | "subscription";
-  /** Turns of an agent CLI this record closes (Budget.turnsPerDay). */
+  /** Agent turns of an agent CLI this record closes (Budget.turnsPerDay); 0 for a one-shot side call. */
   turns?: number;
 }
 
-/** Usage in a budget scope and period. tokens = input + output; subscriptionTokens is the part with billing "subscription". */
+/**
+ * Usage in a budget scope and period. tokens = input + output without cache reads (Budget.tokensPerDay); subscriptionTokens
+ * is the part with billing "subscription"; turns = agent turns on an agent CLI.
+ */
 export interface BudgetUsage {
   usd: number;
   tokens: number;

@@ -92,7 +92,8 @@ describe("reflect", () => {
     const withSkill = await svc2.reflect(run({ skillsLoaded: [{ skillId: "seo-meta", version: "1", at: "2026-12-08T17:00:10.000Z" }] }), corrected);
     expect(model.calls[0]!.input.skills).toEqual([{ id: "seo-meta", body: skillBody }]);
     expect(withSkill).toHaveLength(1);
-    expect(withSkill[0]).toMatchObject({ kind: "skill-patch", target: "seo-meta", status: "shadow" });
+    // One run is one task: the patch waits for a second task (learning.test.ts "skill patches need more than one task").
+    expect(withSkill[0]).toMatchObject({ kind: "skill-patch", target: "seo-meta", status: "proposed" });
     expect(withSkill[0]!.diff).toBe("--- skill:seo-meta\n+++ skill:seo-meta\n@@ edit 1 @@\n-2. Write the new title.\n+2. Check the change-ledger cooldown.\n+3. Write the new title.");
   });
 

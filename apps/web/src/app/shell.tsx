@@ -100,9 +100,11 @@ function ConnectionIndicator() {
   );
 }
 
+/** Approvals and questions that wait for the person: the same count as the Inbox and Today. */
 function usePendingApprovals(): number {
   const approvals = useApiQuery("approvals");
-  return approvals.data?.filter((a) => a.status === "pending").length ?? 0;
+  const today = useApiQuery("today");
+  return (approvals.data?.filter((a) => a.status === "pending").length ?? 0) + (today.data?.questions.length ?? 0);
 }
 
 function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: () => void }) {

@@ -193,6 +193,11 @@ export const Approval = z.object({
   /** Plain-language explanation for the user, incl. why and the expected effect. */
   explanation: z.string(),
   payload: z.record(z.string(), z.unknown()).default({}),
+  /**
+   * For a call that carries out a change (ChangeRecord): the critic's verdict on whether the change is needed and its
+   * reason, so the person decides knowing it. Optional; older clients ignore it.
+   */
+  critic: z.object({ necessity: z.enum(["needed", "questionable", "not-needed"]), reason: z.string().optional() }).optional(),
   status: z.enum(["pending", "approved", "denied", "expired"]).default("pending"),
   scope: ApprovalScope.optional(),
   decidedVia: z.enum(["dashboard", "phone", "channel", "voice", "policy"]).optional(),
