@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AgentDefinition, nowIso, type ModelGateway, type NotificationInput, type ToolContext } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { crc32, deflateRawSync } from "node:zlib";
+import { afterAll } from "vitest";
 import { stringify } from "yaml";
 import { createSkillService } from "../src/index.ts";
 import type { SkillServiceDeps } from "../src/index.ts";
@@ -114,8 +115,16 @@ export const FIXTURES: Record<string, FixtureSkill> = {
   },
 };
 
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** A temp dir that is removed after the tests of the file that imports this module (each test file gets its own). */
 export function tempHome(): string {
-  return mkdtempSync(join(tmpdir(), "tb-skills-"));
+  const dir = mkdtempSync(join(tmpdir(), "tb-skills-"));
+  made.push(dir);
+  return dir;
 }
 
 export function setup(opts: { fixtures?: Record<string, FixtureSkill>; models?: ModelGateway | null; deps?: Partial<SkillServiceDeps> } = {}) {
