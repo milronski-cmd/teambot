@@ -52,6 +52,12 @@ export type ChatPart =
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   parts: ChatPart[];
+  /**
+   * Who wrote a "user" message: a person actor (isPersonActor), "agent:<id>" for a task brief another agent wrote, or
+   * "system:<name>" for text TeamBot wrote (its own reminders, a routine's assignment). Missing means the person. Model
+   * calls ignore it; memory capture keeps facts about the user and corrections to what the person wrote.
+   */
+  author?: string;
 }
 
 export interface ToolSpec {

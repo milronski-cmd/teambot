@@ -1,4 +1,5 @@
 import {
+  actor,
   driverRefParts,
   ModelRole,
   newId,
@@ -17,7 +18,7 @@ import { isExternalModel, nativeLoop } from "./native.ts";
 import { continuedRun, conversationHistory, preparePrompt } from "./prepare.ts";
 import { Prompts } from "./prompts.ts";
 import { RunStore } from "./run-store.ts";
-import { ActiveRun, EngineCtx, engineReport, publishScoped } from "./state.ts";
+import { ActiveRun, EngineCtx, engineReport, inputAuthor, publishScoped } from "./state.ts";
 import { DEFAULT_LIMITS, type EngineDeps, type EngineRuntime } from "./types.ts";
 import { capText, emptyUsage, errorMessage, untilAborted, withTimeout } from "./util.ts";
 
@@ -90,7 +91,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       const prompts = Prompts.load(deps.promptsDir);
       const continued = continuedRun(ctx, st);
       st.history = conversationHistory(ctx, st, continued);
-      st.transcript.push({ role: "user", parts: [{ type: "text", text: req.input }] });
+      st.transcript.push({ role: "user", parts: [{ type: "text", text: req.input }], author: inputAuthor(req.task) });
       // The model first: without one the run ends now, not after memory recall and skill routing (embeddings,
       // which on first use download the local model).
       const plan = await chooseExecution(st);
@@ -262,7 +263,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       const ext = st.external;
       if (ext?.sessionId && ext.driver.steer) {
         await ext.driver.steer(ext.sessionId, text);
-        st.transcript.push({ role: "user", parts: [{ type: "text", text }] });
+        st.transcript.push({ role: "user", parts: [{ type: "text", text }], author: actor.user });
         return;
       }
       st.steers.push(text);

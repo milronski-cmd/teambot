@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
+  actor,
   DEFAULT_POLICY,
   driverRefParts,
   newId,
@@ -16,7 +17,7 @@ import { paths } from "@teambot/store";
 import { budgetAllows, escalate, noReport } from "./native.ts";
 import { historyAsContext, type PreparedPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
-import { engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
+import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
 import { addUsage, capOutput, emptyUsage, errorMessage, normalizeUsage, withTimeout } from "./util.ts";
 
 /** Same rule as AgentDefinition.slug; the slug becomes a folder name under TEAMBOT_HOME. */
@@ -147,6 +148,7 @@ export async function externalLoop(
         case "stop":
           break;
       }
+      let author: string = actor.user;
       if (st.steers.length) {
         input = st.steers.splice(0).join("\n\n");
       } else if (st.task && !st.run.report && st.external.sessionId) {
@@ -156,12 +158,13 @@ export async function externalLoop(
         }
         nudged = true;
         input = prompts.render("report-missing");
+        author = ENGINE_NOTE;
       } else {
         if (st.task && !st.run.report) noReport(st);
         st.end ??= { status: "succeeded" };
         return;
       }
-      st.transcript.push({ role: "user", parts: [{ type: "text", text: input }] });
+      st.transcript.push({ role: "user", parts: [{ type: "text", text: input }], author });
     }
   } finally {
     access?.revoke();
