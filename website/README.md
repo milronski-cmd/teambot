@@ -106,8 +106,9 @@ Vanuit de root van de repo:
 
 ## Publiceren
 
-Vercel bouwt vanuit de root van de repo: bouwcommando `node website/build.mjs`, uitvoermap `website/dist`. De build
-heeft geen pakketten nodig.
+Vercel bouwt vanuit de root van de repo volgens `vercel.json`: geen installatie, bouwcommando
+`node website/build.mjs`, uitvoermap `website/dist`, en `cleanUrls` zodat de adressen zonder `.html` (canonical,
+sitemap) werken; `/prijzen.html` stuurt door naar `/prijzen` (met de query, dus ook `bank.html` voor TeamBot 4).
 
 Sinds 20 november 2026 slaat het Vercel-project elke push over ("Canceled by Ignored Build Step"), ook een push
 naar `main` die `website/` verandert. Opnieuw automatisch publiceren: in Vercel bij het project › Settings › Git ›

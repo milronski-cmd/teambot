@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo \"website/build.mjs needs no packages\"",
+  "buildCommand": "node website/build.mjs",
+  "outputDirectory": "website/dist",
+  "cleanUrls": true,
+  "trailingSlash": false
+}
