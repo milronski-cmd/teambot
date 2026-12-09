@@ -130,8 +130,13 @@ export function createClaudeCodeDriver(deps: ClaudeDriverDeps = {}): ExternalAge
   return claudeDriver(makeShared(deps), deps.claude ?? {});
 }
 
+/** close() waits this long for the CLI processes to exit, so their temp folders (MCP config, system prompt) are removed. */
+const CLOSE_WAIT_MS = 5_000;
+
 export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalAgentDriver {
   const procs = new Set<Proc>();
+  /** Every process that has not exited yet, also one that closeProc() already let go of. */
+  const running = new Set<Proc>();
   const locks = sessionLocks(LABEL);
   const keepAliveMs = opts.keepAliveMs ?? 600_000;
   const maxWarm = opts.maxWarmProcesses ?? 4;
@@ -467,6 +472,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
       known: Boolean(req.resumeSessionId),
     };
     procs.add(p);
+    running.add(p);
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (d: string) => p.stderr.push(d));
     child.stdin.on("error", () => {});
@@ -475,6 +481,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
       if (p.exited) return;
       p.exited = true;
       procs.delete(p);
+      running.delete(p);
       if (p.idle) clearTimeout(p.idle);
       try {
         rmSync(p.tmp, { recursive: true, force: true, maxRetries: 3 });
@@ -641,10 +648,15 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
 
     async close() {
       closed = true;
+      const exits = [...running].map((p) => new Promise<void>((resolve) => p.child.once("close", () => resolve())));
       for (const p of [...procs]) {
         if (p.turn) finishTurn(p, "stopped");
         else closeProc(p);
       }
+      for (const p of [...running]) if (!procs.has(p)) closeProc(p);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([Promise.all(exits), new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)))]);
+      clearTimeout(timer);
     },
   };
 }
