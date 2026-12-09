@@ -12,7 +12,7 @@ import { tempDirs } from "./temp-dirs.ts";
 const appHome = tempDirs("tb-desktop-app-");
 const fakeHome = tempDirs("tb-desktop-fake-");
 
-const windowFake = () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), setLang: vi.fn(), destroy: vi.fn() });
+const windowFake = () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), setLang: vi.fn(), refreshTheme: vi.fn(), destroy: vi.fn() });
 const trayFake = () => ({ update: vi.fn(), refresh: vi.fn(), destroy: vi.fn() });
 const presenceFake = () => ({ idleSeconds: () => 3, isLocked: () => false });
 const powerSaveFake = () => {
@@ -38,13 +38,15 @@ async function setup() {
   let trayExtras: (() => TrayExtras) | undefined;
   let streamDeps: EventStreamDeps | undefined;
   let stream: EventStream | undefined;
+  const win = windowFake();
+  const prefs = createDesktopPrefs({ file: join(home, "desktop.json") });
   const app = createDesktopApp({
     config,
     t: nl,
     log: silentLog,
     client,
     supervisor,
-    prefs: createDesktopPrefs({ file: join(home, "desktop.json") }),
+    prefs,
     autostart: { apply: async () => ({ loginItem: false, engine: "own" }), enabled: () => undefined, set: () => {} },
     notify: (n) => notices.push(n),
     openLogs: () => {},
@@ -57,7 +59,7 @@ async function setup() {
       trayExtras = x;
       return trayFake();
     },
-    createWindow: () => windowFake(),
+    createWindow: () => win,
     createIndicator: () => ({ update: (s) => void indicatorStates.push(s), setLang: (l) => void indicatorLang.push(l), destroy: vi.fn() }),
     createHotkey: (onPress) =>
       createStopHotkey({
@@ -72,7 +74,7 @@ async function setup() {
     },
   });
   return {
-    engine, app, notices, indicatorStates, indicatorLang, hotkeyCallbacks, exitSpy, locales,
+    engine, app, notices, indicatorStates, indicatorLang, hotkeyCallbacks, exitSpy, locales, win, prefs, home,
     tray: () => trayActions!, extras: () => trayExtras!(), streamDeps: () => streamDeps, stream: () => stream,
   };
 }
@@ -258,11 +260,17 @@ describe("createDesktopApp against the fake engine", () => {
       expect(env.engine.stopAllCalls).toBe(2);
       await vi.waitFor(() => expect(env.indicatorStates.at(-1)).toMatchObject({ active: false }));
 
-      env.engine.settings = { ...env.engine.settings, locale: "en", pcAccessHotkey: "Ctrl+Alt+F11" };
+      const themeRefreshes = env.win.refreshTheme.mock.calls.length;
+      env.engine.settings = { ...env.engine.settings, locale: "en", theme: "dark", pcAccessHotkey: "Ctrl+Alt+F11" };
       env.streamDeps()!.onConnected?.({ resumed: true });
       await vi.waitFor(() => expect(env.hotkeyCallbacks.has("Control+Alt+F11")).toBe(true));
       expect(env.locales.at(-1)).toBe("en");
       expect(env.indicatorLang).toEqual(["en"]);
+      expect(env.prefs.get().theme).toBe("dark");
+      expect(createDesktopPrefs({ file: join(env.home, "desktop.json") }).get().theme).toBe("dark");
+      expect(env.win.refreshTheme).toHaveBeenCalledTimes(themeRefreshes + 1);
+      env.app.systemThemeChanged();
+      expect(env.win.refreshTheme).toHaveBeenCalledTimes(themeRefreshes + 2);
 
       await env.app.quit();
       await vi.waitFor(() => expect(env.stream()!.connected()).toBe(false));

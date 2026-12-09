@@ -26,11 +26,11 @@ export { createWin32HotkeyHelper, parseHelperLine, type Win32HotkeyDeps, type Wi
 export { createTrayController, trayMenuTemplate, trayTooltip, type TrayController, type TrayDeps, type TrayActions, type TrayExtras } from "./ui/tray.ts";
 export { createPcControlIndicator, indicatorBounds, indicatorText, indicatorWindowOptions, type PcControlIndicator, type IndicatorDeps } from "./ui/indicator.ts";
 export {
-  createMainWindowController, isExternalWebUrl, isSameOrigin, mainWindowOptions, restoreBounds, WINDOW_DEFAULT,
+  createMainWindowController, isExternalWebUrl, isSameOrigin, mainWindowOptions, resolveTheme, restoreBounds, WINDOW_DEFAULT,
   type MainWindowController, type MainWindowDeps, type WindowBounds,
 } from "./ui/window.ts";
 export { createPermissionPolicy, ALLOWED_PERMISSIONS, type PermissionPolicy } from "./ui/permissions.ts";
-export { indicatorPage, placeholderPage, escapeHtml, SHELL_ACTION, INDICATOR_COLORS } from "./ui/html.ts";
+export { indicatorPage, placeholderPage, escapeHtml, SHELL_ACTION, INDICATOR_COLORS, THEME_COLORS, type ShellTheme } from "./ui/html.ts";
 export { drawBadge, encodePng, trayIconPngs, LEVEL_COLORS } from "./ui/icons.ts";
 export { createAutostart, planAutostart, scheduledTaskInstalled, type Autostart, type AutostartDeps, type AutostartPlan } from "./autostart.ts";
 export { claimSingleInstance } from "./single-instance.ts";

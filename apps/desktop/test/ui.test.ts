@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import {
   createMainWindowController, createPcControlIndicator, createPermissionPolicy, createTrayController, drawBadge, encodePng, escapeHtml, indicatorBounds,
-  indicatorPage, indicatorText, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, PC_FREE, placeholderPage, restoreBounds, SHELL_ACTION, trayMenuTemplate, trayTooltip,
-  type HotkeyStatus, type StatusView, type TrayActions, type TrayExtras, type WindowBounds,
+  indicatorPage, indicatorText, indicatorWindowOptions, isExternalWebUrl, isSameOrigin, LEVEL_COLORS, mainWindowOptions, PC_FREE, placeholderPage, resolveTheme, restoreBounds,
+  SHELL_ACTION, THEME_COLORS, trayMenuTemplate, trayTooltip,
+  type HotkeyStatus, type ShellTheme, type StatusView, type TrayActions, type TrayExtras, type WindowBounds,
 } from "../src/index.ts";
+import { contrast, dashboardTokens, hex, hue, type Rgb } from "./colors.ts";
 import { en, nl } from "./helpers.ts";
 
 const view = (over: Partial<StatusView> = {}): StatusView => ({
@@ -225,7 +227,7 @@ describe("main window", () => {
       },
       maximize: vi.fn(),
       loadURL: vi.fn(async (_url: string) => {}),
-      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(),
+      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(), setBackgroundColor: vi.fn(),
       isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false,
       on: (ev: string, l: (...a: never[]) => void) => void (handlers[`win:${ev}`] = l),
       once: (ev: string, l: (...a: never[]) => void) => void (handlers[`win:${ev}`] = l),
@@ -294,6 +296,63 @@ describe("main window", () => {
     expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:4848/approvals/apr_1");
     ctl.open("https://evil.example/");
     expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:4848/approvals/apr_1");
+  });
+});
+
+describe("dashboard colours in the shell", () => {
+  const light = dashboardTokens("light");
+  const dark = dashboardTokens("dark");
+  /** Windows 11 taskbar in dark and in light mode (without the Mica tint). */
+  const TASKBAR: Record<"dark" | "light", Rgb> = { dark: [32, 32, 32], light: [243, 243, 243] };
+
+  it("the window and the shell's own pages paint the dashboard's background, ink and accent of the theme", () => {
+    for (const [theme, tokens] of [["light", light], ["dark", dark]] as const) {
+      expect(THEME_COLORS[theme]).toMatchObject({ bg: hex(tokens.bg!), ink: hex(tokens.ink!), accent: hex(tokens.accent!), accentInk: hex(tokens["accent-ink"]!) });
+      expect(mainWindowOptions(undefined, undefined, theme).backgroundColor).toBe(THEME_COLORS[theme].bg);
+      const page = placeholderPage({ title: "TeamBot", body: "…", lang: "nl", theme });
+      expect(page).toContain(`color-scheme:${theme}`);
+      expect(page).toContain(`background:${THEME_COLORS[theme].bg}`);
+    }
+    expect(resolveTheme("dark", false)).toBe("dark");
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme(undefined, false)).toBe("light");
+  });
+
+  it("tray badges use the dashboard tokens; idle and working are lighter so a 16 px badge shows on both taskbars", () => {
+    expect(LEVEL_COLORS.off).toEqual(light.field);
+    expect(LEVEL_COLORS["needs-you"]).toEqual(light.warning);
+    expect(LEVEL_COLORS["pc-control"]).toEqual(light.danger);
+    expect(LEVEL_COLORS.error).toEqual(light["danger-text"]);
+    for (const [level, token] of [["idle", "success"], ["working", "accent"]] as const) {
+      expect(Math.abs(hue(LEVEL_COLORS[level]) - hue(light[token]!))).toBeLessThan(6);
+      expect(contrast(LEVEL_COLORS[level], TASKBAR.dark)).toBeGreaterThanOrEqual(3);
+      expect(contrast(LEVEL_COLORS[level], TASKBAR.light)).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrast(light.accent!, TASKBAR.dark)).toBeLessThan(3);
+  });
+
+  it("opens in the dashboard's theme and follows a switch: background and shell page together", async () => {
+    const w = {
+      loadURL: vi.fn(async (_url: string) => {}), getNormalBounds: () => ({ x: 0, y: 0, width: 1, height: 1 }), isMaximized: () => false, maximize: vi.fn(),
+      show: vi.fn(), hide: vi.fn(), focus: vi.fn(), restore: vi.fn(), destroy: vi.fn(), setSkipTaskbar: vi.fn(), setBackgroundColor: vi.fn(),
+      isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false, on: vi.fn(), once: vi.fn(),
+      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn(), getURL: () => "" },
+    };
+    let theme: ShellTheme = "dark";
+    let options: Record<string, unknown> | undefined;
+    const ctl = createMainWindowController({
+      createWindow: (o) => ((options = o as Record<string, unknown>), w as never), openExternal: vi.fn(), baseUrl: "http://127.0.0.1:4848",
+      t: nl, lang: "nl", isQuitting: () => false, onRetry: vi.fn(), theme: () => theme,
+    });
+    const lastPage = () => decodeURIComponent(w.loadURL.mock.calls.at(-1)?.[0] ?? "");
+    ctl.show();
+    expect(options?.["backgroundColor"]).toBe(THEME_COLORS.dark.bg);
+    await vi.waitFor(() => expect(lastPage()).toContain(`background:${THEME_COLORS.dark.bg}`));
+    theme = "light";
+    ctl.refreshTheme();
+    expect(w.setBackgroundColor).toHaveBeenCalledWith(THEME_COLORS.light.bg);
+    await vi.waitFor(() => expect(lastPage()).toContain(`background:${THEME_COLORS.light.bg}`));
   });
 });
 

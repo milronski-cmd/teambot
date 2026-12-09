@@ -2,7 +2,7 @@ import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
 import type { EngineState } from "../engine/supervisor.ts";
 import type { Translate } from "../i18n.ts";
 import { engineFailureText } from "../status.ts";
-import { dataUrl, placeholderPage, SHELL_ACTION } from "./html.ts";
+import { dataUrl, placeholderPage, SHELL_ACTION, THEME_COLORS, type ShellTheme } from "./html.ts";
 
 export interface MainWindowLike {
   loadURL(url: string): Promise<void>;
@@ -19,6 +19,7 @@ export interface MainWindowLike {
   isDestroyed(): boolean;
   destroy(): void;
   setSkipTaskbar(skip: boolean): void;
+  setBackgroundColor(color: string): void;
   on(event: "close", listener: (e: { preventDefault(): void }) => void): unknown;
   on(event: "resized" | "moved" | "maximize" | "unmaximize", listener: () => void): unknown;
   once(event: "ready-to-show", listener: () => void): unknown;
@@ -56,6 +57,8 @@ export interface MainWindowDeps {
   onHiddenToTray?: () => void;
   onHide?: () => void;
   icon?: BrowserWindowConstructorOptions["icon"];
+  /** The dashboard's theme as the window opens (Settings.theme, "system" resolved by the OS); default light. */
+  theme?: () => ShellTheme;
 }
 
 export interface MainWindowController {
@@ -67,6 +70,8 @@ export interface MainWindowController {
   setEngine(state: EngineState): void;
   /** Language switch: shell pages (starting, failed) re-render with the new texts and lang attribute. */
   setLang(lang: string): void;
+  /** Theme switch (Settings.theme or the OS): the window background and shell pages follow deps.theme() again. */
+  refreshTheme(): void;
   destroy(): void;
 }
 
@@ -117,13 +122,17 @@ export function restoreBounds(saved: WindowBounds | undefined, workAreas: readon
   return { x, y, width, height, ...(saved.maximized ? { maximized: true } : {}) };
 }
 
-export const mainWindowOptions = (icon?: BrowserWindowConstructorOptions["icon"], bounds?: WindowBounds): BrowserWindowConstructorOptions => ({
+/** Resolves Settings.theme the way the dashboard does: "system" (or nothing saved yet) follows the OS. */
+export const resolveTheme = (pref: "system" | "light" | "dark" | undefined, systemDark: boolean): ShellTheme =>
+  pref === "light" || pref === "dark" ? pref : systemDark ? "dark" : "light";
+
+export const mainWindowOptions = (icon?: BrowserWindowConstructorOptions["icon"], bounds?: WindowBounds, theme: ShellTheme = "light"): BrowserWindowConstructorOptions => ({
   ...WINDOW_DEFAULT,
   ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : {}),
   show: false,
   title: "TeamBot",
   autoHideMenuBar: true,
-  backgroundColor: "#0b0b0c",
+  backgroundColor: THEME_COLORS[theme].bg,
   ...(icon ? { icon } : {}),
   webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: true },
 });
@@ -140,13 +149,14 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
   let preparing: number | undefined;
   let pendingLink: string | undefined;
   let lang = deps.lang;
+  const theme = (): ShellTheme => deps.theme?.() ?? "light";
 
   const pageFor = (s: EngineState): string => {
     if (s.kind === "failed" || s.kind === "stopped") {
       const detail = s.kind === "failed" ? engineFailureText(deps.t, s, { sentence: true }) : (s.detail ?? deps.t("status.engine.stopped"));
-      return placeholderPage({ title: deps.t("page.failed.title"), body: detail, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang });
+      return placeholderPage({ title: deps.t("page.failed.title"), body: detail, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang, theme: theme() });
     }
-    return placeholderPage({ title: deps.t("page.starting.title"), body: deps.t("page.starting.body"), lang });
+    return placeholderPage({ title: deps.t("page.starting.title"), body: deps.t("page.starting.body"), lang, theme: theme() });
   };
 
   const saveBounds = (w: MainWindowLike) => {
@@ -189,7 +199,7 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
 
   const create = (): MainWindowLike => {
     const saved = deps.bounds ? restoreBounds(deps.bounds.load(), deps.bounds.workAreas()) : undefined;
-    const w = deps.createWindow(mainWindowOptions(deps.icon, saved));
+    const w = deps.createWindow(mainWindowOptions(deps.icon, saved, theme()));
     if (saved?.maximized) w.maximize();
     w.once("ready-to-show", () => w.show());
     if (deps.bounds) for (const ev of ["resized", "moved", "maximize", "unmaximize"] as const) w.on(ev, () => saveBounds(w));
@@ -222,14 +232,14 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
     w.webContents.on("did-navigate", (_e, url, code) => {
       if (code === 404 && isSameOrigin(url, deps.baseUrl) && new URL(url).pathname === "/") {
         loaded = "placeholder";
-        placeholder = placeholderPage({ title: deps.t("page.noDashboard.title"), body: deps.t("page.noDashboard.body"), lang });
+        placeholder = placeholderPage({ title: deps.t("page.noDashboard.title"), body: deps.t("page.noDashboard.body"), lang, theme: theme() });
         void w.loadURL(dataUrl(placeholder)).catch(() => {});
       }
     });
     w.webContents.on("did-fail-load", (_e, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3 || !isSameOrigin(url, deps.baseUrl)) return;
       loaded = "placeholder";
-      placeholder = placeholderPage({ title: deps.t("page.failed.title"), body: `${description} (${url})`, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang });
+      placeholder = placeholderPage({ title: deps.t("page.failed.title"), body: `${description} (${url})`, action: { href: SHELL_ACTION.retry, label: deps.t("page.failed.retry") }, lang, theme: theme() });
       void w.loadURL(dataUrl(placeholder)).catch(() => {});
     });
     win = w;
@@ -275,6 +285,14 @@ export function createMainWindowController(deps: MainWindowDeps): MainWindowCont
     setLang(next) {
       if (next === lang) return;
       lang = next;
+      if (loaded !== "placeholder") return;
+      loaded = undefined;
+      placeholder = "";
+      void render();
+    },
+    refreshTheme() {
+      if (!win || win.isDestroyed()) return;
+      win.setBackgroundColor(THEME_COLORS[theme()].bg);
       if (loaded !== "placeholder") return;
       loaded = undefined;
       placeholder = "";

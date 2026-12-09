@@ -30,7 +30,7 @@ Wat werkt (en getest is):
 - **Momentopname zonder terugval** (`src/status.ts`, `src/pc-control.ts`): bij (her)verbinden haalt de schil agents,
   goedkeuringen en `GET /host` op. Wat na het begin van die aanvraag via SSE binnenkwam (hogere `seq`) wint; de
   stroom levert alles wat nog nieuwer is, een verouderde momentopname nooit.
-- **Systeemvak** (`src/ui/tray.ts`): kleur per toestand, één statusregel, menu met dashboard, *Pc-bediening stoppen*
+- **Systeemvak** (`src/ui/tray.ts`): kleur per toestand (zie *Kleuren* hieronder), één statusregel, menu met dashboard, *Pc-bediening stoppen*
   (alleen als een agent je pc heeft), *Alle agents stoppen*, *Agents weer laten werken* (na een stop vanuit de schil),
   Engine herstarten, starten bij aanmelden, pc wakker houden, logboekmap en afsluiten. Hertekent alleen bij zichtbare
   verandering (max. 2× per seconde), en volledig bij een taalwissel.
@@ -61,6 +61,19 @@ Wat werkt (en getest is):
 - **Venster** (`src/ui/window.ts`): onthoudt positie, grootte en gemaximaliseerd (`desktop.json`), maar alleen als de
   titelbalk nog op een scherm valt (losgekoppelde monitor → standaard). Taalwissel in Instellingen: systeemvak, lampje
   en de eigen pagina's van de schil (starten, fout) volgen meteen, inclusief `lang`-attribuut.
+  Het venster opent in het thema van het dashboard, zodat er bij het starten geen donker of licht vlak oplicht: de
+  achtergrond en de eigen pagina's van de schil gebruiken `--bg`/`--ink`/`--accent` van het dashboard.
+  `Settings.theme` wordt bij elk ophalen van de instellingen in `desktop.json` bewaard (de schil kent het thema dus
+  al voordat de Engine antwoordt); "system" volgt Windows (`nativeTheme`). Een wissel in Instellingen, met de
+  zon/maan-knop of in Windows past achtergrond en schilpagina meteen aan.
+- **Kleuren** (`src/ui/icons.ts`, `src/ui/html.ts`): het systeemvak gebruikt de lichte tokens van het dashboard
+  (`apps/web/src/styles.css`): *uit* = `--field`, *wacht op jou* = `--warning`, *agent bedient je pc* = `--danger`
+  (met witte stip), *fout* = `--danger-text`. **Met opzet lichter**: *klaar* en *aan het werk* houden de tint van
+  `--success` en `--accent` maar zijn lichter (`#319751`, `#209993` in plaats van `#2d8949`, `#00706d`): een
+  rondje van 16 px moet op de donkere én de lichte taakbalk van Windows 11 minstens 3:1 contrast halen, en het
+  donkere teal van `--accent` haalt op een donkere taakbalk maar 2,75:1. De test `ui.test.ts` rekent dat na
+  vanuit `styles.css`. *Fout* blijft donkerrood (2,3:1 op een donkere taakbalk) om niet op het rood van
+  pc-bediening te lijken.
 - **Rechten** (`src/ui/permissions.ts`): één regel voor `setPermissionRequestHandler` én
   `setPermissionCheckHandler`: alleen de origin van de Engine, alleen klembord-schrijven en volledig scherm.
 - **Logboek** (`src/log.ts`): regels worden in het geheugen verzameld en elke 250 ms in één asynchrone append
