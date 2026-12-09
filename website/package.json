@@ -1,0 +1,17 @@
+{
+  "name": "@teambot/website",
+  "version": "5.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "description": "The public TeamBot website: static HTML in Dutch and English, built without dependencies.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node serve.mjs",
+    "check": "node build.mjs && node check.mjs",
+    "screenshots": "node screenshots.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.0",
+    "playwright-core": "^1.65.2"
+  }
+}
