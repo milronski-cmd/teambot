@@ -40,7 +40,7 @@ import type {
   Vault,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import type { ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault } from "../services.ts";
+import type { LocalEmbeddingService, ServerApprovalService, ServerChannelGateway, ServerToolGate, ServerVault } from "../services.ts";
 
 /**
  * The factories of the platform packages, typed structurally with what the composition root passes and calls.
@@ -138,9 +138,10 @@ export interface PackageFactories {
     drivers?: readonly ExternalAgentDriver[];
     db?: Db;
     modelsDir?: string;
+    allowModelDownload?: () => boolean;
     imageDirs?: () => readonly string[];
     now?: Clock;
-  }): ModelGateway;
+  }): ModelGateway & { localEmbedding?: LocalEmbeddingService };
   // @teambot/automation
   createScheduler(d: {
     db: Db;

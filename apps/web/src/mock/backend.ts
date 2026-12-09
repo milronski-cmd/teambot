@@ -21,6 +21,7 @@ import {
   type ChangeRecord,
   type HostControl,
   type LearningProposal,
+  type LocalEmbeddingStatus,
   type MemoryJournalEntry,
   type Message,
   type Presence,
@@ -46,6 +47,8 @@ export interface MockBackendDeps {
   streamDelayMs?: number;
   /** Small periodic status changes so the dashboard looks alive. Default false. */
   ambient?: boolean;
+  /** Duration of each quarter of the simulated embedding model download in ms. Default 0 (next macrotask). */
+  downloadStepMs?: number;
 }
 
 export interface MockBackend {
@@ -103,6 +106,28 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
   const pairingCodes = new Map<string, { expiresAt: string; purpose: "device" | "channel-sender" }>();
   let halted = false;
   let ambientTimer: ReturnType<typeof setInterval> | undefined;
+  let embedding: Pick<LocalEmbeddingStatus, "state" | "progress"> = { state: "missing" };
+  const embeddingStatus = (): LocalEmbeddingStatus => ({
+    model: "transformers:Xenova/multilingual-e5-small",
+    inUse: true,
+    allowDownload: s.settings.embeddings.allowModelDownload,
+    ...embedding,
+    source: "huggingface.co",
+    sizeMb: 130,
+  });
+  /** The demo "downloads" in four steps; switching the setting off midway leaves the model missing. */
+  const startEmbeddingDownload = () => {
+    if (embedding.state === "downloading" || embedding.state === "present") return;
+    embedding = { state: "downloading", progress: 0 };
+    const p = (async () => {
+      for (const progress of [0.25, 0.5, 0.75, 1]) {
+        await wait(deps.downloadStepMs ?? 0);
+        if (embedding.state !== "downloading") return;
+        embedding = progress < 1 ? { state: "downloading", progress } : { state: "present" };
+      }
+    })().finally(() => pending.delete(p));
+    pending.add(p);
+  };
 
   let auditLog: AuditEntry[] | undefined;
   const auditChain = async (): Promise<AuditEntry[]> => {
@@ -856,8 +881,20 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       }
       s.providers = s.providers.filter((x) => x.kind !== "api" || !s.settings.providers[x.id]?.compatible || next.providers[x.id]);
       next.push.apns.hasKey = s.settings.push.apns.hasKey;
+      const download = next.embeddings.allowModelDownload;
+      if (download !== s.settings.embeddings.allowModelDownload) {
+        if (download) startEmbeddingDownload();
+        else if (embedding.state === "downloading") embedding = { state: "missing" };
+      }
       s.settings = next;
       return s.settings;
+    },
+    embeddingModel: () => embeddingStatus(),
+    downloadEmbeddingModel: (req) => {
+      if (!s.settings.embeddings.allowModelDownload) throw fail(req.key, 409, "download-off", "downloading the local embedding model is off in Settings");
+      if (embedding.state === "failed") embedding = { state: "missing" };
+      startEmbeddingDownload();
+      return embeddingStatus();
     },
     mcpServers: () => s.mcp,
     saveMcpServer: (req) => {

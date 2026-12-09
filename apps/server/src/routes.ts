@@ -436,7 +436,17 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     return { results: await notifier.testPush() };
   });
   r.on("saveSettings", async ({ body }) => {
-    const saved = need(s, "settings").save(body);
+    const store = need(s, "settings");
+    const before = store.get();
+    const saved = store.save(body);
+    const embeddingsChanged = JSON.stringify([before.embeddings, before.routing.embedding]) !== JSON.stringify([saved.embeddings, saved.routing.embedding]);
+    if (s.embeddings && embeddingsChanged) {
+      try {
+        await s.embeddings.apply();
+      } catch (err) {
+        console.warn("[server] applying the embedding settings failed:", err instanceof Error ? err.message : err);
+      }
+    }
     // Network access goes on or off with the save (listeners opened or closed, phones cut off at once).
     await d.network?.sync().catch((err: unknown) => console.warn("[server] applying network access failed:", err instanceof Error ? err.message : err));
     if (s.gateway) {
@@ -449,6 +459,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     }
     return withKeyFlags(saved, s);
   });
+  r.on("embeddingModel", () => need(s, "embeddings").status());
+  r.on("downloadEmbeddingModel", () => need(s, "embeddings").download());
   r.on("mcpServers", () => {
     const mcp = need(s, "mcp");
     const statuses = new Map(mcp.status().map((st) => [st.id, st]));

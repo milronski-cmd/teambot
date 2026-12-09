@@ -3,6 +3,7 @@ import { embedMany, jsonSchema, Output, streamText, type EmbeddingModel, type La
 import {
   PROVIDER_KEY_FIELD,
   providerLoginId,
+  ServiceError,
   systemClock,
   type BudgetService,
   type Clock,
@@ -12,6 +13,7 @@ import {
   type ExternalAgentDriver,
   type GenerateChunk,
   type GenerateRequest,
+  type LocalEmbeddingStatus,
   type ModelGateway,
   type ModelRef,
   type ModelRole,
@@ -21,7 +23,7 @@ import {
   type Usage,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
-import { createTransformersEmbedder, prefixFor, type LocalEmbedder } from "./embeddings.ts";
+import { createTransformersEmbedder, MODEL_HUB_HOST, prefixFor, type LocalEmbedder } from "./embeddings.ts";
 import {
   BudgetExceededError,
   InvalidModelRefError,
@@ -42,6 +44,7 @@ import {
   baseModelOf,
   BUILTIN_PROVIDERS,
   DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_MODEL_MB,
   parseModelRef,
   providerLabel,
   type ExecutableModelRef,
@@ -75,6 +78,11 @@ export interface ModelGatewayDeps {
   db?: Db;
   /** Cache of the default local embedding model; default <TEAMBOT_HOME>/models. */
   modelsDir?: string;
+  /**
+   * Settings.embeddings.allowModelDownload for the default local embedder: may a missing model be downloaded from the
+   * Hugging Face hub? Read on every use. Default true; the composition root passes the person's setting.
+   */
+  allowModelDownload?: () => boolean;
   /** Operator price overrides, keyed "<provider>:<model>" or "<model>". */
   prices?: PriceList;
   /** Replaces model construction (tests inject ai/test mocks). Return undefined to use the default. */
@@ -90,7 +98,19 @@ export interface ModelGatewayDeps {
   timeouts?: { firstChunkMs?: number; chunkMs?: number; probeMs?: number; driverMs?: number };
 }
 
-export type ProvidersModelGateway = ModelGateway;
+/** The local embedding model for the dashboard: which one, on disk or not, and its one-time download. */
+export interface LocalEmbeddingControl {
+  status(): Promise<LocalEmbeddingStatus>;
+  /** Starts (or retries) the download now; ServiceError 409 "download-off" while downloading is off. */
+  download(): Promise<LocalEmbeddingStatus>;
+  /**
+   * After a settings change and at start: downloading on and the model in use but missing (or failed) starts the
+   * download in the background; downloading off aborts a running one. Never waits for the download.
+   */
+  apply(): Promise<void>;
+}
+
+export type ProvidersModelGateway = ModelGateway & { localEmbedding: LocalEmbeddingControl };
 
 type Availability = { ok: true; auth: ProviderAuth; keyHash: string } | { ok: false; kind: FailureKind; message: string; retryAt?: string };
 
@@ -172,12 +192,14 @@ function dbHealthStore(db: Db, now: Clock): HealthStore {
   };
 }
 
-export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
+export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGateway {
   const clock = deps.now ?? systemClock;
   const nowMs = () => clock().getTime();
   const iso = (ms: number) => new Date(ms).toISOString();
   const health = new HealthBook(nowMs, deps.db ? dbHealthStore(deps.db, clock) : undefined);
-  const localEmbedder = deps.localEmbedder ?? createTransformersEmbedder({ ...(deps.modelsDir ? { cacheDir: deps.modelsDir } : {}), now: clock });
+  const localEmbedder =
+    deps.localEmbedder ??
+    createTransformersEmbedder({ ...(deps.modelsDir ? { cacheDir: deps.modelsDir } : {}), ...(deps.allowModelDownload ? { allowDownload: deps.allowModelDownload } : {}), now: clock });
   const warnedPrices = new Set<string>();
   const driverChecks = new Map<string, { at: number; value: Promise<DriverCheck> }>();
   const keySalt = randomBytes(16);
@@ -604,16 +626,72 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
   function embedderRow(models: string[]): ProviderStatus {
     const states = models.map((m) => [m, localEmbedder.state(m)] as const);
     const failed = states.find(([, s]) => s.startsWith("load-failed"));
-    return {
-      id: "transformers",
-      kind: "local",
-      label: providerLabel("transformers"),
-      available: !failed,
-      state: failed ? "unreachable" : "ok",
-      detail: failed ? `${failed[0]}: ${failed[1]}` : states.map(([m, s]) => `${m}: ${s}`).join(", "),
-      usageWindows: [],
-    };
+    const base = { id: "transformers", kind: "local" as const, label: providerLabel("transformers"), usageWindows: [] };
+    if (failed) return { ...base, available: false, state: "unreachable", detail: `${failed[0]}: ${failed[1]}` };
+    const absent = models.map((m) => [m, localEmbedder.info?.(m)] as const).find(([, i]) => i?.state === "missing" || i?.state === "downloading");
+    if (absent) {
+      const [m, i] = absent;
+      const detail =
+        i!.state === "downloading"
+          ? `${m}: downloading from ${MODEL_HUB_HOST}${i!.progress !== undefined ? ` (${Math.round(i!.progress * 100)}%)` : ""}`
+          : i!.downloadAllowed
+            ? `${m}: not downloaded yet (downloaded once from ${MODEL_HUB_HOST})`
+            : `${m}: not downloaded; downloading is off in Settings`;
+      return { ...base, available: false, state: "not-installed", detail };
+    }
+    return { ...base, available: true, state: "ok", detail: states.map(([m, s]) => `${m}: ${s}`).join(", ") };
   }
+
+  /** The local model the embedding role uses (its first transformers candidate), else the default one, not in use. */
+  async function localModel(): Promise<{ ref: ModelRef; modelId: string; inUse: boolean }> {
+    const providers = await providersNow();
+    let candidates: string[] = [];
+    try {
+      candidates = embeddingPlan(await deps.getRouting()).candidates;
+    } catch {
+      // An embedding route that cannot be resolved uses no local model.
+    }
+    for (const ref of candidates) {
+      try {
+        const p = parseModelRef(ref, providers);
+        if (p.kind === "embedder") return { ref, modelId: p.modelId, inUse: true };
+      } catch {
+        // Unparseable candidates are reported by status().
+      }
+    }
+    return { ref: DEFAULT_EMBEDDING_MODEL, modelId: DEFAULT_EMBEDDING_MODEL.slice("transformers:".length), inUse: false };
+  }
+
+  const localEmbedding: LocalEmbeddingControl = {
+    async status() {
+      const m = await localModel();
+      // An injected embedder without a download step (tests, a custom backend) has its model at hand.
+      const info = localEmbedder.info?.(m.modelId) ?? { state: "present" as const, downloadAllowed: false };
+      return {
+        model: m.ref,
+        inUse: m.inUse,
+        allowDownload: info.downloadAllowed,
+        state: info.state,
+        ...(info.progress !== undefined ? { progress: info.progress } : {}),
+        ...(info.error !== undefined ? { error: info.error } : {}),
+        source: MODEL_HUB_HOST,
+        ...(m.ref === DEFAULT_EMBEDDING_MODEL ? { sizeMb: DEFAULT_EMBEDDING_MODEL_MB } : {}),
+      };
+    },
+    async download() {
+      const m = await localModel();
+      if (!localEmbedder.info?.(m.modelId).downloadAllowed) throw new ServiceError("download-off", 409, "downloading the local embedding model is off in Settings");
+      void localEmbedder.prepare?.(m.modelId, { force: true });
+      return localEmbedding.status();
+    },
+    async apply() {
+      const m = await localModel();
+      const info = localEmbedder.info?.(m.modelId);
+      if (!info) return;
+      if (!info.downloadAllowed) localEmbedder.cancelDownloads?.();
+      else if (m.inUse && (info.state === "missing" || info.state === "failed")) void localEmbedder.prepare?.(m.modelId, { force: true });
+    },
+  };
 
   async function status(): Promise<ProviderStatus[]> {
     const providers = await providersNow();
@@ -669,5 +747,5 @@ export function createModelGateway(deps: ModelGatewayDeps): ModelGateway {
     return Promise.all(rows);
   }
 
-  return { stream, generate, embed, resolve, status };
+  return { stream, generate, embed, resolve, status, localEmbedding };
 }

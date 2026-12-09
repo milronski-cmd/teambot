@@ -87,6 +87,8 @@ const INPUTS: Record<ApiKey, unknown> = {
   setProviderKey: { params: { id: "google" }, body: { key: "k" } },
   settings: undefined,
   saveSettings: undefined,
+  embeddingModel: undefined,
+  downloadEmbeddingModel: undefined,
   mcpServers: undefined,
   saveMcpServer: { params: { id: "fs" }, body: { id: "fs", label: "Bestanden", transport: { kind: "stdio", command: "npx" }, enabled: true } },
   deleteMcpServer: { params: { id: "bestanden" } },
@@ -122,7 +124,7 @@ describe("mock backend routes", () => {
     inputs.memorySave = { params: { id: item.id }, body: { ...item, pinned: true } };
     const settings = await api.call("settings");
     // Saved before setApnsKey and pushTest (table order), so the test notification has what it needs.
-    inputs.saveSettings = { body: { ...settings, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } } } };
+    inputs.saveSettings = { body: { ...settings, push: { apns: { keyId: "ABC123DEFG", teamId: "TEAM123456", bundleId: "app.teambot.companion", hasKey: false } }, embeddings: { allowModelDownload: true } } };
     const code = await api.call("pairingCode", { body: { purpose: "device" } });
     inputs.pair = { body: { code: code.code, name: "Tablet", platform: "android" } };
     const { run } = await api.call("chat", { body: { text: "Lang verhaal graag" } });

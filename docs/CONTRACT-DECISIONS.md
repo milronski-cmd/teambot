@@ -67,6 +67,7 @@ taken (with the reason). Where it landed is in brackets. The per-package to-do l
 | Where provider keys live | providers:P4,P10, server:P5 | **Adapt to the server's layout:** vault login `provider-<id>` (`providerLoginId`), field `apiKey` (`PROVIDER_KEY_FIELD`); `hasKey` is derived from the vault. |
 | Provider state enum + benchedUntil | providers:P5,P11 | **Adopt** `ProviderState` (+ not-installed, logged-out for drivers) [provider.ts]. |
 | `role:<ModelRole>` model refs | orchestrator:P2,P12 | **Adopt;** the gateway resolves them, templates default to `role:act` [provider.ts, agent.ts]. |
+| Choose whether the local embedding model may be downloaded | owner request (9 Dec), WIRING-REPORT known issue 1 | **Adopt** `Settings.embeddings.allowModelDownload`, default **false** (Hugging Face is not a provider the person chose); `LocalEmbeddingStatus` + GET /embeddings/model, POST /embeddings/model/download (local) [provider.ts, api.ts]. `ProviderState` gets no new value, so older phone apps keep decoding GET /providers. |
 
 ## 6. Orchestrator, registry, threads, goals
 

@@ -965,6 +965,24 @@
     "customNeedsKey": "Needs an API key",
     "customModels": "Use its models as {id}:<model>."
   },
+  "localModel": {
+    "title": "Local search model",
+    "allow": "Allow downloading the search model",
+    "hint": "Downloads the search model for skills and memory ({model}, about {size} MB) once from Hugging Face ({source}); none of your data goes there.",
+    "hintNoSize": "Downloads the search model for skills and memory ({model}) once from Hugging Face ({source}); none of your data goes there.",
+    "state": {
+      "present": "On this PC",
+      "missing": "Not downloaded",
+      "downloading": "Downloading",
+      "failed": "Download failed"
+    },
+    "progressLabel": "Download progress",
+    "failedReason": "Reason: {error}",
+    "keywords": "Without this model, skills and memory are found by keywords.",
+    "notInUse": "Search now runs on {model}, so this setting does nothing right now.",
+    "retry": "Try again",
+    "downloadNow": "Download now"
+  },
   "providerKind": {
     "api": "API",
     "cli": "CLI subscription",

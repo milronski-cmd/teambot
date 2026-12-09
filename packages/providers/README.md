@@ -86,8 +86,12 @@ A tool call whose arguments are not a JSON object arrives as `{ input: {}, inval
 
 ## Embeddings
 `embed(texts, { kind, signal })` returns `{ vectors, model }` from the `embedding` role; without one,
-`transformers:Xenova/multilingual-e5-small` (q8, ~120 MB, downloaded once from the Hugging Face hub into
-`modelsDir`; `allowDownload: false` uses only files placed there). E5 models (local or behind an endpoint) get
+`transformers:Xenova/multilingual-e5-small` (q8, ~130 MB with its tokenizer, downloaded once from the Hugging Face hub
+into `modelsDir`). `allowModelDownload` (the composition root passes Settings.embeddings.allowModelDownload, off by
+default) is read on every use; off, only files already there are used and no request leaves (transformers.js
+`env.fetch` refuses). A model that is not on disk is never waited for: `embed` fails at once (callers fall back to
+keywords) and, when allowed, the download runs in the background. `localEmbedding` (`status`, `download`, `apply`)
+serves GET /embeddings/model; `apply()` starts or aborts the download after a settings change. E5 models (local or behind an endpoint) get
 `query: ` / `passage: ` prefixes. Fallback re-embeds the whole batch on the next model, with a warning that the
 vectors are not comparable; models are never mixed in one result.
 

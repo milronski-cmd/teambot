@@ -10,7 +10,7 @@ import { Goal, KpiReading } from "./goal.ts";
 import { KnowledgeItem, LearningAction, LearningProposal, Watcher } from "./knowledge.ts";
 import { McpServerConfig, McpServerStatus } from "./mcp.ts";
 import { MemoryHit, MemoryItem, MemoryJournalEntry, MemorySearch } from "./memory.ts";
-import { ModelChoice, ModelRole, ProviderSettings, ProviderStatus } from "./provider.ts";
+import { LocalEmbeddingStatus, ModelChoice, ModelRole, ProviderSettings, ProviderStatus } from "./provider.ts";
 import { Job, Routine } from "./routine.ts";
 import { SkillAction, SkillMeta, SkillScanReport, SkillStats } from "./skills.ts";
 import { Presence, Where } from "./system.ts";
@@ -125,6 +125,12 @@ export const Settings = z.object({
   network: z.object({ enabled: z.boolean().default(false) }).prefault({}),
   /** Phone push. Only identifiers here; the APNs key is in the vault (PUT /push/apns-key). */
   push: z.object({ apns: ApnsSettings.prefault({}) }).prefault({}),
+  /**
+   * Local embeddings (LocalEmbeddingStatus). allowModelDownload: the engine may download the local embedding model
+   * once from the Hugging Face hub. Off by default: AI providers the person configured are the only outside services.
+   * Off, a model already in <home>/models is still used. Read on every use, so a change applies without a restart.
+   */
+  embeddings: z.object({ allowModelDownload: z.boolean().default(false) }).prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -327,6 +333,10 @@ export const Api = {
   setProviderKey: r({ method: "PUT", path: "/providers/:id/key", params: idParam, auth: "local", body: z.object({ key: z.string() }), response: ok }),
   settings: r({ method: "GET", path: "/settings", response: Settings }),
   saveSettings: r({ method: "PUT", path: "/settings", auth: "local", body: Settings, response: Settings }),
+  /** The local embedding model: present, missing, downloading (poll it) or failed. */
+  embeddingModel: r({ method: "GET", path: "/embeddings/model", response: LocalEmbeddingStatus }),
+  /** Starts (or retries) the one-time download now; 409 "download-off" while Settings.embeddings.allowModelDownload is off. */
+  downloadEmbeddingModel: r({ method: "POST", path: "/embeddings/model/download", auth: "local", response: LocalEmbeddingStatus }),
   mcpServers: r({ method: "GET", path: "/mcp/servers", response: z.array(z.object({ config: McpServerConfig, status: McpServerStatus })) }),
   saveMcpServer: r({ method: "PUT", path: "/mcp/servers/:id", params: idParam, auth: "local", body: McpServerConfig, response: McpServerStatus }),
   deleteMcpServer: r({ method: "DELETE", path: "/mcp/servers/:id", params: idParam, auth: "local", response: ok }),
