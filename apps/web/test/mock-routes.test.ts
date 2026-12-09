@@ -10,6 +10,7 @@ const at = "2026-12-09T09:30:00.000Z";
 /** One valid request per route; the client validates the input and parses every response against the contract. */
 const INPUTS: Record<ApiKey, unknown> = {
   health: undefined,
+  hello: undefined,
   session: undefined,
   today: undefined,
   stopAll: {},

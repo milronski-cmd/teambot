@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authenticate } from "../src/auth.ts";
 import { ORIGIN, TOKEN, makeApp, pairPhone, type TestApp } from "./helpers.ts";
@@ -282,6 +282,29 @@ describe("the dashboard and other hosts", () => {
     const after = await fromPhone("/team", { headers: jar });
     expect(after.status).toBe(401);
     expect(await after.text()).not.toContain('<div id="root">');
+  });
+});
+
+describe("GET /hello: is this the PC the phone paired with?", () => {
+  it("answers from another host without a token, with a proof only for a device this engine paired", async () => {
+    const network = { on: true };
+    const { app, fromPhone } = twoDoors(network);
+    const phone = await pairPhone(app);
+    const nonce = "n0nce_0123456789abcdef";
+    const res = await fromPhone(`${P}/hello?device=${phone.deviceId}&nonce=${nonce}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const key = createHash("sha256").update(phone.token).digest();
+    const proof = createHmac("sha256", key).update(`teambot-hello-v1\n${phone.deviceId}\n${nonce}`).digest("hex");
+    expect(await res.json()).toEqual({ teambot: 5, version: expect.any(String), proof });
+
+    expect(await (await fromPhone(`${P}/hello?device=dev_somebody_else&nonce=${nonce}`)).json()).toEqual({ teambot: 5, version: expect.any(String) });
+    expect(await (await fromPhone(`${P}/hello`)).json()).not.toHaveProperty("proof");
+    expect((await fromPhone(`${P}/hello?device=${phone.deviceId}&nonce=short`)).status).toBe(400);
+    expect((await app.req(`${P}/devices/${phone.deviceId}`, { method: "DELETE" })).status).toBe(200);
+    expect(await (await fromPhone(`${P}/hello?device=${phone.deviceId}&nonce=${nonce}`)).json()).not.toHaveProperty("proof");
+    network.on = false;
+    expect((await fromPhone(`${P}/hello`)).status).toBe(403);
   });
 });
 

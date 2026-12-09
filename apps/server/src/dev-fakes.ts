@@ -1,10 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
   AgentDefinition,
   ChangeKind,
   ChangeProposal,
   ChangeRecord,
   Device,
+  HELLO_PROOF_CONTEXT,
   ServiceError,
   newId,
   nowIso,
@@ -1074,6 +1075,11 @@ export function createMemoryGateway(
       const id = tokens.get(hash(token));
       const d = id ? devices.get(id) : undefined;
       return d && !d.revoked ? d : undefined;
+    },
+    helloProof(deviceId, nonce) {
+      if (!devices.get(deviceId) || devices.get(deviceId)!.revoked) return undefined;
+      const tokenHash = [...tokens].find(([, id]) => id === deviceId)?.[0];
+      return tokenHash ? createHmac("sha256", Buffer.from(tokenHash, "hex")).update(`${HELLO_PROOF_CONTEXT}\n${deviceId}\n${nonce}`).digest("hex") : undefined;
     },
     senders: () => [...senders.values()],
     revokeSender(channel, senderId) {

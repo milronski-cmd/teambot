@@ -47,6 +47,7 @@ describe("contract coverage", () => {
       today: () => t.req(`${P}/today`),
       presence: () => t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 12, locked: false } }),
       network: () => t.req(`${P}/network`),
+      hello: () => t.anon(`${P}/hello?device=dev_demo_iphone&nonce=0123456789abcdef`),
       dashboardSession: () => t.anon(`${P}/devices/dashboard-session`, { method: "POST", headers: { authorization: `Bearer ${phone.token}`, origin: "http://127.0.0.1:4848" } }),
       listAgents: () => t.req(`${P}/agents`),
       getAgent: () => t.req(`${P}/agents/${agent.slug}`),

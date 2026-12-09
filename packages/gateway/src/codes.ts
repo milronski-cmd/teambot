@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { HELLO_PROOF_CONTEXT } from "@teambot/contracts";
 
 /** No 0/O, 1/I/L: a code read aloud or typed from a screen must not be ambiguous. */
 export const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -20,6 +21,11 @@ export function isPairingCode(code: string): boolean {
 }
 
 export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/** The Hello proof (contracts): HMAC keyed with the device token's SHA-256, which is all the engine keeps of it. */
+export function helloProof(tokenHashHex: string, deviceId: string, nonce: string): string {
+  return createHmac("sha256", Buffer.from(tokenHashHex, "hex")).update(`${HELLO_PROOF_CONTEXT}\n${deviceId}\n${nonce}`).digest("hex");
+}
 
 export function newDeviceToken(): string {
   return `tbd_${randomBytes(32).toString("base64url")}`;

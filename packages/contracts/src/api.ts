@@ -21,15 +21,16 @@ import { Approval, AuditEntry } from "./tools.ts";
  * HTTP API, served by apps/server under /api/v1. Shared by the dashboard, desktop app, iPhone app
  * and channels. Auth: loopback requests from the desktop shell carry a local session token (Bearer, or the
  * SESSION_COOKIE set by GET /session); phones use a device token from pairing (Authorization: Bearer <token>).
- * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, pair,
- * session (loopback only) and hooks (own token).
+ * Routes marked auth "local" accept only the local session, never a device token. Public routes: health, hello,
+ * pair, session (loopback only) and hooks (own token).
  *
  * Other hosts (Settings.network): with network access off the engine listens on loopback only and refuses every
  * request that is not from this PC (loopback connection and loopback Host), 403 "network-access-off". With it on,
  * the engine also listens on the PC's LAN and Tailscale addresses (GET /network); a request from another host
- * needs a paired device token in the Authorization header, except GET /health and POST /devices/pair, which the
- * pairing flow needs (401 "unauthenticated" otherwise; 429 "rate-limited" for too many tokenless requests). The
- * session token never works from another host, and a token in the URL (?access_token=) is never accepted from one.
+ * needs a paired device token in the Authorization header, except GET /health, GET /hello and POST /devices/pair,
+ * which the pairing flow needs (401 "unauthenticated" otherwise; 429 "rate-limited" for too many tokenless
+ * requests). The session token never works from another host, and a token in the URL (?access_token=) is never
+ * accepted from one.
  * The dashboard (the web app's pages and assets) goes to this PC and to paired devices only: a device's web view
  * trades its token for DEVICE_COOKIE with POST /devices/dashboard-session (same origin); without it another host
  * gets a small sign-in page (401) that holds none of the dashboard.
@@ -77,6 +78,21 @@ export const PushTestResult = z.object({
   results: z.array(z.object({ deviceId: Id, name: z.string(), ok: z.boolean(), error: z.string().optional() })),
 });
 export type PushTestResult = z.infer<typeof PushTestResult>;
+
+/**
+ * GET /hello: "is this the PC I paired with?", asked before the device token leaves the phone. With `device` (the
+ * device id from pairing) and `nonce` (16-128 random [A-Za-z0-9_-]) the engine proves it knows that device's token,
+ * without the token travelling:
+ *   proof = hex(HMAC-SHA256(key: SHA-256(device token) as 32 raw bytes, message: "teambot-hello-v1\n" + device + "\n" + nonce))
+ * No proof: this engine has no such device (never paired here, or revoked). Do not send the token there.
+ */
+export const HELLO_PROOF_CONTEXT = "teambot-hello-v1";
+export const Hello = z.object({
+  teambot: z.literal(5),
+  version: z.string(),
+  proof: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+export type Hello = z.infer<typeof Hello>;
 
 /** "Today" screen: what waits for you, goal progress, what agents do now, today's cost. */
 export const TodaySummary = z.object({
@@ -178,6 +194,14 @@ const idParam = z.object({ id: Id });
 
 export const Api = {
   health: r({ method: "GET", path: "/health", auth: "public", response: z.object({ ok: z.boolean(), version: z.string(), uptimeSec: z.number() }) }),
+  /** Public like health, also from other hosts while network access is on; see Hello for the proof. */
+  hello: r({
+    method: "GET",
+    path: "/hello",
+    auth: "public",
+    query: z.object({ device: Id.max(100).optional(), nonce: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional() }),
+    response: Hello,
+  }),
   /** Loopback-only bootstrap for the desktop shell and the local dashboard; also sets SESSION_COOKIE. */
   session: r({ method: "GET", path: "/session", auth: "public", response: z.object({ token: z.string() }) }),
   today: r({ method: "GET", path: "/today", response: TodaySummary }),

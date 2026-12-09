@@ -99,6 +99,8 @@ export interface TeamBotGateway extends ChannelGateway {
     device: Omit<Device, "id" | "pairedAt" | "revoked">,
     opts?: { clientKey?: string },
   ): { device: DeviceView; token: string } | undefined;
+  /** The Hello proof (contracts) for an unrevoked device; undefined for an unknown or revoked id. */
+  helloProof(deviceId: string, nonce: string): string | undefined;
   /** Active devices with their push token (for the Notifier only; never to the API). */
   pushTargets(): Device[];
   /** Delivers to every paired owner on channels that take notifications. Returns how many got it. */

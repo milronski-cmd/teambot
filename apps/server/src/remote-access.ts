@@ -15,7 +15,7 @@ export interface RemoteGateDeps {
 }
 
 /** What a phone needs before it has a device token: find the engine and pair. */
-const PAIRING_ROUTES = new Set([`GET ${API_PREFIX}${Api.health.path}`, `POST ${API_PREFIX}${Api.pair.path}`]);
+const PAIRING_ROUTES = new Set([`GET ${API_PREFIX}${Api.health.path}`, `GET ${API_PREFIX}${Api.hello.path}`, `POST ${API_PREFIX}${Api.pair.path}`]);
 
 const isApiPath = (path: string) => path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
 

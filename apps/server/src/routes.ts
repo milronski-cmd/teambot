@@ -69,6 +69,11 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
 
   // ── System ─────────────────────────────────────────────────────────────────────────────
   r.on("health", () => ({ ok: true, version: d.version, uptimeSec: Math.max(0, Math.round((d.now().getTime() - d.startedAt) / 1000)) }));
+  r.on("hello", ({ query, c }) => {
+    c.header("Cache-Control", "no-store");
+    const proof = query.device && query.nonce ? s.gateway?.helloProof(query.device, query.nonce) : undefined;
+    return { teambot: 5 as const, version: d.version, ...(proof ? { proof } : {}) };
+  });
   // Bootstrap for the dashboard in a plain browser: loopback connection, loopback Host (DNS rebinding) and no
   // foreign Origin. The token is the same one any process of this user can read from TEAMBOT_HOME.
   r.on("session", ({ c }) => {

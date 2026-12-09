@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { errorStatus, type EventOf } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
@@ -165,6 +166,21 @@ describe("devices", () => {
     ]);
     gw.revokeDevice(device.id);
     expect(pairing()).toHaveLength(2);
+  });
+
+  it("prove to the phone that this engine paired it, without the token travelling, until revoked", () => {
+    const { gw } = setup();
+    const { device, token } = gw.redeemPairingCode(gw.createPairingCode("device").code, iphone)!;
+    // What the iPhone app computes from the token it holds (contracts: Hello).
+    const expected = (nonce: string) =>
+      createHmac("sha256", createHash("sha256").update(token).digest()).update(`teambot-hello-v1\n${device.id}\n${nonce}`).digest("hex");
+    const nonce = "Zq3_n0nce-0123456789";
+    expect(gw.helloProof(device.id, nonce)).toBe(expected(nonce));
+    expect(gw.helloProof(device.id, "another-nonce-123456")).toBe(expected("another-nonce-123456"));
+    expect(gw.helloProof(device.id, nonce)).not.toContain(token);
+    expect(gw.helloProof("dev_unknown", nonce)).toBeUndefined();
+    gw.revokeDevice(device.id);
+    expect(gw.helloProof(device.id, nonce)).toBeUndefined();
   });
 
   it("updates lastSeenAt on use, at most once a minute", () => {

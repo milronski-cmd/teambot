@@ -584,6 +584,8 @@ export function createChannelGateway(deps: ChannelGatewayDeps): TeamBotGateway {
 
     verifyDeviceToken: (token) => store.verifyToken(token),
 
+    helloProof: (deviceId, nonce) => store.helloProof(deviceId, nonce),
+
     setPushToken(id, token) {
       const device = store.device(id);
       if (!device || device.revoked) return undefined;

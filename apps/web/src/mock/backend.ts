@@ -258,6 +258,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
 
   const handlers: Record<ApiKey, Handler> = {
     health: () => ({ ok: true, version: "5.0.0-mock", uptimeSec: 3600 }),
+    hello: () => ({ teambot: 5 as const, version: "5.0.0-mock" }),
     session: () => ({ token: "mock-session" }),
     today: () => ({
       waitingForYou: s.approvals.filter((a) => a.status === "pending"),

@@ -12,7 +12,10 @@ the Windows background service.
   - `auth: "local"` accepts only the local session (Bearer or the `tb_session` cookie), never a device token. That
     covers agents, teams, logins, providers, settings, MCP servers, skill install, pairing codes, presence and
     shutdown, so a phone cannot raise an agent's autonomy or change its policy.
-  - `auth: "public"` covers health, pair, session (loopback only) and hooks (routine token).
+  - `auth: "public"` covers health, hello, pair, session (loopback only) and hooks (routine token).
+  - `GET /hello?device=&nonce=` lets the phone check it reached the PC it paired with before its token leaves the
+    phone: the proof is an HMAC keyed with the SHA-256 of the device token (all the engine keeps of it), see `Hello`
+    in the contracts. No proof for an unknown or revoked device.
   - Errors: `{ error: code, message }` with the status from `errorStatus(err)`. 503 means a service is not wired
     (`detail.service`). Unknown errors become `500 { error: "internal" }` and are never echoed.
 - **Live streams (`LiveRoutes`)**
@@ -39,8 +42,8 @@ the Windows background service.
     over a proxy such as Tailscale Serve. On: one extra listener per LAN address (private IPv4, hypervisor adapters
     skipped) and Tailscale address (100.64.0.0/10) on the same port, re-synced every 30 s and after every settings
     save (no restart; turning it off closes the listeners and their open connections at once). A request from
-    another host then needs a paired device token in the Authorization header; only `GET /health` and
-    `POST /devices/pair` pass without one (401 `unauthenticated` otherwise, also for hooks, the session bootstrap
+    another host then needs a paired device token in the Authorization header; only `GET /health`, `GET /hello`
+    and `POST /devices/pair` pass without one (401 `unauthenticated` otherwise, also for hooks, the session bootstrap
     and CORS preflights). Tokenless requests from another host are limited to 60 per minute per address. Tokens in
     the URL (`?access_token=`) and the session token never work from another host. `GET /network` lists the
     addresses; the pairing QR code carries them (`host=` per address, LAN first) and the response repeats them in

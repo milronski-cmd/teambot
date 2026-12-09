@@ -51,6 +51,8 @@ export type ServerToolGate = ToolGate & {
 export type ServerChannelGateway = ChannelGateway & {
   /** clientKey: per-client attempt limit inside the gateway (the remote address); ServiceError 429 when exceeded. */
   redeemPairingCode(code: string, device: Omit<Device, "id" | "pairedAt" | "revoked">, opts?: { clientKey?: string }): { device: DeviceView; token: string } | undefined;
+  /** GET /hello: proves this engine paired `deviceId` (see Hello in the contracts). */
+  helloProof(deviceId: string, nonce: string): string | undefined;
 };
 
 /** The contract Notifier plus the dashboard's test notification (the gateway's notifier has it). */

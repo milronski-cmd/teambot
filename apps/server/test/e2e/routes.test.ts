@@ -124,6 +124,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       today: () => req("/today"),
       presence: () => req("/presence", { json: { idleSeconds: 3, locked: false } }),
       network: () => req("/network"),
+      hello: () => req("/hello", { anon: true }),
       dashboardSession: () => req("/devices/dashboard-session", { method: "POST" }),
       listAgents: () => req("/agents"),
       getAgent: () => req(`/agents/${seo.id}`),
