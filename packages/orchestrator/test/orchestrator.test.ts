@@ -431,6 +431,8 @@ describe("stuck ladder", () => {
     expect(ctx(s.runtime.calls[2]!)).toContain("clearly different way");
     const consult = s.orch.subtasks(task.id).find((x) => x.type === "consult")!;
     expect(consult.ownerAgentId).toBe(s.chief.id);
+    expect(consult.goal).toMatch(/ zit vast op een taak en vraagt jouw advies\./);
+    expect(consult.goal).toContain("Taak: Crawl de site");
 
     await s.orch.answer(task.id, "Gebruik staging");
     await s.scheduler.idle();
@@ -907,7 +909,7 @@ describe("follow-ups", () => {
     const at = new Date(clock().getTime() + 14 * 24 * HOUR).toISOString();
     const s = setup(
       (req) =>
-        ctx(req).includes("Scheduled check") || req.input.includes("Scheduled check")
+        ctx(req).includes("Geplande controle") || req.input.includes("Geplande controle")
           ? report({ outcome: "nothing-needed", summary: "Posities gestegen.", evidence: [ev("Positie 2", "api")] })
           : report({ outcome: "succeeded", summary: "Titels aangepast.", evidence: [ev("Titels live", "tool")], followUps: [{ title: "Meet de posities opnieuw", at }, { title: "Zonder tijd" }] }),
       { clock },
@@ -919,6 +921,7 @@ describe("follow-ups", () => {
     expect(follow).toHaveLength(1);
     expect(follow[0]).toMatchObject({ title: "Meet de posities opnieuw", status: "queued", createdBy: s.seo.id });
     expect(follow[0]?.goal).toContain(task.id);
+    expect(follow[0]?.goal).toMatch(/^Geplande controle: Meet de posities opnieuw\n/);
     expect(s.runtime.calls).toHaveLength(1);
 
     clock.advance(15 * 24 * HOUR);

@@ -1,11 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const defaultPromptsDir = (): string => fileURLToPath(new URL("../../../prompts/automation/", import.meta.url));
 
-export function loadPrompt(dir: string, name: string): string {
-  return readFileSync(join(dir, `${name}.md`), "utf8");
+/** With a language, its own version (<name>.<language>.md) when there is one; otherwise <name>.md. */
+export function loadPrompt(dir: string, name: string, language?: string): string {
+  const own = language ? join(dir, `${name}.${language}.md`) : undefined;
+  return readFileSync(own && existsSync(own) ? own : join(dir, `${name}.md`), "utf8");
 }
 
 /**

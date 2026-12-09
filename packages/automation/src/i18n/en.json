@@ -7,5 +7,19 @@
   "jobs.recovered": "{count} job(s) resumed after a restart",
   "jobs.purged": "{count} finished job(s) cleaned up (older than {days} days)",
   "routine.broken": "Routine {id} cannot be scheduled and is skipped: {error}",
-  "email.noSource": "Email routines need an email source; none is configured."
+  "email.noSource": "Email routines need an email source; none is configured.",
+  "trigger.cron": "cron \"{expr}\" ({tz})",
+  "trigger.interval": "every {minutes} min",
+  "trigger.once": "once at {at}",
+  "trigger.webhook": "webhook /{path}",
+  "trigger.feed": "feed {url}",
+  "trigger.pageChange": "page change {url}",
+  "trigger.pageChangeSelector": "page change {url} ({selector})",
+  "trigger.folder": "folder {path}",
+  "trigger.email": "email matching \"{filter}\"",
+  "trigger.appEvent": "app event {source}:{event}",
+  "trigger.goalCheck": "goal check {goal}",
+  "run.taskFailed": "Task {id} failed.",
+  "run.taskGone": "Task {id} no longer exists.",
+  "run.noAgent": "Routine {id} has no agent to run it."
 }

@@ -1,5 +1,6 @@
-import { JOB_KIND, waitKey, type Assignment, type Clock, type Job, type JobControl, type RoutineResult, type Routine, type Task, type Trigger } from "@teambot/contracts";
+import { JOB_KIND, waitKey, type Assignment, type Clock, type Job, type JobControl, type Locale, type RoutineResult, type Routine, type Task, type Trigger } from "@teambot/contracts";
 import { PermanentJobError } from "./errors.ts";
+import { translator } from "./i18n.ts";
 import { loadPrompt, renderPrompt } from "./prompts.ts";
 import { signalData } from "./queue.ts";
 import type { SchedulerDeps } from "./types.ts";
@@ -33,37 +34,39 @@ export const fenceJson = (value: unknown): string => JSON.stringify(value, null,
 const fenceLabel = (s: string): string => s.replace(/[<>"\r\n]/g, "").slice(0, 300);
 const capped = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}\n…` : s);
 
-export function describeTrigger(t: Trigger): string {
-  switch (t.kind) {
+/** How a routine's trigger reads in the run prompt and so in the task's goal; in Settings.locale (default English). */
+export function describeTrigger(tr: Trigger, locale: Locale = "en"): string {
+  const t = translator(locale);
+  switch (tr.kind) {
     case "cron":
-      return `cron "${t.expr}" (${t.tz})`;
+      return t("trigger.cron", { expr: tr.expr, tz: tr.tz });
     case "interval":
-      return `every ${t.everyMinutes} min`;
+      return t("trigger.interval", { minutes: tr.everyMinutes });
     case "once":
-      return `once at ${t.at}`;
+      return t("trigger.once", { at: tr.at });
     case "webhook":
-      return `webhook /${t.path.replace(/^\/+/, "")}`;
+      return t("trigger.webhook", { path: tr.path.replace(/^\/+/, "") });
     case "feed":
-      return `feed ${t.url}`;
+      return t("trigger.feed", { url: tr.url });
     case "page-change":
-      return `page change ${t.url}${t.selector ? ` (${t.selector})` : ""}`;
+      return tr.selector ? t("trigger.pageChangeSelector", { url: tr.url, selector: tr.selector }) : t("trigger.pageChange", { url: tr.url });
     case "folder":
-      return `folder ${t.path}`;
+      return t("trigger.folder", { path: tr.path });
     case "email":
-      return `email matching "${t.filter}"`;
+      return t("trigger.email", { filter: tr.filter });
     case "app-event":
-      return `app event ${t.source}:${t.event}`;
+      return t("trigger.appEvent", { source: tr.source, event: tr.event });
     case "goal-check":
-      return `goal check ${t.goalId}`;
+      return t("trigger.goalCheck", { goal: tr.goalId });
   }
 }
 
 export type RoutineRunResult = RoutineResult & { taskId: string; outcome?: string; cancelled?: boolean };
 
 /** Maps a finished task to the routine's result. A failed task (or outcome "failed") is a failed run. */
-function resultFrom(sig: TaskSignal, taskId: string): RoutineRunResult {
+function resultFrom(sig: TaskSignal, taskId: string, locale: Locale): RoutineRunResult {
   const summary = sig.summary ?? "";
-  if (sig.status === "failed" || sig.outcome === "failed") throw new PermanentJobError(summary || `task ${taskId} failed`);
+  if (sig.status === "failed" || sig.outcome === "failed") throw new PermanentJobError(summary || translator(locale)("run.taskFailed", { id: taskId }));
   const base = { important: false, needsYou: false, taskId };
   if (sig.status === "cancelled") return { ...base, nothing: true, cancelled: true };
   if (sig.outcome === "nothing-needed") return { ...base, nothing: true, summary, outcome: sig.outcome };
@@ -78,6 +81,8 @@ export interface RoutineHandlerDeps {
   taskTaken: (routineId: string, taskId: string, jobId: string) => boolean;
   promptsDir: string;
   now: Clock;
+  /** Settings.locale: the language of the run prompt (it becomes the task's goal) and of the run's errors. */
+  locale: () => Locale;
 }
 
 /**
@@ -88,16 +93,16 @@ export interface RoutineHandlerDeps {
  *    task it submitted (same routine, created at or after submittedAt, not held by another job) via listTasks.
  */
 export function createRoutineHandler(deps: RoutineHandlerDeps) {
-  let template: string | undefined;
+  const templates = new Map<Locale, string>();
   const { orchestrator } = deps;
 
   const awaitTask = (taskId: string, job: Job, ctl: JobControl): RoutineRunResult => {
     const task = orchestrator.getTask(taskId);
-    if (task && isTerminalTask(task.status)) return resultFrom(taskSignal(task), taskId);
+    if (task && isTerminalTask(task.status)) return resultFrom(taskSignal(task), taskId, deps.locale());
     if (!task) {
       const sig = signalData(job, waitKey.task(taskId));
-      if (sig && isTerminalTask(sig.status)) return resultFrom(sig as unknown as TaskSignal, taskId);
-      throw new PermanentJobError(`task ${taskId} no longer exists`);
+      if (sig && isTerminalTask(sig.status)) return resultFrom(sig as unknown as TaskSignal, taskId, deps.locale());
+      throw new PermanentJobError(translator(deps.locale())("run.taskGone", { id: taskId }));
     }
     return ctl.wait(waitKey.task(taskId));
   };
@@ -116,7 +121,7 @@ export function createRoutineHandler(deps: RoutineHandlerDeps) {
     const p = job.payload;
     const routine = deps.routine(String(p.routineId));
     if (!routine) return { nothing: true, important: false, needsYou: false, summary: "routine removed" };
-    if (!routine.agentId) throw new PermanentJobError(`routine ${routine.id} has no agent to run it`);
+    if (!routine.agentId) throw new PermanentJobError(translator(deps.locale())("run.noAgent", { id: routine.id }));
 
     const known = typeof p.taskId === "string" ? p.taskId : adoptOrphan(routine, job);
     if (known) {
@@ -124,13 +129,15 @@ export function createRoutineHandler(deps: RoutineHandlerDeps) {
       return awaitTask(known, job, ctl);
     }
 
-    template ??= loadPrompt(deps.promptsDir, "routine-run");
+    const locale = deps.locale();
+    let template = templates.get(locale);
+    if (template === undefined) templates.set(locale, (template = loadPrompt(deps.promptsDir, "routine-run", locale)));
     const missed = p.catchUp && typeof p.catchUp === "object" ? Number((p.catchUp as { missed?: number }).missed ?? 0) : 0;
     const previous = deps.previousSummary(routine.id);
     const text = renderPrompt(template, {
       instruction: routine.instruction,
       routineName: routine.name,
-      trigger: describeTrigger(routine.trigger),
+      trigger: describeTrigger(routine.trigger, locale),
       scheduledFor: String(p.scheduledFor ?? p.firedAt ?? ""),
       catchUp: p.late === true || missed > 0 ? String(missed) : undefined,
       coalesced: typeof p.coalesced === "number" && p.coalesced > 0 ? String(p.coalesced) : undefined,

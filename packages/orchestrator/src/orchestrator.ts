@@ -823,7 +823,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       const child = store.tx(() =>
         insertTask({
           a: Assignment.parse({
-            text: p().render("follow-up", { title: f.title, previousTitle: task.title, previousId: task.id, summary: task.result?.summary ?? "" }),
+            text: p().render("follow-up", { title: f.title, previousTitle: task.title, previousId: task.id, summary: task.result?.summary ?? "" }, personLocale()),
             toAgentId: owner.id,
             ...(task.goalId ? { goalId: task.goalId } : {}),
             ...(task.threadId ? { threadId: task.threadId } : {}),
@@ -890,7 +890,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           guard(task.id, st.gen);
           const c = insertTask({
             a: Assignment.parse({
-              text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }),
+              text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }, loc),
               toAgentId: colleague.id,
               parentTaskId: task.id,
             }),

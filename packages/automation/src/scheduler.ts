@@ -1043,6 +1043,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
         taskTaken: (routineId, taskId, jobId) => store.taskTaken(routineId, taskId, jobId),
         promptsDir: deps.promptsDir ?? defaultPromptsDir(),
         now: clock,
+        locale: personLocale,
       }),
     );
   }
