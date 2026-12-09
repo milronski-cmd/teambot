@@ -65,5 +65,23 @@ function compatible(p: ExecutableModelRef, auth: ProviderAuth) {
     ...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
     includeUsage: true,
     supportsStructuredOutputs: true,
+    // OpenRouter reports what it billed (usage.cost) only when asked; that figure replaces our price estimate.
+    ...(p.provider === "openrouter" ? { transformRequestBody: (args: Record<string, unknown>) => ({ ...args, usage: { include: true } }) } : {}),
   });
+}
+
+/**
+ * A free, read-only request that tells whether a key is accepted (2xx) or rejected (401/403), for status().
+ * OpenRouter's model list is public, so its key endpoint is used instead.
+ */
+export function keyCheckRequest(p: ExecutableModelRef, apiKey: string | undefined): { url: string; headers: Record<string, string> } {
+  const base = p.flavor === "openai-compatible" ? p.baseUrl ?? "" : p.baseUrl ?? DEFAULT_BASE_URLS[p.flavor];
+  switch (p.flavor) {
+    case "anthropic":
+      return { url: `${base}/models?limit=1`, headers: { "anthropic-version": "2023-06-01", ...(apiKey ? { "x-api-key": apiKey } : {}) } };
+    case "google":
+      return { url: `${base}/models?pageSize=1`, headers: apiKey ? { "x-goog-api-key": apiKey } : {} };
+    default:
+      return { url: p.provider === "openrouter" ? `${base}/key` : `${base}/models`, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} };
+  }
 }

@@ -4,17 +4,18 @@ import { describe, expect, test } from "vitest";
 import { teambotHome } from "@teambot/store";
 import { createModelGateway, createTransformersEmbedder, DEFAULT_EMBEDDING_MODEL, ModelUnavailableError, type ExecutableModelRef } from "../src/index.ts";
 import { prefixFor } from "../src/embeddings.ts";
-import { KEYS, apiError, fakeEmbedder, gatewayWith, mockEmbedding, scripted, textParts, user } from "./helpers.ts";
+import { KEYS, apiError, fakeEmbedder, gatewayWith, mockEmbedding, scripted, textParts, user, vaultOf } from "./helpers.ts";
 
 describe("embed", () => {
   test("defaults to the local multilingual model", async () => {
     const local = fakeEmbedder(4);
     const gw = createModelGateway({ getRouting: () => ({ roles: {} }), localEmbedder: local });
-    const vectors = await gw.embed(["hallo", "hello"]);
+    const { vectors, model } = await gw.embed(["hallo", "hello"]);
+    expect(model).toBe(DEFAULT_EMBEDDING_MODEL);
     expect(vectors).toHaveLength(2);
     expect(vectors[0]).toHaveLength(4);
     expect(local.calls).toEqual([{ modelId: "Xenova/multilingual-e5-small", texts: ["hallo", "hello"], kind: "query" }]);
-    expect((await gw.embedDetailed(["x"], { kind: "passage" })).model).toBe(DEFAULT_EMBEDDING_MODEL);
+    expect((await gw.embed(["x"], { kind: "passage" })).model).toBe(DEFAULT_EMBEDDING_MODEL);
     expect(local.calls.at(-1)?.kind).toBe("passage");
     expect(await gw.resolve("embedding")).toBe(DEFAULT_EMBEDDING_MODEL);
   });
@@ -22,7 +23,7 @@ describe("embed", () => {
   test("nothing to embed makes no call", async () => {
     const local = fakeEmbedder();
     const gw = createModelGateway({ getRouting: () => ({ roles: {} }), localEmbedder: local });
-    expect(await gw.embed([])).toEqual([]);
+    expect(await gw.embed([])).toEqual({ vectors: [], model: DEFAULT_EMBEDDING_MODEL });
     expect(local.calls).toHaveLength(0);
   });
 
@@ -32,14 +33,14 @@ describe("embed", () => {
     const used: string[] = [];
     const gw = createModelGateway({
       getRouting: () => ({ roles: { embedding: { primary: DEFAULT_EMBEDDING_MODEL, fallback: ["openai:text-embedding-3-small"], pauseInsteadOfWeakerFallback: false } } }),
-      getSecret: async (id) => KEYS[id],
+      getSecret: vaultOf(KEYS),
       localEmbedder: local,
       embeddingModel: (p: ExecutableModelRef) => {
         used.push(p.ref);
         return mockEmbedding(p.ref, 3);
       },
     });
-    const r = await gw.embedDetailed(["a", "b"]);
+    const r = await gw.embed(["a", "b"]);
     expect(r.model).toBe("openai:text-embedding-3-small");
     expect(r.vectors).toEqual([[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]);
     expect(used).toEqual(["openai:text-embedding-3-small"]);
@@ -51,7 +52,7 @@ describe("embed", () => {
     let paidCalls = 0;
     const gw = createModelGateway({
       getRouting: () => ({ roles: { act: { primary: "openai:gpt-5.4", fallback: [], pauseInsteadOfWeakerFallback: false } } }),
-      getSecret: async (id) => KEYS[id],
+      getSecret: vaultOf(KEYS),
       localEmbedder: local,
       embeddingModel: (p) => {
         paidCalls++;
@@ -68,7 +69,7 @@ describe("embed", () => {
       localEmbedder: fakeEmbedder(),
       embeddingModel: (p) => mockEmbedding(p.ref, 2),
     });
-    expect(await gw.embed(["x"])).toEqual([[0.5, 0.5]]);
+    expect(await gw.embed(["x"])).toEqual({ vectors: [[0.5, 0.5]], model: "ollama:nomic-embed-text" });
   });
 });
 
@@ -167,13 +168,14 @@ describe("status", () => {
 
     const byId = Object.fromEntries((await gw.status()).map((s) => [s.id, s]));
     expect(Object.keys(byId).sort()).toEqual(["anthropic", "google", "lmstudio", "ollama", "openai", "transformers"]);
-    expect(byId.anthropic).toMatchObject({ kind: "api", available: true, usageWindows: [{ name: "requests", usedFraction: 0.2 }] });
-    expect(byId.openai).toMatchObject({ available: false });
-    expect(byId.openai!.detail).toMatch(/^rate-limit until /);
-    expect(byId.google).toMatchObject({ available: false, detail: "no-key" });
-    expect(byId.ollama).toMatchObject({ kind: "local", available: true, detail: "ok" });
-    expect(byId.lmstudio).toMatchObject({ available: false, detail: "disabled" });
-    expect(byId.transformers).toMatchObject({ kind: "local", available: true });
+    expect(byId.anthropic).toMatchObject({ kind: "api", available: true, state: "ok", usageWindows: [{ name: "requests", usedFraction: 0.2 }] });
+    expect(byId.openai).toMatchObject({ available: false, state: "benched", detail: "openai:gpt-5.4: rate-limit" });
+    expect(Date.parse(byId.openai!.benchedUntil!)).toBeGreaterThan(Date.now());
+    expect(byId.google).toMatchObject({ available: false, state: "no-key" });
+    expect(byId.ollama).toMatchObject({ kind: "local", available: true, state: "ok" });
+    expect(byId.lmstudio).toMatchObject({ available: false, state: "disabled" });
+    expect(byId.transformers).toMatchObject({ kind: "local", available: true, state: "ok" });
+    // anthropic answered a real call with this key, so it is not checked again; only the local endpoint is probed
     expect(probes).toEqual(["http://127.0.0.1:11434/v1/models"]);
   });
 
@@ -186,7 +188,7 @@ describe("status", () => {
       }) as typeof fetch,
     });
     const s = (await gw.status()).find((x) => x.id === "openai-compatible:http://127.0.0.1:18434");
-    expect(s).toMatchObject({ kind: "local", available: false, detail: "unreachable", label: "http://127.0.0.1:18434" });
+    expect(s).toMatchObject({ kind: "local", available: false, state: "unreachable", label: "http://127.0.0.1:18434" });
   });
 
   test("a local endpoint that needs a key is probed with the vault key and a rejected key is not 'unreachable'", async () => {
@@ -195,7 +197,7 @@ describe("status", () => {
     let accept = "right-key";
     const gw = createModelGateway({
       getRouting: () => ({ roles: { local: { primary: "openai-compatible:http://127.0.0.1:18434/v1#qwen", fallback: [], pauseInsteadOfWeakerFallback: false } } }),
-      getSecret: async (id) => (id === providerId ? { apiKey: "right-key" } : undefined),
+      getSecret: vaultOf({ [providerId]: "right-key" }),
       localEmbedder: fakeEmbedder(),
       fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
         const auth = new Headers(init?.headers).get("authorization");
@@ -203,9 +205,9 @@ describe("status", () => {
         return new Response("{}", { status: auth === `Bearer ${accept}` ? 200 : 401 });
       }) as typeof fetch,
     });
-    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: true, detail: "ok" });
+    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: true, state: "ok" });
     accept = "rotated-key";
-    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: false, detail: "auth-failed" });
+    expect((await gw.status()).find((x) => x.id === providerId)).toMatchObject({ available: false, state: "auth-failed" });
     expect(seen).toEqual(["Bearer right-key", "Bearer right-key"]);
   });
 });

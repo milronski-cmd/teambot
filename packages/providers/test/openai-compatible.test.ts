@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createModelGateway, toolNameFor } from "../src/index.ts";
-import { collect, fakeEmbedder, user } from "./helpers.ts";
+import { collect, fakeEmbedder, user, vaultOf } from "./helpers.ts";
 
 /**
  * A loopback OpenAI-compatible server (what Ollama, LM Studio and llama.cpp expose), so the real
@@ -75,7 +75,7 @@ describe("OpenAI-compatible endpoint through the real AI SDK provider", () => {
     const providerId = `openai-compatible:${new URL(base).origin}`;
     const gw = createModelGateway({
       getRouting: () => ({ roles: { local: { primary: ref("chat"), fallback: [], pauseInsteadOfWeakerFallback: false } } }),
-      getSecret: async (id) => (id === providerId ? { apiKey: "local-test-key" } : undefined),
+      getSecret: vaultOf({ [providerId]: "local-test-key" }),
       localEmbedder: fakeEmbedder(),
       maxRetries: 0,
     });
@@ -116,6 +116,6 @@ describe("OpenAI-compatible endpoint through the real AI SDK provider", () => {
       localEmbedder: fakeEmbedder(),
       maxRetries: 0,
     });
-    expect(await gw.embed(["a", "b"])).toEqual([[0, 1, 0], [1, 1, 0]]);
+    expect(await gw.embed(["a", "b"])).toEqual({ vectors: [[0, 1, 0], [1, 1, 0]], model: ref("nomic-embed-text") });
   });
 });

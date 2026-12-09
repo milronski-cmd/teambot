@@ -1,7 +1,7 @@
 import { APICallError } from "ai";
 import { MockLanguageModelV4, MockEmbeddingModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import type { BudgetService, EventBus, RoutingPolicy, TeamBotEvent, Usage } from "@teambot/contracts";
+import { PROVIDER_KEY_FIELD, providerLoginId, type BudgetService, type EventBus, type RoutingPolicy, type TeamBotEvent, type Usage } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
 import { createModelGateway, type ModelGatewayDeps, type LocalEmbedder } from "../src/index.ts";
 
@@ -53,12 +53,17 @@ export function memoryBus(): { bus: EventBus; events: TeamBotEvent[] } {
   return { bus, events };
 }
 
-export function fakeBudget(allowed = true): BudgetService & { records: { agentId: string; usage: Usage; runId?: string | undefined }[] } {
+export function fakeBudget(allowed: boolean | ((estimateUsd: number) => boolean) = true): BudgetService & { records: { agentId: string; usage: Usage; runId?: string | undefined }[]; estimates: number[] } {
   const records: { agentId: string; usage: Usage; runId?: string | undefined }[] = [];
+  const estimates: number[] = [];
   return {
     records,
+    estimates,
     record: (agentId, u, runId) => void records.push({ agentId, usage: u, runId }),
-    allow: () => allowed,
+    allow: (_agentId, estimateUsd = 0) => {
+      estimates.push(estimateUsd);
+      return typeof allowed === "function" ? allowed(estimateUsd) : allowed;
+    },
     spent: () => records.reduce((n, r) => n + r.usage.costUsd, 0),
   };
 }
@@ -67,7 +72,8 @@ export function fakeEmbedder(dim = 4): LocalEmbedder & { calls: { modelId: strin
   const e = {
     calls: [] as { modelId: string; texts: string[]; kind: string }[],
     fail: undefined as Error | undefined,
-    async embed(modelId: string, texts: string[], kind: "query" | "passage") {
+    async embed(modelId: string, texts: string[], kind: "query" | "passage", signal?: AbortSignal) {
+      signal?.throwIfAborted();
       e.calls.push({ modelId, texts, kind });
       if (e.fail) throw e.fail;
       return texts.map((t) => Array.from({ length: dim }, (_, i) => (t.length + i) / 10));
@@ -85,18 +91,34 @@ export function mockEmbedding(id: string, dim = 3) {
   });
 }
 
-export const KEYS: Record<string, Record<string, string>> = {
-  anthropic: { apiKey: "sk-ant-test-secret" },
-  openai: { apiKey: "sk-openai-test-secret" },
-  openrouter: { key: "sk-or-test-secret" },
+/** Provider keys by provider id, as the vault would hold them under providerLoginId(id). */
+export const KEYS: Record<string, string> = {
+  anthropic: "sk-ant-test-secret",
+  openai: "sk-openai-test-secret",
+  openrouter: "sk-or-test-secret",
 };
+
+/** A Vault.getSecret over provider keys: login providerLoginId(id), secret { apiKey }. */
+export function vaultOf(keys: Record<string, string | undefined>, asked?: string[]): (loginId: string) => Promise<Record<string, string> | undefined> {
+  return async (loginId) => {
+    asked?.push(loginId);
+    for (const [id, key] of Object.entries(keys)) if (key !== undefined && providerLoginId(id) === loginId) return { [PROVIDER_KEY_FIELD]: key };
+    return undefined;
+  };
+}
+
+/** A clock the test moves by hand. */
+export function manualClock(start = Date.parse("2026-12-09T10:00:00Z")) {
+  const c = { t: start, now: () => new Date(c.t), advance: (ms: number) => void (c.t += ms) };
+  return c;
+}
 
 /** Gateway over scripted mocks; models not in the map make the test fail loudly. */
 export function gatewayWith(models: Record<string, ScriptedModel>, routing: RoutingPolicy, extra: Partial<ModelGatewayDeps> = {}) {
   const seenAuth: { ref: string; apiKey?: string | undefined }[] = [];
   const gw = createModelGateway({
     getRouting: () => routing,
-    getSecret: async (id) => KEYS[id],
+    getSecret: vaultOf(KEYS),
     languageModel: (p, auth) => {
       seenAuth.push({ ref: p.ref, apiKey: auth.apiKey });
       const m = models[p.ref];

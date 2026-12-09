@@ -1,6 +1,6 @@
 {
   "_notice": "Model list prices in USD per million tokens. Data adapted from OpenMausBot server/model-manifest/model-manifest.json (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors). Keys: provider model id, or vendor/model for OpenRouter.",
-  "updatedAt": "2026-12-06T15:00:00Z",
+  "updatedAt": "2026-12-09T00:00:00Z",
   "prices": {
     "gpt-6-luna": {
       "inputPerMillion": 0.1,
@@ -100,61 +100,142 @@
       "asOf": "2026-09-23",
       "source": "https://developers.openai.com/api/docs/pricing"
     },
+    "claude-opus-5-5": {
+      "inputPerMillion": 4,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 5,
+      "outputPerMillion": 20,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-sonnet-5-5": {
+      "inputPerMillion": 2,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5,
+      "outputPerMillion": 10,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-mythos-5-2": {
+      "inputPerMillion": 8,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 10,
+      "outputPerMillion": 40,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-mythos-5-1": {
+      "inputPerMillion": 10,
+      "cachedInputPerMillion": 0.25,
+      "cacheWritePerMillion": 12.5,
+      "outputPerMillion": 50,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-opus-4-8": {
+      "inputPerMillion": 5,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25,
+      "outputPerMillion": 25,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-opus-4-7": {
+      "inputPerMillion": 5,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25,
+      "outputPerMillion": 25,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-opus-4-6": {
+      "inputPerMillion": 5,
+      "cachedInputPerMillion": 0.5,
+      "cacheWritePerMillion": 6.25,
+      "outputPerMillion": 25,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    "claude-sonnet-4-6": {
+      "inputPerMillion": 3,
+      "cachedInputPerMillion": 0.3,
+      "cacheWritePerMillion": 3.75,
+      "outputPerMillion": 15,
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
     "claude-fable-5-2": {
       "inputPerMillion": 8,
       "cachedInputPerMillion": 0.2,
       "outputPerMillion": 40,
       "asOf": "2026-11-10",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 10
     },
     "claude-fable-5-1": {
       "inputPerMillion": 10,
       "cachedInputPerMillion": 0.25,
       "outputPerMillion": 50,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 12.5
     },
     "claude-fable-5": {
       "inputPerMillion": 10,
       "cachedInputPerMillion": 1,
       "outputPerMillion": 50,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 12.5
     },
     "claude-opus-5": {
       "inputPerMillion": 5,
       "cachedInputPerMillion": 0.5,
       "outputPerMillion": 25,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 6.25
     },
     "claude-sonnet-5": {
       "inputPerMillion": 2,
       "cachedInputPerMillion": 0.2,
       "outputPerMillion": 10,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 2.5
     },
     "claude-haiku-5-5": {
       "inputPerMillion": 0.1,
       "cachedInputPerMillion": 0.01,
       "outputPerMillion": 0.5,
-      "asOf": "2026-10-27",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "asOf": "2026-11-03",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 0.125,
+      "tiers": [
+        {
+          "aboveInputTokens": 100000,
+          "inputPerMillion": 0.5,
+          "cachedInputPerMillion": 0.05,
+          "cacheWritePerMillion": 0.625,
+          "outputPerMillion": 2.5
+        }
+      ]
     },
     "claude-haiku-4-5": {
       "inputPerMillion": 1,
       "cachedInputPerMillion": 0.1,
       "outputPerMillion": 5,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 1.25
     },
     "claude-haiku-4-5-20251001": {
       "inputPerMillion": 1,
       "cachedInputPerMillion": 0.1,
       "outputPerMillion": 5,
       "asOf": "2026-09-23",
-      "source": "https://platform.claude.com/docs/en/about-claude/pricing"
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "cacheWritePerMillion": 1.25
     },
     "grok-4.7": {
       "inputPerMillion": 2,
@@ -182,7 +263,15 @@
       "cachedInputPerMillion": 0.125,
       "outputPerMillion": 10,
       "asOf": "2026-09-23",
-      "source": "https://ai.google.dev/gemini-api/docs/pricing"
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "tiers": [
+        {
+          "aboveInputTokens": 200000,
+          "inputPerMillion": 2.5,
+          "cachedInputPerMillion": 0.25,
+          "outputPerMillion": 15
+        }
+      ]
     },
     "gemini-2.5-flash": {
       "inputPerMillion": 0.3,
@@ -355,47 +444,86 @@
       "asOf": "2026-09-23",
       "source": "https://openrouter.ai/api/v1/models"
     },
+    "anthropic/claude-opus-5.5": {
+      "inputPerMillion": 4,
+      "cachedInputPerMillion": 0.2,
+      "cacheWritePerMillion": 5,
+      "outputPerMillion": 20,
+      "asOf": "2026-11-03",
+      "source": "Anthropic list price (OpenRouter passes provider prices through)"
+    },
+    "anthropic/claude-sonnet-5.5": {
+      "inputPerMillion": 2,
+      "cachedInputPerMillion": 0.1,
+      "cacheWritePerMillion": 2.5,
+      "outputPerMillion": 10,
+      "asOf": "2026-11-03",
+      "source": "Anthropic list price (OpenRouter passes provider prices through)"
+    },
+    "anthropic/claude-haiku-5.5": {
+      "inputPerMillion": 0.1,
+      "cachedInputPerMillion": 0.01,
+      "cacheWritePerMillion": 0.125,
+      "outputPerMillion": 0.5,
+      "tiers": [
+        {
+          "aboveInputTokens": 100000,
+          "inputPerMillion": 0.5,
+          "cachedInputPerMillion": 0.05,
+          "cacheWritePerMillion": 0.625,
+          "outputPerMillion": 2.5
+        }
+      ],
+      "asOf": "2026-11-03",
+      "source": "Anthropic list price (OpenRouter passes provider prices through)"
+    },
     "anthropic/claude-fable-5.2": {
       "inputPerMillion": 8,
       "cachedInputPerMillion": 0.2,
       "outputPerMillion": 40,
       "asOf": "2026-11-10",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 10
     },
     "anthropic/claude-fable-5.1": {
       "inputPerMillion": 10,
       "cachedInputPerMillion": 0.25,
       "outputPerMillion": 50,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 12.5
     },
     "anthropic/claude-fable-5": {
       "inputPerMillion": 10,
       "cachedInputPerMillion": 1,
       "outputPerMillion": 50,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 12.5
     },
     "anthropic/claude-opus-5": {
       "inputPerMillion": 5,
       "cachedInputPerMillion": 0.5,
       "outputPerMillion": 25,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 6.25
     },
     "anthropic/claude-sonnet-5": {
       "inputPerMillion": 2,
       "cachedInputPerMillion": 0.2,
       "outputPerMillion": 10,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 2.5
     },
     "anthropic/claude-haiku-4.5": {
       "inputPerMillion": 1,
       "cachedInputPerMillion": 0.1,
       "outputPerMillion": 5,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "cacheWritePerMillion": 1.25
     },
     "x-ai/grok-4.7": {
       "inputPerMillion": 1.6,
@@ -423,7 +551,15 @@
       "cachedInputPerMillion": 0.125,
       "outputPerMillion": 10,
       "asOf": "2026-09-23",
-      "source": "https://openrouter.ai/api/v1/models"
+      "source": "https://openrouter.ai/api/v1/models",
+      "tiers": [
+        {
+          "aboveInputTokens": 200000,
+          "inputPerMillion": 2.5,
+          "cachedInputPerMillion": 0.25,
+          "outputPerMillion": 15
+        }
+      ]
     },
     "google/gemini-2.5-flash": {
       "inputPerMillion": 0.3,
