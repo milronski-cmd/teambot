@@ -375,7 +375,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
           actor.system("council"),
         ).id;
       } catch (err) {
-        warn(r.agentId, r.taskId, `lesson for change ${r.id} not stored: ${err instanceof Error ? err.message : String(err)}`);
+        warn(r.agentId, r.taskId, t(personLocale(), "change.lessonNotStored", { id: r.id, error: err instanceof Error ? err.message : String(err) }));
       }
     }
 
