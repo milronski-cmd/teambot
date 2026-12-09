@@ -76,7 +76,7 @@ export function GoalDialog({ goal, onClose }: { goal?: Goal; onClose: () => void
             </div>
           </div>
           <fieldset className="space-y-3">
-            <legend className="text-[13px] font-semibold text-ink-2">{t("goals.kpis")}</legend>
+            <legend className="text-sm font-semibold text-ink-2">{t("goals.kpis")}</legend>
             {draft.kpis.map((k, i) => (
               <div key={k.id} className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-6">
                 <Input aria-label={t("goals.kpiName")} placeholder={t("goals.kpiName")} value={k.name} onChange={(e) => setKpi(i, { name: e.target.value })} className="sm:col-span-2" />
@@ -111,7 +111,7 @@ export function GoalDialog({ goal, onClose }: { goal?: Goal; onClose: () => void
             </Button>
           </fieldset>
           <fieldset className="space-y-2">
-            <legend className="text-[13px] font-semibold text-ink-2">{t("goals.milestones")}</legend>
+            <legend className="text-sm font-semibold text-ink-2">{t("goals.milestones")}</legend>
             {draft.milestones.map((m, i) => (
               <div key={i} className="flex items-center gap-2">
                 <input type="checkbox" checked={m.done} onChange={(e) => setDraft({ ...draft, milestones: draft.milestones.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)) })} aria-label={t("goals.milestoneDone", { title: m.title })} />
@@ -156,12 +156,12 @@ function KpiTile({ kpi, readings }: { kpi: Kpi; readings: KpiReading[] }) {
   return (
     <div className="rounded-lg border border-line p-4">
       <div className="flex items-start justify-between gap-3">
-        <p className="text-[13px] text-ink-2">{kpi.name}</p>
+        <p className="text-sm text-ink-2">{kpi.name}</p>
         <Sparkline values={values} direction={kpi.direction} label={t("goals.trend", { name: kpi.name })} />
       </div>
       <p className="mt-1 flex items-baseline gap-1.5">
         <span className="tabular text-2xl font-semibold tracking-[-0.01em] text-ink">{kpi.current === undefined ? "—" : fmt.number(kpi.current, digits)}</span>
-        <span className="tabular text-[13px] text-ink-3">
+        <span className="tabular text-sm text-ink-3">
           / {fmt.number(kpi.target, digits)} {kpi.unit}
         </span>
       </p>
@@ -178,7 +178,7 @@ function KpiTile({ kpi, readings }: { kpi: Kpi; readings: KpiReading[] }) {
         {kpi.direction === "down" ? <span className="text-xs text-ink-3">{t("goals.lowerIsBetter")}</span> : null}
       </div>
       {kpi.source ? <SourceLine source={kpi.source} className="mt-2" /> : null}
-      <p className="mt-1 truncate font-mono text-[11px] text-ink-3" title={kpi.measure}>
+      <p className="mt-1 truncate font-mono text-2xs text-ink-3" title={kpi.measure}>
         {kpi.measure}
       </p>
     </div>
@@ -204,10 +204,10 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[15px] font-semibold text-ink">{goal.title}</h2>
+            <h2 className="text-md font-semibold text-ink">{goal.title}</h2>
             {goal.status !== "active" ? <Badge tone={goal.status === "achieved" ? "success" : "neutral"}>{t(`goalStatus.${goal.status}`)}</Badge> : null}
           </div>
-          {goal.description ? <p className="mt-0.5 text-[13px] text-ink-3">{goal.description}</p> : null}
+          {goal.description ? <p className="mt-0.5 text-sm text-ink-3">{goal.description}</p> : null}
           {owner ? (
             <p className="mt-2 flex items-center gap-2 text-xs text-ink-3">
               <AgentAvatar agent={owner} size="sm" />
@@ -256,7 +256,7 @@ function GoalCard({ goal, onEdit }: { goal: Goal; onEdit: () => void }) {
       {goal.milestones.length ? (
         <ul className="mt-5 space-y-1.5">
           {goal.milestones.map((m, i) => (
-            <li key={i} className="flex items-center gap-2 text-[13px]">
+            <li key={i} className="flex items-center gap-2 text-sm">
               <button
                 type="button"
                 onClick={() => save.mutate({ params: { id: goal.id }, body: { ...goal, milestones: goal.milestones.map((x, j) => (j === i ? { ...x, done: !x.done } : x)) } })}

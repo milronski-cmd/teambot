@@ -15,7 +15,7 @@ import { toast } from "../components/toaster.tsx";
 function UserBubble({ m }: { m: Message }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-ee-md bg-accent-soft px-4 py-2.5 text-sm text-ink">{m.text}</div>
+      <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-ee-md bg-accent-soft px-4 py-2.5 text-base text-ink">{m.text}</div>
     </div>
   );
 }
@@ -135,7 +135,7 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
         {!threadId && agents.data ? (
           <label className="mb-2 flex items-center gap-2 text-xs text-ink-3">
             {t("chat.to")}
-            <NativeSelect value={target ?? chiefId ?? ""} onChange={(e) => setTarget(e.target.value)} className="h-8 w-auto text-[13px]">
+            <NativeSelect value={target ?? chiefId ?? ""} onChange={(e) => setTarget(e.target.value)} className="h-8 w-auto text-sm">
               {agents.data.map(({ agent }) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name} · {agent.role}
@@ -156,7 +156,7 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKey}
             placeholder={streaming ? t("chat.steerPlaceholder") : t("chat.placeholder")}
-            className="max-h-48 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-ink placeholder:text-ink-3 focus:outline-none"
+            className="max-h-48 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-base text-ink placeholder:text-ink-3 focus:outline-none"
             style={{ fieldSizing: "content" } as React.CSSProperties}
           />
           {streaming ? (
@@ -176,7 +176,7 @@ function Composer({ threadId, agentId, chiefId }: { threadId?: string; agentId?:
             </Button>
           )}
         </div>
-        <p className="mt-1.5 px-1 text-[11px] text-ink-3">{t("chat.hint")}</p>
+        <p className="mt-1.5 px-1 text-2xs text-ink-3">{t("chat.hint")}</p>
       </div>
     </div>
   );
@@ -196,7 +196,7 @@ export function ChatScreen() {
     <div className="flex h-full min-h-0">
       <aside className="hidden w-64 shrink-0 flex-col border-e border-line lg:flex" aria-label={t("chat.threads")}>
         <div className="flex items-center justify-between px-4 pb-2 pt-5">
-          <h1 className="text-sm font-semibold text-ink">{t("nav.chat")}</h1>
+          <h1 className="text-base font-semibold text-ink">{t("nav.chat")}</h1>
           <Link to="/chat" search={{}} className="inline-flex size-8 items-center justify-center rounded-lg text-ink-2 hover:bg-hover" aria-label={t("chat.new")} title={t("chat.new")}>
             <Plus className="size-4" aria-hidden="true" />
           </Link>
@@ -214,8 +214,8 @@ export function ChatScreen() {
               >
                 {a ? <AgentAvatar agent={a} size="sm" /> : null}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] text-ink">{th.title}</span>
-                  <span className="block text-[11px] text-ink-3">{fmt.relative(th.updatedAt)}</span>
+                  <span className="block truncate text-sm text-ink">{th.title}</span>
+                  <span className="block text-2xs text-ink-3">{fmt.relative(th.updatedAt)}</span>
                 </span>
               </Link>
             );
@@ -226,7 +226,7 @@ export function ChatScreen() {
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
           {threadAgent ? <AgentAvatar agent={threadAgent} size="sm" /> : null}
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-ink">{thread?.title ?? t("chat.newWith", { name: threadAgent?.name ?? "" })}</p>
+            <p className="truncate text-base font-semibold text-ink">{thread?.title ?? t("chat.newWith", { name: threadAgent?.name ?? "" })}</p>
             {threadAgent ? <p className="truncate text-xs text-ink-3">{threadAgent.role}</p> : null}
           </div>
         </header>

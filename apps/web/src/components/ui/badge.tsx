@@ -11,7 +11,7 @@ export const badgeVariants = cva("inline-flex items-center gap-1 whitespace-nowr
       success: "bg-success-soft text-success-text",
       warning: "bg-warning-soft text-warning-text",
       danger: "bg-danger-soft text-danger-text",
-      outline: "border border-line text-ink-2",
+      outline: "border border-line-strong text-ink-2",
     },
   },
   defaultVariants: { tone: "neutral" },

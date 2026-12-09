@@ -61,7 +61,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 export function ReportBlock({ report }: { report: RunReport }) {
   const { t } = useI18n();
   return (
-    <div className="mt-1 space-y-2 text-[13px] text-ink-2">
+    <div className="mt-1 space-y-2 text-sm text-ink-2">
       <p>
         <Badge tone="outline" className="me-2">{t(`runOutcome.${report.outcome}`)}</Badge>
         {report.summary}
@@ -82,14 +82,14 @@ function StepBody({ step }: { step: RunStep }) {
   const { t, fmt } = useI18n();
   switch (step.kind) {
     case "started":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepStarted", { model: step.model })}</p>;
+      return <p className="text-sm text-ink-2">{t("runs.stepStarted", { model: step.model })}</p>;
     case "skill":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepSkill", { skill: step.skillId, version: step.version })}</p>;
+      return <p className="text-sm text-ink-2">{t("runs.stepSkill", { skill: step.skillId, version: step.version })}</p>;
     case "tool": {
       const r = step.result;
       return (
         <div className="space-y-2">
-          <p className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-ink">
             <span className="font-mono">{step.call.toolId}</span>
             {r ? (
               r.gate !== "allowed" ? (
@@ -106,7 +106,7 @@ function StepBody({ step }: { step: RunStep }) {
           </p>
           <details className="group">
             <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink-2">{t("runs.inputOutput")}</summary>
-            <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-[11px] text-ink-2">
+            <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-sunken px-3 py-2 font-mono text-2xs text-ink-2">
               {JSON.stringify({ input: step.call.input, output: r?.output, error: r?.error }, null, 2)}
             </pre>
           </details>
@@ -115,21 +115,21 @@ function StepBody({ step }: { step: RunStep }) {
     }
     case "text":
     case "message":
-      return <Markdown text={step.text} className="text-[13px]" />;
+      return <Markdown text={step.text} className="text-sm" />;
     case "reasoning":
-      return <p className="whitespace-pre-wrap text-[13px] italic text-ink-3">{step.text}</p>;
+      return <p className="whitespace-pre-wrap text-sm italic text-ink-3">{step.text}</p>;
     case "approval":
-      return <p className="text-[13px] text-ink-2">{t("runs.stepApproval", { title: step.title })}</p>;
+      return <p className="text-sm text-ink-2">{t("runs.stepApproval", { title: step.title })}</p>;
     case "decision":
-      return <p className="text-[13px] text-ink-2">{step.label}</p>;
+      return <p className="text-sm text-ink-2">{step.label}</p>;
     case "change":
-      return <p className="text-[13px] text-ink-2"><span className="font-mono text-xs">{step.resource}</span> · {t(`changeStatus.${step.status as "proposed"}`)}</p>;
+      return <p className="text-sm text-ink-2"><span className="font-mono text-xs">{step.resource}</span> · {t(`changeStatus.${step.status as "proposed"}`)}</p>;
     case "status":
-      return <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}</p>;
+      return <p className="text-sm text-ink-2">{t(`runStatus.${step.status}`)}</p>;
     case "finished":
       return (
         <div>
-          <p className="text-[13px] text-ink-2">{t(`runStatus.${step.status}`)}{step.error ? ` — ${step.error}` : ""}</p>
+          <p className="text-sm text-ink-2">{t(`runStatus.${step.status}`)}{step.error ? ` — ${step.error}` : ""}</p>
           {step.report ? <ReportBlock report={step.report} /> : null}
         </div>
       );
@@ -179,7 +179,7 @@ function AnswerBox({ task, report }: { task: Task; report: RunReport | undefined
   const send = (value: string) => answer.mutate({ params: { id: task.id }, body: { text: value } });
   return (
     <section className="rounded-xl border border-accent/40 bg-accent-soft/40 p-4" aria-label={t("runs.question")}>
-      <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
         <MessageCircleQuestion className="size-4 text-accent-text" aria-hidden="true" />
         {report?.question?.text ?? t("runs.waitingForYou")}
       </h3>
@@ -224,14 +224,14 @@ function StepLog({ steps }: { steps: TaskStepRecord[] }) {
   if (!steps.length) return null;
   return (
     <div>
-      <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.stepLog")}</h3>
+      <h3 className="mb-1.5 text-sm font-semibold text-ink-2">{t("runs.stepLog")}</h3>
       <ol className="space-y-2">
         {steps.map((s, i) => (
           <li key={i} className="rounded-lg border border-line px-3 py-2">
             <p className="text-xs text-ink-3">
               <span className="font-medium text-ink-2">{STEPS.includes(s.step as TaskStep) ? t(`taskStep.${s.step as TaskStep}`) : s.step}</span> · <time dateTime={s.at}>{fmt.time(s.at)}</time>
             </p>
-            <ul className="mt-1 space-y-0.5 text-[13px] text-ink-2">
+            <ul className="mt-1 space-y-0.5 text-sm text-ink-2">
               {stepOutput(s.output).map((line, j) => <li key={j} className="break-words">{line}</li>)}
             </ul>
           </li>
@@ -285,7 +285,7 @@ function Playback({ runId }: { runId: string }) {
         ) : (
           <span className="text-xs text-ink-3">{t("runs.noSkills")}</span>
         )}
-        <span className="text-[11px] text-ink-3">{t("runs.fromTrace")}</span>
+        <span className="text-2xs text-ink-3">{t("runs.fromTrace")}</span>
       </div>
 
       {steps.length ? (
@@ -336,7 +336,7 @@ function Playback({ runId }: { runId: string }) {
                   <span className="absolute -start-[29px] top-3 flex size-4 items-center justify-center rounded-full bg-bg">
                     {failed ? <CircleAlert className="size-4 text-warning-text" aria-hidden="true" /> : <Icon className="size-4 text-ink-3" aria-hidden="true" />}
                   </span>
-                  <p className="mb-0.5 text-[11px] text-ink-3">
+                  <p className="mb-0.5 text-2xs text-ink-3">
                     {t(`runStepKind.${s.kind}`)} · <time dateTime={s.at}>{fmt.time(s.at)}</time>
                   </p>
                   <StepBody step={s} />
@@ -386,7 +386,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           <Badge tone="outline">{task.type}</Badge>
         </div>
         <h2 className="mt-2 text-lg font-semibold text-ink">{task.title}</h2>
-        <p className="mt-1 text-[13px] text-ink-2">{task.goal}</p>
+        <p className="mt-1 text-sm text-ink-2">{task.goal}</p>
         <p className="mt-2 flex items-center gap-2 text-xs text-ink-3">
           {owner ? <AgentAvatar agent={owner} size="sm" /> : null}
           {owner?.name ?? task.ownerAgentId} · {task.createdBy === "user" ? t("runs.createdByYou") : t("runs.createdBy", { who: agentName(agents.data, task.createdBy) })} · {fmt.relative(task.createdAt)}
@@ -408,33 +408,33 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
         <div className="grid gap-4 sm:grid-cols-2">
           {task.doneWhen.length ? (
             <div>
-              <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.doneWhen")}</h3>
-              <ul className="list-disc space-y-0.5 ps-5 text-[13px] text-ink-2">{task.doneWhen.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              <h3 className="mb-1.5 text-sm font-semibold text-ink-2">{t("runs.doneWhen")}</h3>
+              <ul className="list-disc space-y-0.5 ps-5 text-sm text-ink-2">{task.doneWhen.map((d, i) => <li key={i}>{d}</li>)}</ul>
             </div>
           ) : null}
           {task.requiredEvidence.length ? (
             <div>
-              <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.requiredEvidence")}</h3>
-              <ul className="list-disc space-y-0.5 ps-5 text-[13px] text-ink-2">{task.requiredEvidence.map((d, i) => <li key={i}>{d}</li>)}</ul>
+              <h3 className="mb-1.5 text-sm font-semibold text-ink-2">{t("runs.requiredEvidence")}</h3>
+              <ul className="list-disc space-y-0.5 ps-5 text-sm text-ink-2">{task.requiredEvidence.map((d, i) => <li key={i}>{d}</li>)}</ul>
             </div>
           ) : null}
         </div>
       ) : null}
       {task.result ? (
         <div className="rounded-xl border border-line p-4">
-          <h3 className="text-[13px] font-semibold text-ink-2">{t("runs.result")}</h3>
-          <p className="mt-1 text-sm text-ink">{task.result.summary}</p>
+          <h3 className="text-sm font-semibold text-ink-2">{t("runs.result")}</h3>
+          <p className="mt-1 text-base text-ink">{task.result.summary}</p>
           <EvidenceList evidence={task.result.evidence} className="mt-3" />
         </div>
       ) : null}
       <StepLog steps={steps} />
       {subtasks.length ? (
         <div>
-          <h3 className="mb-1.5 text-[13px] font-semibold text-ink-2">{t("runs.subtasks")}</h3>
+          <h3 className="mb-1.5 text-sm font-semibold text-ink-2">{t("runs.subtasks")}</h3>
           <ul className="space-y-1">
             {subtasks.map((s) => (
               <li key={s.id}>
-                <button type="button" onClick={() => void navigate({ search: { task: s.id } })} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-[13px] hover:bg-hover">
+                <button type="button" onClick={() => void navigate({ search: { task: s.id } })} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-hover">
                   <span className="text-ink">{s.title}</span>
                   <TaskStatusBadge status={s.status} />
                 </button>
@@ -445,7 +445,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
       ) : null}
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h3 className="text-[13px] font-semibold text-ink-2">{t("runs.playback")}</h3>
+          <h3 className="text-sm font-semibold text-ink-2">{t("runs.playback")}</h3>
           {runs.length > 1
             ? runs.map((r) => (
                 <button
@@ -502,7 +502,7 @@ function RunsView({ runId }: { runId?: string }) {
                 className={cn("w-full rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-hover", r.id === selected && "bg-surface shadow-[0_0_0_1px_var(--line)]")}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[13px] font-medium text-ink">{agentName(agents.data, r.agentId)}</span>
+                  <span className="truncate text-sm font-medium text-ink">{agentName(agents.data, r.agentId)}</span>
                   <Badge tone={r.status === "failed" ? "danger" : r.status === "running" ? "accent" : "neutral"}>{t(`runStatus.${r.status}`)}</Badge>
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-ink-3">
@@ -540,7 +540,7 @@ export function RunsScreen() {
             role="tab"
             aria-selected={view === v}
             onClick={() => void navigate({ search: { view: v } })}
-            className={cn("rounded-lg px-3 py-1.5 text-[13px]", view === v ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]" : "text-ink-3 hover:text-ink")}
+            className={cn("rounded-lg px-3 py-1.5 text-sm", view === v ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]" : "text-ink-3 hover:text-ink")}
           >
             {t(`runs.view_${v}`)}
           </button>
@@ -558,7 +558,7 @@ export function RunsScreen() {
                 type="button"
                 aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
-                className={cn("rounded-full px-3 py-1 text-[13px]", filter === f ? "bg-ink text-bg" : "text-ink-3 hover:bg-hover hover:text-ink")}
+                className={cn("rounded-full px-3 py-1 text-sm", filter === f ? "bg-ink text-bg" : "text-ink-3 hover:bg-hover hover:text-ink")}
               >
                 {t(`runs.filter_${f}`)}
               </button>
@@ -576,7 +576,7 @@ export function RunsScreen() {
                   className={cn("w-full rounded-lg px-3 py-2.5 text-start transition-colors hover:bg-hover", task.id === selectedId && "bg-surface shadow-[0_0_0_1px_var(--line)]")}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13px] font-medium text-ink">{task.title}</span>
+                    <span className="truncate text-sm font-medium text-ink">{task.title}</span>
                     {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}
                   </span>
                   <span className="mt-0.5 block text-xs text-ink-3">

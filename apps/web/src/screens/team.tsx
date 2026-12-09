@@ -42,7 +42,7 @@ function AgentNodeView({ data }: NodeProps<AgentNode>) {
         <span className="flex items-center gap-2.5">
           <AgentAvatar agent={agent} />
           <span className="min-w-0">
-            <span className="block truncate text-sm font-semibold text-ink">{agent.name}</span>
+            <span className="block truncate text-base font-semibold text-ink">{agent.name}</span>
             <span className="block truncate text-xs text-ink-3">{agent.role}</span>
           </span>
         </span>
@@ -134,7 +134,7 @@ function AgentTable({ items, onOpen }: { items: { agent: AgentDefinition; status
   const { t, fmt } = useI18n();
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-      <table className="w-full text-[13px]">
+      <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-line text-start text-ink-3">
             <th scope="col" className="px-4 py-2.5 text-start font-medium">{t("team.colAgent")}</th>
@@ -173,7 +173,7 @@ function AgentTable({ items, onOpen }: { items: { agent: AgentDefinition; status
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[140px_1fr] gap-3 py-2 text-[13px]">
+    <div className="grid grid-cols-[140px_1fr] gap-3 py-2 text-sm">
       <dt className="text-ink-3">{label}</dt>
       <dd className="min-w-0 text-ink">{children}</dd>
     </div>
@@ -197,7 +197,7 @@ function ProfileTab({ agent, status, all }: { agent: AgentDefinition; status: Ag
   const dirty = autonomy !== String(agent.autonomy) || budget !== (agent.budget.usdPerDay?.toString() ?? "");
   return (
     <div className="space-y-6">
-      <p className="text-sm leading-relaxed text-ink-2">{agent.description || t("team.noDescription")}</p>
+      <p className="text-base leading-relaxed text-ink-2">{agent.description || t("team.noDescription")}</p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void navigate({ to: "/chat", search: { agent: agent.id } })}>
           <MessageSquare aria-hidden="true" />
@@ -302,7 +302,7 @@ function DeleteAgent({ agent }: { agent: AgentDefinition }) {
   });
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 p-4">
-      <p className="text-[13px] text-ink-2">{t("team.deleteHelp")}</p>
+      <p className="text-sm text-ink-2">{t("team.deleteHelp")}</p>
       <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>
         <Trash2 aria-hidden="true" />
         {t("team.delete")}
@@ -345,7 +345,7 @@ function SkillsTab({ agent }: { agent: AgentDefinition }) {
         return (
           <li key={id} className="flex items-center justify-between gap-3 py-2.5">
             <span className="min-w-0">
-              <span className="block text-sm text-ink">{s?.meta.name ?? id}</span>
+              <span className="block text-base text-ink">{s?.meta.name ?? id}</span>
               <span className="block text-xs text-ink-3">{s ? `v${s.meta.version}` : t("team.skillMissing")}</span>
             </span>
             <span className="flex items-center gap-2">
@@ -371,9 +371,9 @@ function MemoryTab({ agent }: { agent: AgentDefinition }) {
         <li key={item.id} className="rounded-lg border border-line p-3">
           <div className="flex items-center gap-2">
             <Badge tone="outline">{t(`memoryKind.${item.kind}`)}</Badge>
-            {item.title ? <span className="text-[13px] font-medium text-ink">{item.title}</span> : null}
+            {item.title ? <span className="text-sm font-medium text-ink">{item.title}</span> : null}
           </div>
-          <p className="mt-1 text-[13px] text-ink-2">{item.content}</p>
+          <p className="mt-1 text-sm text-ink-2">{item.content}</p>
           <SourceLine source={item.source} className="mt-1" />
         </li>
       ))}
@@ -392,7 +392,7 @@ function RoutinesTab({ agent }: { agent: AgentDefinition }) {
     <ul className="divide-y divide-line">
       {mine.map((r) => (
         <li key={r.id} className="py-2.5">
-          <p className="text-sm text-ink">{r.name}</p>
+          <p className="text-base text-ink">{r.name}</p>
           <p className="text-xs text-ink-3">{describeTrigger(r.trigger, t, locale)}</p>
         </li>
       ))}
@@ -413,7 +413,7 @@ function ResultsTab({ agent }: { agent: AgentDefinition }) {
         <li key={task.id}>
           <button type="button" onClick={() => void navigate({ to: "/runs", search: { task: task.id } })} className="w-full py-2.5 text-start hover:bg-hover">
             <span className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-ink">{task.title}</span>
+              <span className="text-base text-ink">{task.title}</span>
               {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : <TaskStatusBadge status={task.status} />}
             </span>
             {task.result ? <span className="mt-0.5 block text-xs text-ink-2">{task.result.summary}</span> : null}
@@ -459,7 +459,7 @@ function AgentSheet({ agentId, items, onClose }: { agentId: string; items: { age
             </Tabs>
           </div>
         ) : (
-          <p className="p-5 text-sm text-ink-3">{t("team.unknownAgent")}</p>
+          <p className="p-5 text-base text-ink-3">{t("team.unknownAgent")}</p>
         )}
       </DialogContent>
     </Dialog>
@@ -514,7 +514,7 @@ function CreateAgentDialog({ onClose, onCreated }: { onClose: () => void; onCrea
                     <li key={tpl.slug} className="flex items-start gap-2 rounded-lg border border-line p-3">
                       <Package className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden="true" />
                       <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-medium text-ink">{tpl.name}</p>
+                        <p className="text-sm font-medium text-ink">{tpl.name}</p>
                         <p className="line-clamp-2 text-xs text-ink-3">{tpl.description}</p>
                       </div>
                       <Button type="button" size="sm" onClick={() => install.mutate({ params: { slug: tpl.slug }, body: {} })} disabled={install.isPending} aria-label={t("team.installTemplate", { name: tpl.name })}>
@@ -672,7 +672,7 @@ function TeamsView({ items, onOpen }: { items: { agent: AgentDefinition; status:
             <section key={id || "none"} className="rounded-xl border border-line bg-surface p-4" aria-label={team?.name ?? t("team.noTeam")}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
                     <Users className="size-4 text-ink-3" aria-hidden="true" />
                     {team?.name ?? t("team.noTeam")}
                   </h2>
@@ -690,7 +690,7 @@ function TeamsView({ items, onOpen }: { items: { agent: AgentDefinition; status:
                   <li key={a.id} className="flex items-center gap-2">
                     <button type="button" onClick={() => onOpen(a.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-start hover:bg-hover">
                       <AgentAvatar agent={a} size="sm" />
-                      <span className="truncate text-[13px] text-ink">{a.name}</span>
+                      <span className="truncate text-sm text-ink">{a.name}</span>
                       {team?.leadAgentId === a.id ? <Badge tone="accent">{t("team.lead")}</Badge> : null}
                     </button>
                     <NativeSelect
@@ -736,7 +736,7 @@ export function TeamScreen() {
                 type="button"
                 aria-pressed={view === "chart"}
                 onClick={() => void navigate({ search: (s) => ({ ...s, view: "chart" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-ink-3", view === "chart" && "bg-hover text-ink")}
+                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "chart" && "bg-hover text-ink")}
               >
                 <Network className="size-4" aria-hidden="true" />
                 {t("team.viewChart")}
@@ -745,7 +745,7 @@ export function TeamScreen() {
                 type="button"
                 aria-pressed={view === "list"}
                 onClick={() => void navigate({ search: (s) => ({ ...s, view: "list" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-ink-3", view === "list" && "bg-hover text-ink")}
+                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "list" && "bg-hover text-ink")}
               >
                 <LayoutList className="size-4" aria-hidden="true" />
                 {t("team.viewList")}
@@ -754,7 +754,7 @@ export function TeamScreen() {
                 type="button"
                 aria-pressed={view === "teams"}
                 onClick={() => void navigate({ search: (s) => ({ ...s, view: "teams" }) })}
-                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-ink-3", view === "teams" && "bg-hover text-ink")}
+                className={cn("flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm text-ink-3", view === "teams" && "bg-hover text-ink")}
               >
                 <Users className="size-4" aria-hidden="true" />
                 {t("team.viewTeams")}

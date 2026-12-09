@@ -35,7 +35,7 @@ function PairForm({ baseUrl, onPaired, fetch }: { baseUrl: string; onPaired: () 
             <Link2 className="size-5 text-accent-text" aria-hidden="true" />
             {t("pair.title")}
           </h1>
-          <p className="mt-1 text-[13px] text-ink-3">{t("pair.body")}</p>
+          <p className="mt-1 text-sm text-ink-3">{t("pair.body")}</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pair-code">{t("pair.code")}</Label>
@@ -46,7 +46,7 @@ function PairForm({ baseUrl, onPaired, fetch }: { baseUrl: string; onPaired: () 
           <Input id="pair-name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         {error ? (
-          <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
+          <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-text">
             {t("pair.failed", { error })}
           </p>
         ) : null}

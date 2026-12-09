@@ -95,7 +95,7 @@ function AddFactDialog({ onClose }: { onClose: () => void }) {
             <Label htmlFor="m-content">{t("memory.content")}</Label>
             <Textarea id="m-content" value={content} onChange={(e) => setContent(e.target.value)} rows={3} required />
           </div>
-          <label className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+          <label className="flex items-center justify-between gap-2 text-sm text-ink-2">
             {t("memory.pinField")}
             <Switch checked={pinned} onCheckedChange={setPinned} aria-label={t("memory.pinField")} />
           </label>
@@ -121,7 +121,7 @@ function HistoryDialog({ item, onClose }: { item: MemoryItem; onClose: () => voi
           <SourceLine source={item.source} />
           {history.isLoading ? <LoadingRows rows={3} /> : null}
           {history.isError ? <ErrorState error={history.error} onRetry={() => void history.refetch()} /> : null}
-          {history.data && !history.data.length ? <p className="text-[13px] text-ink-3">{t("memory.historyEmpty")}</p> : null}
+          {history.data && !history.data.length ? <p className="text-sm text-ink-3">{t("memory.historyEmpty")}</p> : null}
           <ol className="space-y-2">
             {history.data?.map((e) => (
               <li key={e.id} className="rounded-lg border border-line px-3 py-2">
@@ -129,7 +129,7 @@ function HistoryDialog({ item, onClose }: { item: MemoryItem; onClose: () => voi
                   <span className="font-medium text-ink-2">{actorName(e.actor, agents.data, t("common.you"), t("memory.system"))}</span> · {t(`journalOp.${e.op}`)} · {fmt.dateTime(e.at)}
                   {e.undone ? ` · ${t("memory.undoneBadge")}` : ""}
                 </p>
-                <p className="mt-1 text-[13px] text-ink-2">{(e.after ?? e.before)?.content}</p>
+                <p className="mt-1 text-sm text-ink-2">{(e.after ?? e.before)?.content}</p>
               </li>
             ))}
           </ol>
@@ -189,7 +189,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
           {t("memory.confidenceValue", { value: fmt.percent(item.confidence) })}
         </span>
       </div>
-      {item.title ? <p className="mt-2 text-sm font-medium text-ink">{item.title}</p> : null}
+      {item.title ? <p className="mt-2 text-base font-medium text-ink">{item.title}</p> : null}
       {editing ? (
         <form
           className="mt-2 space-y-2"
@@ -210,7 +210,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
           </div>
         </form>
       ) : (
-        <p className="mt-1 text-sm leading-relaxed text-ink">{item.content}</p>
+        <p className="mt-1 text-base leading-relaxed text-ink">{item.content}</p>
       )}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
@@ -247,7 +247,7 @@ function MemoryCard({ item }: { item: MemoryItem }) {
         <Dialog open onOpenChange={setConfirm}>
           <DialogContent title={t("memory.forgetTitle")} description={t("memory.forgetBody")} closeLabel={t("common.close")}>
             <div className="space-y-4 p-5">
-              <p className="rounded-lg bg-sunken px-3 py-2 text-sm text-ink">{item.content}</p>
+              <p className="rounded-lg bg-sunken px-3 py-2 text-base text-ink">{item.content}</p>
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setConfirm(false)}>{t("common.cancel")}</Button>
                 <Button
@@ -334,19 +334,19 @@ function JournalRow({ entry }: { entry: MemoryJournalEntry }) {
   return (
     <li className="flex flex-wrap items-start gap-3 px-4 py-3">
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] text-ink">
+        <p className="text-sm text-ink">
           <span className="font-medium">{actor}</span> · {t(`journalOp.${entry.op}`)} · <span className="text-ink-3">{fmt.relative(entry.at)}</span>
         </p>
         {entry.before && entry.after && entry.before.content !== entry.after.content ? (
-          <p className="mt-1 text-[13px]">
+          <p className="mt-1 text-sm">
             <del className="text-ink-3">{entry.before.content}</del>
             <br />
             <ins className="text-ink no-underline">{entry.after.content}</ins>
           </p>
         ) : entry.op === "forget" ? (
-          <p className="mt-1 text-[13px] text-ink-3">{t("memory.forgottenEntry")}</p>
+          <p className="mt-1 text-sm text-ink-3">{t("memory.forgottenEntry")}</p>
         ) : (
-          <p className="mt-1 text-[13px] text-ink-2">{(entry.after ?? entry.before)?.content}</p>
+          <p className="mt-1 text-sm text-ink-2">{(entry.after ?? entry.before)?.content}</p>
         )}
       </div>
       {entry.undone ? (
@@ -398,7 +398,7 @@ function BatchGroup({ batchId, entries }: { batchId: string; entries: MemoryJour
     <li className="bg-sunken/50">
       <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
         <Layers className="size-4 text-ink-3" aria-hidden="true" />
-        <p className="flex-1 text-[13px] text-ink-2">
+        <p className="flex-1 text-sm text-ink-2">
           {t("memory.batch", { count: entries.length })} · <span className="text-ink-3">{fmt.relative(entries[0]!.at)}</span>
         </p>
         {open ? (

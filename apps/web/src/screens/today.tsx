@@ -39,7 +39,7 @@ export function TodayScreen() {
         title={t(greetingKey(now))}
         description={fmt.date(now.toISOString(), "long")}
         actions={
-          <Link to="/chat" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-ink hover:bg-hover">
+          <Link to="/chat" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3.5 text-base font-medium text-ink hover:bg-hover">
             <MessageSquare className="size-4 text-ink-3" aria-hidden="true" />
             {t("today.askChief")}
             <KeyHint>Ctrl K</KeyHint>
@@ -78,16 +78,16 @@ export function TodayScreen() {
                           <span className="block text-xs text-ink-3">
                             {t("today.questionFrom", { name: agentName(d.agents, q.agentId) })} · {fmt.relative(q.at)}
                           </span>
-                          <span className="mt-0.5 block text-sm text-ink">{q.text}</span>
+                          <span className="mt-0.5 block text-base text-ink">{q.text}</span>
                         </span>
-                        <span className="self-center text-[13px] text-accent-text">{t("today.answer")}</span>
+                        <span className="self-center text-sm text-accent-text">{t("today.answer")}</span>
                       </Link>
                     ))}
                   </div>
                 )}
               </Section>
 
-              <Section title={t("today.results")} id="today-results" action={<Link to="/runs" className="text-[13px] text-accent-text hover:underline">{t("common.all")}</Link>}>
+              <Section title={t("today.results")} id="today-results" action={<Link to="/runs" className="text-sm text-accent-text hover:underline">{t("common.all")}</Link>}>
                 {d.recentResults.length === 0 ? (
                   <EmptyState title={t("today.noResults")} />
                 ) : (
@@ -97,10 +97,10 @@ export function TodayScreen() {
                         <Link to="/runs" search={{ task: task.id }} className="flex items-start gap-4 px-4 py-3.5 transition-colors hover:bg-hover">
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium text-ink">{task.title}</span>
+                              <span className="text-base font-medium text-ink">{task.title}</span>
                               {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : null}
                             </span>
-                            {task.result ? <span className="mt-0.5 block text-[13px] text-ink-2">{task.result.summary}</span> : null}
+                            {task.result ? <span className="mt-0.5 block text-sm text-ink-2">{task.result.summary}</span> : null}
                           </span>
                           <span className="shrink-0 text-end text-xs text-ink-3">
                             <span className="block">{agentName(d.agents, task.ownerAgentId)}</span>
@@ -115,7 +115,7 @@ export function TodayScreen() {
             </div>
 
             <div className="min-w-0 space-y-10">
-              <Section title={t("today.now")} id="today-now" action={<Link to="/team" className="text-[13px] text-accent-text hover:underline">{t("nav.team")}</Link>}>
+              <Section title={t("today.now")} id="today-now" action={<Link to="/team" className="text-sm text-accent-text hover:underline">{t("nav.team")}</Link>}>
                 <ul className="space-y-1">
                   {d.agents.map(({ agent, status }) => (
                     <li key={agent.id}>
@@ -123,7 +123,7 @@ export function TodayScreen() {
                         <AgentAvatar agent={agent} />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-medium text-ink">{agent.name}</span>
+                            <span className="text-base font-medium text-ink">{agent.name}</span>
                             <AgentStateLabel state={status.state} className="text-xs" />
                           </span>
                           <span className="block truncate text-xs text-ink-3">{status.detail ?? agent.role}</span>
@@ -134,7 +134,7 @@ export function TodayScreen() {
                 </ul>
               </Section>
 
-              <Section title={t("today.goals")} id="today-goals" action={<Link to="/goals" className="text-[13px] text-accent-text hover:underline">{t("common.all")}</Link>}>
+              <Section title={t("today.goals")} id="today-goals" action={<Link to="/goals" className="text-sm text-accent-text hover:underline">{t("common.all")}</Link>}>
                 {d.goals.length === 0 ? (
                   <EmptyState icon={CircleDot} title={t("goals.empty")} />
                 ) : (
@@ -142,7 +142,7 @@ export function TodayScreen() {
                     {d.goals.map(({ goal, progress }) => (
                       <li key={goal.id}>
                         <div className="flex items-baseline justify-between gap-3">
-                          <span className="min-w-0 truncate text-[13px] text-ink">{goal.title}</span>
+                          <span className="min-w-0 truncate text-sm text-ink">{goal.title}</span>
                           <span className="tabular text-xs font-medium text-ink-2">{progress === undefined ? "—" : fmt.percent(progress)}</span>
                         </div>
                         {progress !== undefined ? <Progress value={progress} label={goal.title} className="mt-2" /> : null}
@@ -156,7 +156,7 @@ export function TodayScreen() {
                 <Section title={t("today.quiet")} id="today-quiet">
                   <ul className="space-y-2">
                     {d.quietLines.map((line, i) => (
-                      <li key={i} className="flex items-start gap-2 text-[13px] text-ink-3">
+                      <li key={i} className="flex items-start gap-2 text-sm text-ink-3">
                         <Moon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                         {line}
                       </li>

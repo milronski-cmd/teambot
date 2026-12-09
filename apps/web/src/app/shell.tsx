@@ -46,7 +46,7 @@ function Logo() {
         <circle cx="21" cy="13" r="3" className="fill-accent-ink" />
         <path d="M9 21c2 2.5 12 2.5 14 0" strokeWidth="2.2" fill="none" strokeLinecap="round" className="stroke-accent-ink" />
       </svg>
-      <span className="text-[15px] font-semibold tracking-[-0.01em] text-ink">TeamBot</span>
+      <span className="text-md font-semibold tracking-[-0.01em] text-ink">TeamBot</span>
     </span>
   );
 }
@@ -59,12 +59,12 @@ function NavLink({ item, badge, onNavigate }: { item: NavItem; badge?: number; o
       to={item.to}
       onClick={onNavigate}
       activeOptions={{ exact: item.to === "/" }}
-      className="group flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[status=active]:bg-surface data-[status=active]:font-medium data-[status=active]:text-ink data-[status=active]:shadow-[0_0_0_1px_var(--line)]"
+      className="group flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[status=active]:bg-surface data-[status=active]:font-medium data-[status=active]:text-ink data-[status=active]:shadow-[0_0_0_1px_var(--line)]"
     >
       <Icon className="size-4 shrink-0 text-ink-3 group-data-[status=active]:text-accent-text" aria-hidden="true" />
       <span className="flex-1 truncate">{t(item.label)}</span>
       {badge ? (
-        <span className="tabular rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold text-accent-text" aria-label={t("nav.waitingCount", { count: badge })}>
+        <span className="tabular rounded-full bg-accent-soft px-1.5 text-2xs font-semibold text-accent-text" aria-label={t("nav.waitingCount", { count: badge })}>
           {badge}
         </span>
       ) : null}
@@ -83,7 +83,7 @@ function ConnectionIndicator() {
         className={cn("size-1.5 rounded-full", state === "live" ? "bg-success" : state === "stopped" ? "bg-line-strong" : "bg-warning animate-breathe")}
       />
       <span>{t(`connection.${state}`)}</span>
-      {demo ? <span className="ms-auto rounded-full border border-line px-1.5 text-[11px]">{t("connection.demo")}</span> : null}
+      {demo ? <span className="ms-auto rounded-full border border-line px-1.5 text-2xs">{t("connection.demo")}</span> : null}
     </div>
   );
 }
@@ -102,7 +102,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: 
       <button
         type="button"
         onClick={onSearch}
-        className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-[13px] text-ink-3 transition-colors hover:border-line-strong hover:text-ink-2"
+        className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink-3 transition-colors hover:border-line-strong hover:text-ink-2"
       >
         <Search className="size-4" aria-hidden="true" />
         <span className="flex-1 text-start">{t("command.open")}</span>

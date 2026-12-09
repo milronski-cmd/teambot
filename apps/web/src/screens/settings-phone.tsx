@@ -40,8 +40,8 @@ function AddressRow({ a }: { a: NetworkAddress }) {
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-2.5">
       <Icon className="size-4 text-ink-3" aria-hidden="true" />
-      <span className="text-sm text-ink">{t(`network.kind.${a.kind}`)}</span>
-      <code className="font-mono text-[13px] text-ink-2">{displayHost(a.url)}</code>
+      <span className="text-base text-ink">{t(`network.kind.${a.kind}`)}</span>
+      <code className="font-mono text-sm text-ink-2">{displayHost(a.url)}</code>
       <span className="flex-1" />
       {a.listening ? <Badge tone="success">{t("network.listening")}</Badge> : <Badge tone="danger">{t("network.notListening", { error: a.error ?? "?" })}</Badge>}
     </li>
@@ -60,7 +60,7 @@ export function NetworkAccessSection({ settings }: { settings: Settings }) {
       <Row label={t("network.toggle")} hint={t("network.toggleHint")} htmlFor="set-network">
         <Switch id="set-network" checked={enabled} disabled={toggle.pending || !toggle.ready} onCheckedChange={(v) => toggle.set(v)} />
       </Row>
-      <div className="flex gap-3 rounded-lg bg-warning-soft px-4 py-3 text-[13px] text-warning-text" role="note">
+      <div className="flex gap-3 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning-text" role="note">
         <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div className="space-y-1">
           <p className="font-medium">{t("network.firewallTitle")}</p>
@@ -75,7 +75,7 @@ export function NetworkAccessSection({ settings }: { settings: Settings }) {
             ))}
           </ul>
         ) : network.data ? (
-          <p className="text-[13px] text-ink-3">{t("network.noAddresses")}</p>
+          <p className="text-sm text-ink-3">{t("network.noAddresses")}</p>
         ) : null
       ) : null}
     </div>
@@ -88,7 +88,7 @@ export function NetworkOffNote() {
   const toggle = useNetworkToggle();
   if (!toggle.ready || toggle.enabled) return null;
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-soft px-4 py-3 text-[13px] text-warning-text" role="status">
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning-text" role="status">
       <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
       <p className="min-w-0 flex-1">{t("network.offForPairing")}</p>
       <Button size="sm" variant="primary" onClick={() => toggle.set(true)} disabled={toggle.pending}>
@@ -122,7 +122,7 @@ export function PushSection({ settings }: { settings: Settings }) {
   const ready = !!(apns.keyId && apns.teamId && apns.bundleId && apns.hasKey);
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-[13px] text-ink-2">{t("push.intro")}</p>
+      <p className="text-sm text-ink-2">{t("push.intro")}</p>
       <form
         className="grid gap-3 sm:grid-cols-3"
         onSubmit={(e) => {
@@ -150,11 +150,11 @@ export function PushSection({ settings }: { settings: Settings }) {
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
         <KeyRound className="size-4 text-ink-3" aria-hidden="true" />
         <div className="min-w-0 flex-1">
-          <p className="text-sm text-ink">{t("push.key")}</p>
+          <p className="text-base text-ink">{t("push.key")}</p>
           <p className="text-xs text-ink-3">{t("push.keyHint")}</p>
         </div>
         {apns.hasKey ? <Badge tone="success">{t("push.keyStored")}</Badge> : <Badge tone="warning">{t("push.noKey")}</Badge>}
-        <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line px-3 text-[13px] font-medium text-ink hover:border-line-strong focus-within:ring-2 focus-within:ring-accent/25">
+        <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-line px-3 text-sm font-medium text-ink hover:border-line-strong focus-within:ring-2 focus-within:ring-accent/25">
           {apns.hasKey ? t("push.replaceKey") : t("push.chooseKey")}
           <input
             type="file"
@@ -180,7 +180,7 @@ export function PushSection({ settings }: { settings: Settings }) {
         results.length ? (
           <ul className="divide-y divide-line rounded-xl border border-line bg-surface" aria-label={t("push.results")}>
             {results.map((r) => (
-              <li key={r.deviceId} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
+              <li key={r.deviceId} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-base">
                 {r.ok ? <CheckCircle2 className="size-4 text-success" aria-hidden="true" /> : <XCircle className="size-4 text-danger" aria-hidden="true" />}
                 <span className="text-ink">{r.name}</span>
                 <span className="text-xs text-ink-3">{r.ok ? t("push.sent") : t("push.notSent", { error: r.error ?? "?" })}</span>
@@ -188,7 +188,7 @@ export function PushSection({ settings }: { settings: Settings }) {
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-ink-3">{t("push.noDevices")}</p>
+          <p className="text-sm text-ink-3">{t("push.noDevices")}</p>
         )
       ) : null}
     </div>

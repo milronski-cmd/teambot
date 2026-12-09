@@ -40,14 +40,14 @@ export function ApprovalItem({ approval, compact = false, className }: { approva
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="text-sm font-semibold text-ink">{approval.title}</h3>
+            <h3 className="text-base font-semibold text-ink">{approval.title}</h3>
             <Badge tone="outline">{t(`approvalKind.${approval.kind}`)}</Badge>
             {!pending ? <Badge tone={approval.status === "approved" ? "success" : "neutral"}>{t(`approvalStatus.${approval.status}`)}</Badge> : null}
           </div>
           <p className="mt-0.5 text-xs text-ink-3">
             {agent?.name ?? approval.agentId} · <time dateTime={approval.createdAt}>{fmt.relative(approval.createdAt)}</time>
           </p>
-          <p className={cn("mt-2 text-[13px] leading-relaxed text-ink-2", compact && "line-clamp-2")}>{approval.explanation}</p>
+          <p className={cn("mt-2 text-sm leading-relaxed text-ink-2", compact && "line-clamp-2")}>{approval.explanation}</p>
           {input.length ? (
             <dl aria-label={t("approval.input")} className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-lg bg-sunken px-3 py-2 text-xs">
               {(compact ? input.slice(0, 3) : input).map(([k, v]) => (
@@ -71,7 +71,7 @@ export function ApprovalItem({ approval, compact = false, className }: { approva
               {!compact ? (
                 <label className="ms-auto flex items-center gap-2 text-xs text-ink-3">
                   {t("approval.scope")}
-                  <NativeSelect value={scope} onChange={(e) => setScope(e.target.value as Scope)} className="h-8 w-auto text-[13px]">
+                  <NativeSelect value={scope} onChange={(e) => setScope(e.target.value as Scope)} className="h-8 w-auto text-sm">
                     <option value="once">{t("approvalScope.once")}</option>
                     {approval.taskId ? <option value="task">{t("approvalScope.task")}</option> : null}
                     <option value="always-for-agent">{t("approvalScope.always-for-agent", { name: agent?.name ?? "" })}</option>

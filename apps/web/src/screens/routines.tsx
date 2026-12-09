@@ -86,7 +86,7 @@ function WeekCalendar({ routines }: { routines: Routine[] }) {
   return (
     <div className="rounded-xl border border-line bg-surface">
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-        <p className="text-sm font-medium text-ink">
+        <p className="text-base font-medium text-ink">
           {fmt.date(from.toISOString())} – {fmt.date(new Date(to.getTime() - 1).toISOString())}
         </p>
         <div className="flex items-center gap-1">
@@ -118,12 +118,12 @@ function WeekCalendar({ routines }: { routines: Routine[] }) {
                   return (
                     <li key={i} className="flex items-center gap-1.5 rounded-md bg-sunken px-1.5 py-1" title={r?.name}>
                       {a ? <AgentAvatar agent={a} size="sm" className="size-4 text-[8px]" /> : null}
-                      <span className="tabular text-[11px] text-ink-3">{fmt.time(e.at)}</span>
-                      <span className="min-w-0 truncate text-[11px] text-ink-2">{r?.name ?? e.routineId}</span>
+                      <span className="tabular text-2xs text-ink-3">{fmt.time(e.at)}</span>
+                      <span className="min-w-0 truncate text-2xs text-ink-2">{r?.name ?? e.routineId}</span>
                     </li>
                   );
                 })}
-                {list.length > 8 ? <li className="px-1.5 text-[11px] text-ink-3">{t("routines.more", { count: list.length - 8 })}</li> : null}
+                {list.length > 8 ? <li className="px-1.5 text-2xs text-ink-3">{t("routines.more", { count: list.length - 8 })}</li> : null}
               </ul>
             </div>
           );
@@ -271,7 +271,7 @@ function RoutineDialog({ routine, onClose }: { routine?: Routine; onClose: () =>
               <Label htmlFor="r-path">{t("routines.hookPath")}</Label>
               <Input id="r-path" value={tr.path} onChange={(e) => setTrigger({ ...tr, path: e.target.value.trim() })} className="font-mono" placeholder="nieuwe-lead" />
               <p className="text-xs text-ink-3">{t("routines.hookHelp", { path: tr.path || "…" })}</p>
-              <label className="flex items-center gap-2 pt-1 text-sm text-ink-2">
+              <label className="flex items-center gap-2 pt-1 text-base text-ink-2">
                 <Switch
                   checked={!!tr.token}
                   onCheckedChange={(on) => {
@@ -330,7 +330,7 @@ function JobTimeline({ routines }: { routines: Routine[] }) {
     <Section title={t("routines.jobs")} id="routines-jobs">
       {jobs.isLoading ? <LoadingRows rows={3} /> : null}
       {jobs.isError ? <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} /> : null}
-      {jobs.data && !jobs.data.length ? <p className="text-[13px] text-ink-3">{t("routines.noJobs")}</p> : null}
+      {jobs.data && !jobs.data.length ? <p className="text-sm text-ink-3">{t("routines.noJobs")}</p> : null}
       <ol className="divide-y divide-line rounded-xl border border-line bg-surface empty:hidden">
         {jobs.data?.map((j) => {
           const r = routines.find((x) => x.id === j.routineId);
@@ -340,7 +340,7 @@ function JobTimeline({ routines }: { routines: Routine[] }) {
             <li key={j.id} className="flex flex-wrap items-start gap-3 px-4 py-2.5">
               <Icon className={cn("mt-0.5 size-4 shrink-0", j.status === "failed" ? "text-danger-text" : "text-ink-3")} aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="text-[13px] text-ink">
+                <p className="text-sm text-ink">
                   {r?.name ?? j.kind} <span className="text-xs text-ink-3">· {fmt.dateTime(j.finishedAt ?? j.runAt)}</span>
                 </p>
                 {result?.success ? (
@@ -379,7 +379,7 @@ function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
         {agent ? <AgentAvatar agent={agent} /> : null}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-ink">{r.name}</h3>
+            <h3 className="text-base font-semibold text-ink">{r.name}</h3>
             {r.quietWhenNothing ? (
               <span className="inline-flex items-center gap-1 text-xs text-ink-3">
                 <Moon className="size-3" aria-hidden="true" />
@@ -387,8 +387,8 @@ function RoutineRow({ r, onEdit }: { r: Routine; onEdit: () => void }) {
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-[13px] text-ink-2">{describeTrigger(r.trigger, t, locale)} · {agent?.name ?? r.agentId ?? t("routines.system")}</p>
-          <p className="mt-1.5 text-[13px] text-ink-3">{r.instruction}</p>
+          <p className="mt-0.5 text-sm text-ink-2">{describeTrigger(r.trigger, t, locale)} · {agent?.name ?? r.agentId ?? t("routines.system")}</p>
+          <p className="mt-1.5 text-sm text-ink-3">{r.instruction}</p>
           <p className="mt-1.5 text-xs text-ink-3">
             {r.lastRunAt ? t("routines.lastRun", { when: fmt.relative(r.lastRunAt) }) : t("routines.neverRan")}
             {r.nextRunAt ? ` · ${t("routines.nextRun", { when: fmt.dateTime(r.nextRunAt) })}` : ""}
