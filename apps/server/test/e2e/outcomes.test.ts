@@ -57,8 +57,8 @@ const brain: Brain = (req) => {
   if (req.schema) {
     const keys = schemaKeys(req);
     if (keys.includes("workAlone")) {
-      // Like a real classifier: it picks a listed type when the schema offers one, else it names its own.
-      const offered = (req.schema.properties as Record<string, { enum?: string[] }>).type?.enum ?? [];
+      // Like a real classifier: it picks a type the prompt lists (the schema has no enum), else it names its own.
+      const offered = [...req.system.matchAll(/^- `([^`]+)`:/gm)].map((m) => m[1]);
       const type = req.userText !== CHECK_SITE_TEXT ? "general" : offered.includes("seo-audit") ? "seo-audit" : "seo-check";
       return { json: { title: req.userText.slice(0, 60), type, doneWhen: [], requiredEvidence: [], workAlone: false, resources: [] } };
     }
