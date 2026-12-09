@@ -109,9 +109,10 @@ Vanuit de root van de repo:
 Vercel bouwt vanuit de root van de repo: bouwcommando `node website/build.mjs`, uitvoermap `website/dist`. De build
 heeft geen pakketten nodig.
 
-Het Vercel-project slaat een push over ("Canceled by Ignored Build Step") als die niets in `website/` verandert,
-en bouwt alleen vanaf `main`. Een commit die alleen code raakt, of een merge die de boom niet verandert, zet de site
-dus niet opnieuw live; daarvoor is een wijziging in `website/` op `main` nodig.
+Sinds 20 november 2026 slaat het Vercel-project elke push over ("Canceled by Ignored Build Step"), ook een push
+naar `main` die `website/` verandert. Opnieuw automatisch publiceren: in Vercel bij het project › Settings › Git ›
+Ignored Build Step de instelling op *Automatic* zetten. Eenmalig met de hand: Deployments › de laatste deployment van
+`main` › Redeploy.
 
 - **Headers:** `dist/_headers` (strikte Content-Security-Policy, cachetijden voor `/assets/*` en `/img/*`) werkt op
   Cloudflare Pages en Netlify. **Vercel leest `_headers` niet.** Wil je die headers op Vercel, zet ze dan in een
