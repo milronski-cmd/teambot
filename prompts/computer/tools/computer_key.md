@@ -1,2 +1,2 @@
-Press a key or a key combination on the user's own screen, for example "enter" or ["ctrl", "s"].
-You take the keyboard only when the user is away or has allowed it; this call waits until then.
+Press keys on the user's own screen: either key (one key such as "enter", "tab" or "f5", optionally with modifiers such as ["ctrl"] and an element_token to send it to), or keys (a combination pressed together, such as ["ctrl", "s"]), not both.
+Needs the TeamBot desktop app running and the PC unlocked; you take the keyboard only when the user is away or has allowed it, and this call waits until then.
