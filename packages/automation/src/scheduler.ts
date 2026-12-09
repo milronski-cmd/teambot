@@ -68,6 +68,17 @@ const settleWithin = (promises: Promise<unknown>[], ms: number): Promise<unknown
     ? Promise.resolve()
     : Promise.race([Promise.allSettled(promises), new Promise((res) => setTimeout(res, ms).unref?.())]);
 
+/** Formats an instant as the local date in `tz`; an unknown zone falls back to UTC instead of failing the engine. */
+function localDayFormat(tz: string, log: { warn(msg: string, data?: Record<string, unknown>): void }): Intl.DateTimeFormat {
+  const opts = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: tz });
+  } catch {
+    log.warn("unknown timezone, using UTC for the daily summary", { timezone: tz });
+    return new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: "UTC" });
+  }
+}
+
 const defaultBackoff = (attempt: number) => Math.min(30_000 * 2 ** Math.max(0, attempt - 1), HOUR);
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
@@ -110,7 +121,7 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   const t = translator(deps.locale ?? "nl");
   const fetchFn: FetchLike = deps.fetch ?? createSafeFetch();
   const log = deps.logger ?? { info: () => {}, warn: (m: string, d?: object) => console.warn(`[automation] ${m}`, d ?? ""), error: (m: string, d?: object) => console.error(`[automation] ${m}`, d ?? "") };
-  const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+  const dayOf = localDayFormat(tz, log);
 
   /** job.updated carries the job without its bulky, untrusted event data and signal data (GET /jobs has them). */
   const publishJob = (job: Job) => {

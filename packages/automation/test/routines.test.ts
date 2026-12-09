@@ -358,6 +358,15 @@ describe("routines: a broken routine is isolated", () => {
     expect(scheduler.calendar("2026-12-08T00:00:00.000Z", "2026-12-10T00:00:00.000Z").map((c) => c.routineId)).toEqual(["rtn_daily"]);
   });
 
+  it("an unknown scheduler timezone does not stop the engine from starting", async () => {
+    const { scheduler } = makeEnv({ deps: { timezone: "Mars/Olympus" } });
+    scheduler.upsertRoutine(routine({ quietWhenNothing: true }));
+    scheduler.registerHandler(ROUTINE_JOB_KIND, async () => ({ nothing: true }));
+    scheduler.runRoutineNow("rtn_daily");
+    await scheduler.tick();
+    expect(scheduler.summary("2026-12-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z").map((l) => l.kind)).toEqual(["nothing"]);
+  });
+
   it("rejects a cron routine with an unknown timezone", () => {
     const { scheduler } = makeEnv();
     expect(() => scheduler.upsertRoutine(routine({ trigger: { kind: "cron", expr: "0 8 * * *", tz: "Mars/Olympus" } }))).toThrow();
