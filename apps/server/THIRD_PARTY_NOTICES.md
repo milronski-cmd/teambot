@@ -5,7 +5,9 @@
 `src/service-windows.ts` ports the design of the Windows gateway service from Hermes Agent
 (`hermes_cli/gateway_windows.py`): a per-user logon Scheduled Task registered from XML with an InteractiveToken +
 LeastPrivilege principal, a `wscript.exe` `.vbs` launcher that runs the process with a hidden window and waits for
-it, always delete-then-create instead of `/Change`, and a "fatal configuration" exit code that is not restarted.
+it, always delete-then-create instead of `/Change`, a "fatal configuration" exit code that is not restarted, and
+the fallback to a per-user Startup-folder entry when Task Scheduler refuses (access denied in any language, a
+timeout, or a failure without output), with only one autostart mechanism active at a time.
 The code is a new TypeScript implementation; no Python source was copied verbatim.
 
 ```

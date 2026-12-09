@@ -4,30 +4,45 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { API_PREFIX, Api, type ApiRoutes } from "@teambot/contracts";
-import { allLoopback, authenticate, createRateLimiter, defaultRemoteAddress, isLoopbackAddress, isLoopbackOrigin, requestHosts, SESSION_COOKIE } from "./auth.ts";
-import { HttpError, Router, errorResponse, type AppEnv, type ResponseValidation } from "./http.ts";
-import { actorOf, registerRoutes } from "./routes.ts";
+import { API_PREFIX, Api, LiveRoutes, systemClock, type ApiRoutes, type Clock } from "@teambot/contracts";
+import {
+  allLoopback,
+  authenticate,
+  createRateLimiter,
+  createStreamLimiter,
+  defaultRemoteAddress,
+  isAllowedOrigin,
+  principalKey,
+  requestHosts,
+} from "./auth.ts";
+import { ApiError, Router, actorOf, errorResponse, need, parseWith, type AppEnv, type Authenticate, type Principal, type ResponseValidation } from "./http.ts";
+import { mjpegResponse } from "./mjpeg.ts";
+import { registerRoutes } from "./routes.ts";
 import type { AvailableServices } from "./services.ts";
 import { DEFAULT_STREAM_OPTIONS, eventStream, type EventStreamOptions } from "./sse.ts";
-import { stopAll } from "./stop-all.ts";
 
 export interface AppDeps {
   services: AvailableServices;
   /** Local session token (see createSessionToken). */
   sessionToken: string;
   version?: string;
+  now?: Clock;
+  /** Epoch ms; default now(). */
   startedAt?: number;
+  /** TEAMBOT_HOME (GET /evals/latest reads its reports). */
+  home?: string;
   /** Built dashboard (apps/web/dist); served at / when the folder exists. */
   webDistDir?: string;
-  /** Extra origins allowed for CORS and cookie auth besides http(s)://localhost|127.x|[::1]. */
+  /** Origins allowed for CORS and cookie auth besides the engine's own (the Vite dev server). */
   extraOrigins?: string[];
   /** GET /api/v1/session hands the session token to loopback callers. Default true. */
   allowLoopbackBootstrap?: boolean;
   /** "strict" turns contract drift into a 500 (tests); "warn" logs it; default "off". */
   responseValidation?: ResponseValidation;
   stream?: Partial<EventStreamOptions>;
-  /** Ends open SSE streams on shutdown. */
+  /** Open SSE + live-view streams per principal (local session or one device). Default 16. */
+  maxStreamsPerPrincipal?: number;
+  /** Ends open SSE and live-view streams on shutdown. */
   shutdownSignal?: AbortSignal;
   /** Called by POST /api/v1/system/shutdown (local session only). */
   onShutdownRequest?: () => void;
@@ -35,83 +50,83 @@ export interface AppDeps {
   maxBodyBytes?: number;
 }
 
-/** Non-contract routes. CONTRACT-PROPOSAL: add session, stopAll and shutdown to Api in api.ts. */
-export const EXTRA_ROUTES = {
-  session: { method: "GET", path: "/session" },
-  events: { method: "GET", path: "/events" },
-  stopAll: { method: "POST", path: "/stop-all" },
-  shutdown: { method: "POST", path: "/system/shutdown" },
-} as const;
-
-const PUBLIC = new Set([`GET ${API_PREFIX}/health`, `POST ${API_PREFIX}/devices/pair`, `GET ${API_PREFIX}${EXTRA_ROUTES.session.path}`]);
-
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const s = deps.services;
   const app = new Hono<AppEnv>();
+  const now = deps.now ?? systemClock;
   const remote = deps.remoteAddress ?? defaultRemoteAddress;
   const extraOrigins = deps.extraOrigins ?? [];
   const streamOpts: EventStreamOptions = { ...DEFAULT_STREAM_OPTIONS, ...deps.stream };
   if (deps.shutdownSignal) streamOpts.shutdownSignal = deps.shutdownSignal;
+  const streams = createStreamLimiter(deps.maxStreamsPerPrincipal ?? 16);
 
   app.onError((err, c) => errorResponse(c, err));
-  app.notFound((c) => c.json({ error: "not-found" }, 404));
+  app.notFound((c) => c.json({ error: "not-found", message: "no such route" }, 404));
 
   app.use(`${API_PREFIX}/*`, cors({
-    origin: (origin) => (isLoopbackOrigin(origin, extraOrigins) ? origin : null),
+    origin: (origin, c) => (isAllowedOrigin(origin, requestHosts(c)[0], extraOrigins) ? origin : null),
     credentials: true,
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
     maxAge: 600,
   }));
-  app.use(`${API_PREFIX}/*`, bodyLimit({ maxSize: deps.maxBodyBytes ?? 1024 * 1024, onError: (c) => c.json({ error: "body-too-large" }, 413) }));
-
+  app.use(`${API_PREFIX}/*`, bodyLimit({ maxSize: deps.maxBodyBytes ?? 1024 * 1024, onError: (c) => c.json({ error: "body-too-large", message: "the request body is too large" }, 413) }));
   app.use(`${API_PREFIX}/*`, async (c, next) => {
     c.set("remoteAddress", remote(c));
-    if (c.req.method === "OPTIONS" || PUBLIC.has(`${c.req.method} ${c.req.path}`)) return next();
-    const isEvents = c.req.method === "GET" && c.req.path === API_PREFIX + EXTRA_ROUTES.events.path;
+    return next();
+  });
+
+  const authn: Authenticate = (c, opts) => {
     const res = authenticate(
-      { sessionToken: deps.sessionToken, verifyDeviceToken: s.gateway ? (t) => s.gateway!.verifyDeviceToken(t) : undefined, extraOrigins },
+      { sessionToken: deps.sessionToken, extraOrigins, ...(s.gateway ? { verifyDeviceToken: (t: string) => s.gateway!.verifyDeviceToken(t) } : {}) },
       {
         authorization: c.req.header("authorization"),
         cookie: c.req.header("cookie"),
-        queryToken: isEvents ? c.req.query("access_token") : undefined,
+        queryToken: opts.allowQueryToken ? c.req.query("access_token") : undefined,
         remoteAddress: c.get("remoteAddress"),
         hosts: requestHosts(c),
         origin: c.req.header("origin"),
       },
     );
-    if (!res.ok) return c.json({ error: res.code }, res.status);
-    c.set("principal", res.principal);
-    return next();
+    if (res.ok) return res.principal;
+    if (opts.required) throw new ApiError(res.code, res.status, res.status === 401 ? "sign in first" : "not allowed from here");
+    return undefined;
+  };
+
+  /** Streams are long-lived: cap them per principal and release the slot when the stream ends. */
+  const openStream = (principal: Principal): (() => void) => {
+    const release = streams.acquire(principalKey(principal));
+    if (!release) throw new ApiError("too-many-streams", 429, "too many open live streams");
+    return release;
+  };
+
+  app.get(API_PREFIX + LiveRoutes.events.path, (c) => {
+    const principal = authn(c, { required: true, allowQueryToken: true })!;
+    const q = parseWith(LiveRoutes.events.query, c.req.query(), "invalid-query");
+    const release = openStream(principal);
+    return eventStream(c, s.bus, { ...streamOpts, ...(q.types ? { types: q.types } : {}), onClose: release });
   });
-
-  // Bootstrap for the dashboard in a plain browser: loopback connection, loopback Host (DNS rebinding)
-  // and no foreign Origin. The token is the same one any process of this user can read from disk.
-  app.get(API_PREFIX + EXTRA_ROUTES.session.path, (c) => {
-    if (deps.allowLoopbackBootstrap === false) throw new HttpError(403, "bootstrap-disabled");
-    const origin = c.req.header("origin");
-    if (!isLoopbackAddress(c.get("remoteAddress")) || !allLoopback(requestHosts(c)) || (origin && !isLoopbackOrigin(origin, extraOrigins))) {
-      throw new HttpError(403, "loopback-only");
-    }
-    c.header("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(deps.sessionToken)}; Path=/; HttpOnly; SameSite=Strict`);
-    c.header("Cache-Control", "no-store");
-    return c.json({ token: deps.sessionToken });
+  app.get(API_PREFIX + LiveRoutes.computerLive.path, (c) => {
+    const principal = authn(c, { required: true, allowQueryToken: true })!;
+    parseWith(LiveRoutes.computerLive.query, c.req.query(), "invalid-query");
+    const computer = need(s, "computer");
+    const agentId = c.req.param("agentId") ?? "";
+    const release = openStream(principal);
+    return mjpegResponse((signal) => computer.screencast(agentId, signal), { signals: [c.req.raw.signal, deps.shutdownSignal], onClose: release });
   });
-
-  app.get(API_PREFIX + EXTRA_ROUTES.events.path, (c) => eventStream(c, s.bus, streamOpts));
-
-  app.post(API_PREFIX + EXTRA_ROUTES.stopAll.path, async (c) => c.json(await stopAll(s, actorOf(c.get("principal")))));
-
-  app.post(API_PREFIX + EXTRA_ROUTES.shutdown.path, (c) => {
-    if (c.get("principal")?.kind !== "local") throw new HttpError(403, "local-only");
-    if (!deps.onShutdownRequest) throw new HttpError(501, "not-implemented");
-    s.audit?.append(actorOf(c.get("principal")), "engine.shutdown");
-    setTimeout(deps.onShutdownRequest, 50).unref?.();
-    return c.json({ ok: true });
+  app.get(API_PREFIX + LiveRoutes.stationLive.path, (c) => {
+    const principal = authn(c, { required: true, allowQueryToken: true })!;
+    if (LiveRoutes.stationLive.auth === "local" && principal.kind !== "local") throw new ApiError("local-only", 403, "only the local session may do this");
+    parseWith(LiveRoutes.stationLive.query, c.req.query(), "invalid-query");
+    const computer = need(s, "computer");
+    const loginId = c.req.param("id") ?? "";
+    const release = openStream(principal);
+    return mjpegResponse((signal) => computer.stationScreencast(loginId, signal), { signals: [c.req.raw.signal, deps.shutdownSignal], onClose: release });
   });
 
   const router = new Router(app, {
     validation: deps.responseValidation ?? "off",
+    authenticate: authn,
     onMutation: (key, principal, params) => {
       try {
         s.audit?.append(actorOf(principal), `api.${key}`, params.id, params.action ? { action: params.action } : {});
@@ -123,8 +138,15 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   registerRoutes(router, {
     services: s,
     version: deps.version ?? "0.0.0",
-    startedAt: deps.startedAt ?? Date.now(),
-    pairLimiter: createRateLimiter({ max: 10, windowMs: 10 * 60_000 }),
+    now,
+    startedAt: deps.startedAt ?? now().getTime(),
+    sessionToken: deps.sessionToken,
+    extraOrigins,
+    pairLimiter: createRateLimiter({ max: 10, windowMs: 10 * 60_000, now: () => now().getTime() }),
+    hookLimiter: createRateLimiter({ max: 120, windowMs: 60_000, now: () => now().getTime() }),
+    ...(deps.allowLoopbackBootstrap !== undefined ? { allowLoopbackBootstrap: deps.allowLoopbackBootstrap } : {}),
+    ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
   });
   const missing = (Object.keys(Api) as (keyof ApiRoutes)[]).filter((k) => !router.registered.has(k));
   if (missing.length > 0) throw new Error(`contract routes without handler: ${missing.join(", ")}`);
@@ -140,7 +162,7 @@ function mountWeb(app: Hono<AppEnv>, root: string): void {
   app.use("*", async (c, next) => (allLoopback(requestHosts(c)) ? next() : c.text("forbidden", 403)));
   app.use("*", serveStatic({ root }));
   app.get("*", (c) => {
-    if (c.req.path.startsWith("/api/")) return c.json({ error: "not-found" }, 404);
+    if (c.req.path.startsWith("/api/")) return c.json({ error: "not-found", message: "no such route" }, 404);
     c.header("Cache-Control", "no-cache");
     return c.html(index());
   });

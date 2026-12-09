@@ -3,10 +3,12 @@ import {
   Approval,
   AuditEntry,
   ChangeRecord,
+  ChannelSender,
   Critique,
   Decision,
   Device,
   Goal,
+  JOB_KIND,
   KnowledgeItem,
   KpiReading,
   LearningProposal,
@@ -23,6 +25,7 @@ import {
   Team,
   Thread,
   Watcher,
+  systemRoutineId,
   type AgentStatus,
   type ComputerSession,
 } from "@teambot/contracts";
@@ -40,6 +43,9 @@ export const DEMO = {
   goalSolar: "gol_demo_zonnepanelen",
   goalLeads: "gol_demo_leads",
 } as const;
+
+/** Token of the demo webhook routine (POST /api/v1/hooks/forms/contact). */
+export const DEMO_HOOK_TOKEN = "demo-hook-token-0123456789";
 
 const SITE_A = "warmtepompgids.example";
 const SITE_B = "zonnepanelen-advies.example";
@@ -67,6 +73,7 @@ export interface DemoData {
   threads: Thread[];
   messages: Message[];
   devices: Device[];
+  senders: ChannelSender[];
   spentToday: Record<string, number>;
   templates: { slug: string; name: string; description: string }[];
   audit: Omit<AuditEntry, "seq" | "prevHash" | "hash">[];
@@ -404,7 +411,8 @@ export function buildDemoData(now: Date): DemoData {
     Routine.parse({ id: "rtn_demo_weekly_seo", name: "Wekelijkse SEO-check", agentId: DEMO.seo, trigger: { kind: "cron", expr: "0 8 * * 1" }, instruction: `Controleer posities, klikken en CTR van ${SITE_A} en ${SITE_B}. Alleen melden als er een kans met data is.`, taskType: "seo-audit", budget: { usdPerTask: 0.5 }, lastRunAt: at(27), createdAt: daysAgo(28) }),
     Routine.parse({ id: "rtn_demo_daily_404", name: "Dagelijkse 404-controle", agentId: DEMO.seo, trigger: { kind: "cron", expr: "30 7 * * *" }, instruction: "Zoek nieuwe 404-fouten en kapotte interne links. Niets gevonden = niets melden.", taskType: "site-health", lastRunAt: at(5), createdAt: daysAgo(28) }),
     Routine.parse({ id: "rtn_demo_leads", name: "Nieuwe leads kwalificeren", agentId: DEMO.leads, trigger: { kind: "cron", expr: "0 9,13,17 * * 1-5" }, instruction: "Beoordeel nieuwe aanvragen en zet opvolging klaar ter goedkeuring.", taskType: "lead-qualification", lastRunAt: at(4), createdAt: daysAgo(21) }),
-    Routine.parse({ id: "rtn_demo_dream", name: "Nachtelijk geheugenonderhoud", agentId: DEMO.chief, trigger: { kind: "cron", expr: "0 3 * * *" }, instruction: "Dubbele feiten samenvoegen, verlopen feiten controleren, lessen uit episodes halen.", wakePc: true, createdAt: daysAgo(30) }),
+    Routine.parse({ id: systemRoutineId(JOB_KIND.memoryDream), name: "Geheugenonderhoud", trigger: { kind: "cron", expr: "30 3 * * *" }, instruction: "", job: { kind: JOB_KIND.memoryDream }, wakePc: true, createdAt: daysAgo(30) }),
+    Routine.parse({ id: "rtn_demo_contact_form", name: "Contactformulier opvolgen", agentId: DEMO.leads, trigger: { kind: "webhook", path: "forms/contact", token: DEMO_HOOK_TOKEN }, instruction: "Beoordeel de nieuwe aanvraag uit het contactformulier.", taskType: "lead-qualification", createdAt: daysAgo(14) }),
     Routine.parse({ id: "rtn_demo_goal_leads", name: "Voortgang leads-doel", agentId: DEMO.leads, trigger: { kind: "goal-check", goalId: DEMO.goalLeads }, instruction: "Vergelijk de KPI's met vorige week en meld alleen een duidelijke afwijking.", createdAt: daysAgo(21) }),
   ];
 
@@ -461,6 +469,7 @@ export function buildDemoData(now: Date): DemoData {
     threads,
     messages,
     devices: [Device.parse({ id: "dev_demo_iphone", name: "iPhone", platform: "ios", pairedAt: daysAgo(14), lastSeenAt: at(0.3) })],
+    senders: [ChannelSender.parse({ channel: "telegram", senderId: "100200300", displayName: "Eigenaar (demo)", role: "owner", pairedAt: daysAgo(10) })],
     spentToday: Object.fromEntries(statuses.map((s) => [s.agentId, s.spentTodayUsd])),
     templates: [
       { slug: "seo-specialist", name: "SEO-specialist", description: "Bewaakt posities en CTR en stelt alleen wijzigingen met data voor." },

@@ -3,15 +3,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
-import type { Device } from "@teambot/contracts";
+import { SESSION_COOKIE, SESSION_TOKEN_FILE, type Device } from "@teambot/contracts";
 import type { Principal } from "./http.ts";
 
-export const SESSION_COOKIE = "tb_session";
+export { SESSION_COOKIE };
 
 /** A fresh local session token per engine start, readable by the user's own processes (desktop shell, CLI). */
 export function createSessionToken(deps: { home: string; fileName?: string }): { token: string; path: string } {
   const token = randomBytes(32).toString("base64url");
-  const path = join(deps.home, deps.fileName ?? "session-token");
+  const path = join(deps.home, deps.fileName ?? SESSION_TOKEN_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, token, { encoding: "utf8", mode: 0o600 });
   return { token, path };
@@ -64,12 +64,18 @@ export function requestHosts(c: Context): string[] {
   return out;
 }
 
-export function isLoopbackOrigin(origin: string | undefined, extra: readonly string[] = []): boolean {
+/**
+ * Browsers treat every localhost port as the same site, so SameSite cookies do not keep another local app out.
+ * Allowed: the engine's own origin (the Origin's host is the loopback Host this request was sent to) and the
+ * configured extra origins (the Vite dev server).
+ */
+export function isAllowedOrigin(origin: string | undefined, host: string | undefined, extra: readonly string[] = []): boolean {
   if (!origin) return false;
   if (extra.includes(origin)) return true;
+  if (!host || !isLoopbackHost(host)) return false;
   try {
     const u = new URL(origin);
-    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHostname(u.hostname);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.host === host.toLowerCase();
   } catch {
     return false;
   }
@@ -117,9 +123,9 @@ export interface Authenticator {
 export type AuthResult = { ok: true; principal: Principal } | { ok: false; status: 401 | 403; code: string };
 
 /**
- * Session token: only from loopback connections with a loopback Host. Cookie auth additionally needs a
- * loopback (or absent) Origin, because browsers attach cookies automatically (CSRF). Device tokens are
- * bearer tokens that browsers never attach on their own, so they work from any network.
+ * Session token: only from loopback connections with a loopback Host. Cookie auth additionally needs the engine's
+ * own (or an absent) Origin, because browsers attach cookies automatically (CSRF). Device tokens are bearer tokens
+ * that browsers never attach on their own, so they work from any network.
  */
 export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
   const bearer = req.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
@@ -130,7 +136,7 @@ export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
 
   if (sameToken(token, a.sessionToken)) {
     if (!isLoopbackAddress(req.remoteAddress) || !allLoopback(req.hosts)) return { ok: false, status: 403, code: "session-token-loopback-only" };
-    if (via === "cookie" && req.origin && !isLoopbackOrigin(req.origin, a.extraOrigins) && !isSameOrigin(req.origin, req.hosts[0])) {
+    if (via === "cookie" && req.origin && !isAllowedOrigin(req.origin, req.hosts[0], a.extraOrigins)) {
       return { ok: false, status: 403, code: "origin-not-allowed" };
     }
     return { ok: true, principal: { kind: "local", via } };
@@ -141,30 +147,55 @@ export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
   return { ok: false, status: 401, code: "unauthenticated" };
 }
 
-function isSameOrigin(origin: string, host: string | undefined): boolean {
-  if (!host) return false;
-  try {
-    return new URL(origin).host === host.toLowerCase();
-  } catch {
-    return false;
-  }
-}
-
-/** Fixed-window limiter for unauthenticated endpoints (pairing-code guessing). */
-export function createRateLimiter(opts: { max: number; windowMs: number; now?: () => number }) {
+/** Fixed-window limiter for unauthenticated endpoints (pairing-code guessing). Expired windows are evicted. */
+export function createRateLimiter(opts: { max: number; windowMs: number; now?: () => number; maxKeys?: number }) {
   const hits = new Map<string, { count: number; resetAt: number }>();
   const now = opts.now ?? Date.now;
+  const maxKeys = opts.maxKeys ?? 10_000;
+  const evict = (t: number) => {
+    for (const [k, h] of hits) if (h.resetAt <= t) hits.delete(k);
+    // Still full of live windows: drop the oldest (Map keeps insertion order) rather than everyone's history.
+    for (const k of hits.keys()) {
+      if (hits.size < maxKeys) break;
+      hits.delete(k);
+    }
+  };
   return {
     allow(key: string): boolean {
       const t = now();
       const h = hits.get(key);
       if (!h || h.resetAt <= t) {
-        if (hits.size > 10_000) hits.clear();
+        if (h) hits.delete(key);
+        if (hits.size >= maxKeys) evict(t);
         hits.set(key, { count: 1, resetAt: t + opts.windowMs });
         return true;
       }
       h.count++;
       return h.count <= opts.max;
     },
+    size: () => hits.size,
   };
 }
+
+/** Caps concurrent streams per principal so one client cannot pin the engine with open SSE/MJPEG connections. */
+export function createStreamLimiter(max: number) {
+  const open = new Map<string, number>();
+  return {
+    acquire(key: string): (() => void) | undefined {
+      const n = open.get(key) ?? 0;
+      if (n >= max) return undefined;
+      open.set(key, n + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (open.get(key) ?? 1) - 1;
+        if (left <= 0) open.delete(key);
+        else open.set(key, left);
+      };
+    },
+    count: (key: string) => open.get(key) ?? 0,
+  };
+}
+
+export const principalKey = (p: Principal): string => (p.kind === "local" ? "local" : `device:${p.device.id}`);

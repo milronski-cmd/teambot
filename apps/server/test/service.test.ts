@@ -1,14 +1,34 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_ENGINE_PORT, ENGINE_TASK_NAME, SESSION_TOKEN_FILE, type EngineStartOptions, type EngineStartResult } from "@teambot/contracts";
+import { Db } from "@teambot/store";
 import { runCli } from "../src/cli.ts";
-import { attachFileLog, startEngine, type EngineDeps, type StartResult } from "../src/engine.ts";
+import { attachFileLog, resolveEngineOptions, startEngineWith, type EngineExtras } from "../src/engine.ts";
 import { createTranslator } from "../src/i18n.ts";
 import { acquireLock, readLock } from "../src/lock.ts";
-import { buildLauncherVbs, buildTaskXml, commandLine, currentUser, installService, launcherPath, quoteArg, quoteVbs, uninstallService, type ExecFn } from "../src/service-windows.ts";
+import {
+  buildLauncherVbs,
+  buildStartupLauncher,
+  buildTaskXml,
+  commandLine,
+  currentUser,
+  installService,
+  isRegistered,
+  launcherPath,
+  quoteArg,
+  quoteVbs,
+  shouldFallBack,
+  startupEntryPath,
+  startupFolder,
+  TASK_NAME,
+  uninstallService,
+  type ExecFn,
+} from "../src/service-windows.ts";
 import { wireServices } from "../src/wire.ts";
-import { Db } from "@teambot/store";
+import { fakeFactories, type FakeWiring } from "./fake-factories.ts";
 
 let home: string;
 beforeEach(() => {
@@ -133,6 +153,58 @@ describe("Windows Scheduled Task", () => {
     expect(existsSync(launcherPath(home))).toBe(false);
   });
 
+  it("uses the contract's task name", () => {
+    expect(TASK_NAME).toBe(ENGINE_TASK_NAME);
+  });
+
+  it("falls back on access denied (any language), timeouts and silent failures, not on other errors", () => {
+    expect(shouldFallBack({ code: 1, stdout: "", stderr: "ERROR: Access is denied." })).toBe(true);
+    expect(shouldFallBack({ code: 1, stdout: "", stderr: "FOUT: Toegang geweigerd." })).toBe(true);
+    expect(shouldFallBack({ code: 124, stdout: "", stderr: "schtasks timed out" })).toBe(true);
+    expect(shouldFallBack({ code: 1, stdout: "", stderr: "" })).toBe(true);
+    expect(shouldFallBack({ code: 1, stdout: "", stderr: "ERROR: The task XML is malformed." })).toBe(false);
+  });
+
+  it("the Startup folder comes from the given environment only", () => {
+    expect(startupFolder({ APPDATA: "A" })).toBe(join("A", "Microsoft", "Windows", "Start Menu", "Programs", "Startup"));
+    expect(startupFolder({ USERPROFILE: "U" })).toBe(join("U", "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup"));
+    expect(startupFolder({})).toBeUndefined();
+  });
+
+  it("when schtasks is denied, installs a Startup-folder entry instead; a later task install removes it", async () => {
+    const startupDir = join(home, "Startup");
+    const denied: ExecFn = async (_c, args) => (args[0] === "/Create" ? { code: 1, stdout: "", stderr: "ERROR: Access is denied." } : { code: args[0] === "/Query" ? 1 : 0, stdout: "", stderr: "" });
+    const launch = { nodePath: "node.exe", entry: "main.ts", args: ["serve"], workingDir: home, env: {} };
+    const res = await installService({ home, exec: denied, startupDir, launch });
+    expect(res).toMatchObject({ ok: true, mode: "startup-folder", detail: startupEntryPath(startupDir) });
+    expect(readdirSync(startupDir)).toEqual(["TeamBot Engine.vbs"]);
+    const entry = fromUtf16(readFileSync(startupEntryPath(startupDir)));
+    expect(entry).toContain(launcherPath(home));
+    expect(entry).toContain("If Not fso.FileExists(target) Then WScript.Quit 0");
+    expect(await isRegistered({ exec: denied, startupDir })).toBe(true);
+
+    const ok: ExecFn = async () => ({ code: 0, stdout: "", stderr: "" });
+    expect(await installService({ home, exec: ok, startupDir, launch })).toMatchObject({ ok: true, mode: "task" });
+    expect(existsSync(startupEntryPath(startupDir))).toBe(false);
+
+    await installService({ home, exec: denied, startupDir, launch });
+    expect((await uninstallService({ home, exec: denied, startupDir })).ok).toBe(true);
+    expect(existsSync(startupEntryPath(startupDir))).toBe(false);
+  });
+
+  it("does not fall back without a Startup folder or for other schtasks errors", async () => {
+    const launch = { nodePath: "n", entry: "e", args: [], workingDir: home, env: {} };
+    const malformed: ExecFn = async (_c, args) => (args[0] === "/Create" ? { code: 1, stdout: "", stderr: "ERROR: The task XML is malformed." } : { code: 0, stdout: "", stderr: "" });
+    const startupDir = join(home, "Startup");
+    expect(await installService({ home, exec: malformed, startupDir, launch })).toMatchObject({ ok: false });
+    expect(existsSync(startupDir)).toBe(false);
+  });
+
+  it("the Startup chainer starts the hidden launcher without waiting", () => {
+    const vbs = buildStartupLauncher("C:\\Users\\Jan\\.teambot\\service\\teambot-engine.vbs");
+    expect(vbs).toContain('sh.Run "wscript.exe //B //Nologo C:\\Users\\Jan\\.teambot\\service\\teambot-engine.vbs", 0, False');
+  });
+
   it("resolves DOMAIN\\user for the principal", () => {
     expect(currentUser({ USERNAME: "jan", USERDOMAIN: "PC" })).toBe("PC\\jan");
     expect(currentUser({ USERNAME: "jan" })).toBe("jan");
@@ -165,6 +237,22 @@ describe("cli", () => {
     expect(c.lines.join("\n")).toContain("TeamBot now starts when you log in");
   });
 
+  it("service install falls back to the Startup folder of the given environment when schtasks is denied", async () => {
+    const c = capture();
+    const appData = join(home, "AppData");
+    const env = { TEAMBOT_HOME: home, APPDATA: appData };
+    const denied: ExecFn = async (_c, args) => ({ code: args[0] === "/Delete" ? 0 : 1, stdout: "", stderr: args[0] === "/Create" ? "ERROR: Access is denied." : "" });
+    expect(await runCli({ argv: ["service", "install"], env, platform: "win32", exec: denied, t, ...c })).toBe(0);
+    const entry = startupEntryPath(startupFolder(env)!);
+    expect(existsSync(entry)).toBe(true);
+    expect(c.lines.join("\n")).toContain(entry);
+    c.lines.length = 0;
+    expect(await runCli({ argv: ["service", "status"], env, platform: "win32", exec: denied, t, ...c, fetch: (async () => { throw new Error("offline"); }) as typeof fetch })).toBe(0);
+    expect(c.lines[0]).toBe("Start at logon: yes");
+    expect(await runCli({ argv: ["service", "uninstall"], env, platform: "win32", exec: denied, t, ...c, fetch: (async () => { throw new Error("offline"); }) as typeof fetch })).toBe(0);
+    expect(existsSync(entry)).toBe(false);
+  });
+
   it("service start refuses when the service was never installed", async () => {
     const c = capture();
     const spawned: string[][] = [];
@@ -179,30 +267,44 @@ describe("cli", () => {
     const exec: ExecFn = async () => ({ code: 1, stdout: "", stderr: "not found" });
     expect(await runCli({ argv: ["service", "status"], env: { TEAMBOT_HOME: home }, platform: "win32", exec, t, ...c })).toBe(0);
     expect(c.lines).toEqual(["Start at logon: no", "Running now: no"]);
+    expect(existsSync(join(home, "AppData"))).toBe(false);
   });
 
   it("serve: exits 0 when another instance runs, 78 when the port is taken", async () => {
     const c = capture();
-    const already = async (): Promise<StartResult> => ({ ok: false, reason: "already-running", holder: { pid: 7, port: 18420, startedAt: "" } });
+    const already = async (): Promise<EngineStartResult> => ({ ok: false, reason: "already-running", port: 8790 });
     expect(await runCli({ argv: ["serve"], env: { TEAMBOT_HOME: home }, t, ...c, start: already })).toBe(0);
-    const taken = async (): Promise<StartResult> => ({ ok: false, reason: "port-in-use", port: 18420 });
+    expect(c.lines.at(-1)).toContain("8790");
+    const taken = async (): Promise<EngineStartResult> => ({ ok: false, reason: "port-in-use", port: 8790 });
     expect(await runCli({ argv: ["serve"], env: { TEAMBOT_HOME: home }, t, ...c, start: taken })).toBe(78);
     expect(await runCli({ argv: ["serve", "--port", "abc"], env: { TEAMBOT_HOME: home }, t, ...c })).toBe(78);
   });
 
-  it("serve: starts, waits for a stop request and shuts down gracefully", async () => {
+  it("serve: starts with the contract options, waits for a stop request and shuts down gracefully", async () => {
     const c = capture();
     let stopped = false;
-    let seen: EngineDeps | undefined;
-    const start = async (d: EngineDeps): Promise<StartResult> => {
-      seen = d;
-      return { ok: true, engine: { url: "http://127.0.0.1:1", port: 1, pending: ["memory"], stop: async () => void (stopped = true) } };
+    const seen: { opts: EngineStartOptions; extra?: EngineExtras }[] = [];
+    const start = async (opts: EngineStartOptions, extra?: EngineExtras): Promise<EngineStartResult> => {
+      seen.push({ opts, ...(extra ? { extra } : {}) });
+      return { ok: true, engine: { url: "http://127.0.0.1:1", port: 1, stop: async () => void (stopped = true) } };
     };
-    const code = await runCli({ argv: ["serve", "--port", "1"], env: { TEAMBOT_HOME: home }, t, ...c, start, waitForStop: (stop) => setTimeout(stop, 5) });
-    expect(code).toBe(0);
+    const env = { TEAMBOT_HOME: home };
+    expect(await runCli({ argv: ["serve", "--port", "1"], env, t, ...c, start, waitForStop: (stop) => setTimeout(stop, 5) })).toBe(0);
     expect(stopped).toBe(true);
-    expect(seen).toMatchObject({ home, port: 1, hostname: "127.0.0.1", fake: false });
-    expect(c.lines).toContain("Not wired yet (answer 503 until integration): memory");
+    expect(seen[0]!.opts).toMatchObject({ home, port: 1, fake: false, launchedBy: "cli" });
+    expect(seen[0]!.extra?.env).toBe(env);
+    expect(c.lines).toContain("TeamBot is listening on http://127.0.0.1:1");
+    await runCli({ argv: ["serve", "--dev", "--fake"], env, t, ...c, start, waitForStop: (stop) => setTimeout(stop, 5) });
+    expect(seen[1]!.opts).toMatchObject({ launchedBy: "dev", fake: true, port: DEFAULT_ENGINE_PORT });
+  });
+
+  it("serve: a shutdown over HTTP ends the process like a signal", async () => {
+    const c = capture();
+    const start = async (_o: EngineStartOptions, extra?: EngineExtras): Promise<EngineStartResult> => {
+      setTimeout(() => extra?.onStopped?.(), 5);
+      return { ok: true, engine: { url: "http://127.0.0.1:1", port: 1, stop: async () => {} } };
+    };
+    expect(await runCli({ argv: ["serve"], env: { TEAMBOT_HOME: home }, t, ...c, start, waitForStop: () => {} })).toBe(0);
   });
 
   it("unknown commands print usage and fail", async () => {
@@ -234,25 +336,39 @@ describe("service log", () => {
   });
 });
 
+describe("engine options", () => {
+  it("resolves home, port, resources and web dist from options, then ENV, then defaults", () => {
+    const d = resolveEngineOptions({}, {});
+    expect(d).toMatchObject({ host: "127.0.0.1", port: DEFAULT_ENGINE_PORT });
+    expect(d.home.endsWith(".teambot")).toBe(true);
+    const env = { TEAMBOT_HOME: "H", TEAMBOT_PORT: "9100", TEAMBOT_RESOURCES_DIR: "R", TEAMBOT_WEB_DIST: "W" };
+    expect(resolveEngineOptions({}, env)).toEqual({ home: "H", host: "127.0.0.1", port: 9100, resourcesDir: "R", webDistDir: "W" });
+    expect(resolveEngineOptions({ home: "X", port: 0, host: "::1" }, env)).toMatchObject({ home: "X", port: 0, host: "::1" });
+    expect(resolveEngineOptions({}, { TEAMBOT_PORT: "abc" }).port).toBe(DEFAULT_ENGINE_PORT);
+  });
+});
+
 describe("engine on loopback", () => {
-  it("serves the real server-owned services from TEAMBOT_HOME, refuses a second start and stops gracefully with an open stream", async () => {
-    const res = await startEngine({ home, port: 0, webDistDir: join(home, "no-web"), log: () => {} });
+  const quiet = { env: {}, log: () => {} } satisfies EngineExtras;
+  let fw: FakeWiring | undefined;
+  afterEach(() => fw?.fakes.close());
+
+  it("serves demo data with --fake, refuses a second start and stops gracefully with an open stream", async () => {
+    const res = await startEngineWith({ home, port: 0, webDistDir: join(home, "no-web"), launchedBy: "cli", fake: true }, quiet);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const e = res.engine;
     try {
-      expect(e.pending).toContain("orchestrator");
-      const token = readFileSync(join(home, "session-token"), "utf8");
+      const token = readFileSync(join(home, SESSION_TOKEN_FILE), "utf8");
       const auth = { authorization: `Bearer ${token}` };
       expect(await (await fetch(`${e.url}/api/v1/health`)).json()).toMatchObject({ ok: true });
-      expect((await fetch(`${e.url}/api/v1/settings`, { headers: auth })).status).toBe(200);
-      expect((await fetch(`${e.url}/api/v1/agents`, { headers: auth })).status).toBe(503);
-      const second = await startEngine({ home, port: 0, log: () => {} });
-      expect(second).toMatchObject({ ok: false, reason: "already-running" });
+      expect((await fetch(`${e.url}/api/v1/agents`, { headers: auth })).status).toBe(200);
+      expect(readLock(join(home, "engine.lock"))).toMatchObject({ pid: process.pid, port: e.port });
+      const second = await startEngineWith({ home, port: 0, launchedBy: "cli", fake: true }, quiet);
+      expect(second).toEqual({ ok: false, reason: "already-running", port: e.port });
       const stream = await fetch(`${e.url}/api/v1/events?since=0`, { headers: auth });
       expect(stream.status).toBe(200);
-      const reader = stream.body!.getReader();
-      await reader.read();
+      await stream.body!.getReader().read();
       const t0 = Date.now();
       await e.stop();
       expect(Date.now() - t0).toBeLessThan(2000);
@@ -262,16 +378,79 @@ describe("engine on loopback", () => {
     }
   });
 
-  it("wireServices persists settings in the database and lists every pending factory", () => {
+  it("reports port-in-use before starting any service and releases the lock", async () => {
+    const blocker: Server = createServer();
+    await new Promise<void>((r) => blocker.listen({ host: "127.0.0.1", port: 0 }, () => r()));
+    const port = (blocker.address() as AddressInfo).port;
+    try {
+      fw = fakeFactories();
+      const res = await startEngineWith({ home, port, launchedBy: "cli" }, { ...quiet, factories: fw.factories, wire: { wakeTimer: false } });
+      expect(res).toEqual({ ok: false, reason: "port-in-use", port });
+      expect(fw.calls).toEqual([]);
+      expect(existsSync(join(home, "engine.lock"))).toBe(false);
+    } finally {
+      await new Promise((r) => blocker.close(r));
+    }
+  });
+
+  it("wires the platform packages into TEAMBOT_HOME, starts them before listening and stops them on stop()", async () => {
+    fw = fakeFactories();
+    const res = await startEngineWith({ home, port: 0, launchedBy: "cli", resourcesDir: join(home, "res") }, { ...quiet, factories: fw.factories, wire: { wakeTimer: false } });
+    if (!res.ok) throw new Error(res.reason);
+    const token = readFileSync(join(home, SESSION_TOKEN_FILE), "utf8");
+    const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    expect(fw.calls.at(-1)).toBe("life:scheduler.start");
+    expect(fw.deps.get("createAgentRegistry")).toMatchObject({ agentsDir: join(home, "agents"), promptsDir: join(home, "res", "prompts", "orchestrator") });
+    const settings = (await (await fetch(`${res.engine.url}/api/v1/settings`, { headers: auth })).json()) as Record<string, unknown>;
+    expect((await fetch(`${res.engine.url}/api/v1/settings`, { method: "PUT", headers: auth, body: JSON.stringify({ ...settings, locale: "en" }) })).status).toBe(200);
+    expect((await fetch(`${res.engine.url}/api/v1/agents`, { headers: auth })).status).toBe(200);
+    await res.engine.stop();
+    expect(fw.calls).toContain("life:scheduler.stop");
+    expect(existsSync(join(home, "teambot.db"))).toBe(true);
     const db = new Db(join(home, "teambot.db"));
     try {
-      const w = wireServices({ db, templatesDir: join(home, "none") });
-      w.services.settings!.save({ ...w.services.settings!.get(), locale: "en" });
-      expect(wireServices({ db, templatesDir: "" }).services.settings!.get().locale).toBe("en");
-      expect(w.pending).toEqual(expect.arrayContaining(["models", "orchestrator", "memory", "gateway", "drafter"]));
-      expect(w.pending).not.toContain("settings");
+      expect(wireServices({ db, home, resourcesDir: home, factories: fakeFactories().factories, wakeTimer: false, log: () => {} }).services.settings.get().locale).toBe("en");
     } finally {
       db.close();
     }
+  });
+
+  it("a failing critical start step fails the start and frees the lock for the next try", async () => {
+    fw = fakeFactories({ failStart: "orchestrator.start" });
+    await expect(startEngineWith({ home, port: 0, launchedBy: "cli" }, { ...quiet, factories: fw.factories, wire: { wakeTimer: false } })).rejects.toThrow("orchestrator.start broke");
+    expect(fw.calls).toContain("life:scheduler.stop");
+    expect(existsSync(join(home, "engine.lock"))).toBe(false);
+    const again = await startEngineWith({ home, port: 0, launchedBy: "cli", fake: true }, quiet);
+    expect(again.ok).toBe(true);
+    if (again.ok) await again.engine.stop();
+  });
+
+  it("stops when the start signal aborts, and on POST /system/shutdown", async () => {
+    const ac = new AbortController();
+    const a = await startEngineWith({ home, port: 0, launchedBy: "cli", fake: true, signal: ac.signal }, quiet);
+    expect(a.ok).toBe(true);
+    ac.abort();
+    await vi.waitFor(() => expect(existsSync(join(home, "engine.lock"))).toBe(false));
+
+    const onStopped = vi.fn();
+    const b = await startEngineWith({ home, port: 0, launchedBy: "cli", fake: true }, { ...quiet, onStopped });
+    if (!b.ok) throw new Error(b.reason);
+    const token = readFileSync(join(home, SESSION_TOKEN_FILE), "utf8");
+    const res = await fetch(`${b.engine.url}/api/v1/system/shutdown`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(onStopped).toHaveBeenCalledOnce());
+    expect(existsSync(join(home, "engine.lock"))).toBe(false);
+  });
+
+  it("allows the Vite dev origin only when launched by dev", async () => {
+    const preflight = (url: string) => fetch(`${url}/api/v1/agents`, { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-method": "GET" } });
+    const cli = await startEngineWith({ home, port: 0, launchedBy: "cli", fake: true }, quiet);
+    if (!cli.ok) throw new Error(cli.reason);
+    expect((await preflight(cli.engine.url)).headers.get("access-control-allow-origin")).toBeNull();
+    await cli.engine.stop();
+    const dev = await startEngineWith({ home, port: 0, launchedBy: "dev", fake: true }, quiet);
+    if (!dev.ok) throw new Error(dev.reason);
+    expect((await preflight(dev.engine.url)).headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+    await dev.engine.stop();
   });
 });

@@ -1,18 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { Goal, Kpi, Routine, Run, Task, type GenerateRequest, type ModelGateway } from "@teambot/contracts";
-import { Db, EventLog } from "@teambot/store";
-import { createAgentDrafter, slugify } from "../src/agent-drafter.ts";
-import { createDevFakes, createMemoryAudit, occurrences, type DevFakes } from "../src/dev-fakes.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChangeRecord, Goal, Kpi, Routine, Task } from "@teambot/contracts";
+import { Db } from "@teambot/store";
+import { changeStats, createDevFakes, createMemoryAudit, cronMatcher, occurrences, slugify, type DevFakes } from "../src/dev-fakes.ts";
 import { DEMO } from "../src/demo-data.ts";
-import { createEventIndex } from "../src/event-index.ts";
-import { defaultDirs } from "../src/paths.ts";
+import { homePaths, resourcePaths } from "../src/paths.ts";
 import { DEFAULT_SETTINGS, createSettingsStore } from "../src/settings-store.ts";
-import { stopAll } from "../src/stop-all.ts";
-import { createTemplateCatalog, frontMatter } from "../src/templates.ts";
+import { resumeAll, stopAll } from "../src/stop-all.ts";
 import { buildToday, goalProgress, kpiProgress } from "../src/today.ts";
+import { measureFromReadings, quietResult } from "../src/wire.ts";
 
 let fakes: DevFakes | undefined;
 afterEach(() => fakes?.close());
@@ -37,6 +33,20 @@ describe("goal progress", () => {
 });
 
 describe("today", () => {
+  it("keys quiet lines by routine, so a renamed routine task still folds into one line", () => {
+    fakes = createDevFakes({ simulate: false });
+    const now = new Date("2026-12-09T12:00:00Z");
+    const t = (id: string, title: string, hoursAgo: number) =>
+      Task.parse({
+        id, title, goal: title, ownerAgentId: DEMO.seo, createdBy: "user", status: "done", routineId: "rtn_demo_daily_404",
+        result: { outcome: "nothing-needed", summary: `${id}: niets` },
+        createdAt: new Date(now.getTime() - (hoursAgo + 1) * 3_600_000).toISOString(), updatedAt: new Date(now.getTime() - hoursAgo * 3_600_000).toISOString(),
+      });
+    const tasks = [t("tsk_a", "404-check", 1), t("tsk_b", "404 controle", 2)];
+    const today = buildToday({ bus: fakes.services.bus, orchestrator: { ...fakes.services.orchestrator, listTasks: () => tasks } }, now);
+    expect(today.quietLines).toEqual(["404-check: tsk_a: niets"]);
+  });
+
   it("folds a routine that found nothing every hour into one quiet line, and lists no results", () => {
     fakes = createDevFakes({ simulate: false });
     const now = new Date("2026-12-09T12:00:00Z");
@@ -47,58 +57,11 @@ describe("today", () => {
         createdAt: new Date(now.getTime() - (i + 1) * 3_600_000).toISOString(), updatedAt: new Date(now.getTime() - i * 3_600_000).toISOString(),
       });
     const tasks = [...Array.from({ length: 12 }, (_, i) => quiet(i, "404-check")), quiet(2, "Sitemap-check")];
+    tasks[11] = Task.parse({ ...tasks[11]!, updatedAt: new Date(now.getTime() - 25 * 3_600_000).toISOString() });
     const s = { bus: fakes.services.bus, orchestrator: { ...fakes.services.orchestrator, listTasks: () => tasks } };
     const today = buildToday(s, now);
     expect(today.quietLines).toEqual(["404-check: run 0: niets gevonden", "Sitemap-check: run 2: niets gevonden"]);
     expect(today.recentResults).toEqual([]);
-  });
-});
-
-describe("event index", () => {
-  it("finds runs, their trace, runs per task, active runs and decision parts in the durable log", () => {
-    const db = Db.memory();
-    const bus = new EventLog(db);
-    const run = Run.parse({ id: "run_a", agentId: "agt_a", taskId: "tsk_a", model: "x:y", status: "running", startedAt: "2026-12-08T10:00:00Z" });
-    bus.publish({ type: "run.started", agentId: "agt_a", runId: run.id, data: run });
-    bus.publish({ type: "run.started", agentId: "agt_a", runId: "run_b", data: { ...run, id: "run_b", taskId: "tsk_b" } });
-    bus.publish({ type: "run.skill.loaded", runId: run.id, data: { skillId: "s", version: "1" } });
-    bus.publish({ type: "run.finished", agentId: "agt_a", runId: run.id, data: { ...run, status: "succeeded", endedAt: "2026-12-08T10:05:00Z" } });
-    const ix = createEventIndex({ db });
-    expect(ix.run("run_a")?.status).toBe("succeeded");
-    expect(ix.runEvents("run_a").map((e) => e.type)).toEqual(["run.started", "run.skill.loaded", "run.finished"]);
-    expect(ix.runsForTask("tsk_a").map((r) => r.id)).toEqual(["run_a"]);
-    expect(ix.activeRuns().map((r) => r.id)).toEqual(["run_b"]);
-    expect(ix.run("run_missing")).toBeUndefined();
-    expect(ix.proposal("prp_missing")).toBeUndefined();
-  });
-
-  it("finds runs published without runId/taskId on the envelope", () => {
-    const db = Db.memory();
-    const bus = new EventLog(db);
-    const run = Run.parse({ id: "run_x", agentId: "agt_a", taskId: "tsk_x", model: "x:y", status: "running", startedAt: "2026-12-08T10:00:00Z" });
-    bus.publish({ type: "run.started", agentId: "agt_a", data: run });
-    const ix = createEventIndex({ db });
-    expect(ix.run("run_x")?.id).toBe("run_x");
-    expect(ix.runsForTask("tsk_x").map((r) => r.id)).toEqual(["run_x"]);
-    expect(ix.activeRuns().map((r) => r.id)).toEqual(["run_x"]);
-    bus.publish({ type: "run.finished", agentId: "agt_a", data: { ...run, status: "succeeded" } });
-    expect(ix.activeRuns()).toEqual([]);
-  });
-
-  it("finds active runs in a long log quickly (the kill switch depends on it)", () => {
-    const db = Db.memory();
-    const bus = new EventLog(db, { validate: false });
-    const base = Run.parse({ id: "run_0", agentId: "agt_a", model: "x:y", status: "running", startedAt: "2026-12-08T10:00:00Z" });
-    for (let i = 0; i < 6000; i++) {
-      const run = { ...base, id: `run_${i}` };
-      bus.publish({ type: "run.started", agentId: "agt_a", runId: run.id, data: run });
-      if (i % 1000 !== 0) bus.publish({ type: "run.finished", agentId: "agt_a", runId: run.id, data: { ...run, status: "succeeded" } });
-    }
-    const ix = createEventIndex({ db });
-    const t0 = performance.now();
-    const active = ix.activeRuns();
-    expect(performance.now() - t0).toBeLessThan(1000);
-    expect(active.map((r) => r.id)).toEqual(["run_0", "run_1000", "run_2000", "run_3000", "run_4000", "run_5000"]);
   });
 });
 
@@ -109,81 +72,139 @@ describe("settings store", () => {
     s.save({ ...DEFAULT_SETTINGS, locale: "en" });
     expect(s.get().locale).toBe("en");
     expect(() => s.save({ ...DEFAULT_SETTINGS, theme: "neon" as "dark" })).toThrow();
+    expect(() => s.save({ ...DEFAULT_SETTINGS, providers: { "Bad Id": { enabled: true, hasKey: false } } })).toThrow(/invalid provider id/);
+  });
+
+  it("hands out copies, so a caller cannot change the stored settings by mutating what it got", () => {
+    const db = Db.memory();
+    const s = createSettingsStore({ db });
+    s.get().providers.openai = { enabled: true, hasKey: true };
+    expect(s.get().providers).toEqual({});
+    s.save({ ...DEFAULT_SETTINGS, locale: "en" });
+    expect(createSettingsStore({ db }).get().locale).toBe("en");
   });
 });
 
-describe("templates", () => {
-  it("reads name and description from *.agent.md front matter", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tb-tpl-"));
-    try {
-      writeFileSync(join(dir, "seo.agent.md"), '---\nname: "SEO-specialist"\ndescription: Bewaakt posities\nmodel: x\n---\n# body');
-      writeFileSync(join(dir, "README.md"), "not a template");
-      mkdirSync(join(dir, "sub"));
-      expect(createTemplateCatalog({ dir }).list()).toEqual([{ slug: "seo", name: "SEO-specialist", description: "Bewaakt posities" }]);
-      expect(createTemplateCatalog({ dir: join(dir, "missing") }).list()).toEqual([]);
-      expect(frontMatter("no front matter")).toEqual({});
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("agent drafter", () => {
-  const model = (json: unknown, seen: GenerateRequest[] = []): ModelGateway => ({
-    stream: () => (async function* () {})(),
-    generate: async (req) => {
-      seen.push(req);
-      return { text: JSON.stringify(json), json, usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 }, model: "test:model" };
-    },
-    embed: async () => [],
-    resolve: async () => "test:act",
-    status: async () => [],
-  });
-
-  it("uses the prompt file, caps autonomy and keeps risky actions on ask", async () => {
-    fakes = createDevFakes({ simulate: false });
-    const seen: GenerateRequest[] = [];
-    const drafter = createAgentDrafter({
-      models: model({ name: "SEO Hulp", slug: "seo-specialist", role: "r", autonomy: 3, tools: ["web_fetch", "*", "web_fetch"] }, seen),
-      registry: fakes.services.registry,
-      promptsDir: defaultDirs.prompts,
-    });
-    const a = await drafter.draft("Een tweede SEO-specialist");
-    expect(seen[0]?.system).toContain("Never choose 3");
-    expect(seen[0]?.system).not.toContain("version:");
-    expect(seen[0]?.responseSchema).toBeTruthy();
-    expect(a.autonomy).toBe(2);
-    expect(a.slug).toBe("seo-specialist-2");
-    expect(a.reportsTo).toBe(DEMO.chief);
-    expect(a.access.policy).toMatchObject({ publish: "ask", "spend-money": "ask", "message-people": "ask", "system-change": "ask" });
-    expect(a.access.tools).toEqual(["web_fetch"]);
-  });
-
-  it("rejects unusable model output with 502 instead of saving garbage", async () => {
-    const drafter = createAgentDrafter({ models: model({ nope: true }), promptsDir: defaultDirs.prompts });
-    await expect(drafter.draft("iets")).rejects.toMatchObject({ status: 502, code: "draft-invalid" });
-    await expect(drafter.draft(" ")).rejects.toMatchObject({ status: 400 });
-  });
-
-  it("slugify strips accents and symbols", () => {
+describe("slugify", () => {
+  it("strips accents and symbols", () => {
     expect(slugify("Één Agent!! voor café")).toBe("een-agent-voor-cafe");
     expect(slugify("!!!")).toBe("agent");
   });
 });
 
-describe("kill switch", () => {
-  it("stops running runs, pauses open tasks, stops routines and releases computers", async () => {
+describe("change ledger fake", () => {
+  const proposal = { kind: "page-meta", resource: "https://warmtepompgids.example/", metric: "gsc:ctr", measureAfterDays: 14, problem: "CTR daalt al drie weken", expectedEffect: "hogere CTR", rollbackPlan: "oude titel terugzetten" };
+  it("records an invalid proposal as rejected (missing evidence) instead of throwing, and counts it in the stats", async () => {
     fakes = createDevFakes({ simulate: false });
-    const s = fakes.services;
-    await s.computer.acquire(DEMO.seo);
+    const l = fakes.services.ledger;
+    const rec = await l.propose(DEMO.seo, { ...proposal, evidence: [] } as never);
+    expect(rec).toMatchObject({ status: "rejected", rejectionCode: "missing-evidence" });
+    expect(l.authorize(rec.id, { agentId: DEMO.seo })).toMatchObject({ ok: false });
+    const stats = l.stats({ agentId: DEMO.seo });
+    expect(stats.rejectedBy["missing-evidence"]).toBeGreaterThanOrEqual(1);
+    const junk = await l.propose(DEMO.seo, { kind: "nonsense", resource: "x" } as never);
+    expect(junk).toMatchObject({ status: "rejected", rejectionCode: "missing-evidence", kind: "other" });
+  });
+});
+
+describe("changeStats", () => {
+  it("counts the anti-busy metric: needless or ineffective changes per proposal", () => {
+    const base = { id: "chg_1", agentId: "agt_a", kind: "page-meta", resource: "site/page", evidence: [], metric: "m", measureAfterDays: 7, rollbackPlan: "terug", problem: "", expectedEffect: "", createdAt: "2026-12-01T00:00:00Z" };
+    const stats = changeStats([
+      ChangeRecord.parse({ ...base, status: "rejected", rejectionCode: "cooldown" }),
+      ChangeRecord.parse({ ...base, id: "chg_2", status: "kept", appliedAt: "2026-12-02T00:00:00Z", verdict: "improved" }),
+      ChangeRecord.parse({ ...base, id: "chg_3", status: "reverted", appliedAt: "2026-12-02T00:00:00Z", verdict: "no-effect" }),
+      ChangeRecord.parse({ ...base, id: "chg_4", status: "proposed" }),
+    ]);
+    expect(stats).toMatchObject({ proposed: 4, rejected: 1, applied: 2, kept: 1, reverted: 1, rejectedBy: { cooldown: 1 }, verdicts: { improved: 1, "no-effect": 1 } });
+    expect(stats.busyRate).toBeCloseTo(0.5);
+    expect(changeStats([]).busyRate).toBeNull();
+  });
+});
+
+describe("cron", () => {
+  it("uses OR when both day-of-month and day-of-week are restricted (standard cron)", () => {
+    const m = cronMatcher("0 9 1 * 1")!;
+    expect(m(new Date(2026, 11, 1, 9, 0))).toBe(true); // Tuesday the 1st
+    expect(m(new Date(2026, 11, 7, 9, 0))).toBe(true); // Monday the 7th
+    expect(m(new Date(2026, 11, 8, 9, 0))).toBe(false);
+    const both = cronMatcher("0 9 * * 1")!;
+    expect(both(new Date(2026, 11, 1, 9, 0))).toBe(false);
+    expect(cronMatcher("61 * * * *")).toBeUndefined();
+    expect(cronMatcher("* * *")).toBeUndefined();
+  });
+});
+
+describe("wire helpers", () => {
+  it("quietResult is quiet when every count is zero", () => {
+    expect(quietResult({ merged: 0, expired: 0 }, "x")).toEqual({ nothing: true, important: false, needsYou: false });
+    expect(quietResult({ merged: 2 }, "2 samengevoegd")).toEqual({ nothing: false, important: false, needsYou: false, summary: "2 samengevoegd" });
+  });
+
+  it("measureFromReadings takes the newest reading of a KPI with the change's metric, at or after measureAt", () => {
+    const goal = Goal.parse({ id: "gol_1", title: "t", kpis: [Kpi.parse({ id: "kpi_ctr", name: "CTR", target: 5, measure: "ctr" }), Kpi.parse({ id: "kpi_x", name: "x", target: 1, measure: "other" })], createdAt: "x", updatedAt: "x" });
+    const readings = [
+      { goalId: "gol_1", kpiId: "kpi_ctr", value: 2.1, at: "2026-12-01T00:00:00Z", source: "gsc" },
+      { goalId: "gol_1", kpiId: "kpi_ctr", value: 3.4, at: "2026-12-10T00:00:00Z", source: "gsc" },
+      { goalId: "gol_1", kpiId: "kpi_ctr", value: 3.0, at: "2026-12-08T00:00:00Z", source: "gsc" },
+      { goalId: "gol_1", kpiId: "kpi_x", value: 99, at: "2026-12-11T00:00:00Z", source: "gsc" },
+    ];
+    const goals = { list: () => [goal], readings: (goalId: string, kpiId?: string) => readings.filter((r) => r.goalId === goalId && (!kpiId || r.kpiId === kpiId)) };
+    expect(measureFromReadings(goals as never, { metric: "ctr", measureAt: "2026-12-05T00:00:00Z" })).toBe(3.4);
+    expect(measureFromReadings(goals as never, { metric: "ctr", measureAt: "2026-12-20T00:00:00Z" })).toBeUndefined();
+    expect(measureFromReadings(goals as never, { metric: "missing" })).toBeUndefined();
+  });
+});
+
+describe("paths", () => {
+  it("resolves resources and TEAMBOT_HOME paths", () => {
+    expect(resourcePaths("R")).toEqual({ prompts: join("R", "prompts"), templates: join("R", "templates", "agents"), skills: join("R", "skills") });
+    expect(homePaths("H").evalReports).toBe(join("H", "evals", "reports"));
+    expect(homePaths("H").db).toBe(join("H", "teambot.db"));
+  });
+});
+
+describe("kill switch", () => {
+  it("halts the gate, stops host control and the scheduler, pauses open tasks, stops runs and releases computers, in that order", async () => {
+    fakes = createDevFakes({ simulate: false });
+    const f = fakes.services;
+    await f.computer.acquire(DEMO.seo);
+    const order: string[] = [];
+    const track = <T extends object>(obj: T, name: string, method: keyof T & string) => {
+      const orig = (obj[method] as (...a: unknown[]) => unknown).bind(obj);
+      return { ...obj, [method]: (...a: unknown[]) => (order.push(name), orig(...a)) } as T;
+    };
+    const s = {
+      ...f,
+      toolGate: track(f.toolGate, "gate", "stopAll"),
+      computer: track(track(f.computer, "host", "stopHost"), "release", "release"),
+      scheduler: track(f.scheduler, "scheduler", "stop"),
+      orchestrator: track(f.orchestrator, "pause", "pause"),
+      runtime: track(f.runtime, "run", "stop"),
+    };
     const r = await stopAll(s, "user");
+    expect([...new Set(order)]).toEqual(["gate", "host", "scheduler", "pause", "run", "release"]);
+    expect(r).toMatchObject({ ok: true, gateHalted: true, hostStopped: true, schedulerStopped: true, errors: [] });
     expect(r.stoppedRuns).toContain("run_demo_month_report");
     expect(r.pausedTasks.sort()).toEqual(["tsk_demo_lead_followup", "tsk_demo_meta_title", "tsk_demo_month_report"].sort());
-    expect(r.releasedComputers).toEqual([DEMO.seo]);
-    expect(r.schedulerStopped).toBe(true);
-    expect(s.orchestrator.getTask("tsk_demo_seo_week")?.status).toBe("done");
-    expect(s.events.activeRuns()).toEqual([]);
-    expect(s.audit.list().at(-1)).toMatchObject({ action: "stop-all", actor: "user" });
+    expect(r.releasedComputers).toContain(DEMO.seo);
+    expect(f.toolGate.halted()).toBe(true);
+    expect(f.computer.hostState().stoppedUntil).toBeDefined();
+    expect(f.orchestrator.getTask("tsk_demo_seo_week")?.status).toBe("done");
+    expect(f.runtime.list({ status: ["running"] })).toEqual([]);
+    expect(f.audit.list().at(-1)).toMatchObject({ action: "stop-all", actor: "user" });
+  });
+
+  it("resume-all lifts the gate halt and starts the scheduler; paused tasks stay paused", async () => {
+    fakes = createDevFakes({ simulate: false });
+    const s = fakes.services;
+    await stopAll(s, "user");
+    const start = vi.spyOn(s.scheduler, "start");
+    expect(await resumeAll(s, "user")).toEqual({ ok: true });
+    expect(s.toolGate.halted()).toBe(false);
+    expect(start).toHaveBeenCalledOnce();
+    expect(s.orchestrator.getTask("tsk_demo_month_report")?.status).toBe("paused");
+    expect(s.audit.list().at(-1)).toMatchObject({ action: "resume-all" });
   });
 
   it("with nothing running it changes nothing and still reports ok", async () => {
@@ -202,7 +223,7 @@ describe("kill switch", () => {
     expect(r.pausedTasks.length).toBe(3);
   });
 
-  it("keeps going when listing what to stop fails", async () => {
+  it("keeps going when listing what to stop fails, and still finds runs through the runtime", async () => {
     fakes = createDevFakes({ simulate: false });
     const s = { ...fakes.services, registry: { ...fakes.services.registry, list: () => { throw new Error("db locked"); } } };
     const r = await stopAll(s, "user");
@@ -211,25 +232,16 @@ describe("kill switch", () => {
     expect(r.pausedTasks.length).toBe(3);
   });
 
-  it("does not wait for a draining scheduler before stopping the runs it waits for", async () => {
+  it("works with only the bus and reports what it could not do", async () => {
     fakes = createDevFakes({ simulate: false });
-    const f = fakes.services;
-    let release: () => void = () => {};
-    const drained = new Promise<void>((resolve) => (release = resolve));
-    const s = {
-      ...f,
-      scheduler: { ...f.scheduler, stop: () => drained },
-      runtime: { ...f.runtime, stop: async (id: string) => { await f.runtime.stop(id); release(); } },
-    };
-    const r = await stopAll(s, "user", 2000);
-    expect(r).toMatchObject({ schedulerStopped: true, errors: [] });
-    expect(r.stoppedRuns).toContain("run_demo_month_report");
+    const r = await stopAll({ bus: fakes.services.bus }, "user");
+    expect(r).toEqual({ ok: true, gateHalted: false, hostStopped: false, schedulerStopped: false, pausedTasks: [], stoppedRuns: [], releasedComputers: [], errors: [] });
   });
 
   it("reports a scheduler that does not stop in time instead of hanging", async () => {
     fakes = createDevFakes({ simulate: false });
     const s = { ...fakes.services, scheduler: { ...fakes.services.scheduler, stop: () => new Promise<void>(() => {}) } };
-    const r = await stopAll(s, "user", 20);
+    const r = await stopAll(s, "user", { schedulerWaitMs: 20 });
     expect(r.schedulerStopped).toBe(false);
     expect(r.errors).toEqual([{ target: "scheduler", error: "still stopping after 20 ms" }]);
     expect(r.pausedTasks.length).toBe(3);
@@ -242,6 +254,18 @@ describe("dev fakes", () => {
     expect(fakes.services.bus.lastSeq()).toBeGreaterThan(10);
     expect(fakes.services.registry.chiefOfStaff()?.id).toBe(DEMO.chief);
     expect(fakes.services.approvals.pending().length).toBe(2);
+  });
+
+  it("the demo database is in memory unless one is given", () => {
+    fakes = createDevFakes({ simulate: false });
+    expect(fakes.services.settings.get().locale).toBe("nl");
+  });
+
+  it("webhooks: unknown paths answer like a wrong token", () => {
+    fakes = createDevFakes({ simulate: false });
+    const sch = fakes.services.scheduler;
+    expect(() => sch.handleWebhook("nope", {}, {})).toThrow(expect.objectContaining({ status: 401 }));
+    expect(sch.handleWebhook("nope", {}, { authenticated: true })).toEqual({ matched: 0, jobIds: [] });
   });
 
   it("calendar expands cron, interval and once triggers", () => {

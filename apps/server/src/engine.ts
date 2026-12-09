@@ -1,163 +1,212 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
 import { serve } from "@hono/node-server";
+import { DEFAULT_ENGINE_PORT, ENV, systemClock, type Clock, type EngineStartOptions, type EngineStartResult, type StartEngine } from "@teambot/contracts";
 import { Db } from "@teambot/store";
 import { createApp } from "./app.ts";
 import { createSessionToken } from "./auth.ts";
 import { createDevFakes } from "./dev-fakes.ts";
-import { acquireLock, type LockInfo } from "./lock.ts";
-import { defaultDirs } from "./paths.ts";
-import type { AvailableServices, ServiceName } from "./services.ts";
-import { wireServices } from "./wire.ts";
+import { acquireLock } from "./lock.ts";
+import { defaultDirs, homePaths } from "./paths.ts";
+import type { AvailableServices } from "./services.ts";
+import { loadPackageFactories, wireServices, type PackageFactories, type WireOptions } from "./wire.ts";
 
-export const DEFAULT_PORT = 18420;
-
-export interface EngineDeps {
+/** What startEngine resolves from options, ENV and defaults (exported for the CLI and tests). */
+export interface ResolvedEngineOptions {
   home: string;
-  port?: number;
-  hostname?: string;
-  /** Demo mode: in-memory fakes with demo data instead of the real services. */
-  fake?: boolean;
-  version?: string;
-  webDistDir?: string;
-  templatesDir?: string;
-  /** Pre-built services (tests, integration). Skips wiring. */
-  services?: AvailableServices;
-  log?: (line: string) => void;
-  /** Called when a local client asks the engine to shut down (POST /api/v1/system/shutdown). */
-  onShutdownRequest?: () => void;
-}
-
-export interface RunningEngine {
-  url: string;
+  host: string;
   port: number;
-  pending: ServiceName[];
-  stop(): Promise<void>;
+  resourcesDir: string;
+  webDistDir: string;
 }
 
-export type StartResult = { ok: true; engine: RunningEngine } | { ok: false; reason: "already-running"; holder: LockInfo } | { ok: false; reason: "port-in-use"; port: number };
+export function resolveEngineOptions(opts: Omit<EngineStartOptions, "launchedBy">, env: Record<string, string | undefined> = process.env): ResolvedEngineOptions {
+  const envPort = env[ENV.port] !== undefined && env[ENV.port] !== "" ? Number(env[ENV.port]) : undefined;
+  return {
+    home: opts.home ?? env[ENV.home] ?? join(homedir(), ".teambot"),
+    host: opts.host ?? "127.0.0.1",
+    port: opts.port ?? (envPort !== undefined && Number.isInteger(envPort) ? envPort : DEFAULT_ENGINE_PORT),
+    resourcesDir: opts.resourcesDir ?? env[ENV.resourcesDir] ?? defaultDirs.resources,
+    webDistDir: opts.webDistDir ?? env[ENV.webDist] ?? defaultDirs.webDist,
+  };
+}
+
+/** Test and integration hooks beyond the contract options. */
+export interface EngineExtras {
+  env?: Record<string, string | undefined>;
+  /** Pre-built services: skips wiring (tests). */
+  services?: AvailableServices;
+  /** Package factories instead of wiring/packages.ts (tests with fakes). */
+  factories?: PackageFactories;
+  /** Extra wiring options (scripted models, no wake timer, no drivers). */
+  wire?: Partial<Omit<WireOptions, "db" | "home" | "resourcesDir" | "factories">>;
+  now?: Clock;
+  /** Origins allowed besides the engine's own (Vite dev server). */
+  extraOrigins?: string[];
+  log?: (line: string) => void;
+  /** Called after POST /system/shutdown stopped the engine (the CLI exits then). */
+  onStopped?: () => void;
+}
+
+const DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"];
+
+/** The contract entry point (system.ts StartEngine). */
+export const startEngine: StartEngine = (opts) => startEngineWith(opts);
 
 /**
- * Starts the engine: single-instance lock, fresh session token, services, HTTP server. stop() is
- * graceful: open event streams end, the server stops accepting, background services stop, the lock goes.
+ * Starts the engine: single-instance lock, services (real wiring, demo fakes or given ones), session token,
+ * HTTP on loopback. stop() (or aborting opts.signal) shuts down in the documented reverse order.
  */
-export async function startEngine(deps: EngineDeps): Promise<StartResult> {
-  const log = deps.log ?? ((l: string) => console.log(l));
-  mkdirSync(deps.home, { recursive: true });
-  const locked = await acquireLock({ path: join(deps.home, "engine.lock") });
-  if (!locked.ok) return { ok: false, reason: "already-running", holder: locked.holder };
+export async function startEngineWith(opts: EngineStartOptions, extra: EngineExtras = {}): Promise<EngineStartResult> {
+  const env = extra.env ?? process.env;
+  const log = extra.log ?? ((l: string) => console.log(l));
+  const now = extra.now ?? systemClock;
+  const o = resolveEngineOptions(opts, env);
+  if (opts.signal?.aborted) throw new Error("startEngine: signal already aborted");
+  mkdirSync(o.home, { recursive: true });
+  const locked = await acquireLock({ path: join(o.home, "engine.lock") });
+  if (!locked.ok) return { ok: false, reason: "already-running", ...(locked.holder.port !== undefined ? { port: locked.holder.port } : {}) };
   const lock = locked.lock;
+  // Listening comes last (after the scheduler started), so check the port before starting anything.
+  if (o.port !== 0 && !(await portFree(o.host, o.port))) {
+    lock.release();
+    return { ok: false, reason: "port-in-use", port: o.port };
+  }
 
   let db: Db | undefined;
-  let closeFakes: (() => void) | undefined;
+  const closers: (() => unknown)[] = [];
   let services: AvailableServices;
-  let pending: ServiceName[] = [];
+  const base = { url: undefined as string | undefined };
+  const cleanup = async () => {
+    for (const c of closers.splice(0).reverse()) {
+      try {
+        await c();
+      } catch (err) {
+        log(`[engine] cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    db?.close();
+    lock.release();
+  };
+
   try {
-    if (deps.services) {
-      services = deps.services;
-    } else if (deps.fake) {
-      const fakes = createDevFakes();
+    if (extra.services) {
+      services = extra.services;
+    } else if (opts.fake) {
+      const fakes = createDevFakes({ now });
       services = fakes.services;
-      closeFakes = fakes.close;
+      closers.push(fakes.close);
     } else {
-      db = new Db(join(deps.home, "teambot.db"));
-      const wired = wireServices({ db, templatesDir: deps.templatesDir ?? defaultDirs.templates });
-      services = wired.services;
-      pending = wired.pending;
+      db = new Db(homePaths(o.home).db);
+      const factories = extra.factories ?? (await loadPackageFactories());
+      const wiring = wireServices({ ...extra.wire, db, home: o.home, resourcesDir: o.resourcesDir, factories, now, log, baseUrl: () => base.url });
+      services = wiring.services;
+      closers.push(() => wiring.stop());
+      await wiring.start();
     }
   } catch (err) {
-    lock.release();
+    await cleanup();
     throw err;
   }
 
   const shutdown = new AbortController();
+  let stop: () => Promise<void> = async () => {};
   let app: ReturnType<typeof createApp>;
+  let token: string;
   try {
-    const { token } = createSessionToken({ home: deps.home });
+    token = createSessionToken({ home: o.home }).token;
     app = createApp({
       services,
       sessionToken: token,
-      version: deps.version ?? "5.0.0-alpha.0",
-      startedAt: Date.now(),
-      webDistDir: deps.webDistDir ?? defaultDirs.webDist,
+      version: opts.version ?? "5.0.0-alpha.0",
+      now,
+      home: o.home,
+      webDistDir: o.webDistDir,
       shutdownSignal: shutdown.signal,
-      responseValidation: deps.fake ? "warn" : "off",
-      ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
+      extraOrigins: extra.extraOrigins ?? (opts.launchedBy === "dev" ? DEV_ORIGINS : []),
+      responseValidation: opts.fake || opts.launchedBy === "dev" ? "warn" : "off",
+      onShutdownRequest: () => {
+        void stop().then(() => extra.onStopped?.());
+      },
     });
   } catch (err) {
-    closeFakes?.();
-    db?.close();
-    lock.release();
+    await cleanup();
     throw err;
   }
 
-  const hostname = deps.hostname ?? "127.0.0.1";
-  const port = deps.port ?? DEFAULT_PORT;
   let server: ReturnType<typeof serve>;
   try {
     server = await new Promise<ReturnType<typeof serve>>((resolve, reject) => {
-      const s = serve({ fetch: app.fetch, port, hostname }, () => resolve(s));
+      const s = serve({ fetch: app.fetch, port: o.port, hostname: o.host }, () => resolve(s));
       s.once("error", reject);
     });
   } catch (err) {
-    closeFakes?.();
-    db?.close();
-    lock.release();
-    if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") return { ok: false, reason: "port-in-use", port };
+    await cleanup();
+    if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") return { ok: false, reason: "port-in-use", port: o.port };
     throw err;
   }
-  const actualPort = (server.address() as AddressInfo).port;
-  lock.update({ port: actualPort });
-  services.scheduler?.start();
-  const url = `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${actualPort}`;
+  const port = (server.address() as AddressInfo).port;
+  lock.update({ port });
+  const url = `http://${o.host.includes(":") ? `[${o.host}]` : o.host}:${port}`;
+  base.url = url;
+  log(`[engine] listening on ${url} (launched by ${opts.launchedBy}${opts.fake ? ", demo data" : ""})`);
 
   let stopping: Promise<void> | undefined;
-  const stop = () =>
+  stop = () =>
     (stopping ??= (async () => {
+      // 1. HTTP and open streams first, so nothing new arrives while the services stop.
       shutdown.abort();
-      const http = server as { closeAllConnections?: () => void; closeIdleConnections?: () => void };
-      await new Promise<void>((resolve) => {
-        // Ended event streams leave keep-alive sockets behind; close them as they go idle, and cut the rest after 5 s.
-        const idle = setInterval(() => http.closeIdleConnections?.(), 50);
-        const force = setTimeout(() => {
-          http.closeAllConnections?.();
-          resolve();
-        }, 5_000);
-        force.unref();
-        server.close(() => {
-          clearInterval(idle);
-          clearTimeout(force);
-          resolve();
-        });
-        http.closeIdleConnections?.();
-      });
-      for (const [name, fn] of [["scheduler", () => services.scheduler?.stop()], ["gateway", () => services.gateway?.stop()]] as const) {
-        try {
-          await fn();
-        } catch (err) {
-          log(`[engine] ${name} stop failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      closeFakes?.();
-      db?.close();
-      lock.release();
+      await closeHttp(server);
+      // 2-6. services in reverse start order, then the db and the lock.
+      await cleanup();
+      log("[engine] stopped");
     })());
+  opts.signal?.addEventListener("abort", () => void stop(), { once: true });
 
-  return { ok: true, engine: { url, port: actualPort, pending, stop } };
+  return { ok: true, engine: { url, port, stop } };
+}
+
+function portFree(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once("error", () => resolve(false));
+    probe.listen({ host, port, exclusive: true }, () => probe.close(() => resolve(true)));
+  });
+}
+
+async function closeHttp(server: ReturnType<typeof serve>): Promise<void> {
+  const http = server as { closeAllConnections?: () => void; closeIdleConnections?: () => void };
+  await new Promise<void>((resolve) => {
+    // Ended event streams leave keep-alive sockets behind; close them as they go idle, and cut the rest after 5 s.
+    const idle = setInterval(() => http.closeIdleConnections?.(), 50);
+    const force = setTimeout(() => {
+      clearInterval(idle);
+      http.closeAllConnections?.();
+      resolve();
+    }, 5_000);
+    force.unref();
+    server.close(() => {
+      clearInterval(idle);
+      clearTimeout(force);
+      resolve();
+    });
+    http.closeIdleConnections?.();
+  });
 }
 
 /**
  * Appends console output to TEAMBOT_HOME/logs/engine.log when running hidden. The engine runs for weeks
  * between logons, so the file is rotated to engine.log.1 whenever it passes maxBytes, not only at start.
  */
-export function attachFileLog(dir: string, maxBytes = 5 * 1024 * 1024): { path: string } {
+export function attachFileLog(dir: string, maxBytes = 5 * 1024 * 1024, now: Clock = systemClock): { path: string } {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "engine.log");
   let size = existsSync(path) ? statSync(path).size : 0;
   const write = (level: string) => (...args: unknown[]) => {
-    const line = `${new Date().toISOString()} ${level} ${format(...args)}\n`;
+    const line = `${now().toISOString()} ${level} ${format(...args)}\n`;
     try {
       if (size > 0 && size + Buffer.byteLength(line) > maxBytes) {
         renameSync(path, `${path}.1`);

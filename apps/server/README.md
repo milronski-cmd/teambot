@@ -1,110 +1,152 @@
 # @teambot/server
 
-The Engine's composition root: HTTP API (Hono 5 + @hono/node-server) for the dashboard, desktop shell and phone,
-the live event stream, authentication, and the Windows background service.
+The engine's composition root: it wires every platform package (`wireServices`), serves the HTTP API (Hono 5 +
+@hono/node-server) for the dashboard, desktop shell and phone, runs the live streams and authentication, and installs
+the Windows background service.
 
 ## What works (and is tested)
 
-- **Every route of `contracts/src/api.ts`** under `/api/v1`, registered from the `Api` table itself (method, path,
-  query and body schemas), with zod validation of query and body. `createApp` throws at start-up if a contract
-  route has no handler. Tests run with `responseValidation: "strict"`, so every response is checked against its
-  contract schema.
-- **Partial wiring:** only `bus` is required. A route whose service is missing answers `503 {"error":"service-unavailable"}`,
-  so the engine can be brought up package by package during integration. Missing contract extensions answer `501`.
-- **SSE** `GET /api/v1/events?since=<seq>`: replays the durable log in pages, then streams live events, no gaps
-  or duplicates between replay and live (subscribe first, replay up to the cut). `Last-Event-ID` (EventSource
-  reconnect) wins over `?since`. Heartbeat comments, `retry:` hint, slow clients are closed at a queue limit and
-  resume from the log, streams end on shutdown, subscriptions are always released.
+- **Every route of `Api` (contracts/src/api.ts)** under `/api/v1`. Routes are registered from the table itself:
+  method, path, `params`, `query`, `body` and `auth`. `createApp` throws at start-up if a contract route has no
+  handler. In the tests every response is checked against its contract schema (`responseValidation: "strict"`).
+  - `auth: "local"` accepts only the local session (Bearer or the `tb_session` cookie), never a device token. That
+    covers agents, teams, logins, providers, settings, MCP servers, skill install, pairing codes, presence and
+    shutdown, so a phone cannot raise an agent's autonomy or change its policy.
+  - `auth: "public"` covers health, pair, session (loopback only) and hooks (routine token).
+  - Errors: `{ error: code, message }` with the status from `errorStatus(err)`. 503 means a service is not wired
+    (`detail.service`). Unknown errors become `500 { error: "internal" }` and are never echoed.
+- **Live streams (`LiveRoutes`)**
+  - SSE `/events`:
+    - replays the durable log after `since` (or `Last-Event-ID`), then streams live with no gap or duplicate;
+    - `?types=a,b,run.` filters by exact type or prefix, both in the replay and live;
+    - heartbeats, a `retry:` hint, closes slow clients at a queue limit (they resume from the log), and ends on shutdown.
+  - MJPEG `/computers/:agentId/live` and `/logins/:id/station/live` (local only):
+    - `multipart/x-mixed-replace`, usable as `<img src>`;
+    - the source stops when the client leaves or the engine stops;
+    - watching never starts a computer.
+  - Both stream kinds accept `?access_token=` and are capped at 16 open streams per principal (429 above).
 - **Auth**
-  - Local session token: fresh random token at every start, written to `TEAMBOT_HOME/session-token`. Accepted
-    only from a loopback connection with a loopback Host header and URL host (DNS-rebinding guard).
-  - Bootstrap `GET /api/v1/session` (loopback only, loopback Host, no foreign Origin) returns the token and sets an
-    `HttpOnly; SameSite=Strict` cookie. Can be turned off (`allowLoopbackBootstrap: false`).
-  - Cookie auth is refused when a foreign Origin is present (CSRF).
-  - Phones: `Authorization: Bearer <device token>` checked with `ChannelGateway.verifyDeviceToken`, from any network.
-    Phones cannot create pairing codes, set provider keys, save logins/settings, install skills or revoke other devices.
-  - `POST /devices/pair` is public but rate-limited per address (10 per 10 minutes).
-  - `?access_token=` is accepted only on `/events` (EventSource cannot send headers).
-  - CORS reflects only loopback origins (plus `extraOrigins`).
-- **Audit:** every successful mutating API call is appended to `AuditLog` (`api.<route>`, actor `user` or
-  `user@device:<id>`, subject = id). Request bodies are never logged or echoed (provider keys!).
-- **Today screen** (`GET /today`): pending approvals, open questions of agents waiting for the user, goal progress
-  from KPIs (baseline → target, both directions), agents with status, cost today, recent results. Tasks whose
-  outcome is `nothing-needed` are not listed as results; they become quiet lines (last 24 hours, one per agent and
-  task title, so an hourly routine that keeps finding nothing is one line, not 24).
-- **Kill switch** `POST /api/v1/stop-all` (CONTRACT-PROPOSAL): stops running runs, pauses (not cancels) open
-  tasks, stops the scheduler, releases agent computers; best effort per item (a failing list or stop is reported
-  in `errors`, the rest still stops), audited, `system` event. It does not wait for a draining scheduler before
-  stopping the runs that scheduler waits for (bounded wait, 10 s). Phones may call it.
-- **Agent drafting** (`POST /agents/draft`): prompt `prompts/server/draft-agent.md` (loaded at runtime), JSON
-  schema output, validated; limits enforced in code: autonomy capped at 2, publish/spend/message/system-change stay
-  `ask`, no `*` (all tools) wildcard, unique slug, reports to the chief of staff. Bad model output → `502`, nothing saved.
-- **Provider keys** (`PUT /providers/:id/key`): stored only in the vault as login `provider-<id>` (`{ apiKey }`),
-  never echoed; `GET /settings` derives `hasKey` from the vault, never from the client.
-- **Static dashboard:** serves `apps/web/dist` when it exists, SPA fallback to `index.html`, only under a loopback host.
-- **Dev fakes** (`src/dev-fakes.ts`, `pnpm --filter @teambot/server dev:fake`): in-memory fakes of every service with
-  Dutch demo data (fictional `.example` sites): chief of staff Noor, SEO agent Sem, leads agent Lotte; goals per
-  website with KPIs and readings; two pending approvals; a decision where the chief contradicts the user with
-  Search Console data (critic on another provider agrees, dissent shown); runs with skills loaded, tool calls and
-  evidence; a quiet routine result; routines with calendar; change ledger records (measuring, kept, rejected for
-  cooldown); memory, skills with stats, knowledge, learning proposals, logins, providers with usage windows,
-  threads, a paired phone. Chat streams a reply word by word, submitted tasks move queued → running → done,
-  approvals resolve and update tasks/agents, all as events on a real `EventLog` (in-memory DB, never TEAMBOT_HOME).
-- **CLI** (`src/cli.ts`, bin `teambot`, entry `src/main.ts`):
-  - `teambot serve [--port 18420] [--host 127.0.0.1] [--fake] [--service]` — single-instance lock
-    (`TEAMBOT_HOME/engine.lock`, pid + port, stale/recycled-pid takeover), graceful shutdown on
-    SIGINT/SIGTERM/SIGBREAK/SIGHUP or `POST /api/v1/system/shutdown` (local session only), `--service` logs to
-    `TEAMBOT_HOME/logs/engine.log` (rotated to `engine.log.1` at 5 MB while running). Exit 0 when another instance already runs, 78 for configuration errors.
-  - `teambot service install [--start] | uninstall | start | stop | status` — per-user Scheduled Task "TeamBot
-    Engine": logon trigger for the current user only, InteractiveToken + LeastPrivilege (no admin), no time limit,
-    restart on failure, IgnoreNew; launched through a `wscript.exe` .vbs that runs node with a hidden window and
-    waits (exit 78 is reported as 0 so a config error is not restarted every minute). `stop`/`uninstall` stop the
-    running engine gracefully through the API with the session token, falling back to ending the process.
-  - Messages in Dutch and English from `i18n/*.json` (`TEAMBOT_LOCALE` or the system locale).
-- **`teambot serve` without `--fake`** wires what this package owns for real, persistent in
-  `TEAMBOT_HOME/teambot.db`: event log, event index, settings store, template catalog. Everything else answers 503
-  until integration (`src/wire.ts` lists the factories).
+  - A fresh session token is written to `TEAMBOT_HOME/session-token` on every start. It is accepted only from a
+    loopback connection whose Host header and URL host are loopback (DNS-rebinding guard).
+  - `GET /session` (loopback only) returns the token and sets an `HttpOnly; SameSite=Strict` cookie.
+  - Browsers treat every localhost port as the same site, so CORS and cookie auth only allow the engine's own origin
+    (Origin host = the loopback Host the request went to) plus `extraOrigins`. When `launchedBy: "dev"`, those
+    extra origins are the Vite dev server (`localhost:5173` / `127.0.0.1:5173`).
+  - Phones send `Authorization: Bearer <device token>` from any network. A device may only change or unpair itself.
+  - `POST /devices/pair` is rate-limited per address (10 per 10 min) and passes the address as `clientKey`.
+    Unauthenticated `POST /hooks/*` is limited to 120 per minute per address.
+  - JSON bodies with `__proto__` keys are refused (400). The body limit is 1 MB.
+- **Audit:** every successful mutating API call becomes `api.<route>` (actor `user` or `user:<deviceId>`, subject = id).
+  Bodies are never logged or echoed (provider keys).
+- **Kill switch:** `POST /stop-all` returns `StopAllResult`. It runs in this order:
+  1. `toolGate.stopAll()`
+  2. `computer.stopHost()`
+  3. `scheduler.stop({ abort: true })`, waiting at most 10 s
+  4. pause the open tasks
+  5. stop the runs (`runtime.list` plus `registry.status().currentRunId`)
+  6. release the computers
+
+  Each step is best effort and failures go into `errors`. The kill switch is audited and publishes a `system` event.
+  `POST /resume-all` lifts the gate halt and starts the scheduler again. Paused tasks stay paused.
+- **Routes with glue**
+  - Today screen: quiet lines per routine, or per agent and title.
+  - `POST /presence` goes to `notifier` and `computer`. `GET /evals/latest` reads the newest valid
+    `TEAMBOT_HOME/evals/reports/*.json` as `EvalSummary`, skipping `latest-*` baselines and broken files.
+  - Provider keys are stored in the vault as login `providerLoginId(id)` with `{ apiKey }` and never echoed.
+    `hasKey` is derived from the vault on every read.
+  - `PUT /logins/:id/secret`.
+  - `PUT /settings` calls `gateway.configure(settings.channels)`. Models and the gate read settings through getters.
+  - The webhook token is read from `x-teambot-hook-token`, then `?token=`, then the Bearer token. The delivery id
+    is read from `x-teambot-delivery`, `x-github-delivery` or `idempotency-key`.
+  - `answerTask` is registered before `/tasks/:id/:action`.
+- **Wiring (`src/wire.ts`, `wireServices`)**
+  - Composes all 13 platform packages in the WIRING.md order. Cycles go through forwarding objects.
+  - The council is built before the ledger, because the ledger marks council decisions executed.
+  - Platform tools are registered in the gate; a refused tool is logged. Glue A (change measurement from KPI
+    readings) lives here.
+  - Five system routines are created once with `systemRoutineId(kind)`, no agent and `quietWhenNothing`. Their names
+    follow the locale, and the person's edits are kept. Their handlers are registered right after the scheduler.
+  - `start()` and `stop()` follow WIRING.md sections 3 and 4. Optional steps log their failures; the critical ones
+    (runtime recover, orchestrator, scheduler) fail the start.
+  - Evals can use the same composition: `wireServices` takes `models`, `drivers`, `bus` and `settings`.
+  - `src/wiring/packages.ts` binds the real packages (`satisfies PackageFactories`). It is loaded at runtime by
+    `loadPackageFactories()`, which names any missing factory. It is kept out of this package's typecheck so the
+    package checks on its own.
+- **Engine (`startEngine` / `startEngineWith`)**
+  - Implements the contract's `StartEngine`. Options come from `EngineStartOptions`, then `ENV`, then defaults
+    (`DEFAULT_ENGINE_PORT`, host `127.0.0.1`).
+  - Start order: single-instance lock (`already-running` with the holder's port), then a port check before any
+    service starts (`port-in-use`), then the real wiring in `TEAMBOT_HOME/teambot.db` (or demo fakes with `fake`),
+    then the session token, then listening.
+  - `stop()` or aborting `signal` closes HTTP and the streams, then the services in reverse order, then the database
+    and the lock. A failed start cleans up and frees the lock.
+- **CLI and Windows service**
+  - `teambot serve [--port] [--host] [--fake] [--dev] [--service]`. Exit 0 when another instance already runs, 78 on
+    a configuration error. `--service` logs to `TEAMBOT_HOME/logs/engine.log`, rotated at 5 MB.
+  - `teambot service install [--start] | uninstall | start | stop | status`. It installs a per-user Scheduled Task
+    `\TeamBot\Engine`: logon trigger, InteractiveToken + LeastPrivilege, hidden `wscript` launcher, restart on
+    failure. When `schtasks` is denied (any language), times out or fails without output, it installs a
+    Startup-folder entry instead. Only one autostart mechanism is active at a time.
+  - Messages in Dutch and English (`i18n/*.json`).
+- **Dev fakes** (`src/dev-fakes.ts`, `pnpm --filter @teambot/server dev:fake`) is the demo backend with Dutch demo
+  data on an in-memory DB (never TEAMBOT_HOME). It follows the v2 contracts:
+  - the ledger returns rejected records instead of throwing;
+  - approvals carry `expiresAt`;
+  - the gate halts on stop-all;
+  - webhooks answer 401 for unknown paths;
+  - the live views send real JPEG frames;
+  - `council.records`, `runtime.list` and `bus.forRun` are implemented;
+  - pairing, devices and channel senders work.
 
 ## Exports (`src/index.ts`)
 
-| Export | Deps object |
+| Export | Deps |
 |---|---|
-| `createApp(deps: AppDeps)` | `services: AvailableServices` (EventBus required; ModelGateway, AgentRuntime, Orchestrator, AgentRegistry, ThreadStore, DecisionCouncil, ChangeLedger, MemoryService, SkillService, KnowledgeService, Scheduler, ApprovalService, Vault, AuditLog, BudgetService, ComputerService, McpHub, ChannelGateway, Notifier, ToolGate, plus server-owned EventIndex, SettingsStore, TemplateCatalog, AgentDrafter and optional SkillAdmin, LearningAdmin, DecisionRecords — all optional), `sessionToken`, optional `version`, `startedAt`, `webDistDir`, `extraOrigins`, `allowLoopbackBootstrap`, `responseValidation`, `stream`, `shutdownSignal`, `onShutdownRequest`, `remoteAddress`, `maxBodyBytes` |
+| `startEngine` (contract `StartEngine`) / `startEngineWith(opts, extras?)` | `EngineStartOptions`; extras: `env`, `services`, `factories`, `wire`, `now`, `extraOrigins`, `log`, `onStopped` |
+| `wireServices(opts: WireOptions)` | `db`, `home`, `resourcesDir`, `factories`; optional `now`, `bus`, `settings`, `models`, `drivers`, `wakeTimer`, `baseUrl`, `timeZone`, `log` |
+| `loadPackageFactories(specifier?)`, `FACTORY_NAMES`, `SYSTEM_ROUTINES`, `measureFromReadings` | |
+| `createApp(deps: AppDeps)` | `services` (bus required, everything else optional), `sessionToken`; optional `version`, `now`, `startedAt`, `home`, `webDistDir`, `extraOrigins`, `allowLoopbackBootstrap`, `responseValidation`, `stream`, `maxStreamsPerPrincipal`, `shutdownSignal`, `onShutdownRequest`, `remoteAddress`, `maxBodyBytes` |
 | `runCli(deps: CliDeps)` | `argv`, `env`; optional `platform`, `out`, `err`, `exec`, `fetch`, `spawnDetached`, `waitForStop`, `start`, `nodePath`, `t` |
-| `startEngine(deps: EngineDeps)` | `home`; optional `port`, `hostname`, `fake`, `version`, `webDistDir`, `templatesDir`, `services`, `log`, `onShutdownRequest` |
-| `createDevFakes(deps?)` | optional `db: Db`, `now`, `simulate`, `stepMs`, `promptsDir` |
-| `createEventIndex({ db })`, `createSettingsStore({ db })`, `createTemplateCatalog({ dir })`, `createAgentDrafter({ models, registry?, promptsDir, defaultLanguage? })`, `createSessionToken({ home })`, `stopAll(services, actor)`, `wireServices({ db, templatesDir })` | |
+| `createDevFakes(deps?)` | optional `db`, `now`, `simulate`, `stepMs` |
+| `createSettingsStore`, `DEFAULT_SETTINGS`, `createSessionToken`, `SESSION_COOKIE`, `readLatestEval`, `stopAll`, `resumeAll`, `resolveEngineOptions`, `attachFileLog` | |
+| types: `PackageFactories`, the `*Handle` types, `Services`, `AvailableServices`, `Server*` service extensions | |
+
+## Checks
+
+- `pnpm --filter @teambot/server typecheck` checks this package without the other packages' sources.
+- `pnpm --filter @teambot/server typecheck:wiring` checks `src/wiring/packages.ts` against the real packages. On this
+  branch the packages are still the pre-v2 versions, so it fails until the int branches are merged. On 2026-12-09
+  it passed with 0 errors against all 13 `int/<package>` worktrees, through a temporary paths mapping.
 
 ## Reused code
 
-- Windows service design ported from Hermes Agent (MIT), see `THIRD_PARTY_NOTICES.md`. Not copied: Hermes'
-  DNS-rebinding weakness on local endpoints (we check Host and URL host on every loopback-trusted path).
+- The Windows service design, including the Startup-folder fallback, is ported from Hermes Agent (MIT); see
+  `THIRD_PARTY_NOTICES.md`. Hermes' DNS-rebinding weakness on local endpoints is not copied.
 
-## Contract proposals (local types marked `// CONTRACT-PROPOSAL:`)
+## Notes
 
-1. `api.ts`: add `session` (GET `/session`, bootstrap), `stopAll` (POST `/stop-all`, `StopAllResult` in
-   `src/stop-all.ts`), `shutdown` (POST `/system/shutdown`, local only) and document `events`.
-2. `EventLog`/`EventBus`: run and decision lookups (`run`, `runEvents`, `runsForTask`, `activeRuns`, `proposal`,
-   `critique`). Implemented here as read-only SQL on the store's `events` table (`src/event-index.ts`).
-3. `DecisionCouncil.records(filter?)` → `{ decision, proposal, critique }[]` (fallback: rebuild from events).
-4. `SkillService`: `act(skillId, "enable"|"disable"|"archive"|"pin"|"unpin"|"promote"|"rollback")` and
-   `body(skillId)` that does not record a load in a run trace.
-5. `KnowledgeService`: `act(proposalId, "approve"|"reject"|"rollback")` for learning proposals.
-6. Provider API keys live in the vault as login `provider-<id>` (service `provider:<id>`, secret `{ apiKey }`);
-   the providers package should read them there (or `ModelGateway` gets `setKey`).
-7. Services should throw errors with a numeric `status` (404, 409) for expected failures; anything else is a 500.
-8. Tighter response schemas: `getRun.events` → `TeamBotEvent[]`, `computers` → `ComputerSession[]`,
-   `taskAction` `:action` → `"cancel"|"pause"|"resume"`.
+- Default port: the contract says `DEFAULT_ENGINE_PORT = 8790`, and this package uses it. The integration brief
+  mentions 4848 for TeamBot 5. Changing it is a contracts decision; port 4747 (TeamBot 4) is never used.
+- Root `pnpm-workspace.yaml` needs no change from this package:
+  - `allowBuilds` (pnpm 12's replacement for `onlyBuiltDependencies`) already lists electron-winstaller, esbuild and
+    onnxruntime-node.
+  - All five `minimumReleaseAgeExclude` entries stay for now. They were added on 2026-12-09 at 00:06 and 00:38
+    because those versions were younger than pnpm's minimum release age, and they are hours old.
+  - Remove them once they have aged out. hono@5.0.0 belongs to this package; the four others belong to apps/web.
 
 ## Nog niet gedaan
 
-- Real wiring of the other packages (integration phase; see `src/wire.ts`).
-- Agent templates folder (`templates/agents/`) does not exist yet; the catalog returns an empty list until it does.
-- HTTPS / remote access for phones outside the home network (plan: Tailscale/Cloudflare Tunnel); the server binds
-  to `127.0.0.1` by default, `--host 0.0.0.0` exposes it on the LAN for device tokens only.
-- Multi-user Windows PCs: the loopback bootstrap gives the session token to any local user who can reach
-  127.0.0.1; disable it (`allowLoopbackBootstrap: false`) and let the desktop shell read the token file instead.
-- `stop-all` leaves the scheduler stopped until the engine restarts; there is no `resume-all` yet.
-- The Startup-folder fallback that Hermes uses when `schtasks` is denied by policy; wake timers for routines.
-- The installed service runs `node src/main.ts` from the repo; the packaged desktop build will need its own path.
-- No rate limiting on authenticated routes; per-route body size is one global limit (1 MB).
+- A full run with the real packages. That needs the `int/<package>` branches merged, and then `typecheck:wiring`
+  and a smoke start (`pnpm --filter @teambot/server start`).
+- Driver options (CLI paths) are not in `Settings` yet, so the drivers look their CLIs up on PATH. Needs a contracts
+  change.
+- Phone push needs external setup. `wireServices({ push })` passes APNs and Web Push settings to the notifier, but
+  `startEngine` passes none, because `Settings` has no place for them yet (contracts change). Also needed: the APNs
+  `.p8` key in the vault, and a Web Push contact (`subject`). Until then the notifier sends no push and
+  `GET /devices/push-key` returns no `publicKey`.
+- HTTPS and remote access for phones outside the home network (plan: Tailscale or Cloudflare Tunnel). The server binds
+  to `127.0.0.1`; `--host 0.0.0.0` exposes it on the LAN for device tokens only.
+- Multi-user Windows PCs: the loopback bootstrap hands the session token to any local user who can reach
+  127.0.0.1. Turn it off (`allowLoopbackBootstrap: false`) and let the desktop shell read the token file instead.
+- The installed service runs `node src/main.ts` from the repo; the packaged desktop build needs its own entry path.
+- No rate limiting on authenticated routes; the body limit is one global value (1 MB).

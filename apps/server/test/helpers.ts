@@ -12,6 +12,8 @@ export interface TestApp {
   anon(path: string, init?: RequestInit & { json?: unknown }): Promise<Response>;
 }
 
+export const ORIGIN = "http://127.0.0.1:8790";
+
 export function makeApp(opts: Partial<AppDeps> & { remote?: string } = {}): TestApp {
   const fakes = createDevFakes({ simulate: false });
   const app = createApp({
@@ -32,13 +34,20 @@ export function makeApp(opts: Partial<AppDeps> & { remote?: string } = {}): Test
     }
     return { ...rest, headers };
   };
-  const url = (path: string) => (path.startsWith("http") ? path : `http://127.0.0.1:18420${path}`);
+  const url = (path: string) => (path.startsWith("http") ? path : `${ORIGIN}${path}`);
   return {
     app,
     fakes,
     req: (path, init) => Promise.resolve(app.request(url(path), build(init, true))),
     anon: (path, init) => Promise.resolve(app.request(url(path), build(init, false))),
   };
+}
+
+/** Pairs a phone through the API and returns its device token. */
+export async function pairPhone(t: TestApp, name = "Test-iPhone"): Promise<{ token: string; deviceId: string }> {
+  const { code } = (await (await t.req("/api/v1/devices/pairing-code", { method: "POST" })).json()) as { code: string };
+  const res = (await (await t.anon("/api/v1/devices/pair", { method: "POST", json: { code, name, platform: "ios" } })).json()) as { token: string; device: { id: string } };
+  return { token: res.token, deviceId: res.device.id };
 }
 
 /** Reads SSE frames from a streaming response until `count` data frames arrived (or timeout). */

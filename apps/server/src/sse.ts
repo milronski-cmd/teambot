@@ -23,13 +23,23 @@ export function resumeSeq(lastEventId: string | undefined, since: string | undef
   return lastSeq;
 }
 
+/** `types=a,b` (exact event types, or a prefix ending in "." such as "run.") -> filter; empty -> everything. */
+export function typeFilter(raw: string | undefined): ((e: TeamBotEvent) => boolean) | undefined {
+  const parts = (raw ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const exact = new Set(parts.filter((t) => !t.endsWith(".")));
+  const prefixes = parts.filter((t) => t.endsWith("."));
+  return (e) => exact.has(e.type) || prefixes.some((p) => e.type.startsWith(p));
+}
+
 /**
  * GET /api/v1/events: replays the durable log after `since`, then streams live events in seq order.
  * Subscribing before reading the log closes the gap between replay and live; events published after the
  * subscription always have a seq above the cut, so nothing is sent twice or skipped.
  */
-export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions): Response {
+export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions & { types?: string; onClose?: () => void }): Response {
   const start = resumeSeq(c.req.header("last-event-id"), c.req.query("since"), bus.lastSeq());
+  const wanted = typeFilter(opts.types);
   return streamSSE(c, async (stream) => {
     const queue: TeamBotEvent[] = [];
     let overflow = false;
@@ -40,6 +50,7 @@ export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions)
       w?.();
     };
     const unsubscribe = bus.subscribe((e) => {
+      if (wanted && !wanted(e)) return;
       if (queue.length >= opts.maxQueue) overflow = true;
       else queue.push(e);
       poke();
@@ -56,7 +67,7 @@ export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions)
         const page = bus.since(last, opts.replayPage);
         for (const e of page) {
           if (e.seq > cut) break;
-          await send(stream, e);
+          if (!wanted || wanted(e)) await send(stream, e);
           last = e.seq;
         }
         if (page.length < opts.replayPage || (page.at(-1)?.seq ?? cut) >= cut) break;
@@ -76,6 +87,7 @@ export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions)
     } finally {
       unsubscribe();
       opts.shutdownSignal?.removeEventListener("abort", onShutdown);
+      opts.onClose?.();
     }
   });
 }

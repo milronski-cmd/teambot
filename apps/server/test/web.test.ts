@@ -28,7 +28,7 @@ describe("dashboard static files", () => {
     expect(await route.text()).toContain("<title>TeamBot</title>");
     const api = await t.req("/api/v1/does-not-exist");
     expect(api.status).toBe(404);
-    expect(await api.json()).toEqual({ error: "not-found" });
+    expect(await api.json()).toEqual({ error: "not-found", message: "no such route" });
     expect((await t.req("/api/v1/health")).status).toBe(200);
   });
 

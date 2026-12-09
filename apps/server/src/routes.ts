@@ -1,166 +1,243 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { TaskStatus, nowIso, type Login, type MemoryItem } from "@teambot/contracts";
-import { HttpError, badRequest, found, need, type Principal, type Router } from "./http.ts";
-import type { AvailableServices, LearningAction, SkillAction } from "./services.ts";
+import {
+  Job,
+  PROVIDER_KEY_FIELD,
+  SESSION_COOKIE,
+  TaskStatus,
+  nowIso,
+  providerLoginId,
+  type Clock,
+  type Login,
+  type McpServerStatus,
+  type MemoryItem,
+  type Settings,
+} from "@teambot/contracts";
+import { allLoopback, isAllowedOrigin, isLoopbackAddress, requestHosts } from "./auth.ts";
+import { readLatestEval } from "./evals-latest.ts";
+import { ApiError, actorOf, badRequest, found, need, notFound, type Principal, type Router } from "./http.ts";
+import type { AvailableServices } from "./services.ts";
+import { resumeAll, stopAll } from "./stop-all.ts";
 import { buildToday } from "./today.ts";
-import { stripFrontMatter } from "./templates.ts";
 
 export interface RouteDeps {
   services: AvailableServices;
   version: string;
+  now: Clock;
   startedAt: number;
+  sessionToken: string;
+  /** GET /session hands the session token to loopback callers. Default true. */
+  allowLoopbackBootstrap?: boolean;
+  extraOrigins: readonly string[];
+  /** TEAMBOT_HOME, for GET /evals/latest; without it that route answers null. */
+  home?: string;
   pairLimiter: { allow(key: string): boolean };
+  hookLimiter: { allow(key: string): boolean };
+  onShutdownRequest?: () => void;
 }
 
-export function actorOf(p: Principal | undefined): string {
-  if (!p) return "anonymous";
-  return p.kind === "local" ? "user" : `user@device:${p.device.id}`;
-}
+export { actorOf };
 
 const viaOf = (p: Principal | undefined) => (p?.kind === "device" ? "phone" : "dashboard") as "phone" | "dashboard";
+const ok = { ok: true as const };
+const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
-const TASK_ACTIONS = ["cancel", "pause", "resume"] as const;
-const SKILL_ACTIONS: SkillAction[] = ["enable", "disable", "archive", "pin", "unpin", "promote", "rollback"];
-const LEARNING_ACTIONS: LearningAction[] = ["approve", "reject", "rollback"];
+function sameId(bodyId: string, paramId: string): void {
+  if (bodyId !== paramId) throw badRequest("id-mismatch", "the id in the body differs from the id in the path");
+}
 
-/** Vault login that holds a provider's API key. CONTRACT-PROPOSAL: providers read keys from here. */
-export const providerLoginId = (providerId: string) => `provider-${providerId}`;
+/** Comma list of enum values (`status=queued,running`) -> array; undefined when absent. */
+function enumList<T extends string>(raw: string | undefined, schema: { safeParse(v: unknown): { success: boolean; data?: T } }): T[] | undefined {
+  if (!raw) return undefined;
+  const out: T[] = [];
+  for (const part of raw.split(",")) {
+    const r = schema.safeParse(part.trim());
+    if (!r.success) throw badRequest("invalid-status", `unknown status "${part.trim()}"`);
+    out.push(r.data as T);
+  }
+  return out;
+}
+
+const defined = <T extends Record<string, unknown>>(o: T): { [K in keyof T]?: Exclude<T[K], undefined> } =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as { [K in keyof T]?: Exclude<T[K], undefined> };
 
 export function registerRoutes(r: Router, d: RouteDeps): void {
   const s = d.services;
 
-  r.on("health", () => ({ ok: true, version: d.version, uptimeSec: Math.round((Date.now() - d.startedAt) / 1000) }));
-  r.on("today", () => buildToday(s));
+  // ── System ─────────────────────────────────────────────────────────────────────────────
+  r.on("health", () => ({ ok: true, version: d.version, uptimeSec: Math.max(0, Math.round((d.now().getTime() - d.startedAt) / 1000)) }));
+  // Bootstrap for the dashboard in a plain browser: loopback connection, loopback Host (DNS rebinding) and no
+  // foreign Origin. The token is the same one any process of this user can read from TEAMBOT_HOME.
+  r.on("session", ({ c }) => {
+    if (d.allowLoopbackBootstrap === false) throw new ApiError("bootstrap-disabled", 403, "the session bootstrap is disabled");
+    const origin = c.req.header("origin");
+    const hosts = requestHosts(c);
+    if (!isLoopbackAddress(c.get("remoteAddress")) || !allLoopback(hosts) || (origin && !isAllowedOrigin(origin, hosts[0], d.extraOrigins))) {
+      throw new ApiError("loopback-only", 403, "the session is only handed out to this PC");
+    }
+    c.header("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(d.sessionToken)}; Path=/; HttpOnly; SameSite=Strict`);
+    c.header("Cache-Control", "no-store");
+    return { token: d.sessionToken };
+  });
+  r.on("today", () => buildToday(s, d.now()));
+  r.on("stopAll", ({ principal }) => stopAll(s, actorOf(principal)));
+  r.on("resumeAll", ({ principal }) => resumeAll(s, actorOf(principal)));
+  r.on("shutdown", ({ principal }) => {
+    if (!d.onShutdownRequest) throw new ApiError("not-implemented", 501, "this engine cannot be shut down over HTTP");
+    s.audit?.append(actorOf(principal), "engine.shutdown");
+    setTimeout(d.onShutdownRequest, 50).unref?.();
+    return ok;
+  });
+  r.on("presence", ({ body }) => {
+    s.computer?.reportPresence(body);
+    return { where: s.notifier?.reportPresence(body) ?? "unknown" };
+  });
 
   // ── Agents & teams ─────────────────────────────────────────────────────────────────────
   r.on("listAgents", () => {
     const reg = need(s, "registry");
     return reg.list().map((agent) => ({ agent, status: reg.status(agent.id) }));
   });
-  r.on("getAgent", ({ params }) => found(need(s, "registry").get(params.id!), "agent"));
-  r.on("draftAgent", ({ body }) => need(s, "drafter").draft(body.description));
+  r.on("getAgent", ({ params }) => found(need(s, "registry").get(params.id), "agent"));
+  r.on("draftAgent", ({ body }) => {
+    if (body.description.trim() === "") throw badRequest("empty-description", "describe what the agent should do");
+    return need(s, "registry").draftAgent(body.description.trim());
+  });
   r.on("saveAgent", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
-    return need(s, "registry").upsert({ ...body, updatedAt: nowIso() });
+    sameId(body.id, params.id);
+    return need(s, "registry").upsert({ ...body, updatedAt: nowIso(d.now) });
   });
   r.on("deleteAgent", ({ params }) => {
     const reg = need(s, "registry");
-    const a = found(reg.get(params.id!), "agent");
-    if (a.isChiefOfStaff) throw new HttpError(409, "cannot-delete-chief-of-staff");
+    const a = found(reg.get(params.id), "agent");
+    if (a.isChiefOfStaff) throw new ApiError("cannot-delete-chief-of-staff", 409, "the chief of staff cannot be deleted");
     reg.remove(a.id);
-    return { ok: true as const };
+    return ok;
   });
   r.on("listTeams", () => need(s, "registry").teams());
   r.on("saveTeam", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
+    sameId(body.id, params.id);
     return need(s, "registry").upsertTeam(body);
   });
-  r.on("templates", () => need(s, "templates").list());
+  r.on("templates", () => need(s, "registry").templates());
+  r.on("installTemplate", ({ params, body }) => {
+    const reg = need(s, "registry");
+    if (!reg.templates().some((t) => t.slug === params.slug)) throw notFound("template");
+    return reg.installTemplate(params.slug, body.overrides);
+  });
 
   // ── Chat, threads, runs ────────────────────────────────────────────────────────────────
   r.on("chat", ({ body }) => {
-    if (body.text.trim() === "") throw badRequest("empty-text");
-    const input: { text: string; agentId?: string; threadId?: string; channel: "app" } = { text: body.text, channel: "app" };
-    if (body.agentId) input.agentId = body.agentId;
-    if (body.threadId) input.threadId = body.threadId;
-    return need(s, "orchestrator").chat(input);
+    if (body.text.trim() === "") throw badRequest("empty-text", "the message is empty");
+    return need(s, "orchestrator").chat({ text: body.text, channel: "app", ...defined({ agentId: body.agentId, threadId: body.threadId }) });
   });
   r.on("threads", ({ query }) => need(s, "threads").threads(query.agentId));
-  r.on("messages", ({ params }) => need(s, "threads").messages(params.id!));
+  r.on("messages", ({ params }) => {
+    const t = need(s, "threads");
+    found(t.get(params.id), "thread");
+    return t.messages(params.id);
+  });
+  r.on("listRuns", ({ query }) =>
+    need(s, "runtime").list(defined({ agentId: query.agentId, taskId: query.taskId, status: query.status ? [query.status] : undefined, limit: query.limit ?? 100 })),
+  );
   r.on("steer", async ({ params, body }) => {
-    if (body.text.trim() === "") throw badRequest("empty-text");
-    await need(s, "runtime").steer(params.id!, body.text);
-    return { ok: true as const };
+    if (body.text.trim() === "") throw badRequest("empty-text", "the message is empty");
+    const rt = need(s, "runtime");
+    found(rt.get(params.id), "run");
+    await rt.steer(params.id, body.text);
+    return ok;
   });
   r.on("stopRun", async ({ params }) => {
-    await need(s, "runtime").stop(params.id!);
-    return { ok: true as const };
+    const rt = need(s, "runtime");
+    found(rt.get(params.id), "run");
+    await rt.stop(params.id);
+    return ok;
   });
   r.on("getRun", ({ params }) => {
-    const ev = need(s, "events");
-    const run = found(ev.run(params.id!), "run");
-    return { run, events: ev.runEvents(run.id) };
+    const run = found(need(s, "runtime").get(params.id), "run");
+    return { run, events: s.bus.forRun(run.id) };
   });
 
   // ── Tasks & goals ──────────────────────────────────────────────────────────────────────
-  r.on("submitTask", ({ body }) => need(s, "orchestrator").submit(body, "user"));
-  r.on("listTasks", ({ query }) => {
-    const filter: { agentId?: string; goalId?: string; status?: TaskStatus[] } = {};
-    if (query.agentId) filter.agentId = query.agentId;
-    if (query.goalId) filter.goalId = query.goalId;
-    if (query.status) {
-      const parsed = query.status.split(",").map((x) => TaskStatus.safeParse(x.trim()));
-      if (parsed.some((p) => !p.success)) throw badRequest("invalid-status");
-      filter.status = parsed.map((p) => p.data!);
-    }
-    return need(s, "orchestrator").listTasks(filter);
-  });
+  r.on("submitTask", ({ body, principal }) => need(s, "orchestrator").submit(body, actorOf(principal)));
+  r.on("listTasks", ({ query }) =>
+    need(s, "orchestrator").listTasks(defined({ agentId: query.agentId, goalId: query.goalId, status: enumList(query.status, TaskStatus) })),
+  );
   r.on("getTask", ({ params }) => {
     const o = need(s, "orchestrator");
-    const task = found(o.getTask(params.id!), "task");
-    return { task, runs: s.events?.runsForTask(task.id) ?? [], subtasks: o.listTasks().filter((t) => t.parentTaskId === task.id) };
+    const task = found(o.getTask(params.id), "task");
+    return {
+      task,
+      runs: s.runtime?.list({ taskId: task.id }) ?? [],
+      subtasks: o.listTasks().filter((t) => t.parentTaskId === task.id),
+      steps: o.steps(task.id),
+    };
+  });
+  // Before taskAction: /tasks/:id/answer would otherwise match /tasks/:id/:action.
+  r.on("answerTask", ({ params, body }) => {
+    const o = need(s, "orchestrator");
+    found(o.getTask(params.id), "task");
+    return o.answer(params.id, body.text);
   });
   r.on("taskAction", async ({ params }) => {
     const o = need(s, "orchestrator");
-    const action = params.action as (typeof TASK_ACTIONS)[number];
-    if (!TASK_ACTIONS.includes(action)) throw badRequest("unknown-action", { allowed: TASK_ACTIONS });
-    found(o.getTask(params.id!), "task");
-    await o[action](params.id!);
-    return found(o.getTask(params.id!), "task");
+    found(o.getTask(params.id), "task");
+    await o[params.action](params.id);
+    return found(o.getTask(params.id), "task");
   });
   r.on("listGoals", () => need(s, "orchestrator").goals.list());
   r.on("saveGoal", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
-    return need(s, "orchestrator").goals.upsert({ ...body, updatedAt: nowIso() });
+    sameId(body.id, params.id);
+    return need(s, "orchestrator").goals.upsert({ ...body, updatedAt: nowIso(d.now) });
+  });
+  r.on("deleteGoal", ({ params }) => {
+    const goals = need(s, "orchestrator").goals;
+    found(goals.get(params.id), "goal");
+    goals.remove(params.id);
+    return ok;
   });
   r.on("goalReadings", ({ params }) => {
     const goals = need(s, "orchestrator").goals;
-    found(goals.get(params.id!), "goal");
-    return goals.readings(params.id!);
+    found(goals.get(params.id), "goal");
+    return goals.readings(params.id);
   });
 
   // ── Approvals, decisions, changes ──────────────────────────────────────────────────────
   r.on("approvals", () => need(s, "approvals").pending());
   r.on("decide", ({ params, body, principal }) => {
     const a = need(s, "approvals");
-    const pending = a.pending().find((x) => x.id === params.id);
-    if (!pending) throw new HttpError(409, "approval-not-pending");
-    return a.decide(params.id!, body.approve, body.scope, viaOf(principal));
+    const current = found(a.get(params.id), "approval");
+    if (current.status !== "pending") throw new ApiError("approval-not-pending", 409, `the approval is already ${current.status}`);
+    return a.decide(params.id, body.approve, body.scope, viaOf(principal), actorOf(principal));
   });
-  r.on("decisions", () => {
-    if (s.decisionRecords) return s.decisionRecords.records();
-    const council = need(s, "council");
-    const ev = need(s, "events");
-    const out = [];
-    for (const decision of council.list()) {
-      const proposal = ev.proposal(decision.proposalId);
-      const critique = ev.critique(decision.proposalId);
-      if (proposal && critique) out.push({ decision, proposal, critique });
-    }
-    return out;
-  });
+  r.on("decisions", ({ query }) => need(s, "council").records(query.status ? { status: [query.status] } : undefined));
   r.on("changes", ({ query }) => need(s, "ledger").list(query.resource ? { resource: query.resource } : undefined));
+  r.on("changeStats", ({ query }) => need(s, "ledger").stats(defined({ agentId: query.agentId, since: query.since })));
 
   // ── Memory ─────────────────────────────────────────────────────────────────────────────
   r.on("memorySearch", ({ body }) => need(s, "memory").search(body));
-  r.on("memoryItem", ({ params }) => found(need(s, "memory").get(params.id!), "memory-item"));
+  r.on("memoryItem", ({ params }) => found(need(s, "memory").get(params.id), "memory item"));
+  r.on("memoryHistory", ({ params }) => {
+    const m = need(s, "memory");
+    const history = m.history(params.id);
+    if (history.length === 0 && !m.get(params.id)) throw notFound("memory item");
+    return history;
+  });
   r.on("memorySave", ({ params, body, principal }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
+    sameId(body.id, params.id);
     const { createdAt: _c, updatedAt: _u, ...rest } = body satisfies MemoryItem;
     return need(s, "memory").write(rest, actorOf(principal));
   });
   r.on("memoryForget", ({ params, principal }) => {
     const m = need(s, "memory");
-    found(m.get(params.id!), "memory-item");
-    m.forget(params.id!, actorOf(principal));
-    return { ok: true as const };
+    found(m.get(params.id), "memory item");
+    m.forget(params.id, actorOf(principal));
+    return ok;
   });
   r.on("memoryJournal", () => need(s, "memory").journal(200));
   r.on("memoryUndo", ({ params, principal }) => {
-    need(s, "memory").undo(params.id!, actorOf(principal));
-    return { ok: true as const };
+    need(s, "memory").undo(params.id, actorOf(principal));
+    return ok;
   });
+  r.on("memoryUndoBatch", ({ params, principal }) => need(s, "memory").undoBatch(params.id, actorOf(principal)));
 
   // ── Skills ─────────────────────────────────────────────────────────────────────────────
   r.on("skills", () => {
@@ -173,77 +250,124 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
   });
   r.on("skill", async ({ params }) => {
     const sk = need(s, "skills");
-    const meta = found(sk.get(params.id!), "skill");
-    const body = s.skillAdmin ? await s.skillAdmin.body(meta.id) : readSkillBody(meta.path);
-    const st = sk.stats(meta.id).find((x) => x.version === meta.version) ?? sk.stats(meta.id)[0];
+    const meta = found(sk.get(params.id), "skill");
+    const body = await sk.body(meta.id);
+    const all = sk.stats(meta.id);
+    const st = all.find((x) => x.version === meta.version) ?? all[0];
     return st ? { meta, body, stats: st } : { meta, body };
   });
-  r.on("installSkill", ({ body }) => need(s, "skills").install(body), { localOnly: true });
-  r.on("skillAction", async ({ params }) => {
-    found(need(s, "skills").get(params.id!), "skill");
-    const action = params.action as SkillAction;
-    if (!SKILL_ACTIONS.includes(action)) throw badRequest("unknown-action", { allowed: SKILL_ACTIONS });
-    if (!s.skillAdmin) throw new HttpError(501, "not-implemented", { service: "skillAdmin" });
-    return s.skillAdmin.act(params.id!, action);
+  r.on("installSkill", ({ body }) => need(s, "skills").install(body));
+  r.on("skillAction", ({ params }) => {
+    const sk = need(s, "skills");
+    found(sk.get(params.id), "skill");
+    return sk.act(params.id, params.action);
   });
 
   // ── Knowledge & learning ───────────────────────────────────────────────────────────────
   r.on("knowledge", ({ query }) => need(s, "knowledge").search(query.q ?? "", undefined, 50));
   r.on("watchers", () => need(s, "knowledge").watchers());
   r.on("saveWatcher", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
+    sameId(body.id, params.id);
     return need(s, "knowledge").upsertWatcher(body);
   });
-  r.on("learning", () => need(s, "knowledge").proposals());
-  r.on("learningAction", ({ params }) => {
-    const action = params.action as LearningAction;
-    if (!LEARNING_ACTIONS.includes(action)) throw badRequest("unknown-action", { allowed: LEARNING_ACTIONS });
-    if (!s.learningAdmin) throw new HttpError(501, "not-implemented", { service: "learningAdmin" });
-    return s.learningAdmin.act(params.id!, action);
+  r.on("deleteWatcher", ({ params }) => {
+    if (!need(s, "knowledge").removeWatcher(params.id)) throw notFound("watcher");
+    return ok;
   });
+  r.on("forwardLink", ({ body }) => {
+    let url: URL;
+    try {
+      url = new URL(body.url.trim());
+    } catch {
+      throw badRequest("invalid-url", "send a full http(s) link");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw badRequest("invalid-url", "send a full http(s) link");
+    const agentId = body.agentId ?? s.registry?.chiefOfStaff()?.id;
+    if (!agentId) throw new ApiError("no-agent", 409, "there is no chief of staff to judge the link");
+    return need(s, "knowledge").evaluateForwarded(url.href, agentId);
+  });
+  r.on("learning", () => need(s, "knowledge").proposals());
+  r.on("learningAction", ({ params }) => need(s, "knowledge").act(params.id, params.action));
 
-  // ── Routines ───────────────────────────────────────────────────────────────────────────
+  // ── Routines & jobs ────────────────────────────────────────────────────────────────────
   r.on("routines", () => need(s, "scheduler").routines());
   r.on("saveRoutine", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
+    sameId(body.id, params.id);
     return need(s, "scheduler").upsertRoutine(body);
   });
   r.on("deleteRoutine", ({ params }) => {
     const sch = need(s, "scheduler");
     found(sch.routines().find((x) => x.id === params.id), "routine");
-    sch.removeRoutine(params.id!);
-    return { ok: true as const };
+    sch.removeRoutine(params.id);
+    return ok;
   });
   r.on("calendar", ({ query }) => {
     const from = Date.parse(query.from);
     const to = Date.parse(query.to);
-    if (Number.isNaN(from) || Number.isNaN(to) || to < from) throw badRequest("invalid-range");
-    if (to - from > 92 * 86_400_000) throw badRequest("range-too-large", { maxDays: 92 });
+    if (Number.isNaN(from) || Number.isNaN(to) || to < from) throw badRequest("invalid-range", "from and to must be dates, from before to");
+    if (to - from > 92 * 86_400_000) throw badRequest("range-too-large", "at most 92 days", { maxDays: 92 });
     return need(s, "scheduler").calendar(new Date(from).toISOString(), new Date(to).toISOString());
   });
+  r.on("jobs", ({ query }) =>
+    need(s, "scheduler").jobs(
+      defined({ routineId: query.routineId, agentId: query.agentId, status: enumList(query.status, Job.shape.status), limit: query.limit ?? 100 }),
+    ),
+  );
+  r.on("hook", ({ c, params, body, principal }) => {
+    const sch = need(s, "scheduler");
+    if (!principal && !d.hookLimiter.allow(c.get("remoteAddress") ?? "unknown")) throw new ApiError("rate-limited", 429, "too many webhook calls");
+    const bearer = c.req.header("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    const token = c.req.header("x-teambot-hook-token") ?? c.req.query("token") ?? (principal ? undefined : bearer);
+    const deliveryId = c.req.header("x-teambot-delivery") ?? c.req.header("x-github-delivery") ?? c.req.header("idempotency-key");
+    return sch.handleWebhook(params.path, body, { authenticated: principal !== undefined, ...defined({ token, deliveryId }) });
+  });
 
-  // ── Logins & computers ─────────────────────────────────────────────────────────────────
+  // ── Logins, computers, host control ────────────────────────────────────────────────────
+  const login = (id: string) => found(need(s, "vault").logins().find((l) => l.id === id), "login");
   r.on("logins", () => need(s, "vault").logins());
-  r.on("saveLogin", ({ params, body }) => {
-    if (body.id !== params.id) throw badRequest("id-mismatch");
-    return need(s, "vault").upsertLogin(body);
-  }, { localOnly: true });
+  r.on("saveLogin", ({ params, body, principal }) => {
+    sameId(body.id, params.id);
+    return need(s, "vault").upsertLogin(body, actorOf(principal));
+  });
+  r.on("setLoginSecret", async ({ params, body, principal }) => {
+    login(params.id);
+    if (Object.keys(body.secret).length === 0) throw badRequest("empty-secret", "the secret has no fields");
+    await need(s, "vault").setSecret(params.id, body.secret, actorOf(principal));
+    return ok;
+  });
   r.on("loginStation", ({ params }) => {
-    found(need(s, "vault").logins().find((l) => l.id === params.id), "login");
-    return need(s, "computer").startLoginStation(params.id!);
-  }, { localOnly: true });
+    login(params.id);
+    return need(s, "computer").startLoginStation(params.id);
+  });
+  r.on("finishLoginStation", ({ params }) => {
+    login(params.id);
+    return need(s, "computer").finishLoginStation(params.id);
+  });
+  r.on("cancelLoginStation", async ({ params }) => {
+    await need(s, "computer").cancelLoginStation(params.id);
+    return ok;
+  });
   r.on("computers", () => need(s, "computer").sessions());
+  r.on("host", () => need(s, "computer").hostState());
+  r.on("hostAllow", ({ body }) => need(s, "computer").allowHost(body?.ms));
+  r.on("hostStop", ({ principal }) => {
+    const state = need(s, "computer").stopHost();
+    s.audit?.append(actorOf(principal), "host.stop");
+    return state;
+  });
 
-  // ── Providers & settings ───────────────────────────────────────────────────────────────
+  // ── Providers, settings, MCP ───────────────────────────────────────────────────────────
   r.on("providers", () => need(s, "models").status());
-  r.on("setProviderKey", async ({ params, body }) => {
-    const id = params.id!;
-    if (!/^[a-z0-9-]+$/.test(id)) throw badRequest("invalid-provider-id");
-    if (body.key.trim().length < 8) throw badRequest("key-too-short");
+  r.on("setProviderKey", async ({ params, body, principal }) => {
+    const id = params.id;
+    if (!PROVIDER_ID.test(id)) throw badRequest("invalid-provider-id", "provider ids are lowercase letters, digits and dashes");
+    const key = body.key.trim();
+    if (key.length < 8) throw badRequest("key-too-short", "that does not look like an API key");
     const vault = need(s, "vault");
     const loginId = providerLoginId(id);
     const existing = vault.logins().find((l) => l.id === loginId);
-    const login: Login = {
+    const at = nowIso(d.now);
+    const entry: Login = {
       id: loginId,
       label: existing?.label ?? id,
       service: `provider:${id}`,
@@ -252,55 +376,107 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
       allowedAgentIds: [],
       concurrency: "parallel",
       status: "ok",
-      lastCheckedAt: nowIso(),
-      createdAt: existing?.createdAt ?? nowIso(),
+      lastCheckedAt: at,
+      createdAt: existing?.createdAt ?? at,
     };
-    vault.upsertLogin(login);
-    await vault.setSecret(loginId, { apiKey: body.key.trim() });
+    const by = actorOf(principal);
+    vault.upsertLogin(entry, by);
+    await vault.setSecret(loginId, { [PROVIDER_KEY_FIELD]: key }, by);
     if (s.settings) {
+      // A first key switches the provider on; an explicit "off" in settings stays off.
       const cur = s.settings.get();
-      const prev = cur.providers[id];
-      s.settings.save({ ...cur, providers: { ...cur.providers, [id]: { enabled: prev?.enabled ?? true, ...(prev?.baseUrl ? { baseUrl: prev.baseUrl } : {}), hasKey: true } } });
+      if (!cur.providers[id]) s.settings.save({ ...cur, providers: { ...cur.providers, [id]: { enabled: true, hasKey: true } } });
     }
-    return { ok: true as const };
-  }, { localOnly: true });
+    return ok;
+  });
   r.on("settings", () => withKeyFlags(need(s, "settings").get(), s));
-  r.on("saveSettings", ({ body }) => withKeyFlags(need(s, "settings").save(body), s), { localOnly: true });
+  r.on("saveSettings", async ({ body }) => {
+    const saved = need(s, "settings").save(body);
+    if (s.gateway) {
+      try {
+        await s.gateway.configure(saved.channels);
+      } catch (err) {
+        // Saved anyway: channel problems show up in GET /channels, they must not lose the person's settings.
+        console.warn("[server] applying channel settings failed:", err instanceof Error ? err.message : err);
+      }
+    }
+    return withKeyFlags(saved, s);
+  });
+  r.on("mcpServers", () => {
+    const mcp = need(s, "mcp");
+    const statuses = new Map(mcp.status().map((st) => [st.id, st]));
+    return mcp.servers().map((config) => ({ config, status: statuses.get(config.id) ?? idleStatus(config.id, config.label, !config.enabled) }));
+  });
+  r.on("saveMcpServer", ({ params, body }) => {
+    sameId(body.id, params.id);
+    return need(s, "mcp").upsert(body);
+  });
+  r.on("deleteMcpServer", async ({ params }) => {
+    const mcp = need(s, "mcp");
+    found(mcp.servers().find((x) => x.id === params.id), "MCP server");
+    await mcp.remove(params.id);
+    return ok;
+  });
+  r.on("mcpSignIn", ({ params }) => {
+    const mcp = need(s, "mcp");
+    found(mcp.servers().find((x) => x.id === params.id), "MCP server");
+    return mcp.startAuth(params.id);
+  });
   r.on("audit", ({ query }) => need(s, "audit").list(query.from, 500));
+  r.on("auditVerify", () => {
+    const v = need(s, "audit").verify();
+    return v.ok ? { ok: true } : { ok: false, brokenAt: v.brokenAt };
+  });
+  r.on("evalsLatest", () => (d.home ? readLatestEval(d.home) : null));
 
-  // ── Devices ────────────────────────────────────────────────────────────────────────────
-  r.on("pairingCode", () => need(s, "gateway").createPairingCode("device"), { localOnly: true });
+  // ── Devices & channels ─────────────────────────────────────────────────────────────────
+  r.on("pairingCode", ({ body }) => {
+    const purpose = body?.purpose ?? "device";
+    return need(s, "gateway").createPairingCode(purpose, body?.role ? { role: body.role } : undefined);
+  });
   r.on("pair", ({ c, body }) => {
     const ip = c.get("remoteAddress") ?? "unknown";
-    if (!d.pairLimiter.allow(ip)) throw new HttpError(429, "too-many-attempts");
-    const device: { name: string; platform: typeof body.platform; pushToken?: string } = { name: body.name, platform: body.platform };
-    if (body.pushToken) device.pushToken = body.pushToken;
-    const res = need(s, "gateway").redeemPairingCode(body.code.trim().toUpperCase(), device);
-    if (!res) throw new HttpError(400, "invalid-or-expired-code");
+    if (!d.pairLimiter.allow(ip)) throw new ApiError("rate-limited", 429, "too many pairing attempts, wait a few minutes");
+    const device = { name: body.name, platform: body.platform, ...defined({ pushToken: body.pushToken }) };
+    const res = need(s, "gateway").redeemPairingCode(body.code.trim().toUpperCase(), device, { clientKey: ip });
+    if (!res) throw badRequest("invalid-or-expired-code", "the code is wrong or has expired");
     return res;
   });
   r.on("devices", () => need(s, "gateway").devices());
   r.on("revokeDevice", ({ params, principal }) => {
-    if (principal?.kind === "device" && principal.device.id !== params.id) throw new HttpError(403, "local-only");
+    if (principal?.kind === "device" && principal.device.id !== params.id) throw new ApiError("forbidden", 403, "a phone can only unpair itself");
     const g = need(s, "gateway");
     found(g.devices().find((x) => x.id === params.id), "device");
-    g.revokeDevice(params.id!);
-    return { ok: true as const };
+    g.revokeDevice(params.id);
+    return ok;
+  });
+  r.on("setPushToken", ({ params, body, principal }) => {
+    if (principal?.kind === "device" && principal.device.id !== params.id) throw new ApiError("forbidden", 403, "a phone can only change its own push token");
+    return found(need(s, "gateway").setPushToken(params.id, body.pushToken), "device");
+  });
+  r.on("pushKey", async () => {
+    const publicKey = await s.notifier?.webPushPublicKey();
+    return publicKey ? { publicKey } : {};
+  });
+  r.on("channels", () => need(s, "gateway").status());
+  r.on("channelSenders", () => need(s, "gateway").senders());
+  r.on("revokeSender", ({ params }) => {
+    const g = need(s, "gateway");
+    found(g.senders().find((x) => x.channel === params.channel && x.senderId === params.senderId), "sender");
+    g.revokeSender(params.channel, params.senderId);
+    return ok;
   });
 }
 
-/** `hasKey` always reflects the vault, never what a client sent (no vault wired yet: no keys). */
-function withKeyFlags(settings: ReturnType<NonNullable<AvailableServices["settings"]>["get"]>, s: AvailableServices) {
-  const logins = s.vault?.logins() ?? [];
-  const ids = new Set(logins.filter((l) => l.service.startsWith("provider:")).map((l) => l.service.slice("provider:".length)));
-  const providers = Object.fromEntries(Object.entries(settings.providers).map(([id, p]) => [id, { ...p, hasKey: ids.has(id) }]));
-  for (const id of ids) if (!providers[id]) providers[id] = { enabled: true, hasKey: true };
-  return { ...settings, providers };
+function idleStatus(id: string, label: string, disabled: boolean): McpServerStatus {
+  return { id, label, state: disabled ? "disabled" : "idle", toolCount: 0, deferred: false, attempts: 0 };
 }
 
-/** SKILL.md body from a skill folder or file path, without its front matter. */
-export function readSkillBody(path: string): string {
-  const file = existsSync(path) && statSync(path).isDirectory() ? join(path, "SKILL.md") : path;
-  if (!existsSync(file)) throw new HttpError(404, "not-found", { what: "skill-body" });
-  return stripFrontMatter(readFileSync(file, "utf8"));
+/** `hasKey` always reflects the vault, never what a client sent (no vault wired: no keys). */
+export function withKeyFlags(settings: Settings, s: AvailableServices): Settings {
+  const prefix = providerLoginId("");
+  const withKey = new Set((s.vault?.logins() ?? []).filter((l) => l.id.startsWith(prefix) && l.kind === "api-key").map((l) => l.id.slice(prefix.length)));
+  const providers = Object.fromEntries(Object.entries(settings.providers).map(([id, p]) => [id, { ...p, hasKey: withKey.has(id) }]));
+  for (const id of withKey) if (!providers[id]) providers[id] = { enabled: true, hasKey: true };
+  return { ...settings, providers };
 }
