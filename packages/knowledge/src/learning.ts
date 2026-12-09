@@ -4,7 +4,6 @@ import { t } from "./i18n.ts";
 import { taskKeyOf } from "./reflect.ts";
 import { applyEdits, parseSkillMd } from "./skillpatch.ts";
 import type { Activation, ProposalExtra, StoredProposal } from "./store.ts";
-import { t } from "./i18n.ts";
 
 const ACTOR = actor.system("knowledge");
 
