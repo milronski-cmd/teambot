@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { format } from "node:util";
@@ -168,6 +169,7 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
     if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") return { ok: false, reason: "port-in-use", port: o.port };
     throw err;
   }
+  const connections = trackConnections(server);
   const port = (server.address() as AddressInfo).port;
   lock.update({ port });
   const url = `http://${o.host.includes(":") ? `[${o.host}]` : o.host}:${port}`;
@@ -185,7 +187,7 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
       shutdown.abort();
       clearInterval(followAddresses);
       await network.close();
-      await closeHttp(server);
+      await closeHttp(server, connections);
       // 2-6. services in reverse start order, then the db and the lock.
       await cleanup();
       log("[engine] stopped");
@@ -203,11 +205,36 @@ function portFree(host: string, port: number): Promise<boolean> {
   });
 }
 
-async function closeHttp(server: ReturnType<typeof serve>): Promise<void> {
+/**
+ * Connections with no request in flight. Node 24 (the Electron the desktop app runs the engine in) leaves connections
+ * that never sent a request out of closeIdleConnections(), and a client's connection pool may open one at shutdown.
+ */
+function trackConnections(server: ReturnType<typeof serve>): { idle(): Socket[] } {
+  const open = new Set<Socket>();
+  const busy = new Set<Socket>();
+  server.on("connection", (socket: Socket) => {
+    open.add(socket);
+    socket.once("close", () => {
+      open.delete(socket);
+      busy.delete(socket);
+    });
+  });
+  server.on("request", (req: IncomingMessage, res: ServerResponse) => {
+    busy.add(req.socket);
+    res.once("close", () => busy.delete(req.socket));
+  });
+  return { idle: () => [...open].filter((s) => !busy.has(s)) };
+}
+
+async function closeHttp(server: ReturnType<typeof serve>, connections: { idle(): Socket[] }): Promise<void> {
   const http = server as { closeAllConnections?: () => void; closeIdleConnections?: () => void };
+  const closeIdle = () => {
+    http.closeIdleConnections?.();
+    for (const socket of connections.idle()) socket.destroy();
+  };
   await new Promise<void>((resolve) => {
     // Ended event streams leave keep-alive sockets behind; close them as they go idle, and cut the rest after 5 s.
-    const idle = setInterval(() => http.closeIdleConnections?.(), 50);
+    const idle = setInterval(closeIdle, 50);
     const force = setTimeout(() => {
       clearInterval(idle);
       http.closeAllConnections?.();
@@ -219,7 +246,7 @@ async function closeHttp(server: ReturnType<typeof serve>): Promise<void> {
       clearTimeout(force);
       resolve();
     });
-    http.closeIdleConnections?.();
+    closeIdle();
   });
 }
 

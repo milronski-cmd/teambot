@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo, type Server } from "node:net";
+import { connect, createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -353,7 +353,7 @@ describe("engine on loopback", () => {
   let fw: FakeWiring | undefined;
   afterEach(() => fw?.fakes.close());
 
-  it("serves demo data with --fake, refuses a second start and stops gracefully with an open stream", async () => {
+  it("serves demo data with --fake, refuses a second start and stops gracefully with an open stream and an unused connection", async () => {
     const res = await startEngineWith({ home, port: 0, webDistDir: join(home, "no-web"), launchedBy: "cli", fake: true }, quiet);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -369,9 +369,14 @@ describe("engine on loopback", () => {
       const stream = await fetch(`${e.url}/api/v1/events?since=0`, { headers: auth });
       expect(stream.status).toBe(200);
       await stream.body!.getReader().read();
+      // A client pool's spare connection that never sends a request (Node 24 keeps those out of closeIdleConnections).
+      const spare = connect(e.port, "127.0.0.1");
+      await new Promise((resolve) => spare.once("connect", resolve));
+      const spareClosed = new Promise((resolve) => spare.once("close", resolve));
       const t0 = Date.now();
       await e.stop();
       expect(Date.now() - t0).toBeLessThan(2000);
+      await spareClosed;
       expect(existsSync(join(home, "engine.lock"))).toBe(false);
     } finally {
       await e.stop();
