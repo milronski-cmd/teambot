@@ -431,7 +431,8 @@ describe("external agent CLIs", () => {
     });
     const agent = cliAgent({ autonomy: 2, access: { tools: ["*"], policy: { read: "ask", write: "ask", "system-change": "ask" } } });
     const h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir(), locale: () => locale });
-    await h.runtime.run({ agent, input: "x" });
+    // A task run: in a chat run (no task) the CLI's writing and shell tools are refused before any card is made.
+    await h.runtime.run({ agent, input: "x", task: makeTask() });
     expect(requested.map((r) => r.title)).toEqual([
       `${agent.name} wil de opdracht “npm run build” uitvoeren op je pc`,
       `${agent.name} wil C:/site/index.html wijzigen`,
