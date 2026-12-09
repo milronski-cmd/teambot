@@ -27,11 +27,20 @@ export function mjpegResponse(
     opts.onClose?.();
   };
   const encoder = new TextEncoder();
+  // Asked before the response starts, so a refusal (unknown agent or login, no station) is an HTTP error, not a
+  // 200 that breaks off.
+  let frames: AsyncIterable<Frame>;
+  try {
+    frames = source(abort.signal);
+  } catch (err) {
+    close();
+    throw err;
+  }
   let iterator: AsyncIterator<Frame> | undefined;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        iterator ??= source(abort.signal)[Symbol.asyncIterator]();
+        iterator ??= frames[Symbol.asyncIterator]();
         const next = abort.signal.aborted ? { done: true as const, value: undefined } : await iterator.next();
         if (next.done || abort.signal.aborted) {
           close();

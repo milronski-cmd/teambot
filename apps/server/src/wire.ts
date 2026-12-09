@@ -139,7 +139,7 @@ export function wireServices(opts: WireOptions): Wiring {
   };
 
   // 2-4. audit, vault, budget
-  const audit = f.createAuditLog({ db, now });
+  const audit = f.createAuditLog({ db, now, anchorPath: home.auditAnchor });
   const vault = f.createVault({ db, dir: home.vault, events: bus, audit, now });
   const budget = f.createBudgetService({ db, events: bus, agents: fwd.registry, now });
   // 5-6. drivers, models
@@ -156,6 +156,8 @@ export function wireServices(opts: WireOptions): Wiring {
       drivers,
       db,
       modelsDir: home.models,
+      // Images may only be read from attachments and the agents' own workspaces.
+      imageDirs: () => [home.media, home.computers],
       now,
     });
   // 7. scheduler; the root's system handlers go in first so a package that registers its own (computer) wins.
@@ -429,6 +431,7 @@ export function wireServices(opts: WireOptions): Wiring {
     async start() {
       if (started) return;
       started = true;
+      await step("vault.key", () => vault.ensureKey?.(), true);
       await step("runtime.recover", () => runtime.recover(), true);
       await step("registry.sync", () => registry.sync?.());
       await step("registry.chief-of-staff", () => registry.ensureChiefOfStaff?.());
@@ -436,7 +439,10 @@ export function wireServices(opts: WireOptions): Wiring {
       await step("skills.refresh", () => skills.refresh?.());
       await step("skills.watch", () => skills.watch && unwatch.push(skills.watch()));
       await step("knowledge.routines", () => knowledge.syncRoutines?.());
-      await step("mcp.connect", () => mcp.connectAll(toolGate));
+      // Servers connect in the background; their tools appear in the gate as each one finishes its handshake.
+      await step("mcp.connect", () => {
+        mcp.connectAll(toolGate).catch((err: unknown) => log(`[wire] mcp.connect failed: ${err instanceof Error ? err.message : String(err)}`));
+      });
       await step("mcp.serve", () => mcp.serveTeamBotTools(toolGate));
       await step("gateway.configure", () => gateway.configure(settings.get().channels));
       await step("gateway.start", () => gateway.start());
@@ -498,8 +504,8 @@ export const FACTORY_NAMES = [
 ] as const satisfies readonly (keyof PackageFactories)[];
 
 /**
- * Loads the real package factories (wiring/packages.ts). The specifier is computed so this package's typecheck does
- * not pull in every package; `pnpm --filter @teambot/server typecheck:wiring` checks that file on its own.
+ * Loads the real package factories (wiring/packages.ts) on demand, so tests and the demo backend that pass their own
+ * factories never load the platform packages.
  */
 export async function loadPackageFactories(specifier = new URL("./wiring/packages.ts", import.meta.url).href): Promise<PackageFactories> {
   const mod = (await import(specifier)) as { factories?: Partial<Record<string, unknown>> };

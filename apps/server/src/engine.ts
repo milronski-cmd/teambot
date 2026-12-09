@@ -11,7 +11,7 @@ import { createSessionToken } from "./auth.ts";
 import { createDevFakes } from "./dev-fakes.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDirs, homePaths } from "./paths.ts";
-import type { AvailableServices } from "./services.ts";
+import type { AvailableServices, Services } from "./services.ts";
 import { loadPackageFactories, wireServices, type PackageFactories, type WireOptions } from "./wire.ts";
 
 /** What startEngine resolves from options, ENV and defaults (exported for the CLI and tests). */
@@ -43,6 +43,8 @@ export interface EngineExtras {
   factories?: PackageFactories;
   /** Extra wiring options (scripted models, no wake timer, no drivers). */
   wire?: Partial<Omit<WireOptions, "db" | "home" | "resourcesDir" | "factories">>;
+  /** Called with the wired services before they start (end-to-end tests register fixture tools here). */
+  onWired?: (services: Services) => void | Promise<void>;
   now?: Clock;
   /** Origins allowed besides the engine's own (Vite dev server). */
   extraOrigins?: string[];
@@ -105,6 +107,7 @@ export async function startEngineWith(opts: EngineStartOptions, extra: EngineExt
       const wiring = wireServices({ ...extra.wire, db, home: o.home, resourcesDir: o.resourcesDir, factories, now, log, baseUrl: () => base.url });
       services = wiring.services;
       closers.push(() => wiring.stop());
+      await extra.onWired?.(wiring.services);
       await wiring.start();
     }
   } catch (err) {

@@ -1,7 +1,4 @@
-/**
- * Binds the factory table to the real platform packages. Loaded at runtime by loadPackageFactories() and kept out
- * of the main typecheck (tsconfig.json excludes it); `pnpm --filter @teambot/server typecheck:wiring` checks it.
- */
+/** Binds the factory table to the real platform packages; loaded at runtime by loadPackageFactories(). */
 import * as automation from "@teambot/automation";
 import * as computer from "@teambot/computer";
 import * as council from "@teambot/council";

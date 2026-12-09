@@ -49,10 +49,12 @@ export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions 
       wake = undefined;
       w?.();
     };
+    // A subscriber that publishes while an event is being delivered makes the bus hand the newer event out first;
+    // the queue is kept in seq order so clients always see the log's order.
     const unsubscribe = bus.subscribe((e) => {
       if (wanted && !wanted(e)) return;
       if (queue.length >= opts.maxQueue) overflow = true;
-      else queue.push(e);
+      else insertInOrder(queue, e);
       poke();
     });
     const onShutdown = () => poke();
@@ -90,6 +92,12 @@ export function eventStream(c: Context, bus: EventBus, opts: EventStreamOptions 
       opts.onClose?.();
     }
   });
+}
+
+function insertInOrder(queue: TeamBotEvent[], e: TeamBotEvent): void {
+  let i = queue.length;
+  while (i > 0 && queue[i - 1]!.seq > e.seq) i--;
+  queue.splice(i, 0, e);
 }
 
 function send(stream: SSEStreamingApi, e: TeamBotEvent): Promise<void> {

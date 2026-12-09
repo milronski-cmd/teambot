@@ -105,7 +105,7 @@ type Promptable = { promptsDir?: string; now?: Clock };
 
 export interface PackageFactories {
   // @teambot/security
-  createAuditLog(d: { db: Db; now?: Clock }): AuditHandle;
+  createAuditLog(d: { db: Db; now?: Clock; anchorPath?: string }): AuditHandle;
   createVault(d: { db: Db; dir: string; events?: EventBus; audit?: AuditLog; now?: Clock }): VaultHandle;
   createBudgetService(d: { db: Db; events?: EventBus; agents?: Pick<AgentRegistry, "get" | "teams">; now?: Clock }): BudgetHandle;
   createApprovalService(d: { db: Db; events?: EventBus; audit?: AuditLog; scheduler?: Pick<Scheduler, "signal">; now?: Clock }): ApprovalsHandle;
@@ -134,6 +134,7 @@ export interface PackageFactories {
     drivers?: readonly ExternalAgentDriver[];
     db?: Db;
     modelsDir?: string;
+    imageDirs?: () => readonly string[];
     now?: Clock;
   }): ModelGateway;
   // @teambot/automation

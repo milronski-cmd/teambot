@@ -31,6 +31,7 @@ export function homePaths(home: string) {
     models: join(home, "models"),
     media: join(home, "media"),
     logs: join(home, "logs"),
+    auditAnchor: join(home, "audit.anchor"),
     evalReports: join(home, "evals", "reports"),
   };
 }

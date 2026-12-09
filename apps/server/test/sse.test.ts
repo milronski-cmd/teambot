@@ -83,6 +83,21 @@ describe("GET /events", () => {
     expect(events[2]).toMatchObject({ type: "system", data: { message: "live 4" } });
   });
 
+  it("keeps seq order when a subscriber publishes while an event is being delivered", async () => {
+    const bus = new EventLog(Db.memory());
+    bus.subscribe((e) => {
+      if (e.type === "system" && e.data.message === "outer") bus.publish(sys("inner"));
+    });
+    const get = busApp(bus);
+    const res = await get(`${P}/events`);
+    setTimeout(() => bus.publish(sys("outer")), 20);
+    const { frames, cancel } = await readSse(res, 2);
+    await cancel();
+    const events = frames.filter((f) => f.data).map((f) => JSON.parse(f.data!) as TeamBotEvent);
+    expect(events.map((e) => (e.type === "system" ? e.data.message : e.type))).toEqual(["outer", "inner"]);
+    expect(events[0]!.seq).toBeLessThan(events[1]!.seq);
+  });
+
   it("resumes from Last-Event-ID (EventSource reconnect) over ?since", async () => {
     const bus = new EventLog(Db.memory());
     for (let i = 1; i <= 5; i++) bus.publish(sys(`e${i}`));
@@ -298,5 +313,14 @@ describe("live views (MJPEG)", () => {
     const text = await new Response(mjpegResponse(two, { onClose: () => closed.push("c") }).body).text();
     expect(text.split(`--${MJPEG_BOUNDARY}`)).toHaveLength(3);
     expect(closed).toEqual(["a", "b", "c"]);
+  });
+
+  it("a source that refuses (unknown agent) fails before the response starts and frees its slot", () => {
+    const closed: string[] = [];
+    const refuse = (): AsyncIterable<Frame> => {
+      throw Object.assign(new Error("unknown agent agt_x"), { status: 404, code: "unknown-agent" });
+    };
+    expect(() => mjpegResponse(refuse, { onClose: () => closed.push("slot") })).toThrow("unknown agent");
+    expect(closed).toEqual(["slot"]);
   });
 });

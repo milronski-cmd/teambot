@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOB_KIND, systemRoutineId, type Job, type JobControl } from "@teambot/contracts";
 import { Db } from "@teambot/store";
 import { FACTORY_NAMES, SYSTEM_ROUTINES, loadPackageFactories, wireServices, type WireOptions } from "../src/wire.ts";
@@ -137,7 +137,8 @@ describe("wireServices", () => {
   it("a failing optional start step is logged; a failing critical step fails the start", async () => {
     fw = fakeFactories({ failStart: "mcp.connectAll" });
     await wire(fw).start();
-    expect(logs.some((l) => l.includes("mcp.connect failed: mcp.connectAll broke"))).toBe(true);
+    // MCP servers connect in the background: the start does not wait for them, the failure is logged when it comes.
+    await vi.waitFor(() => expect(logs.some((l) => l.includes("mcp.connect failed: mcp.connectAll broke"))).toBe(true));
     expect(fw.calls).toContain("life:scheduler.start");
     fw.fakes.close();
     fw = fakeFactories({ failStart: "orchestrator.start" });

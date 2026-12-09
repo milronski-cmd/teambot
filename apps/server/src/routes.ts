@@ -333,6 +333,8 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     login(params.id);
     if (Object.keys(body.secret).length === 0) throw badRequest("empty-secret", "the secret has no fields");
     await need(s, "vault").setSecret(params.id, body.secret, actorOf(principal));
+    // A channel picks up a new token here; channels whose settings and secret are unchanged are left alone.
+    if (s.gateway && s.settings) await s.gateway.configure(s.settings.get().channels).catch((err: unknown) => console.warn("[server] applying channel settings failed:", err instanceof Error ? err.message : err));
     return ok;
   });
   r.on("loginStation", ({ params }) => {

@@ -8,7 +8,6 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "typecheck:wiring": "tsc --noEmit -p tsconfig.wiring.json",
     "dev": "node --watch src/main.ts serve --dev",
     "dev:fake": "node --watch src/main.ts serve --fake --dev",
     "start": "node src/main.ts serve",
