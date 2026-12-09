@@ -91,8 +91,7 @@ pnpm --filter @teambot/web typecheck
 pnpm vitest run apps/web
 ```
 
-The dev proxy uses `DEFAULT_ENGINE_PORT` from `@teambot/contracts` (8790), never 4747 (TeamBot 4). The workflow notes
-mention 4848 as the TeamBot 5 port; the contract constant wins here, so change it in contracts if 4848 is meant.
+The dev proxy uses `DEFAULT_ENGINE_PORT` from `@teambot/contracts` (4848), never 4747 (TeamBot 4).
 
 How `apps/server` serves it: serve `apps/web/dist` as static files with an SPA fallback to `index.html`, on the same
 origin as `/api/v1`. `VITE_API_BASE` sets another origin at build time. Under `file://` the router switches to hash
@@ -124,7 +123,6 @@ Vite's default 500 kB warning (the largest is the team screen with React Flow, ~
 - **Web Push in de browser**: `GET /devices/push-key` en `PUT /devices/:id/push-token` bestaan, maar een
   browser-abonnement vraagt een service worker die de server naast `index.html` moet serveren, en HTTPS (of
   localhost). De dashboard toont per apparaat alleen of push aan staat.
-- **Poort**: zie Running (8790 uit contracts tegen 4848 in de opdracht).
 - **End-to-end en axe**: geen test in een echte browser en geen automatische axe/contrastcontrole (vraagt nieuwe
   dependencies en een browser). Toegankelijkheid is met semantische HTML, labels, focusringen en toetsenbord opgezet
   en met Testing Library-rollen getest.

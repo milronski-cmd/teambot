@@ -12,7 +12,7 @@ Wat werkt (en getest is):
   `EngineStartOptions` uit `ENV` (`home`, `port`, `resourcesDir`, `webDistDir`, plus `host`, `version`,
   `signal`, `launchedBy: "desktop"`). Het antwoord wordt gecontroleerd als `EngineStartResult`; een weigering
   (`already-running`, `port-in-use`) of een module zonder `startEngine` eindigt eerlijk in `failed`, met een
-  vertaalde reden in systeemvak en venster ("poort 8790 is al in gebruik door een ander programma").
+  vertaalde reden in systeemvak en venster ("poort 4848 is al in gebruik door een ander programma").
 - **Afsluiten** (`supervisor.stop`): eerst `POST /api/v1/system/shutdown` (de Engine stopt in zijn eigen volgorde),
   dan `engine.stop` naar de host, die `signal` afbreekt en wacht tot `EngineHandle.stop()` klaar is (database dicht)
   en dan pas stopt; de schil wacht op het einde van het proces en doodt het pas na 8 s. Een Engine van de Geplande
@@ -89,7 +89,7 @@ pnpm --filter @teambot/desktop pack             # dashboard bouwen + controle + 
 pnpm --filter @teambot/desktop dist             # idem + NSIS-setup in apps/desktop/release
 ```
 
-Omgevingsvariabelen: de contract-`ENV` (`TEAMBOT_HOME`, `TEAMBOT_PORT` standaard `DEFAULT_ENGINE_PORT` = 8790,
+Omgevingsvariabelen: de contract-`ENV` (`TEAMBOT_HOME`, `TEAMBOT_PORT` standaard `DEFAULT_ENGINE_PORT` = 4848,
 `TEAMBOT_RESOURCES_DIR`, `TEAMBOT_WEB_DIST`), en alleen voor de schil `TEAMBOT_ENGINE_MODULE`,
 `TEAMBOT_ENGINE_TASK` (standaard `ENGINE_TASK_NAME`) en `TEAMBOT_DESKTOP_AUTOSTART=0` (aanmeld-item niet aanraken).
 

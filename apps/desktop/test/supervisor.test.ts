@@ -25,7 +25,7 @@ function setup(opts: { up?: () => boolean; onFork?: (c: FakeChild, n: number) =>
   const states: EngineState[] = [];
   let listening = false;
   const client = {
-    baseUrl: "http://127.0.0.1:8790",
+    baseUrl: "http://127.0.0.1:4848",
     health: vi.fn(async () => ((opts.up?.() ?? listening) ? HEALTH : undefined)),
   };
   const sup = createEngineSupervisor({
@@ -79,12 +79,12 @@ describe("createEngineSupervisor", () => {
   it("retries with backoff and ends in failed with the host's reason; never throws", async () => {
     const env = setup({
       onFork: (c) => setImmediate(() => {
-        c.emit("message", { type: "engine.failed", error: "listen EADDRINUSE 127.0.0.1:8790" });
+        c.emit("message", { type: "engine.failed", error: "listen EADDRINUSE 127.0.0.1:4848" });
         c.emit("exit", 1);
       }),
     });
     const s = await env.sup.start();
-    expect(s).toEqual({ kind: "failed", detail: "listen EADDRINUSE 127.0.0.1:8790" });
+    expect(s).toEqual({ kind: "failed", detail: "listen EADDRINUSE 127.0.0.1:4848" });
     expect(env.children).toHaveLength(3);
     expect(env.states.filter((x) => x.kind === "restarting")).toHaveLength(2);
   });
@@ -92,17 +92,17 @@ describe("createEngineSupervisor", () => {
   it("keeps the reason of a refused start (port in use) for the tray and the window", async () => {
     const env = setup({
       onFork: (c) => setImmediate(() => {
-        c.emit("message", { type: "engine.failed", error: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+        c.emit("message", { type: "engine.failed", error: "engine refused to start: port-in-use (port 4848)", reason: "port-in-use", port: 4848 });
         c.emit("exit", 1);
       }),
     });
-    await expect(env.sup.start()).resolves.toEqual({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+    await expect(env.sup.start()).resolves.toEqual({ kind: "failed", detail: "engine refused to start: port-in-use (port 4848)", reason: "port-in-use", port: 4848 });
   });
 
   it("gives up on a host that never answers within the boot timeout and kills it", async () => {
     const env = setup();
     const s = await env.sup.start();
-    expect(s).toEqual({ kind: "failed", detail: "no answer from http://127.0.0.1:8790 within 0s" });
+    expect(s).toEqual({ kind: "failed", detail: "no answer from http://127.0.0.1:4848 within 0s" });
     expect(env.children.every((c) => c.killed)).toBe(true);
   });
 

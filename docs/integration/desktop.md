@@ -1,7 +1,7 @@
 # apps/desktop (Electron shell) - integration v2
 
 ## Change for contracts v2
-- Take `DEFAULT_ENGINE_PORT` (8790), `ENGINE_TASK_NAME`, `WAKE_TASK_NAME`, `SESSION_COOKIE`, `ENV`, `StartEngine`,
+- Take `DEFAULT_ENGINE_PORT` (4848), `ENGINE_TASK_NAME`, `WAKE_TASK_NAME`, `SESSION_COOKIE`, `ENV`, `StartEngine`,
   `EngineStartOptions`, `EngineStartResult` from contracts; delete the local copies and markers.
 - PC-control indicator: driven by `host.control` events (shows `waiting-for-idle` and the queue). Delete the
   inference from `computer_*` tool calls.

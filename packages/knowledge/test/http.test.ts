@@ -49,7 +49,7 @@ describe("address policy", () => {
       "https://a.example/start": { status: 302, body: "", headers: { location: "https://b.example/next" } },
       "https://b.example/next": { status: 301, body: "", headers: { location: "/final" } },
       "https://b.example/final": { body: "done" },
-      "https://a.example/evil": { status: 302, body: "", headers: { location: "http://127.0.0.1:8790/api/v1/settings" } },
+      "https://a.example/evil": { status: 302, body: "", headers: { location: "http://127.0.0.1:4848/api/v1/settings" } },
       "https://a.example/loop": { status: 302, body: "", headers: { location: "https://a.example/loop" } },
     });
     const http = createHttpClient({ fetch: ff.fn, network: { lookup: fakeLookup() } });

@@ -47,7 +47,7 @@ describe("SSRF guard", () => {
   it("refuses local and private urls when a routine is saved", () => {
     const { scheduler } = makeEnv();
     for (const url of [
-      "http://127.0.0.1:8790/api/v1/agents", "http://localhost:4747/", "http://[::1]/", "http://10.0.0.5/feed", "http://router/",
+      "http://127.0.0.1:4848/api/v1/agents", "http://localhost:4747/", "http://[::1]/", "http://10.0.0.5/feed", "http://router/",
       "http://nas.local/", "http://0x7f.1/", "http://2130706433/", "http://169.254.169.254/latest/meta-data/", "ftp://example.com/",
     ]) {
       expect(() => scheduler.upsertRoutine(routine({ trigger: { kind: "feed", url } })), url).toThrow(expect.objectContaining({ status: 400 }));
@@ -138,7 +138,7 @@ describe("bounded reads", () => {
   it("refuses a private url at poll time even with an injected fetch", async () => {
     const calls: string[] = [];
     const fetch: FetchLike = async (url) => (calls.push(url), { ok: true, status: 200, text: async () => "" });
-    await expect(fetchText(fetch, "http://127.0.0.1:8790/api/v1/agents")).rejects.toMatchObject({ code: "private-url" });
+    await expect(fetchText(fetch, "http://127.0.0.1:4848/api/v1/agents")).rejects.toMatchObject({ code: "private-url" });
     expect(calls).toEqual([]);
   });
 });

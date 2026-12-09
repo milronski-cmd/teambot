@@ -18,15 +18,15 @@ describe("loopback helpers", () => {
   });
 
   it("allows only the engine's own origin and the configured extra origins (other localhost ports are other apps)", () => {
-    expect(isAllowedOrigin("http://127.0.0.1:8790", "127.0.0.1:8790")).toBe(true);
-    expect(isAllowedOrigin("http://localhost:8790", "LOCALHOST:8790")).toBe(true);
-    expect(isAllowedOrigin("http://localhost:5173", "127.0.0.1:8790")).toBe(false);
-    expect(isAllowedOrigin("http://127.0.0.1:3000", "127.0.0.1:8790")).toBe(false);
-    expect(isAllowedOrigin("http://localhost:5173", "127.0.0.1:8790", ["http://localhost:5173"])).toBe(true);
+    expect(isAllowedOrigin("http://127.0.0.1:4848", "127.0.0.1:4848")).toBe(true);
+    expect(isAllowedOrigin("http://localhost:4848", "LOCALHOST:4848")).toBe(true);
+    expect(isAllowedOrigin("http://localhost:5173", "127.0.0.1:4848")).toBe(false);
+    expect(isAllowedOrigin("http://127.0.0.1:3000", "127.0.0.1:4848")).toBe(false);
+    expect(isAllowedOrigin("http://localhost:5173", "127.0.0.1:4848", ["http://localhost:5173"])).toBe(true);
     expect(isAllowedOrigin("http://evil.example", "evil.example")).toBe(false);
-    expect(isAllowedOrigin("file://", "127.0.0.1:8790")).toBe(false);
-    expect(isAllowedOrigin("null", "127.0.0.1:8790")).toBe(false);
-    expect(isAllowedOrigin(undefined, "127.0.0.1:8790")).toBe(false);
+    expect(isAllowedOrigin("file://", "127.0.0.1:4848")).toBe(false);
+    expect(isAllowedOrigin("null", "127.0.0.1:4848")).toBe(false);
+    expect(isAllowedOrigin(undefined, "127.0.0.1:4848")).toBe(false);
   });
 
   it("reads cookies without throwing on bad encoding", () => {
@@ -161,7 +161,7 @@ describe("HTTP auth", () => {
     expect(paired.token).toBeTruthy();
     expect((await t.anon(`${P}/devices/pair`, { method: "POST", json: { code, name: "Tweede", platform: "ios" } })).status).toBe(400);
 
-    const phone = (path: string, init: RequestInit = {}) => t.app.request(`http://192.168.1.10:8790${path}`, { ...init, headers: { ...(init.headers as object), authorization: `Bearer ${paired.token}` } });
+    const phone = (path: string, init: RequestInit = {}) => t.app.request(`http://192.168.1.10:4848${path}`, { ...init, headers: { ...(init.headers as object), authorization: `Bearer ${paired.token}` } });
     expect((await phone(`${P}/approvals`)).status).toBe(200);
     const decided = (await (await phone(`${P}/approvals/apr_demo_meta_title`, { method: "POST", body: JSON.stringify({ approve: true }), headers: { "content-type": "application/json" } })).json()) as { decidedVia: string };
     expect(decided.decidedVia).toBe("phone");

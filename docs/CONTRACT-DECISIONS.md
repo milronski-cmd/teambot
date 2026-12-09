@@ -180,7 +180,7 @@ taken (with the reason). Where it landed is in brackets. The per-package to-do l
 | Proposal | Sources | Decision |
 |---|---|---|
 | `startEngine` signature | desktop:P0,P9 | **Adopt** `StartEngine`, `EngineStartOptions` (host, port, resourcesDir, signal, launchedBy), `EngineStartResult` [system.ts]. |
-| One port | desktop:P4,P8 | **Adopt 8790** (`DEFAULT_ENGINE_PORT`; desktop and web already use it, TeamBot 4 keeps 4747). The server drops 18420. |
+| One port | desktop:P4,P8 | **Adopt 4848** (`DEFAULT_ENGINE_PORT`, set at integration; was 8790; desktop, web and server all read the constant, TeamBot 4 keeps 4747). The server drops 18420. |
 | Scheduled Task names, env vars | desktop:P4,P6 | **Adopt** `ENGINE_TASK_NAME`, `WAKE_TASK_NAME`, `ENV` (`TEAMBOT_RESOURCES_DIR` holds prompts/, templates/, skills/). |
 | session, stop-all, shutdown routes | desktop:P2,P3,P10,P11, server:P0,P8 | **Adopt** + POST /resume-all (server notDone). `SESSION_COOKIE = "tb_session"`. |
 | events `?types=` filter, SSE docs | desktop:P5, web:P7,P9 | **Adopt** [api.ts LiveRoutes]. |

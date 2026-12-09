@@ -12,7 +12,7 @@ export interface TestApp {
   anon(path: string, init?: RequestInit & { json?: unknown }): Promise<Response>;
 }
 
-export const ORIGIN = "http://127.0.0.1:8790";
+export const ORIGIN = "http://127.0.0.1:4848";
 
 export function makeApp(opts: Partial<AppDeps> & { remote?: string } = {}): TestApp {
   const fakes = createDevFakes({ simulate: false });

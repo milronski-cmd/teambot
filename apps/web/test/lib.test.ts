@@ -220,10 +220,10 @@ describe("secretFields", () => {
 });
 
 describe("resolveViewUrl", () => {
-  const live = (p: string) => `http://127.0.0.1:8790/api/v1${p}?access_token=t`;
+  const live = (p: string) => `http://127.0.0.1:4848/api/v1${p}?access_token=t`;
   it("streams API routes through liveUrl and opens external viewers as links", () => {
-    expect(resolveViewUrl("/api/v1/computers/agt_a/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:8790/api/v1/computers/agt_a/live?access_token=t" });
-    expect(resolveViewUrl("/logins/l1/station/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:8790/api/v1/logins/l1/station/live?access_token=t" });
+    expect(resolveViewUrl("/api/v1/computers/agt_a/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:4848/api/v1/computers/agt_a/live?access_token=t" });
+    expect(resolveViewUrl("/logins/l1/station/live", live)).toEqual({ kind: "mjpeg", src: "http://127.0.0.1:4848/api/v1/logins/l1/station/live?access_token=t" });
     expect(resolveViewUrl("http://127.0.0.1:6080/vnc.html", live)).toEqual({ kind: "external", href: "http://127.0.0.1:6080/vnc.html" });
     expect(resolveViewUrl("/api/v1/computers/agt_a/live", () => undefined)).toBeNull();
   });

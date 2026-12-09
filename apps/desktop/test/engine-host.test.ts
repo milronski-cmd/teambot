@@ -24,7 +24,7 @@ describe("engine start contract", () => {
   it("checks the result against EngineStartResult", () => {
     const stop = async () => {};
     expect(checkStartResult({ ok: true, engine: { url: "http://127.0.0.1:1", port: 1, stop } })).toMatchObject({ ok: true });
-    expect(checkStartResult({ ok: false, reason: "port-in-use", port: 8790 })).toEqual({ ok: false, reason: "port-in-use", port: 8790 });
+    expect(checkStartResult({ ok: false, reason: "port-in-use", port: 4848 })).toEqual({ ok: false, reason: "port-in-use", port: 4848 });
     expect(checkStartResult({ ok: false, reason: "already-running" })).toEqual({ ok: false, reason: "already-running" });
     expect(checkStartResult({ url: "http://127.0.0.1:1", close: stop })).toBeUndefined();
     expect(checkStartResult({ ok: false, reason: "tired" })).toBeUndefined();
@@ -34,10 +34,10 @@ describe("engine start contract", () => {
   it("reads EngineStartOptions from the contract ENV the shell sets", () => {
     const signal = new AbortController().signal;
     const opts: EngineStartOptions = startOptionsFromEnv(
-      { TEAMBOT_HOME: "C:/h", TEAMBOT_PORT: "8790", TEAMBOT_WEB_DIST: "C:/w", TEAMBOT_RESOURCES_DIR: "C:/r", TEAMBOT_VERSION: "5.0.0" },
+      { TEAMBOT_HOME: "C:/h", TEAMBOT_PORT: "4848", TEAMBOT_WEB_DIST: "C:/w", TEAMBOT_RESOURCES_DIR: "C:/r", TEAMBOT_VERSION: "5.0.0" },
       signal,
     );
-    expect(opts).toEqual({ home: "C:/h", host: "127.0.0.1", port: 8790, webDistDir: "C:/w", resourcesDir: "C:/r", version: "5.0.0", signal, launchedBy: "desktop" });
+    expect(opts).toEqual({ home: "C:/h", host: "127.0.0.1", port: 4848, webDistDir: "C:/w", resourcesDir: "C:/r", version: "5.0.0", signal, launchedBy: "desktop" });
     expect(startOptionsFromEnv({ TEAMBOT_PORT: "nope" }, signal)).toEqual({ host: "127.0.0.1", signal, launchedBy: "desktop" });
   });
 
@@ -106,8 +106,8 @@ describe("runEngineHost", () => {
   it("reports a refusal ({ ok: false, reason }) with its reason, and exits 1", async () => {
     const b = fakePort();
     const exitB = vi.fn();
-    await runEngineHost({ port: b.port, env: {}, importModule: async () => ({ startEngine: async () => ({ ok: false, reason: "port-in-use", port: 8790 }) }), exit: exitB });
-    expect(b.sent.at(-1)).toEqual({ type: "engine.failed", error: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
+    await runEngineHost({ port: b.port, env: {}, importModule: async () => ({ startEngine: async () => ({ ok: false, reason: "port-in-use", port: 4848 }) }), exit: exitB });
+    expect(b.sent.at(-1)).toEqual({ type: "engine.failed", error: "engine refused to start: port-in-use (port 4848)", reason: "port-in-use", port: 4848 });
     expect(exitB).toHaveBeenCalledWith(1);
   });
 
@@ -134,8 +134,8 @@ describe("runEngineHost", () => {
 
     const b = fakePort();
     const exitB = vi.fn();
-    await runEngineHost({ port: b.port, env: {}, importModule: async () => ({ startEngine: async () => Promise.reject(new Error("EADDRINUSE 8790")) }), exit: exitB });
-    expect(b.sent.at(-1)).toEqual({ type: "engine.failed", error: "EADDRINUSE 8790" });
+    await runEngineHost({ port: b.port, env: {}, importModule: async () => ({ startEngine: async () => Promise.reject(new Error("EADDRINUSE 4848")) }), exit: exitB });
+    expect(b.sent.at(-1)).toEqual({ type: "engine.failed", error: "EADDRINUSE 4848" });
     expect(exitB).toHaveBeenCalledWith(1);
   });
 });

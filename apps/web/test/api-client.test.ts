@@ -67,10 +67,10 @@ describe("createApiClient", () => {
 describe("httpTransport", () => {
   it("prefixes /api/v1, sends the bearer token and JSON body", async () => {
     const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(health), { status: 200 }));
-    const t = httpTransport({ baseUrl: "http://127.0.0.1:8790/", token: () => "tok", fetch: fetch as unknown as typeof globalThis.fetch });
+    const t = httpTransport({ baseUrl: "http://127.0.0.1:4848/", token: () => "tok", fetch: fetch as unknown as typeof globalThis.fetch });
     await t({ key: "chat", method: "POST", path: "/chat", body: { text: "hoi" }, query: { a: "1" } });
     const [url, init] = fetch.mock.calls[0]!;
-    expect(url).toBe("http://127.0.0.1:8790/api/v1/chat?a=1");
+    expect(url).toBe("http://127.0.0.1:4848/api/v1/chat?a=1");
     expect(init?.method).toBe("POST");
     expect((init?.headers as Record<string, string>).authorization).toBe("Bearer tok");
     expect(init?.body).toBe(JSON.stringify({ text: "hoi" }));

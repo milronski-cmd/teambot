@@ -9,7 +9,7 @@
 - Map errors with `errorStatus(err)`; body `{ error: code, message }`.
 - `startEngine` per `StartEngine` / `EngineStartOptions` / `EngineStartResult` (system.ts), exported from the
   package entry: host (not hostname), `resourcesDir` (not templatesDir; prompts/, templates/, skills/ under it),
-  `signal`, `launchedBy`. Default port `DEFAULT_ENGINE_PORT` (8790, was 18420). Honour `ENV`.
+  `signal`, `launchedBy`. Default port `DEFAULT_ENGINE_PORT` (4848, was 18420). Honour `ENV`.
 - Kill switch POST /stop-all -> `StopAllResult`, in this order: `gate.stopAll()`, `computer.stopHost()`,
   `scheduler.stop({ abort: true })`, pause open tasks, stop runs, release computers. Pausing before stopping keeps
   the orchestrator from re-planning a stopped run. POST /resume-all: `gate.resumeAll()`, `scheduler.start()`.

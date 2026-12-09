@@ -272,10 +272,10 @@ describe("cli", () => {
 
   it("serve: exits 0 when another instance runs, 78 when the port is taken", async () => {
     const c = capture();
-    const already = async (): Promise<EngineStartResult> => ({ ok: false, reason: "already-running", port: 8790 });
+    const already = async (): Promise<EngineStartResult> => ({ ok: false, reason: "already-running", port: 4848 });
     expect(await runCli({ argv: ["serve"], env: { TEAMBOT_HOME: home }, t, ...c, start: already })).toBe(0);
-    expect(c.lines.at(-1)).toContain("8790");
-    const taken = async (): Promise<EngineStartResult> => ({ ok: false, reason: "port-in-use", port: 8790 });
+    expect(c.lines.at(-1)).toContain("4848");
+    const taken = async (): Promise<EngineStartResult> => ({ ok: false, reason: "port-in-use", port: 4848 });
     expect(await runCli({ argv: ["serve"], env: { TEAMBOT_HOME: home }, t, ...c, start: taken })).toBe(78);
     expect(await runCli({ argv: ["serve", "--port", "abc"], env: { TEAMBOT_HOME: home }, t, ...c })).toBe(78);
   });

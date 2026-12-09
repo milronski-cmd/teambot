@@ -44,8 +44,8 @@ describe("createStatusModel", () => {
 
   it("explains a refused start in the user's language", () => {
     const { model } = make();
-    model.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
-    expect(model.view().line).toBe("Engine gestopt: poort 8790 is al in gebruik door een ander programma");
+    model.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 4848)", reason: "port-in-use", port: 4848 });
+    expect(model.view().line).toBe("Engine gestopt: poort 4848 is al in gebruik door een ander programma");
   });
 
   it("a snapshot never overwrites what newer events said; untouched entities take the snapshot", () => {

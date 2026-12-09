@@ -125,8 +125,8 @@ the Windows background service.
 
 ## Notes
 
-- Default port: the contract says `DEFAULT_ENGINE_PORT = 8790`, and this package uses it. The integration brief
-  mentions 4848 for TeamBot 5. Changing it is a contracts decision; port 4747 (TeamBot 4) is never used.
+- Default port: `DEFAULT_ENGINE_PORT = 4848` from contracts (override with `TEAMBOT_PORT`); port 4747 (TeamBot 4) is
+  never used.
 - Root `pnpm-workspace.yaml` needs no change from this package:
   - `allowBuilds` (pnpm 12's replacement for `onlyBuiltDependencies`) already lists electron-winstaller, esbuild and
     onnxruntime-node.

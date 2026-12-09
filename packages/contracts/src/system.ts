@@ -5,8 +5,8 @@ import { z } from "zod";
  * (Electron utilityProcess), the Windows Scheduled Task ("teambot serve") and `pnpm dev`.
  */
 
-/** Loopback port of the engine (desktop shell and the web dev proxy use it; TeamBot 4 keeps 4747 next to it). */
-export const DEFAULT_ENGINE_PORT = 8790;
+/** Loopback port of the engine (desktop shell and the web dev proxy use it; TeamBot 4 keeps 4747 next to it). Override with ENV.port. */
+export const DEFAULT_ENGINE_PORT = 4848;
 
 /** Environment variables every launcher honours. Packages never read them: the composition root passes paths. */
 export const ENV = {

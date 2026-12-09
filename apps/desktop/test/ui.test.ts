@@ -184,8 +184,8 @@ describe("indicator", () => {
 
 describe("main window", () => {
   it("only the engine origin stays in the window; web links go to the browser", () => {
-    expect(isSameOrigin("http://127.0.0.1:8790/agents", "http://127.0.0.1:8790")).toBe(true);
-    expect(isSameOrigin("http://127.0.0.1:8791/", "http://127.0.0.1:8790")).toBe(false);
+    expect(isSameOrigin("http://127.0.0.1:4848/agents", "http://127.0.0.1:4848")).toBe(true);
+    expect(isSameOrigin("http://127.0.0.1:8791/", "http://127.0.0.1:4848")).toBe(false);
     expect(isExternalWebUrl("https://github.com")).toBe(true);
     expect(isExternalWebUrl("file:///C:/Windows")).toBe(false);
     expect(isExternalWebUrl("javascript:alert(1)")).toBe(false);
@@ -223,7 +223,7 @@ describe("main window", () => {
     const order: string[] = [];
     let release: () => void = () => {};
     const ctl = createMainWindowController({
-      createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790", t: nl, lang: "nl",
+      createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:4848", t: nl, lang: "nl",
       isQuitting: () => false, onRetry: vi.fn(),
       prepareSession: () => new Promise<void>((r) => (release = () => (order.push("cookie"), r()))),
     });
@@ -231,7 +231,7 @@ describe("main window", () => {
     ctl.setEngine({ kind: "running", mode: "own" });
     ctl.open("/approvals/apr_1");
     release();
-    await vi.waitFor(() => expect(order).toEqual(["cookie", "http://127.0.0.1:8790/approvals/apr_1"]));
+    await vi.waitFor(() => expect(order).toEqual(["cookie", "http://127.0.0.1:4848/approvals/apr_1"]));
     await new Promise((r) => setTimeout(r, 10));
     expect(order).toHaveLength(2);
   });
@@ -243,7 +243,7 @@ describe("main window", () => {
     const onRetry = vi.fn();
     const openExternal = vi.fn();
     const ctl = createMainWindowController({
-      createWindow: () => w as never, openExternal, baseUrl: "http://127.0.0.1:8790", t: nl, lang: "nl",
+      createWindow: () => w as never, openExternal, baseUrl: "http://127.0.0.1:4848", t: nl, lang: "nl",
       isQuitting: () => quitting, onRetry, onHiddenToTray,
     });
     ctl.show();
@@ -260,8 +260,8 @@ describe("main window", () => {
     close(e2);
     expect(e2.preventDefault).not.toHaveBeenCalled();
 
-    ctl.setEngine({ kind: "failed", detail: "poort 8790 bezet" });
-    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("poort 8790 bezet"));
+    ctl.setEngine({ kind: "failed", detail: "poort 4848 bezet" });
+    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("poort 4848 bezet"));
     const nav = w.handlers["will-navigate"] as unknown as (e: { preventDefault(): void }, url: string) => void;
     nav({ preventDefault: vi.fn() }, SHELL_ACTION.retry);
     expect(onRetry).toHaveBeenCalledOnce();
@@ -269,11 +269,11 @@ describe("main window", () => {
     expect(openExternal).toHaveBeenCalledWith("https://example.com/docs");
 
     ctl.setEngine({ kind: "running", mode: "own" });
-    await vi.waitFor(() => expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:8790/"));
+    await vi.waitFor(() => expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:4848/"));
     ctl.open("/approvals/apr_1");
-    expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:8790/approvals/apr_1");
+    expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:4848/approvals/apr_1");
     ctl.open("https://evil.example/");
-    expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:8790/approvals/apr_1");
+    expect(w.loadURL).toHaveBeenLastCalledWith("http://127.0.0.1:4848/approvals/apr_1");
   });
 });
 
@@ -304,7 +304,7 @@ describe("main window memory and language", () => {
     };
     let lang: "nl" | "en" = "nl";
     const ctl = createMainWindowController({
-      createWindow: (o) => ((options = o as Record<string, unknown>), w as never), openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790",
+      createWindow: (o) => ((options = o as Record<string, unknown>), w as never), openExternal: vi.fn(), baseUrl: "http://127.0.0.1:4848",
       t: (k, v) => (lang === "nl" ? nl(k, v) : en(k, v)), lang: "nl", isQuitting: () => false, onRetry: vi.fn(),
       bounds: { load: () => ({ x: 2000, y: 40, width: 1000, height: 800, maximized: true }), save: (b) => void saved.push(b), workAreas: () => displays },
     });
@@ -330,20 +330,20 @@ describe("main window memory and language", () => {
       isMinimized: () => false, isVisible: () => true, isFocused: () => true, isDestroyed: () => false, on: vi.fn(), once: vi.fn(),
       webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn(), getURL: () => "" },
     };
-    const ctl = createMainWindowController({ createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:8790", t: nl, lang: "nl", isQuitting: () => false, onRetry: vi.fn() });
+    const ctl = createMainWindowController({ createWindow: () => w as never, openExternal: vi.fn(), baseUrl: "http://127.0.0.1:4848", t: nl, lang: "nl", isQuitting: () => false, onRetry: vi.fn() });
     ctl.show();
-    ctl.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 8790)", reason: "port-in-use", port: 8790 });
-    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("Poort 8790 is al in gebruik door een ander programma"));
+    ctl.setEngine({ kind: "failed", detail: "engine refused to start: port-in-use (port 4848)", reason: "port-in-use", port: 4848 });
+    await vi.waitFor(() => expect(decodeURIComponent(w.loadURL.mock.calls.at(-1)![0] as string)).toContain("Poort 4848 is al in gebruik door een ander programma"));
   });
 });
 
 describe("permissions", () => {
   it("grants only clipboard writing and fullscreen, only to the engine's origin, for requests and checks alike", () => {
-    const policy = createPermissionPolicy({ baseUrl: "http://127.0.0.1:8790" });
-    expect(policy.request("clipboard-sanitized-write", "http://127.0.0.1:8790/agents")).toBe(true);
-    expect(policy.check("fullscreen", "http://127.0.0.1:8790")).toBe(true);
-    expect(policy.request("media", "http://127.0.0.1:8790/")).toBe(false);
-    expect(policy.check("geolocation", "http://127.0.0.1:8790")).toBe(false);
+    const policy = createPermissionPolicy({ baseUrl: "http://127.0.0.1:4848" });
+    expect(policy.request("clipboard-sanitized-write", "http://127.0.0.1:4848/agents")).toBe(true);
+    expect(policy.check("fullscreen", "http://127.0.0.1:4848")).toBe(true);
+    expect(policy.request("media", "http://127.0.0.1:4848/")).toBe(false);
+    expect(policy.check("geolocation", "http://127.0.0.1:4848")).toBe(false);
     expect(policy.check("clipboard-sanitized-write", "https://evil.example")).toBe(false);
     expect(policy.check("fullscreen", "null")).toBe(false);
     expect(policy.request("fullscreen", undefined)).toBe(false);
