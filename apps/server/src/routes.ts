@@ -1,4 +1,5 @@
 import {
+  DEVICE_COOKIE,
   Job,
   PROVIDER_KEY_FIELD,
   SESSION_COOKIE,
@@ -462,6 +463,16 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     if (principal?.kind === "device" && principal.device.id !== params.id) throw new ApiError("forbidden", 403, "a phone can only change its own push token");
     return found(need(s, "gateway").setPushToken(params.id, body.pushToken), "device");
   });
+  // The dashboard on a paired device: the page (same origin, token in a header) gets the device cookie, so its web
+  // view loads pages, assets and live views without a token in a URL. The cookie only reads (see authenticate).
+  r.on("dashboardSession", ({ c, principal }) => {
+    if (principal?.kind !== "device" || principal.via !== "bearer") throw new ApiError("device-only", 403, "only a paired device can open the dashboard this way");
+    if (!sameOrigin(c.req.header("origin"), requestHosts(c)[0])) throw new ApiError("origin-not-allowed", 403, "only a page of this engine may ask for the dashboard cookie");
+    const token = c.req.header("authorization")!.replace(/^Bearer\s+/i, "").trim();
+    c.header("Set-Cookie", `${DEVICE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+    c.header("Cache-Control", "no-store");
+    return ok;
+  });
   r.on("pushKey", async () => {
     const publicKey = await s.notifier?.webPushPublicKey();
     return publicKey ? { publicKey } : {};
@@ -474,6 +485,17 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     g.revokeSender(params.channel, params.senderId);
     return ok;
   });
+}
+
+/** The Origin of a page served by this engine under the Host the request went to (no other site, no other port). */
+function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin || !host) return false;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.host === host.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 /** The addresses a device pairing QR code carries (`host=`, best first), for people who type them. */

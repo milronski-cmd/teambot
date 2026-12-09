@@ -74,7 +74,7 @@ export interface RouterOptions {
 }
 
 /** Routes that change nothing, or audit themselves (kill switch, shutdown), or would flood the audit log. */
-const NOT_AUDITED = new Set<Key>(["memorySearch", "draftAgent", "presence", "hook", "stopAll", "resumeAll", "shutdown", "pair"]);
+const NOT_AUDITED = new Set<Key>(["memorySearch", "draftAgent", "presence", "hook", "stopAll", "resumeAll", "shutdown", "pair", "dashboardSession"]);
 
 /** Hono path syntax where the contract's ":param" must span several segments (webhook paths like "github/push"). */
 const HONO_PATHS: Partial<Record<Key, string>> = { hook: "/hooks/:path{.+}" };

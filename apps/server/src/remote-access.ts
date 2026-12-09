@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { API_PREFIX, Api, type Device } from "@teambot/contracts";
-import { isLocalRequest, requestHosts } from "./auth.ts";
+import { DEVICE_COOKIE, isLocalRequest, isSafeMethod, readCookie, requestHosts } from "./auth.ts";
 import type { AppEnv } from "./http.ts";
 
 export interface RemoteGateDeps {
@@ -24,11 +24,15 @@ function refuse(c: Context<AppEnv>, api: boolean, status: 401 | 403 | 429, code:
   return api ? c.json({ error: code, message }, status) : c.text(message, status);
 }
 
-/** A paired device's token, only from the Authorization header: tokens in URLs end up in logs. */
+/**
+ * A paired device's token from the Authorization header, or from the device cookie on GET and HEAD (the dashboard in
+ * the device's web view). Never from the URL: tokens in URLs end up in logs.
+ */
 function deviceOf(c: Context<AppEnv>, verify: RemoteGateDeps["verifyDeviceToken"]): Device | undefined {
   const bearer = c.req.header("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (!bearer || !verify) return undefined;
-  const device = verify(bearer);
+  const token = bearer || (isSafeMethod(c.req.method) ? readCookie(c.req.header("cookie"), DEVICE_COOKIE) : undefined);
+  if (!token || !verify) return undefined;
+  const device = verify(token);
   return device && !device.revoked ? device : undefined;
 }
 

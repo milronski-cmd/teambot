@@ -14,6 +14,7 @@ import {
   principalKey,
   requestHosts,
 } from "./auth.ts";
+import { dashboardLockPage } from "./dashboard-lock.ts";
 import { ApiError, Router, actorOf, errorResponse, need, parseWith, type AppEnv, type Authenticate, type Principal, type ResponseValidation } from "./http.ts";
 import { mjpegResponse } from "./mjpeg.ts";
 import type { NetworkAccess } from "./network.ts";
@@ -65,6 +66,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   if (deps.shutdownSignal) streamOpts.shutdownSignal = deps.shutdownSignal;
   const streams = createStreamLimiter(deps.maxStreamsPerPrincipal ?? 16);
   const verifyDeviceToken = s.gateway ? (t: string) => s.gateway!.verifyDeviceToken(t) : undefined;
+  const web = deps.webDistDir && existsSync(join(deps.webDistDir, "index.html")) ? deps.webDistDir : undefined;
 
   app.onError((err, c) => errorResponse(c, err));
   app.notFound((c) => c.json({ error: "not-found", message: "no such route" }, 404));
@@ -74,6 +76,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     remoteAddress: remote,
     anonLimiter: createRateLimiter({ max: 60, windowMs: 60_000, now: () => now().getTime() }),
     ...(verifyDeviceToken ? { verifyDeviceToken } : {}),
+    ...(web ? { lockedPage: dashboardLockPage } : {}),
   }));
 
   app.use(`${API_PREFIX}/*`, cors({
@@ -95,6 +98,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         remoteAddress: c.get("remoteAddress"),
         hosts: requestHosts(c),
         origin: c.req.header("origin"),
+        method: c.req.method,
       },
     );
     if (res.ok) return res.principal;
@@ -161,7 +165,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const missing = (Object.keys(Api) as (keyof ApiRoutes)[]).filter((k) => !router.registered.has(k));
   if (missing.length > 0) throw new Error(`contract routes without handler: ${missing.join(", ")}`);
 
-  if (deps.webDistDir && existsSync(join(deps.webDistDir, "index.html"))) mountWeb(app, deps.webDistDir);
+  if (web) mountWeb(app, web);
   return app;
 }
 

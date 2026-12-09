@@ -36,6 +36,7 @@ describe("contract coverage", () => {
     const team = d.teams[0]!;
     const settings = (await (await t.req(`${P}/settings`)).json()) as object;
     const runningRun = d.runs.find((r) => r.run.status === "running")!.run;
+    const phone = await pairPhone(t);
 
     const calls: Record<keyof ApiRoutes, () => Promise<Response>> = {
       health: () => t.anon(`${P}/health`),
@@ -43,6 +44,7 @@ describe("contract coverage", () => {
       today: () => t.req(`${P}/today`),
       presence: () => t.req(`${P}/presence`, { method: "POST", json: { idleSeconds: 12, locked: false } }),
       network: () => t.req(`${P}/network`),
+      dashboardSession: () => t.anon(`${P}/devices/dashboard-session`, { method: "POST", headers: { authorization: `Bearer ${phone.token}`, origin: "http://127.0.0.1:4848" } }),
       listAgents: () => t.req(`${P}/agents`),
       getAgent: () => t.req(`${P}/agents/${agent.slug}`),
       draftAgent: () => t.req(`${P}/agents/draft`, { method: "POST", json: { description: "Iemand die elke week mijn agenda opruimt" } }),

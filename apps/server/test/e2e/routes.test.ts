@@ -112,6 +112,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       mcpSignIn: { status: 400, why: "a stdio server has no OAuth sign-in" },
       learningAction: { status: 404, why: "there is no learning proposal yet" },
       revokeSender: { status: 404, why: "no channel sender is paired" },
+      dashboardSession: { status: 403, why: "only a paired device's own page gets the dashboard cookie, not the local session" },
     };
 
     let deviceId = "";
@@ -121,6 +122,7 @@ describe("every route of contracts/src/api.ts against the real engine", () => {
       today: () => req("/today"),
       presence: () => req("/presence", { json: { idleSeconds: 3, locked: false } }),
       network: () => req("/network"),
+      dashboardSession: () => req("/devices/dashboard-session", { method: "POST" }),
       listAgents: () => req("/agents"),
       getAgent: () => req(`/agents/${seo.id}`),
       draftAgent: () => req("/agents/draft", { json: { description: "Iemand die elke week mijn agenda opruimt" } }),

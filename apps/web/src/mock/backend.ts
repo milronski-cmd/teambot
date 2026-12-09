@@ -937,6 +937,7 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       d.hasPush = !!body<{ pushToken?: string }>(req).pushToken;
       return d;
     },
+    dashboardSession: () => ({ ok: true }),
     pushKey: () => ({}),
     channels: () => channelStatus(),
     channelSenders: () => s.senders,

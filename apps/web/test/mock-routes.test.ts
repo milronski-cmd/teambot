@@ -98,6 +98,7 @@ const INPUTS: Record<ApiKey, unknown> = {
   devices: undefined,
   revokeDevice: { params: { id: "dev_laptop" } },
   setPushToken: { params: { id: "dev_laptop" }, body: { pushToken: "web-push-subscription" } },
+  dashboardSession: {},
   pushKey: undefined,
   channels: undefined,
   channelSenders: undefined,

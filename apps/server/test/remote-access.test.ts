@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { authenticate } from "../src/auth.ts";
 import { ORIGIN, TOKEN, makeApp, pairPhone, type TestApp } from "./helpers.ts";
 
 const P = "/api/v1";
@@ -207,4 +209,155 @@ describe("the dashboard and other hosts", () => {
     network.on = false;
     expect((await app.anon(`${ORIGIN}/team`, { headers: { host: "evil.example" } })).status).toBe(403);
   });
+
+  it("serves a small sign-in page instead: none of the dashboard, a strict CSP, the device's language", async () => {
+    const { fromPhone } = twoDoors({ on: true }, { webDistDir: web() });
+    const res = await fromPhone("/team", { headers: { "accept-language": "nl-NL,nl;q=0.9" } });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const html = await res.text();
+    expect(html).toContain('lang="nl"');
+    expect(html).toContain("alleen voor apparaten die met TeamBot op deze pc gekoppeld zijn");
+    expect(html).not.toContain('<div id="root">');
+    const csp = res.headers.get("content-security-policy")!;
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+    expect(csp).toContain(`script-src 'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    const en = await (await fromPhone("/", { headers: { "accept-language": "en-GB" } })).text();
+    expect(en).toContain("This dashboard is only for devices paired with TeamBot on this PC");
+  });
+
+  it("gives a paired device the dashboard after a same-origin cookie exchange, with no token in any URL", async () => {
+    const { app, fromPhone } = twoDoors({ on: true }, { webDistDir: web() });
+    const phone = await pairPhone(app);
+    const origin = { origin: "http://192.168.1.20:4848" };
+    const session = await fromPhone(`${P}/devices/dashboard-session`, { method: "POST", token: phone.token, headers: origin });
+    expect(session.status).toBe(200);
+    const cookie = session.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^tb_device=/);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Strict");
+    expect(cookie).toContain("Path=/");
+    expect(cookie).not.toMatch(/Domain=/i);
+    const jar = { cookie: cookie.split(";")[0]! };
+
+    const page = await fromPhone("/team", { headers: jar });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('<div id="root">');
+    expect(await (await fromPhone("/assets/app.js", { headers: jar })).text()).toBe("console.log('dashboard')");
+    expect((await fromPhone(`${P}/today`, { headers: jar })).status).toBe(200);
+  });
+
+  it("hands the cookie out only to a paired device's own page", async () => {
+    const { app, fromPhone } = twoDoors({ on: true }, { webDistDir: web() });
+    const phone = await pairPhone(app);
+    const ask = (headers: Record<string, string>, token?: string) => fromPhone(`${P}/devices/dashboard-session`, { method: "POST", headers, ...(token ? { token } : {}) });
+    expect((await ask({}, phone.token)).status).toBe(403);
+    expect((await ask({ origin: "http://evil.example" }, phone.token)).status).toBe(403);
+    expect((await ask({ origin: "http://192.168.1.20:5173" }, phone.token)).status).toBe(403);
+    expect((await ask({ origin: "http://192.168.1.20:4848" })).status).toBe(401);
+    expect((await ask({ origin: "http://192.168.1.20:4848", cookie: `tb_device=${phone.token}` })).status).toBe(401);
+    const local = await app.req(`${P}/devices/dashboard-session`, { method: "POST", headers: { origin: ORIGIN } });
+    expect(local.status).toBe(403);
+    expect(await local.json()).toMatchObject({ error: "device-only" });
+  });
+
+  it("the device cookie only reads: no write, no local-only route, and nothing once revoked or with network access off", async () => {
+    const network = { on: true };
+    const { app, fromPhone } = twoDoors(network, { webDistDir: web() });
+    const phone = await pairPhone(app);
+    const jar = { cookie: `tb_device=${encodeURIComponent(phone.token)}` };
+    expect((await fromPhone(`${P}/approvals`, { headers: jar })).status).toBe(200);
+    expect((await fromPhone(`${P}/approvals/apr_demo_meta_title`, { method: "POST", json: { approve: true }, headers: jar })).status).toBe(401);
+    expect((await fromPhone(`${P}/stop-all`, { method: "POST", headers: jar })).status).toBe(401);
+    expect((await fromPhone(`${P}/logins/lgn_demo_wp/station/live`, { headers: jar })).status).toBe(403);
+    expect((await app.anon(`${P}/stop-all`, { method: "POST", headers: jar })).status).toBe(401);
+
+    network.on = false;
+    expect((await fromPhone("/team", { headers: jar })).status).toBe(403);
+    network.on = true;
+    expect((await app.req(`${P}/devices/${phone.deviceId}`, { method: "DELETE" })).status).toBe(200);
+    const after = await fromPhone("/team", { headers: jar });
+    expect(after.status).toBe(401);
+    expect(await after.text()).not.toContain('<div id="root">');
+  });
 });
+
+describe("authenticate and the device cookie", () => {
+  const device = { id: "dev_1", name: "iPhone", platform: "ios" as const, pairedAt: "", revoked: false };
+  const a = { sessionToken: TOKEN, verifyDeviceToken: (t: string) => (t === "tbd_ok" ? device : undefined) };
+  const req = (method: string) => ({ cookie: "tb_device=tbd_ok", remoteAddress: "192.168.1.30", hosts: ["192.168.1.20:4848"], method });
+
+  it("accepts it on GET and HEAD only", () => {
+    expect(authenticate(a, req("GET"))).toMatchObject({ ok: true, principal: { kind: "device", via: "cookie" } });
+    expect(authenticate(a, req("HEAD"))).toMatchObject({ ok: true });
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) expect(authenticate(a, req(m))).toMatchObject({ ok: false, status: 401 });
+    expect(authenticate(a, { ...req("GET"), method: undefined })).toMatchObject({ ok: false });
+    expect(authenticate(a, { ...req("GET"), cookie: "tb_device=tbd_wrong" })).toMatchObject({ ok: false, status: 401 });
+  });
+});
+
+/** Runs the sign-in page's script against fake browser objects. */
+async function runLockScript(opts: { token?: string; session?: number; pair?: { status: number; token?: string }; lastEnter?: number }) {
+  t?.fakes.close();
+  if (dist) rmSync(dist, { recursive: true, force: true });
+  dist = mkdtempSync(join(tmpdir(), "tb-web-lock-"));
+  writeFileSync(join(dist, "index.html"), "<!doctype html>");
+  t = makeApp({ networkAccess: () => true, remoteAddress: () => PHONE_IP, webDistDir: dist });
+  const html = await (await t.app.request("http://192.168.1.20:4848/", { headers: { "accept-language": "en" } })).text();
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  const store = new Map<string, string>(opts.token ? [["teambot.token", opts.token]] : []);
+  const session = new Map<string, string>(opts.lastEnter ? [["teambot.enter", String(opts.lastEnter)]] : []);
+  const msg = { textContent: "" };
+  let submit: ((e: { preventDefault(): void }) => void) | undefined;
+  const form = { hidden: true, elements: { code: { value: " abcd 2345 " } }, addEventListener: (_: string, fn: typeof submit) => (submit = fn) };
+  const calls: { url: string; init: { method: string; headers: Record<string, string>; body?: string } }[] = [];
+  const fetch = vi.fn(async (url: string, init: (typeof calls)[number]["init"]) => {
+    calls.push({ url, init });
+    if (url.endsWith("/devices/pair")) return { ok: opts.pair!.status === 200, status: opts.pair!.status, json: async () => ({ token: opts.pair!.token }) };
+    return { ok: opts.session === 200, status: opts.session ?? 401 };
+  });
+  const location = { reload: vi.fn() };
+  const storage = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
+  new Function("document", "localStorage", "sessionStorage", "fetch", "location", script)(
+    { getElementById: (id: string) => (id === "msg" ? msg : form) },
+    storage(store),
+    storage(session),
+    fetch,
+    location,
+  );
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  await settle();
+  return { msg, form, calls, location, store, submit: async () => (submit!({ preventDefault() {} }), await settle()) };
+}
+
+describe("the sign-in page's script", () => {
+  it("trades the token the iPhone app stored for the cookie (token in a header) and reloads into the dashboard", async () => {
+    const r = await runLockScript({ token: "tbd_phone", session: 200 });
+    expect(r.calls).toEqual([{ url: "/api/v1/devices/dashboard-session", init: expect.objectContaining({ method: "POST", headers: { authorization: "Bearer tbd_phone" } }) }]);
+    expect(r.location.reload).toHaveBeenCalledOnce();
+  });
+
+  it("shows the message and the code form for a refused or missing token, and does not loop", async () => {
+    for (const r of [await runLockScript({ token: "tbd_revoked", session: 401 }), await runLockScript({}), await runLockScript({ token: "tbd_phone", session: 200, lastEnter: Date.now() })]) {
+      expect(r.location.reload).not.toHaveBeenCalled();
+      expect(r.form.hidden).toBe(false);
+      expect(r.msg.textContent).toMatch(/only for devices paired|could not open the dashboard/);
+    }
+  });
+
+  it("pairs a browser with a code, keeps the token and enters", async () => {
+    const r = await runLockScript({ pair: { status: 200, token: "tbd_browser" }, session: 200 });
+    await r.submit();
+    expect(JSON.parse(r.calls[0]!.init.body!)).toEqual({ code: "ABCD2345", name: "Browser", platform: "web" });
+    expect(r.store.get("teambot.token")).toBe("tbd_browser");
+    expect(r.calls[1]!.init.headers).toEqual({ authorization: "Bearer tbd_browser" });
+    expect(r.location.reload).toHaveBeenCalledOnce();
+    const wrong = await runLockScript({ pair: { status: 400 } });
+    await wrong.submit();
+    expect(wrong.msg.textContent).toBe("This code is wrong or has expired. Make a new code on your PC.");
+  });
+});
+

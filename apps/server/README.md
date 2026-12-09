@@ -45,6 +45,15 @@ the Windows background service.
     the URL (`?access_token=`) and the session token never work from another host. `GET /network` lists the
     addresses; the pairing QR code carries them (`host=` per address, LAN first) and the response repeats them in
     `hosts`.
+  - **Dashboard on a paired device** (`src/dashboard-lock.ts`). The pages and assets go only to this PC and to paired
+    devices. The iPhone app's web view stores the device token in `localStorage["teambot.token"]` before any script
+    runs and loads a page without credentials; another host without the device cookie gets a small sign-in page
+    (401, `no-store`, CSP with only its own hashed script, none of the dashboard's code). Its script trades the
+    token for the `tb_device` cookie with `POST /devices/dashboard-session` (token in the Authorization header,
+    Origin required and equal to the Host; `HttpOnly; SameSite=Strict; Path=/`, host-only) and reloads; a browser
+    without a token can pair there with a code. The device cookie counts only on GET and HEAD (pages, assets, live
+    views, reads), so it can never change anything; writes need the header. A revoked device's cookie stops working
+    at once. The dashboard's live views use the cookie instead of `?access_token=` on a paired device.
   - `POST /devices/pair` is rate-limited per address (10 per 10 min) and passes the address as `clientKey`.
     Unauthenticated `POST /hooks/*` is limited to 120 per minute per address (from this PC only).
   - JSON bodies with `__proto__` keys are refused (400). The body limit is 1 MB.

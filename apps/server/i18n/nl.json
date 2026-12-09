@@ -27,5 +27,13 @@
   "dreamSummary": "Geheugen: {merged} samengevoegd, {promoted} gepromoveerd, {expired} verlopen, {lessons} lessen geleerd",
   "curateSummary": "Vaardigheden: {merged} samengevoegd, {archived} gearchiveerd, {proposals} voorstellen",
   "loginsNeedYou": "Deze logins hebben je nodig: {list}",
-  "installedStartup": "Achtergronddienst geïnstalleerd via je Opstarten-map (Taakplanner was niet toegestaan): TeamBot start als je inlogt ({path})."
+  "installedStartup": "Achtergronddienst geïnstalleerd via je Opstarten-map (Taakplanner was niet toegestaan): TeamBot start als je inlogt ({path}).",
+  "dashboardLock.checking": "Even kijken of dit apparaat gekoppeld is…",
+  "dashboardLock.notPaired": "Dit dashboard is alleen voor apparaten die met TeamBot op deze pc gekoppeld zijn. Open het in de TeamBot-app op je iPhone, of koppel deze browser met een code uit Instellingen › Apparaten op je pc.",
+  "dashboardLock.failed": "Dit apparaat kon niet bij het dashboard. Koppel het opnieuw met een nieuwe code van je pc.",
+  "dashboardLock.wrongCode": "Deze code klopt niet of is verlopen. Maak op je pc een nieuwe code.",
+  "dashboardLock.tooMany": "Te veel pogingen. Wacht een paar minuten en probeer het dan opnieuw.",
+  "dashboardLock.code": "Koppelcode",
+  "dashboardLock.pair": "Koppelen",
+  "dashboardLock.browserName": "Browser"
 }

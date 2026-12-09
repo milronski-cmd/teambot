@@ -3,10 +3,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
-import { SESSION_COOKIE, SESSION_TOKEN_FILE, type Device } from "@teambot/contracts";
+import { DEVICE_COOKIE, SESSION_COOKIE, SESSION_TOKEN_FILE, type Device } from "@teambot/contracts";
 import type { Principal } from "./http.ts";
 
-export { SESSION_COOKIE };
+export { DEVICE_COOKIE, SESSION_COOKIE };
 
 /** A fresh local session token per engine start, readable by the user's own processes (desktop shell, CLI). */
 export function createSessionToken(deps: { home: string; fileName?: string }): { token: string; path: string } {
@@ -120,6 +120,8 @@ export interface AuthInput {
   /** Host header and the host of the request URL; every one must be loopback for the session token. */
   hosts: string[];
   origin?: string;
+  /** The device cookie counts only on GET and HEAD. */
+  method?: string;
 }
 
 export interface Authenticator {
@@ -130,14 +132,22 @@ export interface Authenticator {
 
 export type AuthResult = { ok: true; principal: Principal } | { ok: false; status: 401 | 403; code: string };
 
+export const isSafeMethod = (method: string | undefined): boolean => method === "GET" || method === "HEAD";
+
 /**
  * Session token: only from loopback connections with a loopback Host. Cookie auth additionally needs the engine's
  * own (or an absent) Origin, because browsers attach cookies automatically (CSRF). Device tokens are bearer tokens
- * that browsers never attach on their own, so they work from any network.
+ * that browsers never attach on their own; the device cookie (the dashboard on a paired device) only reads (GET,
+ * HEAD), so a forged cross-site request can change nothing with it.
  */
 export function authenticate(a: Authenticator, req: AuthInput): AuthResult {
   const bearer = req.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const cookie = readCookie(req.cookie, SESSION_COOKIE);
+  const deviceCookie = isSafeMethod(req.method) ? readCookie(req.cookie, DEVICE_COOKIE) : undefined;
+  if (!bearer && (!cookie || !sameToken(cookie, a.sessionToken)) && deviceCookie) {
+    const device = a.verifyDeviceToken?.(deviceCookie);
+    if (device && !device.revoked) return { ok: true, principal: { kind: "device", device, via: "cookie" } };
+  }
   const via = bearer ? "bearer" : cookie ? "cookie" : req.queryToken ? "query" : undefined;
   const token = bearer ?? cookie ?? req.queryToken;
   if (!token || !via) return { ok: false, status: 401, code: "unauthenticated" };

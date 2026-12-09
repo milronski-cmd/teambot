@@ -37,7 +37,8 @@ async function start() {
   };
   const api = createApiClient({ transport });
   const events = createSseEvents({ baseUrl, token });
-  const liveUrl = (path: string) => streamUrl(baseUrl, path, credential.token);
+  // A paired device's page came with the device cookie, which also opens the live views: no token in the URL.
+  const liveUrl = (path: string) => streamUrl(baseUrl, path, credential.kind === "session" ? credential.token : undefined);
   createDashboard({ api, events, history, liveUrl }).mount(el);
 }
 

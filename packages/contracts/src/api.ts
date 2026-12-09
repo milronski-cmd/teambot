@@ -30,6 +30,9 @@ import { Approval, AuditEntry } from "./tools.ts";
  * needs a paired device token in the Authorization header, except GET /health and POST /devices/pair, which the
  * pairing flow needs (401 "unauthenticated" otherwise; 429 "rate-limited" for too many tokenless requests). The
  * session token never works from another host, and a token in the URL (?access_token=) is never accepted from one.
+ * The dashboard (the web app's pages and assets) goes to this PC and to paired devices only: a device's web view
+ * trades its token for DEVICE_COOKIE with POST /devices/dashboard-session (same origin); without it another host
+ * gets a small sign-in page (401) that holds none of the dashboard.
  * Expected failures answer { error: <code>, message } with the status of the ServiceError (see common.ts).
  * Streams (events SSE, live views) are in LiveRoutes, not in this JSON table.
  */
@@ -296,6 +299,12 @@ export const Api = {
   revokeDevice: r({ method: "DELETE", path: "/devices/:id", params: idParam, response: ok }),
   /** A paired phone renews its own push token (APNs rotation, Web Push resubscribe); undefined removes it. */
   setPushToken: r({ method: "PUT", path: "/devices/:id/push-token", params: idParam, body: z.object({ pushToken: z.string().optional() }), response: DeviceView }),
+  /**
+   * The dashboard on a paired device: sends the device token in the Authorization header from a page of the same
+   * origin (Origin header required and equal to the Host) and gets DEVICE_COOKIE back, so the web view can load the
+   * dashboard's pages, assets and live views without a token in any URL. Device tokens only (403 otherwise).
+   */
+  dashboardSession: r({ method: "POST", path: "/devices/dashboard-session", response: ok }),
   /** VAPID public key for Web Push subscriptions; absent when Web Push is not configured. */
   pushKey: r({ method: "GET", path: "/devices/push-key", response: z.object({ publicKey: z.string().optional() }) }),
   channels: r({ method: "GET", path: "/channels", response: z.array(ChannelStatus) }),
