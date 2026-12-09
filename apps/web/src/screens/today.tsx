@@ -93,9 +93,9 @@ function Results({ d }: { d: TodaySummary }) {
           {d.recentResults.map((task) => (
             <li key={task.id}>
               <Link to="/runs" search={{ task: task.id }} className="block px-4 py-3.5 transition-colors hover:bg-hover">
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  {task.result ? <OutcomeBadge outcome={task.result.outcome} /> : null}
+                <span className="flex items-start justify-between gap-3">
                   <span className="min-w-0 text-base font-medium text-ink">{task.title}</span>
+                  {task.result ? <OutcomeBadge outcome={task.result.outcome} className="shrink-0" /> : null}
                 </span>
                 {task.result ? <span className="mt-1 block text-sm text-ink-2">{task.result.summary}</span> : null}
                 {task.result?.evidence.length ? (

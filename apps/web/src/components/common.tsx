@@ -217,9 +217,13 @@ export function TrustBadge({ trust }: { trust: Trust }) {
 
 const OUTCOME_TONE: Record<TaskOutcome, BadgeTone> = { succeeded: "success", "nothing-needed": "accent", partially: "warning", failed: "danger", "needs-decision": "warning" };
 
-export function OutcomeBadge({ outcome }: { outcome: TaskOutcome }) {
+export function OutcomeBadge({ outcome, className }: { outcome: TaskOutcome; className?: string }) {
   const { t } = useI18n();
-  return <Badge tone={OUTCOME_TONE[outcome]}>{t(`outcome.${outcome}`)}</Badge>;
+  return (
+    <Badge tone={OUTCOME_TONE[outcome]} {...(className ? { className } : {})}>
+      {t(`outcome.${outcome}`)}
+    </Badge>
+  );
 }
 
 const TASK_TONE: Record<Task["status"], BadgeTone> = {

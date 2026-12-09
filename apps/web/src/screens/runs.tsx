@@ -482,7 +482,6 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           ) : null}
         </div>
       ) : null}
-      <StepLog steps={steps} task={task} />
       {subtasks.length ? (
         <div>
           <h3 className="mb-1.5 text-base font-semibold text-ink">{t("runs.subtasks")}</h3>
@@ -498,6 +497,7 @@ function TaskDetail({ taskId, runId }: { taskId: string; runId?: string }) {
           </ul>
         </div>
       ) : null}
+      <StepLog steps={steps} task={task} />
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h3 className="text-base font-semibold text-ink">{t("runs.playback")}</h3>
