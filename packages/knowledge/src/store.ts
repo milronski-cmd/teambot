@@ -88,6 +88,10 @@ export interface ProposalExtra {
   edits?: SkillEdit[];
   /** forwarded: the link the proposal came from. */
   sourceUrl?: string;
+  /** The task of the run the proposal came from. */
+  taskId?: string;
+  /** skill-patch: later tasks ("run:<id>" for a run without one) that proposed the same patch while it waited. */
+  support?: string[];
   activation?: Activation;
 }
 
@@ -305,6 +309,15 @@ export function createStore(db: Db, now: Clock) {
         .all<{ json: string; extra: string }>(
           "SELECT json, extra FROM knowledge_proposals WHERE status IN ('shadow', 'active') AND json_extract(extra, '$.activation.skillId') = ?",
           [skillId],
+        )
+        .map(rowToProposal);
+    },
+    /** Skill patches for this skill created at or after `sinceIso`, any agent and status. */
+    skillPatchesFor(skillId: string, sinceIso: string): StoredProposal[] {
+      return db
+        .all<{ json: string; extra: string }>(
+          "SELECT json, extra FROM knowledge_proposals WHERE json_extract(json, '$.kind') = 'skill-patch' AND json_extract(json, '$.target') = ? AND created_at >= ?",
+          [skillId, sinceIso],
         )
         .map(rowToProposal);
     },

@@ -64,6 +64,7 @@ streak; `noticeDue` once, at the 2nd review in a row without data).
 | `memory` | `Pick<MemoryService, "contextFor">` | only for classifying a new assignment (turn recall is the engine's) |
 | `notifier` | `Pick<Notifier, "notify">` | without it nobody is notified (only the Notifier publishes `notification`) |
 | `budget` | `Pick<BudgetService, "allow" \| "spent">` | over budget → task paused + needs-you; `spent` for agent status |
+| `changes` | `Pick<ChangeLedger, "list">` | verification sees the changes a task made (status, critic, applied and measure dates, rollback plan) |
 | `promptsDir`, `locale`, `limits`, `now` | | see `OrchestratorLimits` |
 
 `limits`: maxTurns 8, maxSubtasks 8, maxDepth 3, maxDelegationRounds 2, **chatHistory 0** (the engine loads thread
@@ -126,6 +127,9 @@ Extras: `start({ watchdogMs })`, `stop()`, `recover()`, `sweep()`, `claim(taskId
 5. **verify**: summary present; for `succeeded`/`partially` each required evidence item needs its own evidence entry
    from a checkable source (tool, web, api, document, user, import; the agent's own claims do not count), matched by
    word stems in code, or judged by the cheap model when one is configured (against doneWhen and requiredEvidence).
+   The model also gets what TeamBot itself recorded for the task, when there is any: its changes in the ledger
+   (`changes`) and the approvals decided in its runs (from `approval.resolved` events). An approved change and its
+   `measureAt` count as facts, so the agent is not sent back for a decision the person made or a later measurement.
    Sent back once with the gaps; failing again → `partially` with the gaps in the summary. `failed` and
    `needs-decision` are not second-guessed.
 6. **report**: `Task.result`, claims released, `task:<id>` signalled. Top-level tasks post the result in their thread

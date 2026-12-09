@@ -4,5 +4,6 @@
   "forwarded.blocked": "{url} wijst naar deze computer of het lokale netwerk. Zulke links open ik niet, dus ik kan het niet beoordelen.",
   "watch.summary": "{count} nieuw(e) kennisitem(s) uit {source}.",
   "watch.routineName": "Kennis volgen · {label}",
-  "watch.routineInstruction": "Haalt nieuwe items op uit {source} en bewaart wat de agents kunnen gebruiken."
+  "watch.routineInstruction": "Haalt nieuwe items op uit {source} en bewaart wat de agents kunnen gebruiken.",
+  "learning.waitsForSecondTask": "Wacht op een tweede taak die {skill} ook wil aanpassen: één taak is te weinig bewijs om een skill te veranderen. Je kunt het zelf goedkeuren."
 }

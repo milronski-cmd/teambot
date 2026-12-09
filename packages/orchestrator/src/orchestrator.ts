@@ -13,7 +13,9 @@ import {
   type AgentRegistry,
   type AgentRuntime,
   type AgentStatus,
+  type Approval,
   type BudgetService,
+  type ChangeLedger,
   type ChannelKind,
   type Clock,
   type EventBus,
@@ -120,6 +122,8 @@ export interface OrchestratorDeps {
   notifier?: Pick<Notifier, "notify">;
   /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
   budget?: Pick<BudgetService, "allow" | "spent">;
+  /** The change ledger: verification sees the changes a task made (status, approval, measurement date, rollback plan). */
+  changes?: Pick<ChangeLedger, "list">;
   promptsDir?: string;
   /**
    * Settings.locale (a getter, read when the text is written; a fixed value for tests): the language of what the
@@ -1317,6 +1321,44 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       .map((c) => t(loc, "verify.weakSubtask", { title: c.title, outcome: c.status === "cancelled" ? t(loc, "task.cancelled") : (c.result?.outcome ?? c.status) }));
   }
 
+  /**
+   * What the ledger and the person recorded for a task, for verification: the changes it made and the approvals
+   * decided in its runs. A change the person approved is their decision, and the ledger keeps its measurement date and
+   * rollback plan, so the result need not prove those again.
+   */
+  function taskRecords(task: Task): { changes?: unknown[]; approvals?: unknown[] } {
+    const changes = (deps.changes?.list({ agentId: task.ownerAgentId }) ?? [])
+      .filter((c) => c.taskId === task.id)
+      .map((c) => ({
+        id: c.id,
+        kind: c.kind,
+        resource: c.resource,
+        status: c.status,
+        ...(c.necessity ? { critic: c.necessity } : {}),
+        ...(c.rejectionReason ? { rejectionReason: c.rejectionReason } : {}),
+        ...(c.appliedAt ? { appliedAt: c.appliedAt } : {}),
+        metric: c.metric,
+        ...(c.baseline !== undefined ? { baseline: c.baseline } : {}),
+        ...(c.measureAt ? { measureAt: c.measureAt } : {}),
+        rollbackPlan: c.rollbackPlan,
+      }));
+    const approvals = new Map<string, unknown>();
+    for (const run of runtime.list({ taskId: task.id, limit: 20 })) {
+      for (const e of events.forRun(run.id)) {
+        if (e.type !== "approval.resolved" || e.taskId !== task.id) continue;
+        const a: Approval = e.data;
+        approvals.set(a.id, {
+          title: a.title,
+          decision: a.status,
+          ...(a.decidedVia ? { via: a.decidedVia } : {}),
+          ...(a.decidedAt ? { at: a.decidedAt } : {}),
+          ...(typeof a.payload.changeProposalId === "string" ? { changeId: a.payload.changeProposalId } : {}),
+        });
+      }
+    }
+    return { ...(changes.length ? { changes } : {}), ...(approvals.size ? { approvals: [...approvals.values()] } : {}) };
+  }
+
   async function verifyStep(task: Task, st: TaskState): Promise<Step> {
     const out = st.output;
     const loc = personLocale();
@@ -1342,7 +1384,11 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
               parts: [
                 {
                   type: "text",
-                  text: JSON.stringify({ title: task.title, goal: task.goal, doneWhen: task.doneWhen, requiredEvidence: task.requiredEvidence, result: { outcome: out.outcome, summary: out.summary, evidence: out.evidence } }, null, 2),
+                  text: JSON.stringify(
+                    { title: task.title, goal: task.goal, doneWhen: task.doneWhen, requiredEvidence: task.requiredEvidence, result: { outcome: out.outcome, summary: out.summary, evidence: out.evidence }, ...taskRecords(task) },
+                    null,
+                    2,
+                  ),
                 },
               ],
             },

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  ChangeRecord,
   newId,
   waitKey,
   type AgentDefinition,
@@ -25,7 +26,7 @@ const HOUR = 3_600_000;
 
 function setup(
   script: Script,
-  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en"; skills?: Pick<SkillService, "list"> } = {},
+  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en"; skills?: Pick<SkillService, "list">; changes?: ChangeRecord[] } = {},
 ) {
   const home = opts.home ?? tempHome();
   const { db, events } = opts.db ?? newDb();
@@ -55,6 +56,7 @@ function setup(
     ...(opts.budget ? { budget: opts.budget } : {}),
     ...(opts.locale ? { locale: opts.locale } : {}),
     ...(opts.skills ? { skills: opts.skills } : {}),
+    ...(opts.changes ? { changes: { list: (f: { agentId?: string } = {}) => opts.changes!.filter((c) => !f.agentId || c.agentId === f.agentId) } } : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
@@ -433,6 +435,61 @@ describe("verify", () => {
     expect(final.result?.outcome).toBe("partially");
     expect(s.runtime.calls).toHaveLength(2);
     expect(ctx(s.runtime.calls[1]!)).toContain("was sent back once");
+  });
+});
+
+describe("verify: the task's own records (run 2)", () => {
+  it("gives verification the task's changes and the person's approvals, so an approved change and its later measurement count", async () => {
+    const changes: ChangeRecord[] = [];
+    const sent: Record<string, unknown>[] = [];
+    const s = setup(
+      (req, _n, run) => {
+        const at = new Date().toISOString();
+        changes.push(ChangeRecord.parse({
+          id: "chg_kosten", agentId: run.agentId, taskId: req.task!.id, resource: "site:warmtewijzer.example/page:/warmtepomp-kosten/", kind: "page-meta",
+          problem: "CTR 1,2% bij positie 3,7", evidence: [], expectedEffect: "CTR omhoog", metric: "gsc:ctr page=/warmtepomp-kosten/ 28d", baseline: 1.2,
+          measureAfterDays: 28, rollbackPlan: "Oude titel terugzetten", status: "measuring", necessity: "questionable", appliedAt: at, measureAt: "2027-01-06T05:45:37.090Z", createdAt: at,
+        }));
+        const approval = { id: "apr_kosten", agentId: run.agentId, runId: run.id, taskId: req.task!.id, kind: "tool-call" as const, title: "SEO wil de titel van /warmtepomp-kosten/ wijzigen", explanation: "", payload: { changeProposalId: "chg_kosten" }, status: "approved" as const, decidedVia: "dashboard" as const, createdAt: at, decidedAt: at };
+        s.events.publish({ type: "approval.resolved", agentId: run.agentId, runId: run.id, taskId: req.task!.id, data: approval });
+        return done("Titel en description staan live.", [ev("Nieuwe titel live", "tool", { value: "200 OK" })]);
+      },
+      {
+        changes,
+        models: (req) => {
+          if (req.system?.includes("task contract")) return { title: "Zoekweergave /warmtepomp-kosten/", type: "general", doneWhen: ["change_propose ingediend met meetmoment en terugdraaiplan", "titel aangepast"], requiredEvidence: [], resources: [] };
+          const input = JSON.parse((req.messages[0]!.parts[0] as { text: string }).text) as { changes?: { status: string; measureAt?: string; rollbackPlan?: string; critic?: string }[]; approvals?: { decision: string; changeId?: string }[] };
+          sent.push(input);
+          const change = input.changes?.find((c) => c.status === "measuring" && c.measureAt && c.rollbackPlan);
+          const approved = input.approvals?.some((a) => a.decision === "approved" && a.changeId === "chg_kosten");
+          return change && approved ? { verdict: "pass", missing: [], reason: "ok" } : { verdict: "fail", missing: ["Terugdraaiplan ontbreekt", "criticus twijfelde, niet onderbouwd"], reason: "niet aangetoond" };
+        },
+      },
+    );
+    const task = await s.orch.submit({ text: "Verbeter de zoekweergave van /warmtepomp-kosten/", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(sent[0]).toMatchObject({
+      changes: [{ id: "chg_kosten", status: "measuring", critic: "questionable", measureAt: "2027-01-06T05:45:37.090Z", rollbackPlan: "Oude titel terugzetten" }],
+      approvals: [{ decision: "approved", via: "dashboard", changeId: "chg_kosten" }],
+    });
+    const final = s.orch.getTask(task.id)!;
+    expect(final.result?.outcome).toBe("succeeded");
+    expect(s.runtime.calls).toHaveLength(1);
+  });
+
+  it("sends no records when the task has none, so verification input stays as it was", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const s = setup(() => done(), {
+      changes: [],
+      models: (req) => {
+        if (req.system?.includes("task contract")) return { title: "Check", type: "general", doneWhen: ["pagina gecontroleerd"], requiredEvidence: [], resources: [] };
+        sent.push(JSON.parse((req.messages[0]!.parts[0] as { text: string }).text));
+        return { verdict: "pass", missing: [], reason: "ok" };
+      },
+    });
+    await s.orch.submit({ text: "Controleer de pagina", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(Object.keys(sent[0]!).sort()).toEqual(["doneWhen", "goal", "requiredEvidence", "result", "title"]);
   });
 });
 

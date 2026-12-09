@@ -45,13 +45,13 @@ const newSkill = {
 const answering = (...proposals: unknown[]): ModelHandler => () => ({ proposals });
 const loaded = { skillsLoaded: [{ skillId: "seo-meta", version: "1", at: "2026-12-08T17:00:10.000Z" }] };
 
-function learningSetup(opts: { handler: ModelHandler; policy?: "always" | "ask" | "never"; teamId?: string; verdict?: "shadow" | "rejected" | "proposed" | "silent" }) {
+function learningSetup(opts: { handler: ModelHandler; policy?: "always" | "ask" | "never"; teamId?: string; verdict?: "shadow" | "rejected" | "proposed" | "silent"; minTasks?: number }) {
   const events = fakeEvents();
   const mem = fakeMemory();
   const sk = fakeSkills(events.bus, { "seo-meta": skillBody }, opts.verdict ? { verdict: opts.verdict } : {});
   const seo = agent("agt_seo", "SEO specialist", "", { ...(opts.teamId ? { teamId: opts.teamId } : {}), skills: ["seo-meta"] });
   seo.access.policy.internal = opts.policy ?? "always";
-  const ctx = setup({ handler: opts.handler, events: events.bus, memory: mem.memory, skills: sk.skills, agents: fakeAgents([seo]) });
+  const ctx = setup({ handler: opts.handler, events: events.bus, memory: mem.memory, skills: sk.skills, agents: fakeAgents([seo]), ...(opts.minTasks ? { limits: { skillPatchMinTasks: opts.minTasks } } : {}) });
   return { ...ctx, events, mem, sk };
 }
 
@@ -120,9 +120,43 @@ describe("learning activation", () => {
   });
 });
 
+describe("skill patches need more than one task (run 2)", () => {
+  it("a patch from one task waits; the same patch from a second task hands it to the skills service", async () => {
+    const { svc, sk } = learningSetup({ handler: answering(patch) });
+    const [first] = await svc.reflect(run({ ...loaded, taskId: "tsk_a" }), transcript);
+    expect(first).toMatchObject({ status: "proposed", target: "seo-meta" });
+    expect(sk.recs.get("seo-meta")!.versions).toHaveLength(1);
+
+    // A second run of the same task (rework) is no new evidence.
+    const [again] = await svc.reflect(run({ ...loaded, id: "run_2", taskId: "tsk_a" }), transcript);
+    expect(again).toBeUndefined();
+    expect(svc.proposals("proposed").map((p) => p.id)).toEqual([first!.id]);
+
+    const [second] = await svc.reflect(run({ ...loaded, id: "run_3", taskId: "tsk_b" }), transcript);
+    expect(second).toMatchObject({ id: first!.id, status: "shadow" });
+    expect(sk.recs.get("seo-meta")!.versions[1]!.body).toContain("2. Check the change-ledger cooldown.");
+    expect(svc.proposals("shadow").map((p) => p.id)).toEqual([first!.id]);
+  });
+
+  it("two tasks with different patches to the same skill count as two; a person can approve a waiting patch", async () => {
+    const other = { ...patch, title: "Meta skill: read the ledger history of the page", edits: [{ find: "1. Read the page.", replace: "1. Read the page and its change history." }] };
+    let n = 0;
+    const two = learningSetup({ handler: () => ({ proposals: [n++ === 0 ? patch : other] }) });
+    const [a] = await two.svc.reflect(run({ ...loaded, taskId: "tsk_a" }), transcript);
+    const [b] = await two.svc.reflect(run({ ...loaded, id: "run_2", taskId: "tsk_b" }), transcript);
+    expect(a!.status).toBe("proposed");
+    expect(b).toMatchObject({ status: "shadow", title: other.title });
+
+    const one = learningSetup({ handler: answering(patch) });
+    const [held] = await one.svc.reflect(run({ ...loaded, taskId: "tsk_a" }), transcript);
+    expect(held!.status).toBe("proposed");
+    expect((await one.svc.act(held!.id, "approve")).status).toBe("shadow");
+  });
+});
+
 describe("skill patches", () => {
   it("go to the skills service as a shadow version and follow its verdict through skill.version events", async () => {
-    const { svc, sk } = learningSetup({ handler: answering(patch) });
+    const { svc, sk } = learningSetup({ handler: answering(patch), minTasks: 1 });
     const [p] = await svc.reflect(run(loaded), transcript);
     expect(p).toMatchObject({ status: "shadow", target: "seo-meta", testResult: "not-run" });
     expect(sk.recs.get("seo-meta")!.versions[1]!.body).toBe("# SEO meta\n\n1. Read the page.\n2. Check the change-ledger cooldown.\n3. Write the new title.\n");
@@ -139,7 +173,7 @@ describe("skill patches", () => {
   });
 
   it("a regression rollback by the skills service is mirrored", async () => {
-    const { svc, sk, events } = learningSetup({ handler: answering(patch) });
+    const { svc, sk, events } = learningSetup({ handler: answering(patch), minTasks: 1 });
     const [p] = await svc.reflect(run(loaded), transcript);
     await sk.promote("seo-meta");
     events.bus.publish({ type: "skill.version", data: { skillId: "seo-meta", version: "2", state: "rolled-back", reason: "regression" } });
@@ -147,7 +181,7 @@ describe("skill patches", () => {
   });
 
   it("does not roll back a newer version that replaced the patched one", async () => {
-    const { svc, sk } = learningSetup({ handler: answering(patch) });
+    const { svc, sk } = learningSetup({ handler: answering(patch), minTasks: 1 });
     const [p] = await svc.reflect(run(loaded), transcript);
     await sk.promote("seo-meta");
     await sk.skills.proposeVersion("seo-meta", "# SEO meta v3\n", "someone else");
@@ -156,19 +190,19 @@ describe("skill patches", () => {
   });
 
   it("a version the skills service rejects (trigger evals) is rejected with testResult failed", async () => {
-    const { svc } = learningSetup({ handler: answering(patch), verdict: "rejected" });
+    const { svc } = learningSetup({ handler: answering(patch), minTasks: 1, verdict: "rejected" });
     const [p] = await svc.reflect(run(loaded), transcript);
     expect(p).toMatchObject({ status: "rejected", testResult: "failed" });
   });
 
   it("a version held for review on the skill counts as handed over (shadow)", async () => {
-    const { svc } = learningSetup({ handler: answering(patch), verdict: "proposed" });
+    const { svc } = learningSetup({ handler: answering(patch), minTasks: 1, verdict: "proposed" });
     const [p] = await svc.reflect(run(loaded), transcript);
     expect(p!.status).toBe("shadow");
   });
 
   it("when the skills service takes no version, the proposal is rejected instead of pretending", async () => {
-    const { svc } = learningSetup({ handler: answering(patch), verdict: "silent" });
+    const { svc } = learningSetup({ handler: answering(patch), minTasks: 1, verdict: "silent" });
     const [p] = await svc.reflect(run(loaded), transcript);
     expect(p!.status).toBe("rejected");
   });

@@ -56,6 +56,8 @@ describe("wireServices", () => {
     expect(fw.deps.get("createVault")).toMatchObject({ dir: join(home, "vault") });
     expect(fw.deps.get("createAgentRuntime")).toMatchObject({ promptsDir: prompts("engine") });
     expect(fw.deps.get("createOrchestrator")).toMatchObject({ limits: { chatHistory: 0 } });
+    // Verification sees the changes a task made in the ledger.
+    expect(fw.deps.get("createOrchestrator")?.changes).toBe(fw.fakes.services.ledger);
     expect(fw.deps.get("createDrivers")).toMatchObject({ promptsDir: prompts("drivers") });
   });
 
