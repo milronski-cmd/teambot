@@ -1,15 +1,34 @@
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
+import { readFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, ENGINE_OMIT, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
 
 /**
  * Packaging step only (dev runs the .ts sources directly): Node does not strip types in files under node_modules,
  * which is where workspace packages end up inside app.asar, so the installed app runs three ESM bundles:
- * dist/main.mjs (Electron main), dist/engine-host.mjs (utilityProcess) and dist/server.mjs (the engine).
- * TEAMBOT_SERVER_ENTRY overrides the server entry (default: the @teambot/server package entry).
+ * dist/main.mjs (Electron main), dist/engine-host.mjs (utilityProcess) and dist/server.mjs (the engine with its
+ * platform packages). dist/engine/ becomes resources/ next to app.asar: the files the engine reads relative to its
+ * sources, and the packages it keeps external (native code) as node_modules.
+ * TEAMBOT_SERVER_ENTRY overrides the server entry (default: scripts/engine-entry.ts).
  */
 const root = fileURLToPath(new URL("..", import.meta.url));
-const serverEntry = process.env["TEAMBOT_SERVER_ENTRY"] ?? fileURLToPath(import.meta.resolve("@teambot/server"));
+const repoRoot = join(root, "..", "..");
+const serverEntry = process.env["TEAMBOT_SERVER_ENTRY"] ?? join(root, "scripts", "engine-entry.ts");
+
+const relocate: Plugin = {
+  name: "teambot-relocate-import-meta",
+  setup(b) {
+    b.onLoad({ filter: /\.ts$/ }, async (args) => {
+      const rel = relative(repoRoot, args.path).split(sep).join("/");
+      if (!isEngineSource(rel)) return undefined;
+      const text = await readFile(args.path, "utf8");
+      if (!text.includes("import.meta")) return undefined;
+      return { contents: relocateImportMeta(text, rel), loader: "ts" };
+    });
+  },
+};
 
 rmSync(new URL("../dist/", import.meta.url), { recursive: true, force: true });
 await build({
@@ -21,9 +40,13 @@ await build({
   platform: "node",
   format: "esm",
   target: "node24",
-  external: ["electron"],
-  banner: { js: "import { createRequire as __tbCreateRequire } from 'node:module'; const require = __tbCreateRequire(import.meta.url);" },
+  external: ["electron", ...ENGINE_EXTERNALS.map((e) => e.name)],
+  plugins: [relocate],
+  banner: { js: ENGINE_BUNDLE_BANNER },
   sourcemap: "linked",
   legalComments: "linked",
   logLevel: "info",
 });
+
+const staged = stageEngineFiles({ repoRoot, outDir: join(root, "dist", "engine"), externals: ENGINE_EXTERNALS, omit: ENGINE_OMIT });
+console.log(`engine files: ${staged.files} workspace files, ${staged.packages.length} packages in node_modules`);

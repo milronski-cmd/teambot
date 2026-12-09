@@ -1,0 +1,123 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { ENGINE_BUNDLE_BANNER, ENGINE_EXTERNALS, isEngineSource, relocateImportMeta, stageEngineFiles } from "../src/packaging.ts";
+
+const write = (path: string, text: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const pkg = (dir: string, name: string, version: string, extra: Record<string, unknown> = {}) =>
+  write(join(dir, "package.json"), JSON.stringify({ name, version, ...extra }));
+/** pnpm links packages with junctions on Windows; they need no extra rights. */
+const link = (target: string, path: string) => {
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path, "junction");
+};
+
+describe("engine bundle: import.meta of workspace sources", () => {
+  it("rewrites url, dirname and filename to the source's repo path and refuses anything else", () => {
+    const out = relocateImportMeta(
+      `const a = new URL("../i18n/nl.json", import.meta.url);\nconst b = import.meta.dirname;\nconst c = import.meta.filename;`,
+      "packages/knowledge/src/i18n.ts",
+    );
+    expect(out).toBe(
+      `const a = new URL("../i18n/nl.json", __tbModuleUrl("packages/knowledge/src/i18n.ts"));\nconst b = __tbModuleDir("packages/knowledge/src/i18n.ts");\nconst c = __tbModulePath("packages/knowledge/src/i18n.ts");`,
+    );
+    expect(() => relocateImportMeta("const r = import.meta.resolve('x');", "packages/x/src/a.ts")).toThrow(/cannot relocate "import\.meta\.resolve/);
+    expect(isEngineSource("packages/memory/src/vectors.ts")).toBe(true);
+    expect(isEngineSource("apps/server/src/wiring/packages.ts")).toBe(true);
+    expect(isEngineSource("apps/desktop/src/main.ts")).toBe(false);
+    expect(isEngineSource("packages/memory/test/a.test.ts")).toBe(false);
+  });
+
+  it("a bundle in resources/app.asar/dist resolves those paths under resources/", async () => {
+    const resources = mkdtempSync(join(tmpdir(), "tb-desktop-banner-"));
+    const bundle = join(resources, "app.asar", "dist", "server.mjs");
+    const code = relocateImportMeta(
+      `export const i18n = new URL("../i18n/nl.json", import.meta.url).href;\nexport const dir = import.meta.dirname;\nexport const prompts = new URL("../../../prompts/memory/", import.meta.url).href;`,
+      "packages/knowledge/src/i18n.ts",
+    );
+    write(bundle, `${ENGINE_BUNDLE_BANNER}\n${code}\nexport const req = typeof require;`);
+    const mod = (await import(pathToFileURL(bundle).href)) as { i18n: string; dir: string; prompts: string; req: string };
+    expect(mod.i18n).toBe(pathToFileURL(join(resources, "packages", "knowledge", "i18n", "nl.json")).href);
+    expect(mod.dir).toBe(join(resources, "packages", "knowledge", "src"));
+    expect(mod.prompts).toBe(`${pathToFileURL(join(resources, "prompts", "memory")).href}/`);
+    expect(mod.req).toBe("function");
+  });
+});
+
+describe("engine bundle: staged files", () => {
+  it("copies the workspace's run-time files and the externals' dependencies the way Node will look them up", () => {
+    const repo = mkdtempSync(join(tmpdir(), "tb-desktop-stage-"));
+    const store = join(repo, "node_modules", ".pnpm");
+    pkg(join(repo, "apps", "server"), "@teambot/server", "5.0.0");
+    write(join(repo, "apps", "server", "i18n", "nl.json"), "{}");
+    write(join(repo, "apps", "server", "src", "engine.ts"), "export {};");
+    write(join(repo, "apps", "server", "test", "fixture.json"), "{}");
+    write(join(repo, "apps", "server", "README.md"), "#");
+    pkg(join(repo, "packages", "mcp"), "@teambot/mcp", "5.0.0");
+    write(join(repo, "packages", "mcp", "bin", "stdio.mjs"), "// entry");
+    write(join(repo, "packages", "mcp", "tsconfig.json"), "{}");
+    pkg(join(repo, "packages", "memory"), "@teambot/memory", "5.0.0");
+
+    const real = (id: string, name: string) => join(store, id, "node_modules", ...name.split("/"));
+    pkg(real("a@1.0.0", "a"), "a", "1.0.0", { dependencies: { b: "^1", d: "^1", "@x/omit-me": "^1" }, optionalDependencies: { "not-installed": "^1" } });
+    write(join(real("a@1.0.0", "a"), "node_modules", ".bin", "tool"), "pnpm bin link");
+    write(join(real("a@1.0.0", "a"), "index.js"), "module.exports = 1;");
+    pkg(real("b@1.0.0", "b"), "b", "1.0.0", { dependencies: { d: "^2" } });
+    pkg(real("d@1.0.0", "d"), "d", "1.0.0");
+    pkg(real("d@2.0.0", "d"), "d", "2.0.0");
+    pkg(real("onnxruntime-node@1.0.0", "onnxruntime-node"), "onnxruntime-node", "1.0.0");
+    for (const p of ["win32/x64", "win32/arm64", "linux/x64"]) write(join(real("onnxruntime-node@1.0.0", "onnxruntime-node"), "bin", "napi-v6", ...p.split("/"), "binding.node"), "x");
+    link(real("b@1.0.0", "b"), join(store, "a@1.0.0", "node_modules", "b"));
+    link(real("d@1.0.0", "d"), join(store, "a@1.0.0", "node_modules", "d"));
+    link(real("d@2.0.0", "d"), join(store, "b@1.0.0", "node_modules", "d"));
+    link(real("a@1.0.0", "a"), join(repo, "packages", "memory", "node_modules", "a"));
+    link(real("onnxruntime-node@1.0.0", "onnxruntime-node"), join(repo, "packages", "memory", "node_modules", "onnxruntime-node"));
+
+    const out = join(repo, "out");
+    const staged = stageEngineFiles({
+      repoRoot: repo,
+      outDir: out,
+      externals: [{ name: "a", requiredBy: "packages/memory" }, { name: "onnxruntime-node", requiredBy: "packages/memory" }],
+      omit: ["@x/omit-me"],
+      target: { platform: "win32", arch: "x64" },
+    });
+
+    expect(staged.files).toBe(5);
+    for (const f of ["apps/server/package.json", "apps/server/i18n/nl.json", "packages/mcp/bin/stdio.mjs", "packages/mcp/package.json", "packages/memory/package.json"]) expect(existsSync(join(out, f))).toBe(true);
+    for (const f of ["apps/server/src/engine.ts", "apps/server/test/fixture.json", "apps/server/README.md", "packages/mcp/tsconfig.json"]) expect(existsSync(join(out, f))).toBe(false);
+
+    expect(staged.packages.map((p) => `${p.path}@${p.version}`).sort()).toEqual([
+      "node_modules/a@1.0.0",
+      "node_modules/b/node_modules/d@2.0.0",
+      "node_modules/b@1.0.0",
+      "node_modules/d@1.0.0",
+      "node_modules/onnxruntime-node@1.0.0",
+    ]);
+    expect(readFileSync(join(out, "node_modules", "a", "index.js"), "utf8")).toBe("module.exports = 1;");
+    expect(existsSync(join(out, "node_modules", "a", "node_modules"))).toBe(false);
+    const bin = join(out, "node_modules", "onnxruntime-node", "bin", "napi-v6");
+    expect(existsSync(join(bin, "win32", "x64", "binding.node"))).toBe(true);
+    expect(existsSync(join(bin, "win32", "arm64"))).toBe(false);
+    expect(existsSync(join(bin, "linux"))).toBe(false);
+  });
+
+  it("stops when an external package is not installed", () => {
+    const repo = mkdtempSync(join(tmpdir(), "tb-desktop-stage-"));
+    mkdirSync(join(repo, "apps", "server"), { recursive: true });
+    mkdirSync(join(repo, "packages", "memory"), { recursive: true });
+    expect(() => stageEngineFiles({ repoRoot: repo, outDir: join(repo, "out"), externals: [{ name: "sqlite-vec", requiredBy: "packages/memory" }] })).toThrow(/sqlite-vec is not installed/);
+  });
+
+  it("the repo's externals are installed where the packages that use them can find them", () => {
+    const repo = join(import.meta.dirname, "..", "..", "..");
+    for (const e of ENGINE_EXTERNALS) {
+      const deps = (JSON.parse(readFileSync(join(repo, e.requiredBy, "package.json"), "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {};
+      expect(Object.keys(deps)).toContain(e.name);
+    }
+  });
+});

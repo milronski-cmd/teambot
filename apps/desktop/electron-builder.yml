@@ -9,7 +9,8 @@ directories:
   buildResources: build
   output: release
 
-# The app ships three ESM bundles (scripts/bundle.ts); nothing needs node_modules at runtime.
+# The app ships three ESM bundles (scripts/bundle.ts); the packages the engine bundle keeps external (native code)
+# come from dist/engine as resources/node_modules, not from the asar.
 extraMetadata:
   name: teambot-5
   main: dist/main.mjs
@@ -17,6 +18,7 @@ extraMetadata:
 files:
   - dist/**
   - "!dist/**/*.map"
+  - "!dist/engine/**"
   - i18n/**
   - package.json
   - "!**/node_modules/**"
@@ -27,6 +29,13 @@ nodeGypRebuild: false
 # resources/ is the engine's TEAMBOT_RESOURCES_DIR (prompts/, templates/, skills/) and resources/web its
 # TEAMBOT_WEB_DIST; keep in step with src/packaging.ts EXTRA_RESOURCES (scripts/check-resources.ts runs first).
 extraResources:
+  # scripts/bundle.ts: the files the engine reads relative to its sources (packages/*/i18n, packages/mcp/bin, ...) at
+  # their repo paths, and resources/node_modules with playwright-core, sqlite-vec and transformers.js (+ onnxruntime).
+  - from: dist/engine
+    to: .
+  # electron-builder drops a node_modules folder at the root of a "from", so this one is named on its own.
+  - from: dist/engine/node_modules
+    to: node_modules
   # PowerShell must read the hotkey helper from disk, so it lives outside the asar.
   - from: resources/win-hotkey.ps1
     to: win-hotkey.ps1
