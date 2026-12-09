@@ -1,5 +1,5 @@
 import { app, BrowserWindow } from "electron";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,12 @@ import { pathToFileURL } from "node:url";
  * presence was reported, and Quit sent POST /api/v1/system/shutdown and let the engine process exit.
  */
 const home = mkdtempSync(join(tmpdir(), "teambot-desktop-smoke-"));
+
+/** The home holds this Electron's own profile, which stays locked until the process is gone: a detached Node removes it. */
+function removeAfterExit(dir: string): void {
+  const script = `const { rmSync } = require("node:fs"); const end = Date.now() + 30000; (function attempt() { try { rmSync(${JSON.stringify(dir)}, { recursive: true, force: true }); } catch { if (Date.now() < end) setTimeout(attempt, 500); } })();`;
+  spawn(process.execPath, ["-e", script], { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } }).unref();
+}
 process.env["TEAMBOT_HOME"] = home;
 process.env["TEAMBOT_DESKTOP_AUTOSTART"] = "0";
 process.env["TEAMBOT_PORT"] = process.env["TEAMBOT_PORT"] ?? "18791";
@@ -65,7 +71,8 @@ app.exit = () => {
   ok = check("engine process exited on its own (no kill)", !final.includes("engine did not stop in time")) && ok;
   ok = check(`quit took ${Date.now() - started} ms`, Date.now() - started < 10_000) && ok;
   console.log(results.join("\n"));
-  console.log(ok ? "SMOKE OK" : "SMOKE FAILED");
+  console.log(ok ? "SMOKE OK" : `SMOKE FAILED (home kept: ${home})`);
+  if (ok) removeAfterExit(home);
   realExit(ok ? 0 : 1);
 };
 app.quit();
