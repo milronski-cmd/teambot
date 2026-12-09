@@ -136,6 +136,26 @@ describe("Orchestrator.submit", () => {
     expect(ctx(s.runtime.calls[0]!)).toContain("so its skill is used: `seo-audit`, `general`");
   });
 
+  it("checks a deliverable on the result itself and does not ask tool evidence for it", async () => {
+    const draft = "Concepttekst met de bedragentabel";
+    const s = setup(() => report({ outcome: "succeeded", summary: `${draft}:\n\n| Type | Bedrag |\n| Hybride | 2.500 |`, evidence: [] }), {
+      models: (req) =>
+        req.system?.includes("task contract")
+          ? { title: "ISDE-tekst", type: "general", doneWhen: ["Tekst klaar voor review"], requiredEvidence: [draft], deliverables: [draft], workAlone: false, resources: [] }
+          : { verdict: "pass", missing: [], reason: "ok" },
+    });
+    const task = await s.orch.submit({ text: "Schrijf een concepttekst over de ISDE-bedragen", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(task.doneWhen).toEqual(["Tekst klaar voor review", draft]);
+    expect(task.requiredEvidence).toEqual([]);
+    await s.scheduler.idle();
+    const final = s.orch.getTask(task.id)!;
+    expect(final.result?.outcome).toBe("succeeded");
+    expect(s.orch.steps(task.id).some((x) => x.step === "rework")).toBe(false);
+    expect(s.runtime.calls).toHaveLength(1);
+    const verify = s.models!.calls.find((c) => c.system?.includes("task result meets its contract"));
+    expect(verify?.system).toContain("needs no tool evidence");
+  });
+
   it("accepts 'nothing needed' as a result and stays quiet", async () => {
     const s = setup(() => report({ outcome: "nothing-needed", summary: "Posities zijn stabiel; niets veranderen.", evidence: [ev("Positie 3, ongewijzigd 28 dagen", "api")] }));
     const task = await s.orch.submit({ text: "Controleer de posities", toAgentId: s.seo.id, doneWhen: ["Posities gecontroleerd"], attachments: [] }, "user");

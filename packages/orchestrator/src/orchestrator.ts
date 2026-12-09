@@ -432,6 +432,20 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return !known || known.some((k) => k.type === type) ? type : GENERAL;
   }
 
+  /**
+   * Deliverables are checked on the result itself (doneWhen, judged by the verify model), not as tool evidence: a
+   * requiredEvidence item that is also a deliverable is dropped there.
+   */
+  function withDeliverables(u: Understanding): Understanding {
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const extra = u.deliverables.filter((d) => d.trim() && !u.doneWhen.some((x) => same(x, d)));
+    return {
+      ...u,
+      doneWhen: [...u.doneWhen, ...extra].slice(0, 8),
+      requiredEvidence: u.requiredEvidence.filter((e) => !u.deliverables.some((d) => same(d, e))),
+    };
+  }
+
   function asksToWorkAlone(text: string): boolean {
     return (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.workAlonePattern"), "iu").test(text));
   }
@@ -469,7 +483,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         });
         usage = res.usage;
         const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
-        if (parsed.success) u = { ...parsed.data, type: taskType(parsed.data.type, known) };
+        if (parsed.success) u = withDeliverables({ ...parsed.data, type: taskType(parsed.data.type, known) });
       } catch (err) {
         events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
       }

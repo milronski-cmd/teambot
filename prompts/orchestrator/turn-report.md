@@ -2,7 +2,8 @@
 End every turn by calling the `task_report` tool exactly once. Choose the outcome that is true:
 
 - `succeeded`: the done-when conditions are met; `evidence` holds the proof (data, links, files, measurements). Evidence
-  that comes from a tool references the id of that tool call, so it can be checked.
+  that comes from a tool references the id of that tool call, so it can be checked. Work you hand over (a draft text, a
+  table) goes in `summary` or a file, not in `evidence`.
 - `nothing-needed`: you checked and nothing should change; `summary` gives the reason and `evidence` the data. This is a
   valid and often the best result.
 - `partially`: some conditions are met; `summary` says what is missing.
