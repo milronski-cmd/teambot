@@ -44,7 +44,7 @@ import { t, type Locale } from "./i18n.ts";
 import { hashOf, parseStructured } from "./output.ts";
 import { createPrompts, type Prompts } from "./prompts.ts";
 import type { AgentStatusSources } from "./registry.ts";
-import { jsonSchemaOf, Understanding, Verification } from "./schemas.ts";
+import { AnyObject, cutToSize, jsonSchemaOf, Understanding, Verification, withoutLimits } from "./schemas.ts";
 import { createTaskStore, isTerminal, LADDER, newState, type PendingDelegation, type Refusal, type StepName, type TaskState, type TurnNote, type TurnOutput } from "./task-store.ts";
 import { createThreadStore } from "./threads.ts";
 import { createAgentTools, type ClaimResult } from "./tools.ts";
@@ -522,8 +522,9 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       }
       try {
         const known = knownTypes();
-        const schema = jsonSchemaOf(Understanding);
-        if (known) (schema.properties as Record<string, unknown>).type = { type: "string", enum: [...known.map((k) => k.type), GENERAL] };
+        // The known types are listed in the prompt, not as an enum: the gateway checks the answer against the schema, so
+        // an unknown type (or one condition too many) would void the whole contract instead of falling back to "general".
+        const schema = withoutLimits(jsonSchemaOf(Understanding));
         const types = known?.map((k) => `- \`${k.type}\`: ${k.about}`).join("\n");
         const res = await deps.models.generate({
           role: limits.classifyRole,
@@ -534,7 +535,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           agentId: owner.id,
         });
         usage = res.usage;
-        const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
+        const parsed = Understanding.safeParse(cutToSize(res.json ?? parseStructured(res.text, AnyObject)));
         if (parsed.success) u = withDeliverables({ ...parsed.data, type: taskType(parsed.data.type, known) });
       } catch (err) {
         events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });

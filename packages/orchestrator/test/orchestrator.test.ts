@@ -129,12 +129,42 @@ describe("Orchestrator.submit", () => {
     const call = s.models!.calls[0]!;
     expect(call.system).toContain("- `seo-audit`: seo-audit skill. Use it for this work.");
     expect(call.system).not.toContain("keyword-research");
-    expect((call.responseSchema?.properties as Record<string, unknown>).type).toEqual({ type: "string", enum: ["seo-audit", "general"] });
+    expect((call.responseSchema?.properties as Record<string, unknown>).type).not.toHaveProperty("enum");
     expect(audit.type).toBe("seo-audit");
     const other = await s.orch.submit({ text: "Herschrijf de ISDE-tekst", toAgentId: s.seo.id, attachments: [] }, "user");
     expect(other.type).toBe("general");
     await s.scheduler.idle();
     expect(ctx(s.runtime.calls[0]!)).toContain("so its skill is used: `seo-audit`, `general`");
+  });
+
+  it("falls back to type general for a type outside the skill list and keeps the rest of the contract", async () => {
+    const skill = { id: "seo-audit", description: "SEO audit.", requiredForTaskTypes: ["seo-audit"], status: "active" } as unknown as SkillMeta;
+    /** Checks the answer against the request's schema the way the gateway does: an enum or size violation is an error. */
+    const strict = (req: GenerateRequest, answer: Record<string, unknown>) => {
+      const props = (req.responseSchema?.properties ?? {}) as Record<string, { enum?: unknown[]; maxItems?: number; maxLength?: number }>;
+      for (const [key, rule] of Object.entries(props)) {
+        const v = answer[key];
+        if (rule.enum && !rule.enum.includes(v)) return new Error(`structured output: ${key} is not one of ${rule.enum.join(", ")}`);
+        if (rule.maxItems !== undefined && Array.isArray(v) && v.length > rule.maxItems) return new Error(`structured output: ${key} has too many items`);
+        if (rule.maxLength !== undefined && typeof v === "string" && v.length > rule.maxLength) return new Error(`structured output: ${key} is too long`);
+      }
+      return answer;
+    };
+    const conditions = Array.from({ length: 9 }, (_, i) => `Voorwaarde ${i + 1}`);
+    const s = setup(() => done(), {
+      skills: { list: () => [skill] },
+      models: (req) =>
+        req.system?.includes("task contract")
+          ? strict(req, { title: "SEO-check", type: "seo", doneWhen: conditions, requiredEvidence: ["GSC-cijfers"], resources: ["site:example.nl/page:/kopen"] })
+          : { verdict: "pass", missing: [], reason: "ok" },
+    });
+    const task = await s.orch.submit({ text: "Doe een SEO-check van example.nl/kopen", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(task.type).toBe("general");
+    expect(task.title).toBe("SEO-check");
+    expect(task.doneWhen).toEqual(conditions.slice(0, 8));
+    expect(task.requiredEvidence).toEqual(["GSC-cijfers"]);
+    expect(task.claims).toEqual(["site:example.nl/page:/kopen"]);
+    await s.scheduler.idle();
   });
 
   it("checks a deliverable on the result itself and does not ask tool evidence for it", async () => {
