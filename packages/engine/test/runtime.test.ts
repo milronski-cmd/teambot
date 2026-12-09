@@ -303,7 +303,7 @@ describe("loop detection and limits", () => {
   });
 
   it("pauses before a model call when the budget says no", async () => {
-    const budget: BudgetService = { record: () => {}, allow: () => false, spent: () => 0 };
+    const budget: BudgetService = { record: () => {}, allow: () => false, spent: () => 0, usage: () => ({ usd: 0, tokens: 0, subscriptionTokens: 0, turns: 0 }) };
     const h = harness([say("never")], { budget });
     const run = await h.runtime.run({ agent: makeAgent(), input: "x" });
     expect(run.status).toBe("paused");

@@ -113,7 +113,8 @@
   "notice": {
     "budget": "Budget reached: {scope}",
     "budgetBody": "{spent} of {limit} used. Work is paused until you raise the budget.",
-    "tokens": "{n} tokens"
+    "tokens": "{n} tokens",
+    "turns": "{n} CLI turns"
   },
   "approval": {
     "approved": "Approved",
@@ -289,6 +290,7 @@
     "statWorkingHint": "Agents busy now",
     "statCost": "Cost today",
     "statCostHint": "All agents together",
+    "statUsage": "{tokens} tokens ({subscription} on a subscription), {turns} CLI turns",
     "statGoals": "Goals",
     "statGoalsHint_one": "Average of {count} goal",
     "statGoalsHint_other": "Average of {count} goals",
@@ -365,12 +367,16 @@
     "fallback": "Fallback",
     "critic": "Critic",
     "spentToday": "Spent today",
+    "usageToday": "{tokens} tokens, {turns} CLI turns",
     "policy": "What may this agent do?",
     "pc": "Access to your PC",
     "logins": "Logins",
     "enabled": "Active",
     "autonomy": "Autonomy",
     "budgetPerDay": "Budget per day ($)",
+    "tokensPerDay": "Tokens per day",
+    "turnsPerDay": "CLI turns per day",
+    "cliBudgetHelp": "An agent that works through a subscription (Claude Code, Codex) costs $0. Limit it with tokens or CLI turns per day instead. Empty = no limit.",
     "noSkills": "This agent has no skills yet.",
     "skillMissing": "not found",
     "unknownAgent": "This agent does not exist (anymore).",

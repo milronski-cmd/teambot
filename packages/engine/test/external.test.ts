@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { newId, nowIso, type Approval, type ApprovalService, type BudgetService, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type Message, type ProviderStatus, type Usage } from "@teambot/contracts";
+import { newId, nowIso, type Approval, type ApprovalService, type BudgetService, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type Message, type ProviderStatus, type Usage, type UsageMeta } from "@teambot/contracts";
 import { cliToolAction } from "../src/index.ts";
 import { deferred, harness, makeAgent, makeTask, say, ScriptedModel, type Harness } from "./fakes.ts";
 
@@ -77,8 +77,13 @@ function workdir(): string {
 
 describe("external agent CLIs", () => {
   it("runs the turn with the stable prompt as system, the per-run parts as context and a per-run MCP access", async () => {
-    const recorded: Usage[] = [];
-    const budget: BudgetService = { record: (_a, u) => void recorded.push(u), allow: () => true, spent: () => 0 };
+    const recorded: [Usage, UsageMeta | undefined][] = [];
+    const budget: BudgetService = {
+      record: (_a, u, _r, meta) => void recorded.push([u, meta]),
+      allow: () => true,
+      spent: () => 0,
+      usage: () => ({ usd: 0, tokens: 0, subscriptionTokens: 0, turns: 0 }),
+    };
     const driver = new FakeDriver(async (req) => {
       req.onEvent({ type: "text", delta: "Checking. " });
       req.onEvent({ type: "tool-call", callId: "toolu_1", toolId: "Read", input: { path: "a.md" } });
@@ -98,7 +103,10 @@ describe("external agent CLIs", () => {
     expect(run.model).toBe("cli:fake");
     expect(run.usage.costUsd).toBeCloseTo(0.01);
     expect(run.output).toBe("Done.");
-    expect(recorded).toHaveLength(1);
+    expect(recorded.map(([u, meta]) => [u.inputTokens + u.outputTokens > 0, meta])).toEqual([
+      [true, { billing: "subscription" }],
+      [false, { billing: "subscription", turns: 1 }],
+    ]);
     const req = driver.requests[0] as DriverRunRequest;
     expect(req.cwd).toBe(dir);
     expect(req.input).toBe("Summarise a.md");

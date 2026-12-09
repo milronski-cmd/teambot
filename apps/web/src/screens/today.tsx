@@ -53,7 +53,20 @@ export function TodayScreen() {
           <div className="mb-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label={t("today.statWaiting")} value={waitingCount} hint={waitingCount ? t("today.statWaitingHint") : t("today.statNothingWaiting")} />
             <Stat label={t("today.statWorking")} value={`${working}/${d.agents.length}`} hint={t("today.statWorkingHint")} />
-            <Stat label={t("today.statCost")} value={fmt.money(d.costTodayUsd)} hint={t("today.statCostHint")} />
+            <Stat
+              label={t("today.statCost")}
+              value={fmt.money(d.costTodayUsd)}
+              hint={
+                d.usageToday?.tokens ? (
+                  <>
+                    {t("today.statCostHint")}
+                    <span className="block">{t("today.statUsage", { tokens: fmt.number(d.usageToday.tokens), subscription: fmt.number(d.usageToday.subscriptionTokens), turns: fmt.number(d.usageToday.turns) })}</span>
+                  </>
+                ) : (
+                  t("today.statCostHint")
+                )
+              }
+            />
             <Stat label={t("today.statGoals")} value={avgProgress === undefined ? "—" : fmt.percent(avgProgress)} hint={t("today.statGoalsHint", { count: d.goals.length })} />
           </div>
           <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_340px]">

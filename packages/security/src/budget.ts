@@ -1,4 +1,4 @@
-import { systemClock, type AgentRegistry, type Budget, type BudgetService, type Clock, type EventBus, type Usage } from "@teambot/contracts";
+import { systemClock, type AgentRegistry, type Budget, type BudgetService, type BudgetUsage, type Clock, type EventBus, type Usage } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 
 export interface BudgetServiceDeps {
@@ -14,8 +14,6 @@ export interface BudgetServiceDeps {
 export type BudgetScope = { agentId?: string; teamId?: string; period: "day" | "month" };
 
 export interface SecurityBudgetService extends BudgetService {
-  /** USD and tokens (input + output) spent in the scope. */
-  usage(scope: BudgetScope): { usd: number; tokens: number };
   /** Every limit that blocks the agent right now (empty when allowed). */
   blockers(agentId: string, estimateUsd?: number): BudgetBlocker[];
   /** Deletes usage rows and limit announcements from before `beforeIso`. Returns how many rows went. */
@@ -25,7 +23,7 @@ export interface SecurityBudgetService extends BudgetService {
 /** Same shape as the budget.limit event data. */
 export interface BudgetBlocker {
   scope: string;
-  unit: "usd" | "tokens";
+  unit: "usd" | "tokens" | "turns";
   limit: number;
   spent: number;
 }
@@ -38,6 +36,8 @@ const MIGRATIONS = [
    CREATE INDEX security_usage_team ON security_usage(team_id, at);
    CREATE INDEX security_usage_at ON security_usage(at);`,
   `CREATE TABLE security_budget_announced (key TEXT PRIMARY KEY, period_start TEXT NOT NULL, at TEXT NOT NULL);`,
+  `ALTER TABLE security_usage ADD COLUMN billing TEXT NOT NULL DEFAULT 'api';
+   ALTER TABLE security_usage ADD COLUMN turns INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /** Periods follow the machine's local calendar (a "day" is the user's day, not UTC). */
@@ -50,7 +50,7 @@ export function periodStart(period: "day" | "month", now: Date): Date {
 const nonNegative = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
 /**
- * Spend per agent / team / installation, per local day and month, in USD and tokens.
+ * Spend per agent / team / installation, per local day and month, in USD, tokens and agent CLI turns.
  * allow() returns false once a limit is reached so callers pause instead of continuing silently. Per-task limits
  * (Budget.usdPerTask) are the orchestrator's: it sums Task.usage.
  */
@@ -59,17 +59,19 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
   const now = deps.now ?? systemClock;
   db.migrate("security.budget", MIGRATIONS);
 
-  const usage = (scope: BudgetScope): { usd: number; tokens: number } => {
+  const usage = (scope: BudgetScope): BudgetUsage => {
     const from = periodStart(scope.period, now()).toISOString();
     const where = ["at >= ?"];
     const params: (string | number)[] = [from];
     if (scope.agentId) { where.push("agent_id = ?"); params.push(scope.agentId); }
     if (scope.teamId) { where.push("team_id = ?"); params.push(scope.teamId); }
-    const row = db.get<{ usd: number | null; tokens: number | null }>(
-      `SELECT SUM(cost_usd) AS usd, SUM(input_tokens + output_tokens) AS tokens FROM security_usage WHERE ${where.join(" AND ")}`,
+    const row = db.get<{ usd: number | null; tokens: number | null; sub: number | null; turns: number | null }>(
+      `SELECT SUM(cost_usd) AS usd, SUM(input_tokens + output_tokens) AS tokens,
+         SUM(CASE WHEN billing = 'subscription' THEN input_tokens + output_tokens ELSE 0 END) AS sub, SUM(turns) AS turns
+       FROM security_usage WHERE ${where.join(" AND ")}`,
       params,
     );
-    return { usd: row?.usd ?? 0, tokens: row?.tokens ?? 0 };
+    return { usd: row?.usd ?? 0, tokens: row?.tokens ?? 0, subscriptionTokens: row?.sub ?? 0, turns: row?.turns ?? 0 };
   };
 
   const budgetsFor = (agentId: string): { label: string; scope: Omit<BudgetScope, "period">; budget: Budget }[] => {
@@ -89,10 +91,11 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
     const reached = (spent: number, limit: number, add: number): boolean => (add > 0 ? spent + add > limit : spent >= limit);
     const out: BudgetBlocker[] = [];
     for (const { label, scope, budget } of budgetsFor(agentId)) {
-      const checks: [number | undefined, "day" | "month", "usd" | "tokens"][] = [
+      const checks: [number | undefined, "day" | "month", BudgetBlocker["unit"]][] = [
         [budget.usdPerDay, "day", "usd"],
         [budget.usdPerMonth, "month", "usd"],
         [budget.tokensPerDay, "day", "tokens"],
+        [budget.turnsPerDay, "day", "turns"],
       ];
       for (const [limit, period, unit] of checks) {
         if (limit === undefined) continue;
@@ -124,13 +127,15 @@ export function createBudgetService(deps: BudgetServiceDeps): SecurityBudgetServ
   };
 
   return {
-    record(agentId, u: Usage, runId) {
+    record(agentId, u: Usage, runId, meta) {
       const agent = deps.agents?.get(agentId);
       db.run(
-        "INSERT INTO security_usage (at, agent_id, team_id, run_id, input_tokens, output_tokens, cached_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO security_usage (at, agent_id, team_id, run_id, input_tokens, output_tokens, cached_tokens, cost_usd, billing, turns)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           now().toISOString(), agentId, agent?.teamId ?? null, runId ?? null,
           Math.round(nonNegative(u.inputTokens)), Math.round(nonNegative(u.outputTokens)), Math.round(nonNegative(u.cachedInputTokens)), nonNegative(u.costUsd),
+          meta?.billing === "subscription" ? "subscription" : "api", Math.round(nonNegative(meta?.turns)),
         ],
       );
       announce(agentId);

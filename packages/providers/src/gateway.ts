@@ -22,6 +22,7 @@ import {
   type ProviderStatus,
   type RoutingPolicy,
   type Usage,
+  type UsageMeta,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import { createTransformersEmbedder, MODEL_HUB_HOST, prefixFor, type LocalEmbedder } from "./embeddings.ts";
@@ -259,10 +260,10 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
     }
   }
 
-  function book(req: GenerateRequest, usage: Usage): void {
+  function book(req: GenerateRequest, usage: Usage, meta?: UsageMeta): void {
     if (!deps.budget || !req.agentId) return;
     try {
-      deps.budget.record(req.agentId, usage, req.runId);
+      deps.budget.record(req.agentId, usage, req.runId, meta);
     } catch (err) {
       notify("error", `Could not book model usage for agent ${req.agentId}: ${messageOf(err)}`, req);
     }
@@ -468,14 +469,15 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
           ...(req.signal ? { signal: req.signal } : {}),
         });
         if (res.finish === "stopped") throw req.signal?.aborted ? req.signal.reason : new Error(`${ref} was stopped`);
+        const cli: UsageMeta = { billing: driver.billing ?? "subscription", turns: 1 };
         if (res.finish === "stop") {
-          book(req, res.usage);
+          book(req, res.usage, cli);
           const text = res.json !== undefined ? JSON.stringify(res.json) : res.text;
           if (text) yield { type: "text", delta: text };
           yield { type: "finish", reason: "stop", usage: res.usage, model: ref };
           return;
         }
-        book(req, res.usage);
+        book(req, res.usage, cli);
         failures.push({ model: ref, kind: res.finish === "limit" ? "rate-limit" : "server", message: res.error ?? `${driver.label} failed` });
         const next = plan.candidates[i + 1];
         notify("warn", `${ref} failed (${res.finish === "limit" ? "usage limit" : (res.error ?? "error")})${next ? `; trying ${next}` : "; no fallback left"}`, req);

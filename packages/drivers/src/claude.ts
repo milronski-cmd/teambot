@@ -575,6 +575,7 @@ export function claudeDriver(shared: Shared, opts: ClaudeCodeOptions): ExternalA
     id: CLAUDE_DRIVER_ID,
     label: LABEL,
     ...(smallModel ? { smallModel } : {}),
+    billing: opts.useApiKey === true ? "api" : "subscription",
 
     async generate(req: DriverGenerateRequest): Promise<DriverGenerateResult> {
       if (closed) return { text: "", usage: zeroUsage(), finish: "error", error: `${LABEL} driver is closed` };

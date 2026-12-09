@@ -49,6 +49,7 @@ export function buildToday(s: AvailableServices, now: Date, maxResults = 10): To
     goals: (s.orchestrator?.goals.list() ?? []).filter((g) => g.status === "active").map((goal) => ({ goal, progress: goalProgress(goal) })),
     agents,
     costTodayUsd: s.budget?.spent({ period: "day" }) ?? 0,
+    ...(s.budget ? { usageToday: (({ tokens, subscriptionTokens, turns }) => ({ tokens, subscriptionTokens, turns }))(s.budget.usage({ period: "day" })) } : {}),
     recentResults,
     quietLines,
   };

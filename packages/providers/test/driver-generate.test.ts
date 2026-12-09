@@ -43,7 +43,7 @@ describe("side roles on a subscription CLI (one-shot generate)", () => {
     expect((await gw.generate({ role: "critic", messages: [user("Is this right?")] })).text).toBe("Prima.");
     expect(driver.asked[1]?.model).toBeUndefined();
     expect(await gw.resolve("cheap")).toBe("cli:claude-code/haiku");
-    expect(budget.records).toEqual([{ agentId: "agt_chief", runId: "run_1", usage }]);
+    expect(budget.records).toEqual([{ agentId: "agt_chief", runId: "run_1", usage, meta: { billing: "subscription", turns: 1 } }]);
   });
 
   test("a usage limit or failure moves on to the next candidate; tool calls still need the engine", async () => {

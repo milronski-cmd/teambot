@@ -127,6 +127,7 @@ export async function externalLoop(
       st.modelCalls++;
       st.run.model = model ? `${driver.id}/${model}` : driver.id;
       if (!recorder.sawUsage) recorder.addUsage(res.usage);
+      deps.budget?.record(agent.id, emptyUsage(), st.run.id, { billing: driver.billing ?? "subscription", turns: 1 });
       if (res.sessionId) remember(res.sessionId);
       ctx.syncSkills(st);
       ctx.update(st);
@@ -278,7 +279,7 @@ class TurnRecorder {
     const u = normalizeUsage(usage);
     st.run.usage = addUsage(st.run.usage, u);
     ctx.emit(st, "run.usage", u);
-    ctx.deps.budget?.record(st.agent.id, u, st.run.id);
+    ctx.deps.budget?.record(st.agent.id, u, st.run.id, { billing: st.external?.driver.billing ?? "subscription" });
     const now = Date.now();
     if (now - this.lastPersist >= USAGE_EVENT_PERSIST_MS) {
       this.lastPersist = now;

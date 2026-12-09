@@ -48,7 +48,7 @@ function noticeToast(n: LiveNotice, locale: Locale) {
   else if (n.kind === "system") toast({ title: n.message, tone: n.level === "error" ? "danger" : "warning" });
   else {
     const f = formatters(locale);
-    const amount = (v: number) => (n.unit === "usd" ? f.money(v) : translate(locale, "notice.tokens", { n: f.number(v) }));
+    const amount = (v: number) => (n.unit === "usd" ? f.money(v) : translate(locale, n.unit === "turns" ? "notice.turns" : "notice.tokens", { n: f.number(v) }));
     toast({ title: translate(locale, "notice.budget", { scope: n.scope }), body: translate(locale, "notice.budgetBody", { spent: amount(n.spent), limit: amount(n.limit) }), tone: "warning" });
   }
 }

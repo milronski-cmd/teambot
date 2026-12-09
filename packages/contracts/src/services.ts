@@ -214,6 +214,8 @@ export interface ExternalAgentDriver {
    * act or plan run on this CLI and cheap has no model of its own, so a subscription-only setup runs every side role.
    */
   smallModel?: string;
+  /** How its usage is paid: "api" when it bills an API key (costUsd is real), else "subscription" (the default). */
+  billing?: "api" | "subscription";
   /**
    * TeamBot will not resume this session again (its task turn ended): the CLI's own stored copy of it may go. Only that
    * session's files in the CLI's folder for `cwd` are removed, nothing else.
@@ -495,12 +497,30 @@ export interface AuditLog {
  * Spend is persisted (survives restarts). Who records: the ModelGateway for every model call with agentId, the
  * engine for CLI driver usage (drivers bypass the gateway), the gate for ToolContext.reportCost. Nobody else.
  */
+/** How recorded usage was paid, and the CLI turns it stands for. */
+export interface UsageMeta {
+  /** "subscription": an agent CLI on the user's own login (costUsd is 0, the tokens count); default "api". */
+  billing?: "api" | "subscription";
+  /** Turns of an agent CLI this record closes (Budget.turnsPerDay). */
+  turns?: number;
+}
+
+/** Usage in a budget scope and period. tokens = input + output; subscriptionTokens is the part with billing "subscription". */
+export interface BudgetUsage {
+  usd: number;
+  tokens: number;
+  subscriptionTokens: number;
+  turns: number;
+}
+
 export interface BudgetService {
-  record(agentId: string, usage: Usage, runId?: string): void;
+  record(agentId: string, usage: Usage, runId?: string, meta?: UsageMeta): void;
   /** Returns false when a limit is reached; callers pause instead of continuing silently. */
   allow(agentId: string, estimateUsd?: number): boolean;
   /** No agentId/teamId = everything (Today's costTodayUsd). Days and months are local time. */
   spent(scope: { agentId?: string; teamId?: string; period: "day" | "month" }): number;
+  /** USD, tokens and CLI turns in the scope (Today and AgentStatus show them next to the dollars). */
+  usage(scope: { agentId?: string; teamId?: string; period: "day" | "month" }): BudgetUsage;
 }
 
 // ── Computer & browser (packages/computer) ────────────────────────────────────────────────

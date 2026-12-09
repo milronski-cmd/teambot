@@ -113,7 +113,8 @@
   "notice": {
     "budget": "Budget bereikt: {scope}",
     "budgetBody": "{spent} van {limit} gebruikt. Werk is gepauzeerd tot je het budget verhoogt.",
-    "tokens": "{n} tokens"
+    "tokens": "{n} tokens",
+    "turns": "{n} CLI-beurten"
   },
   "approval": {
     "approved": "Goedgekeurd",
@@ -289,6 +290,7 @@
     "statWorkingHint": "Agents nu bezig",
     "statCost": "Kosten vandaag",
     "statCostHint": "Alle agents samen",
+    "statUsage": "{tokens} tokens ({subscription} via abonnement), {turns} CLI-beurten",
     "statGoals": "Doelen",
     "statGoalsHint_one": "Gemiddeld van {count} doel",
     "statGoalsHint_other": "Gemiddeld van {count} doelen",
@@ -365,12 +367,16 @@
     "fallback": "Reserve",
     "critic": "Criticus",
     "spentToday": "Vandaag uitgegeven",
+    "usageToday": "{tokens} tokens, {turns} CLI-beurten",
     "policy": "Wat mag deze agent?",
     "pc": "Toegang tot je pc",
     "logins": "Logins",
     "enabled": "Actief",
     "autonomy": "Zelfstandigheid",
     "budgetPerDay": "Budget per dag ($)",
+    "tokensPerDay": "Tokens per dag",
+    "turnsPerDay": "CLI-beurten per dag",
+    "cliBudgetHelp": "Werkt de agent via een abonnement (Claude Code, Codex), dan kost dat $ 0. Begrens hem dan met tokens of CLI-beurten per dag. Leeg = geen grens.",
     "noSkills": "Deze agent heeft nog geen skills.",
     "skillMissing": "niet gevonden",
     "unknownAgent": "Deze agent bestaat niet (meer).",
