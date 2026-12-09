@@ -29,6 +29,7 @@ import {
   type Run,
   type RunReport,
   type Scheduler,
+  type SkillService,
   type SubtaskSpec,
   type TaskStepRecord,
   type ThreadStore,
@@ -106,6 +107,8 @@ export interface OrchestratorDeps {
   goals?: GoalServiceImpl;
   /** Recall for classifying new assignments (resource keys need to know the user's sites). Turn recall is the engine's. */
   memory?: Pick<MemoryService, "contextFor">;
+  /** Known task types: those the active skills are required for. Without it, the classifier names types freely. */
+  skills?: Pick<SkillService, "list">;
   notifier?: Pick<Notifier, "notify">;
   /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
   budget?: Pick<BudgetService, "allow" | "spent">;
@@ -179,6 +182,7 @@ const clip = (s: string, max: number) => {
 };
 
 const ASK_USER = LADDER.indexOf("ask-user");
+const GENERAL = "general";
 
 /** Lasting refusals in this turn, and whether one of them was refused before (the block did not change). */
 type Block = { refused: Refusal[]; repeated: boolean };
@@ -410,6 +414,24 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     return !a.access.tools.some((x) => x.startsWith("!") && match(x.slice(1))) && a.access.tools.some((x) => !x.startsWith("!") && match(x));
   };
 
+  /** Task types the active skills are required for (their skill is loaded for such a task); undefined without skills. */
+  function knownTypes(): { type: string; about: string }[] | undefined {
+    if (!deps.skills) return undefined;
+    const known = new Map<string, string>();
+    for (const s of deps.skills.list()) {
+      if (s.status !== "active") continue;
+      for (const type of s.requiredForTaskTypes) if (type !== GENERAL && !known.has(type)) known.set(type, firstLine(s.description, 160));
+    }
+    return [...known].map(([type, about]) => ({ type, about }));
+  }
+
+  /** A task type a model chose, in kebab-case; with known types, an unknown one becomes "general". */
+  function taskType(raw: string | undefined, known = knownTypes()): string {
+    const type = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!type) return GENERAL;
+    return !known || known.some((k) => k.type === type) ? type : GENERAL;
+  }
+
   function asksToWorkAlone(text: string): boolean {
     return (["nl", "en"] as const).some((loc) => new RegExp(t(loc, "understand.workAlonePattern"), "iu").test(text));
   }
@@ -433,17 +455,21 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         }
       }
       try {
+        const known = knownTypes();
+        const schema = jsonSchemaOf(Understanding);
+        if (known) (schema.properties as Record<string, unknown>).type = { type: "string", enum: [...known.map((k) => k.type), GENERAL] };
+        const types = known?.map((k) => `- \`${k.type}\`: ${k.about}`).join("\n");
         const res = await deps.models.generate({
           role: limits.classifyRole,
-          system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-" }),
+          system: p().render("understand", { language: owner.language, memory: memory.join("\n\n") || "-", types: types || "-" }),
           messages: [{ role: "user", parts: [{ type: "text", text: a.text }] }],
-          responseSchema: jsonSchemaOf(Understanding),
+          responseSchema: schema,
           temperature: 0,
           agentId: owner.id,
         });
         usage = res.usage;
         const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
-        if (parsed.success) u = parsed.data;
+        if (parsed.success) u = { ...parsed.data, type: taskType(parsed.data.type, known) };
       } catch (err) {
         events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
       }
@@ -592,7 +618,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         workAlone: st.understanding?.workAlone ? "yes" : "no",
         language: owner.language,
       }),
-      p().render("turn-report", { delegation: delegate ? "yes" : "no" }),
+      p().render("turn-report", { delegation: delegate ? "yes" : "no", types: [...(knownTypes()?.map((k) => k.type) ?? []), GENERAL].map((k) => `\`${k}\``).join(", ") }),
     ];
     if (goalReview) ctx.push(p().render("goal-review-context", { review: JSON.stringify(goalReview, null, 2) }));
     if (st.turns.length) ctx.push(p().render("earlier-turns", { count: st.turns.at(-1)?.turn ?? st.turns.length, turns: st.turns.map(renderTurn).join("\n") }));
@@ -661,7 +687,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           from: task.ownerAgentId,
           u: Understanding.parse({
             title: spec.title.slice(0, 120),
-            type: spec.type ?? "general",
+            type: taskType(spec.type),
             doneWhen: spec.doneWhen.slice(0, 8),
             requiredEvidence: spec.requiredEvidence.slice(0, 8),
             workAlone: !isLead(agent),

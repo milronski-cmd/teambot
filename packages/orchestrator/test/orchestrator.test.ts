@@ -9,6 +9,8 @@ import {
   type RecordedCall,
   type Run,
   type RunRequest,
+  type SkillMeta,
+  type SkillService,
   type TeamBotEvent,
   type ToolContext,
 } from "@teambot/contracts";
@@ -23,7 +25,7 @@ const HOUR = 3_600_000;
 
 function setup(
   script: Script,
-  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock> } = {},
+  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; skills?: Pick<SkillService, "list"> } = {},
 ) {
   const home = opts.home ?? tempHome();
   const { db, events } = opts.db ?? newDb();
@@ -51,6 +53,7 @@ function setup(
     ...(models ? { models } : {}),
     ...(opts.limits ? { limits: opts.limits } : {}),
     ...(opts.budget ? { budget: opts.budget } : {}),
+    ...(opts.skills ? { skills: opts.skills } : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
@@ -111,6 +114,26 @@ describe("Orchestrator.submit", () => {
     expect(s.notes[0]?.reason).toBe("summary");
     expect(s.scheduler.signals).toContain(waitKey.task(task.id));
     expect(s.scheduler.errors).toEqual([]);
+  });
+
+  it("classifies into the task types of the active skills, so an SEO check gets type seo-audit and its skill", async () => {
+    const skill = (id: string, types: string[], status = "active") => ({ id, description: `${id} skill. Use it for this work.`, requiredForTaskTypes: types, status }) as unknown as SkillMeta;
+    const answers = ["SEO Audit", "content-rewrite"];
+    const s = setup(() => done(), {
+      skills: { list: () => [skill("seo-audit", ["seo-audit"]), skill("keywords-draft", ["keyword-research"], "shadow")] },
+      models: (req) =>
+        req.system?.includes("task contract") ? { title: "Taak", type: answers.shift(), doneWhen: [], requiredEvidence: [], workAlone: false, resources: [] } : { verdict: "pass", missing: [], reason: "ok" },
+    });
+    const audit = await s.orch.submit({ text: "Doe een SEO-check van example.nl", toAgentId: s.seo.id, attachments: [] }, "user");
+    const call = s.models!.calls[0]!;
+    expect(call.system).toContain("- `seo-audit`: seo-audit skill. Use it for this work.");
+    expect(call.system).not.toContain("keyword-research");
+    expect((call.responseSchema?.properties as Record<string, unknown>).type).toEqual({ type: "string", enum: ["seo-audit", "general"] });
+    expect(audit.type).toBe("seo-audit");
+    const other = await s.orch.submit({ text: "Herschrijf de ISDE-tekst", toAgentId: s.seo.id, attachments: [] }, "user");
+    expect(other.type).toBe("general");
+    await s.scheduler.idle();
+    expect(ctx(s.runtime.calls[0]!)).toContain("so its skill is used: `seo-audit`, `general`");
   });
 
   it("accepts 'nothing needed' as a result and stays quiet", async () => {
