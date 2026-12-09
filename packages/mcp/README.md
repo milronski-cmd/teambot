@@ -26,7 +26,7 @@ driver.run({ ..., mcpServers: [access.http] });   // or access.stdio for stdio-o
 | `approvals` | `Pick<ApprovalService, "waitFor">` | for `serveTeamBotTools` | `callWithApproval`: a call that needs approval waits for the decision |
 | `notifier` | `Pick<Notifier, "notify">` | no | `needs-you`: a server waits for sign-in, or a server changed its tool definitions |
 | `now` | `Clock` | no | timestamps (status, cache, pins, token TTL) |
-| `locale` | `"nl" \| "en"` | no | OAuth callback page, notifications, held-tool note (`i18n/*.json`), default `nl` |
+| `locale` | `"nl" \| "en"` or a getter | no | OAuth callback page, notifications, held-tool note (`i18n/*.json`), default `nl`; wire passes a getter of Settings.locale |
 | `oauthRedirectUrl` | `string` | no | when apps/server handles the OAuth redirect and calls `finishAuth`; default the hub's loopback `/oauth/callback` |
 | `options` | `Partial<McpHubOptions>` | no | `startupTimeoutMs` 15 s, `callTimeoutMs` 120 s, `deferThreshold` 20, `maxConcurrentStarts` 4, `backoff` 1 s → 5 min, `host` 127.0.0.1, `port` 0 (free port), `nodePath`, `promptsDir` |
 | `transportFactory`, `fetch` | test hooks | no | in-memory transports / custom fetch |

@@ -12,6 +12,7 @@ import {
   type AuditLog,
   type Capability,
   type Clock,
+  type Locale,
   type ToolContext,
   type ToolDescriptor,
   type ToolHandler,
@@ -33,6 +34,8 @@ import { checkSite } from "../util/sites.ts";
 
 export interface Toolkit {
   cfg: ComputerConfig;
+  /** The language of the texts the person reads (Settings.locale). */
+  personLocale: () => Locale;
   clock: Clock;
   run: CommandRunner;
   containers: ContainerBackend;
@@ -312,7 +315,7 @@ async function hostApproval(k: Toolkit, toolId: string, args: Record<string, unk
   const openId = k.pendingHostApprovals.get(key);
   let approval: Approval | undefined = openId ? k.approvals.get(openId) : undefined;
   if (!approval || (approval.status !== "pending" && approval.status !== "approved")) {
-    const lang = ctx.agent.language;
+    const lang = k.personLocale();
     const vars = { agent: ctx.agent.name, tool: toolId, input: JSON.stringify(args).slice(0, 300) };
     approval = k.approvals.request({
       agentId: ctx.agent.id,

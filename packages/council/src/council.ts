@@ -50,7 +50,7 @@ export interface DecisionCouncilDeps {
   db: Db;
   events: EventBus;
   models: Pick<ModelGateway, "generate" | "resolve">;
-  /** Looks up the proposing agent: its models (for provider independence), criticModel, autonomy and language. */
+  /** Looks up the proposing agent: its models (for provider independence), criticModel and autonomy. */
   agents: Pick<AgentRegistry, "get">;
   /** Decisions that need the person become an approval of kind "decision" with payload { decisionId }. */
   approvals: Pick<ApprovalService, "request">;
@@ -61,6 +61,11 @@ export interface DecisionCouncilDeps {
   decideAloneFrom?: DecideAloneFrom;
   /** Defaults to <repo>/prompts/council. */
   promptsDir?: string;
+  /**
+   * Settings.locale, read when the text is written: the language of the decision texts, warnings, the critic's findings and the approval card. The person reads these, so they follow
+   * the dashboard's language, not the agent's (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: () => Locale;
   now?: Clock;
 }
 
@@ -377,7 +382,7 @@ export function createDecisionCouncil(deps: DecisionCouncilDeps): DecisionCounci
       const proposal = parsed.data;
       checkProposal(proposal);
       const agent = deps.agents.get(proposal.agentId);
-      const locale: Locale = agent?.language ?? "nl";
+      const locale: Locale = deps.locale?.() ?? "nl";
       const meta = { agentId: proposal.agentId, taskId: proposal.taskId };
       deps.events.publish({ type: "decision.proposed", ...meta, data: proposal });
 

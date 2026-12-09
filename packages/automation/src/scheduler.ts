@@ -118,7 +118,8 @@ export function createScheduler(deps: SchedulerDeps): AutomationScheduler {
   const wakeLeadMs = o.wakeLeadMs ?? 2 * 60_000;
   const routineMaxAttempts = o.routineMaxAttempts ?? 2;
   const tz = deps.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const t = translator(deps.locale ?? "nl");
+  const personLocale = () => (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
+  const t = (key: string, params?: Record<string, string | number>) => translator(personLocale())(key, params);
   const fetchFn: FetchLike = deps.fetch ?? createSafeFetch();
   const log = deps.logger ?? { info: () => {}, warn: (m: string, d?: object) => console.warn(`[automation] ${m}`, d ?? ""), error: (m: string, d?: object) => console.error(`[automation] ${m}`, d ?? "") };
   const dayOf = localDayFormat(tz, log);

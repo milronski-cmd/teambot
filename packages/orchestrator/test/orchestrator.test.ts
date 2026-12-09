@@ -21,7 +21,7 @@ const HOUR = 3_600_000;
 
 function setup(
   script: Script,
-  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock> } = {},
+  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en" } = {},
 ) {
   const home = opts.home ?? tempHome();
   const { db, events } = opts.db ?? newDb();
@@ -49,6 +49,7 @@ function setup(
     ...(models ? { models } : {}),
     ...(opts.limits ? { limits: opts.limits } : {}),
     ...(opts.budget ? { budget: opts.budget } : {}),
+    ...(opts.locale ? { locale: opts.locale } : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
@@ -870,6 +871,21 @@ describe("goal review", () => {
     expect(s.seen.some((e) => e.type === "goal.updated")).toBe(true);
     s.orch.goals.remove("gol_9");
     expect(s.scheduler.routines()).toHaveLength(0);
+  });
+});
+
+describe("language", () => {
+  it("writes what the person reads in Settings.locale, read when written, whatever the agent's language", async () => {
+    let locale: "nl" | "en" = "en";
+    const s = setup(() => done("Klaar."), { locale: () => locale });
+    expect(s.seo.language).toBe("nl");
+    await s.orch.submit({ text: "Controleer de homepage", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.notes.at(-1)?.title).toBe("Done: Controleer de homepage");
+    locale = "nl";
+    await s.orch.submit({ text: "Controleer de contactpagina", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.notes.at(-1)?.title).toBe("Klaar: Controleer de contactpagina");
   });
 });
 

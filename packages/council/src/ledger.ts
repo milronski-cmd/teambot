@@ -55,7 +55,7 @@ interface ChangeLedgerBaseDeps {
   scheduler?: Pick<Scheduler, "enqueue" | "registerHandler">;
   /** Lessons are stored as memory items of kind "lesson". */
   memory?: Pick<MemoryService, "write">;
-  /** The proposer's models (critic independence), criticModel, team and language. */
+  /** The proposer's models (critic independence), criticModel, team, and language for the reasons only the agent reads. */
   agents?: Pick<AgentRegistry, "get">;
   measure?: MeasureHook;
   /**
@@ -70,6 +70,11 @@ interface ChangeLedgerBaseDeps {
   /** Relative change of the metric below which a change counts as "no-effect". Default 0.05 (5 %). */
   minRelativeEffect?: number;
   promptsDir?: string;
+  /**
+   * Settings.locale, read when the text is written: the language of rejection reasons, lessons, warnings and the rollback and measure tasks. The person reads these, so they follow
+   * the dashboard's language, not the agent's (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: () => Locale;
   now?: Clock;
 }
 
@@ -147,7 +152,10 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
   const evaluations = new Map<string, Promise<ChangeRecord>>();
 
   const agentOf = (id: string): AgentDefinition | undefined => deps.agents?.get(id);
-  const localeOf = (id: string): Locale => agentOf(id)?.language ?? "nl";
+  /** Text the person reads. */
+  const personLocale = (): Locale => deps.locale?.() ?? "nl";
+  /** Text only the agent reads (authorize refusals). */
+  const agentLocale = (id: string): Locale => agentOf(id)?.language ?? "nl";
 
   const warn = (agentId: string, taskId: string | undefined, message: string): void => {
     deps.events.publish({ type: "system", agentId, taskId, data: { level: "warn", message } });
@@ -231,7 +239,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
   const modelNecessityCheck = (models: Pick<ModelGateway, "generate" | "resolve">): NecessityCheck =>
     async ({ agentId, proposal, history: past }) => {
       const agent = agentOf(agentId);
-      const locale = agent?.language ?? "nl";
+      const locale = personLocale();
       const proposer = await proposerModels(models, agent);
       const candidates = await criticCandidates(models, agent, deps.criticModels);
       if (candidates.length === 0) throw new Error("no critic model configured");
@@ -295,7 +303,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
       deps.decisions.markExecuted(r.decisionId);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
-      warn(r.agentId, r.taskId, t(localeOf(r.agentId), "change.decisionExecuteFailed", { decisionId: r.decisionId, id: r.id, error }));
+      warn(r.agentId, r.taskId, t(personLocale(), "change.decisionExecuteFailed", { decisionId: r.decisionId, id: r.id, error }));
     }
   };
 
@@ -306,7 +314,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     if (r.status !== "applied" && r.status !== "measuring") {
       throw new ServiceError("change-not-applied", 409, `change ${id} is ${r.status}; only applied changes can be evaluated`);
     }
-    const locale = localeOf(r.agentId);
+    const locale = personLocale();
     const result = finite(measured);
     const baseline = finite(r.baseline) ?? finite(opts.baseline);
     const verdict = judgeEffect(baseline, result, r.metricDirection ?? defaultMetricDirection(r.metric), minEffect);
@@ -389,7 +397,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     async propose(agentId, p, taskId) {
       const now = clock();
       const base = { id: newId("chg"), agentId, createdAt: now.toISOString(), ...(taskId ? { taskId } : {}) };
-      const locale = localeOf(agentId);
+      const locale = personLocale();
       const fields: Record<string, unknown> = {};
       for (const key of PROPOSAL_FIELDS) {
         const value = (p as Record<string, unknown> | undefined)?.[key];
@@ -448,7 +456,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     get,
 
     authorize(id, by) {
-      const locale = localeOf(by.agentId);
+      const locale = agentLocale(by.agentId);
       const no = (key: MessageKey, vars: Record<string, string> = {}) => ({ ok: false as const, reason: t(locale, key, { id, ...vars }) });
       const r = get(id);
       if (!r) return no("auth.unknown");
@@ -556,7 +564,7 @@ export function createChangeLedger(deps: ChangeLedgerDeps): ChangeLedgerService 
     const id = typeof job.payload["changeId"] === "string" ? job.payload["changeId"] : "";
     const r = get(id);
     if (!r || (r.status !== "measuring" && r.status !== "applied")) return { changeId: id, skipped: true };
-    const locale = localeOf(r.agentId);
+    const locale = personLocale();
     let value: number | undefined;
     if (deps.measure) {
       try {

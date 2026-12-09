@@ -67,7 +67,8 @@ export type RegistryHandle = AgentRegistry & {
     budget?: Pick<BudgetService, "spent" | "allow">;
   }): void;
 };
-export type GoalsHandle = GoalService;
+/** relabel(): goal-check routines follow a new Settings.locale (the real goal service has it). */
+export type GoalsHandle = GoalService & { relabel?(): number };
 export type MemoryHandle = MemoryService & { flush?(): Promise<void>; syncFiles?(): number };
 export type CouncilHandle = DecisionCouncil & { get(decisionId: string): DecisionRecord | undefined; markExecuted(decisionId: string): Decision } & Lifecycle;
 export type LedgerHandle = ChangeLedger & { measureTask(changeId: string): string | undefined };
@@ -106,6 +107,13 @@ export type PushConfig = {
 };
 
 type Promptable = { promptsDir?: string; now?: Clock };
+/**
+ * Settings.locale as a getter: every text the engine writes for the person is in this language, read when it is written
+ * (CONTRACT-DECISIONS section 16).
+ */
+type PersonLocale = () => Locale;
+/** Packages that also take a fixed locale (tests) declare this. */
+type LocaleOrGetter = Locale | PersonLocale;
 
 export interface PackageFactories {
   // @teambot/security
@@ -123,6 +131,7 @@ export interface PackageFactories {
     changes?: Pick<ChangeLedger, "authorize" | "markApplied" | "get">;
     agents?: Pick<AgentRegistry, "get">;
     policy?: () => { denyTools?: string[] };
+    locale?: PersonLocale;
     now?: Clock;
   }): GateHandle;
   createSecuritySweep(d: { approvals: ApprovalsHandle; gate?: GateHandle; budget?: BudgetHandle; now?: Clock }): { handler: JobHandler };
@@ -150,7 +159,7 @@ export interface PackageFactories {
     orchestrator?: Pick<Orchestrator, "submit" | "getTask" | "cancel"> & Partial<Pick<Orchestrator, "listTasks">>;
     goals?: Pick<GoalService, "get">;
     wakeTimer?: WakeTimerHandle;
-    locale?: Locale;
+    locale?: LocaleOrGetter;
     timezone?: string;
   } & Promptable): SchedulerHandle;
   createWindowsWakeTimer(opts?: { taskName?: string }): WakeTimerHandle;
@@ -158,7 +167,7 @@ export interface PackageFactories {
   createAgentRegistry(d: { db: Db; events?: EventBus; models?: ModelGateway; agentsDir?: string; templatesDir?: string } & Promptable): RegistryHandle;
   createThreadStore(d: { db: Db; events?: EventBus; now?: Clock }): ThreadStore;
   createGoalService(
-    d: { db: Db; events?: EventBus; scheduler?: Pick<Scheduler, "routines" | "upsertRoutine" | "removeRoutine">; registry?: Pick<AgentRegistry, "chiefOfStaff">; locale?: Locale } & Promptable,
+    d: { db: Db; events?: EventBus; scheduler?: Pick<Scheduler, "routines" | "upsertRoutine" | "removeRoutine">; registry?: Pick<AgentRegistry, "chiefOfStaff">; locale?: LocaleOrGetter } & Promptable,
   ): GoalsHandle;
   createOrchestrator(
     d: {
@@ -173,7 +182,7 @@ export interface PackageFactories {
       memory?: Pick<MemoryService, "contextFor">;
       notifier?: Pick<Notifier, "notify">;
       budget?: Pick<BudgetService, "allow" | "spent">;
-      locale?: Locale;
+      locale?: LocaleOrGetter;
       limits?: { chatHistory?: number };
     } & Promptable,
   ): OrchestratorHandle;
@@ -182,7 +191,7 @@ export interface PackageFactories {
   createMemoryTools(memory: MemoryHandle, opts?: { promptsDir?: string }): PlatformTool[];
   // @teambot/council
   createDecisionCouncil(
-    d: { db: Db; events: EventBus; models: Pick<ModelGateway, "generate" | "resolve">; agents: Pick<AgentRegistry, "get">; approvals: Pick<ApprovalService, "request">; memory?: Pick<MemoryService, "search"> } & Promptable,
+    d: { db: Db; events: EventBus; models: Pick<ModelGateway, "generate" | "resolve">; agents: Pick<AgentRegistry, "get">; approvals: Pick<ApprovalService, "request">; memory?: Pick<MemoryService, "search">; locale?: PersonLocale } & Promptable,
   ): CouncilHandle;
   createChangeLedger(
     d: {
@@ -195,6 +204,7 @@ export interface PackageFactories {
       measure?: (record: ChangeRecord) => Promise<number | undefined>;
       decisions?: Pick<CouncilHandle, "get" | "markExecuted">;
       models: Pick<ModelGateway, "generate" | "resolve">;
+      locale?: PersonLocale;
     } & Promptable,
   ): LedgerHandle;
   createCouncilTools(d: { council: CouncilHandle; ledger: LedgerHandle } & Promptable): PlatformTool[];
@@ -210,13 +220,13 @@ export interface PackageFactories {
       agents?: Pick<AgentRegistry, "list">;
       notifier?: Pick<Notifier, "notify">;
       builtinDir?: string;
-      locale?: Locale;
+      locale?: LocaleOrGetter;
     } & Promptable,
   ): SkillsHandle;
   createSkillTools(skills: SkillsHandle, opts?: { promptsDir?: string; locale?: Locale }): PlatformTool[];
   // @teambot/knowledge
   createKnowledgeService(
-    d: { db: Db; models: ModelGateway; events?: EventBus; scheduler?: Scheduler; vault?: Vault; agents?: AgentRegistry; memory?: MemoryService; skills?: SkillService; language?: Locale; timeZone?: string } & Promptable,
+    d: { db: Db; models: ModelGateway; events?: EventBus; scheduler?: Scheduler; vault?: Vault; agents?: AgentRegistry; memory?: MemoryService; skills?: SkillService; language?: Locale; locale?: PersonLocale; timeZone?: string } & Promptable,
   ): KnowledgeHandle;
   createKnowledgeTools(knowledge: KnowledgeHandle, opts?: { promptsDir?: string }): PlatformTool[];
   // @teambot/computer
@@ -229,10 +239,11 @@ export interface PackageFactories {
       audit?: Pick<AuditLog, "append">;
       scheduler?: Pick<Scheduler, "registerHandler">;
       config?: { home?: string; language?: Locale };
+      locale?: PersonLocale;
     } & Promptable,
   ): ComputerHandle;
   // @teambot/mcp
-  createMcpHub(d: { db: Db; vault: Vault; events?: EventBus; agents?: Pick<AgentRegistry, "get">; approvals?: Pick<ApprovalService, "waitFor">; notifier?: Pick<Notifier, "notify">; now?: Clock; locale?: Locale }): McpHandle;
+  createMcpHub(d: { db: Db; vault: Vault; events?: EventBus; agents?: Pick<AgentRegistry, "get">; approvals?: Pick<ApprovalService, "waitFor">; notifier?: Pick<Notifier, "notify">; now?: Clock; locale?: LocaleOrGetter }): McpHandle;
   // @teambot/engine
   createAgentRuntime(
     d: {

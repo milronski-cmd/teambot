@@ -113,7 +113,12 @@ export interface OrchestratorDeps {
   /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
   budget?: Pick<BudgetService, "allow" | "spent">;
   promptsDir?: string;
-  locale?: Locale;
+  /**
+   * Settings.locale (a getter, read when the text is written; a fixed value for tests): the language of what the
+   * person reads, such as notifications, engine-written task results and titles, chat system messages and the
+   * goal-check routine. Prompts for the agent keep the agent's language (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   limits?: Partial<OrchestratorLimits>;
   now?: Clock;
 }
@@ -216,14 +221,15 @@ function turnEnd(run: Run): TurnEnd {
 
 export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   const limits: OrchestratorLimits = { ...DEFAULT_LIMITS, ...deps.limits };
-  const locale: Locale = deps.locale ?? "nl";
+  /** Text the person reads (Settings.locale, read when written). */
+  const personLocale = (): Locale => (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
   const now = deps.now ?? systemClock;
   const iso = () => nowIso(now);
   const store = createTaskStore(deps.db, now);
   const threads = deps.threads ?? createThreadStore({ db: deps.db, events: deps.events, now });
   const goals =
     deps.goals ??
-    createGoalService({ db: deps.db, events: deps.events, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale, now });
+    createGoalService({ db: deps.db, events: deps.events, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale: personLocale, now });
   let prompts: Prompts | undefined;
   const p = () => (prompts ??= createPrompts(deps.promptsDir));
   const { registry, events, scheduler, runtime } = deps;
@@ -292,7 +298,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
   };
 
-  const localeOf = (agentId: string): Locale => (registry.get(agentId)?.language as Locale | undefined) ?? locale;
+  /** Text only the agent reads (its own prompts and feedback). */
+  const agentLocale = (agentId: string): Locale => (registry.get(agentId)?.language as Locale | undefined) ?? personLocale();
 
   const updateTask = (task: Task, patch: Partial<Task>): Task => {
     const cur = store.get(task.id) ?? task;
@@ -446,7 +453,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   // ── understand ───────────────────────────────────────────────────────────────────────
   async function understand(a: Assignment, owner: AgentDefinition): Promise<{ u: Understanding; usage?: Usage }> {
     let u = Understanding.parse({
-      title: firstLine(a.text) || t(owner.language as Locale, "task.untitled"),
+      title: firstLine(a.text) || t(personLocale(), "task.untitled"),
       type: a.type ?? "general",
       doneWhen: a.doneWhen ?? [],
       workAlone: asksToWorkAlone(a.text),
@@ -487,7 +494,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   function goalReviewUnderstanding(goalId: string, owner: AgentDefinition): Understanding | undefined {
     const goal = goals.get(goalId);
     if (!goal) return undefined;
-    return Understanding.parse({ title: t(owner.language as Locale, "goalReview.title", { title: goal.title }).slice(0, 120), type: "goal-review" });
+    return Understanding.parse({ title: t(personLocale(), "goalReview.title", { title: goal.title }).slice(0, 120), type: "goal-review" });
   }
 
   // ── creating tasks ───────────────────────────────────────────────────────────────────
@@ -548,8 +555,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
     if (a.threadId && !threads.get(a.threadId)) throw new ServiceError("thread-not-found", 404, `unknown thread ${a.threadId}`);
     const owner = a.toAgentId ? registry.get(a.toAgentId) : registry.chiefOfStaff();
-    if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
-    if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(personLocale(), "task.noAgent"));
+    if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(personLocale(), "task.noAgent"));
     const review = a.type === "goal-review" && a.goalId ? goalReviewUnderstanding(a.goalId, owner) : undefined;
     const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner);
     const task = store.tx(() => insertTask({ a, owner, from, u, usage }));
@@ -739,7 +746,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         "nothing-needed": { key: "notify.taskNothingNeeded", reason: "summary", priority: "low" },
       } as const;
       const n = map[outcome];
-      notify({ title: t(localeOf(task.ownerAgentId), n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
+      notify({ title: t(personLocale(), n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
     }
     scheduleFollowUps(done, st);
     return EXIT;
@@ -766,7 +773,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           }),
           owner,
           from: owner.id,
-          u: Understanding.parse({ title: f.title.slice(0, 120) || t(owner.language as Locale, "task.untitled"), type: task.type, workAlone: st.understanding?.workAlone ?? false, resources: task.claims }),
+          u: Understanding.parse({ title: f.title.slice(0, 120) || t(personLocale(), "task.untitled"), type: task.type, workAlone: st.understanding?.workAlone ?? false, resources: task.claims }),
           state: { startAt, followUpDepth: st.followUpDepth + 1 },
         }),
       );
@@ -778,7 +785,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   function askUser(task: Task, st: TaskState, question: { text: string; options: string[] }): Step {
     guard(task.id, st.gen);
     const owner = registry.get(task.ownerAgentId);
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (owner && !owner.access.mayContact.user) return finish(task, st, "failed", t(loc, "task.noUserContact", { reason: st.lastFailure ?? question.text }));
     const seq = st.questionSeq + 1;
     const next: TaskState = { ...st, question, questionSeq: seq };
@@ -795,7 +802,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   /** Stuck ladder: retry -> other approach -> ask a colleague -> ask the user -> fail. */
   function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string): Step {
     guard(task.id, st.gen);
-    const loc = localeOf(owner.id);
+    const loc = personLocale();
     let rung = LADDER[st.ladder];
     let next: TaskState = { ...st, ladder: st.ladder + 1, lastFailure: reason };
     const lightweight = task.type === "consult";
@@ -851,7 +858,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   // ── steps ────────────────────────────────────────────────────────────────────────────
   function goalReviewStep(task: Task, st: TaskState): { step: Step } | { review: GoalReview } {
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     const goal = task.goalId ? goals.get(task.goalId) : undefined;
     const review = goal ? goals.review(goal.id) : undefined;
     if (!goal || !review || goal.status !== "active") return { step: finish(task, st, "nothing-needed", t(loc, "goalReview.inactive")) };
@@ -876,7 +883,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   async function workStep(task: Task, st: TaskState, ctl: JobControl): Promise<Step> {
     const owner = registry.get(task.ownerAgentId);
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (!owner || !owner.enabled) return finish(task, st, "failed", t(loc, "task.noAgent"));
 
     if (task.status === "waiting-user") {
@@ -997,7 +1004,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   function afterReport(task: Task, owner: AgentDefinition, st: TaskState, run: Run, report: RunReport): Step {
-    const loc = localeOf(owner.id);
+    const loc = personLocale();
     const fingerprint = hashOf(JSON.stringify([report.outcome, report.summary, report.subtasks.map((s) => [s.agent, s.goal]), report.question?.text ?? ""]));
     // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
     if ((report.outcome === "delegate" || report.outcome === "ask-user") && st.seen.includes(fingerprint)) return climb(task, owner, st, "repeated the same answer");
@@ -1062,7 +1069,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       updateTask(task, { step: "plan" });
       return CONTINUE;
     }
-    const loc = localeOf(task.ownerAgentId);
+    const loc = agentLocale(task.ownerAgentId);
     const lines = children
       .map((c) => {
         const r = c.result;
@@ -1132,7 +1139,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   async function verifyStep(task: Task, st: TaskState): Promise<Step> {
     const out = st.output;
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (!out) {
       updateTask(task, { step: "research" });
       return CONTINUE;
@@ -1430,7 +1437,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       if (!job || !ALIVE.has(job.status)) {
         if (st.restarts >= limits.maxRestarts) {
           try {
-            finish(task, st, "failed", t(localeOf(task.ownerAgentId), "task.jobLost", { count: st.restarts }));
+            finish(task, st, "failed", t(personLocale(), "task.jobLost", { count: st.restarts }));
           } catch (err) {
             if (!(err instanceof StaleJob)) throw err;
           }
@@ -1504,7 +1511,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return;
     }
     if (run.status === "failed" || run.status === "stopped" || run.status === "paused") {
-      const loc = (agent.language as Locale | undefined) ?? locale;
+      const loc = personLocale();
       appendToThread(threadId, { role: "system", agentId: agent.id, runId: run.id, text: t(loc, `chat.${run.status}`, { error: run.error ?? run.report?.reason ?? "" }), cards: [] });
     }
   }
@@ -1513,8 +1520,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     const thread = input.threadId ? threads.get(input.threadId) : undefined;
     if (input.threadId && !thread) throw new ServiceError("thread-not-found", 404, `unknown thread ${input.threadId}`);
     const agent = input.agentId ? registry.get(input.agentId) : thread ? registry.get(thread.agentId) : registry.chiefOfStaff();
-    if (!agent) throw new ServiceError(input.agentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
-    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    if (!agent) throw new ServiceError(input.agentId ? "agent-not-found" : "no-chief-of-staff", 404, t(personLocale(), "task.noAgent"));
+    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, t(personLocale(), "task.noAgent"));
     const files = input.attachments ?? [];
     const fileCards = files.length ? [{ type: "attachments", data: { files } }] : [];
     const fileList = files.map((f) => `- ${f.name}${f.mime ? ` (${f.mime})` : ""}: ${f.path}`).join("\n");
@@ -1526,7 +1533,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return { run, threadId: thread.id };
     }
 
-    const threadId = thread?.id ?? threads.create(agent.id, firstLine(input.text, 60) || t(agent.language as Locale, "task.untitled"), input.channel ?? "app").id;
+    const threadId = thread?.id ?? threads.create(agent.id, firstLine(input.text, 60) || t(personLocale(), "task.untitled"), input.channel ?? "app").id;
     const history = limits.chatHistory > 0 ? threads.messages(threadId, limits.chatHistory) : [];
     threads.append({ threadId, role: "user", text: input.text, cards: fileCards });
     const roster = contactable(agent).map((a) => `- ${a.slug} (${a.name}): ${a.role}`).join("\n") || "-";

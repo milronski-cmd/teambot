@@ -32,7 +32,8 @@ knowledge.close();                                   // on shutdown: stops mirro
 | `now?: Clock` | no | Clock for every timestamp, TTL and cache. |
 | `promptsDir?` | no | Default `<repo>/prompts/knowledge`. |
 | `officialHosts?` | no | Hosts whose RSS/page content counts as official, e.g. `["developers.google.com"]`. |
-| `language?: Locale` | no | Summary and routine-result language when no agent language is known (default `en`). |
+| `language?: Locale` | no | Language of item summaries (for the agents) when no agent language is known (default `en`). |
+| `locale?: () => Locale` | no | Settings.locale, read when written: watcher routine names, routine results and the verdict on a forwarded link, which the person reads. Without it `language`. |
 | `timeZone?` | no | Cron time zone for watcher routines (default the PC's). |
 | `limits?` | no | `DEFAULT_LIMITS` in `src/types.ts`: 30 entries per run, relevance threshold 0.6, 3 proposals per run, 25 open proposals per agent, 30-day proposal TTL, 180-day history, 2000 vector candidates per search, 50 re-embeds per run, 15 s fetch timeout. |
 

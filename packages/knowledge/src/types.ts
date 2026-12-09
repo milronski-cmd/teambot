@@ -63,8 +63,13 @@ export interface KnowledgeDeps {
   promptsDir?: string;
   /** Hosts whose RSS/page content counts as official (vendor docs), e.g. ["developers.google.com"]. */
   officialHosts?: string[];
-  /** Language for summaries and routine results when no agent language is known. */
+  /** Language of knowledge the agents read (item summaries) when no agent language is known. */
   language?: Locale;
+  /**
+   * Settings.locale, read when the text is written: the language of what the person reads (watcher routine names and
+   * results, the verdict on a forwarded link). Without it `language`, then "en" (CONTRACT-DECISIONS section 16).
+   */
+  locale?: () => Locale;
   /** Time zone for watcher cron routines. Default: the PC's time zone. */
   timeZone?: string;
   /** Model role per step. Default "cheap" everywhere, "embedding" via models.embed. */

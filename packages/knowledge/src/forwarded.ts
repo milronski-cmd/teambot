@@ -89,7 +89,8 @@ export async function evaluateForwardedLink(
   agentId: string,
 ): Promise<{ verdict: "useful" | "not-useful" | "unsure"; reasoning: string; proposals: LearningProposal[] }> {
   const agent = ctx.agent(agentId);
-  const lang = ctx.language([agent]);
+  // The verdict, its reasoning and the proposals are shown to the person who forwarded the link.
+  const lang = ctx.personLanguage();
   let doc: ForwardedDoc;
   try {
     doc = await readForwarded(ctx, url);

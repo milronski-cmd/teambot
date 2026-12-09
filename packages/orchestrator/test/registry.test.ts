@@ -200,6 +200,22 @@ describe("GoalService", () => {
   });
   const reading = (value: number, at: string): KpiReading => ({ goalId: "gol_1", kpiId: "kpi_1", value, at, source: { kind: "api", at } });
 
+  it("names and describes the goal-check routine in the person's language (Settings.locale) and follows a change", () => {
+    const { db } = newDb();
+    const scheduler = createFakeScheduler();
+    let locale: "nl" | "en" = "nl";
+    const goals = createGoalService({ db, scheduler, locale: () => locale });
+    goals.upsert(goal() as never);
+    expect(scheduler.routines()[0]).toMatchObject({ name: "Doelcontrole: Meer leads" });
+    expect(scheduler.routines()[0]?.instruction).toMatch(/^Controleer de voortgang van het doel "Meer leads"/);
+    expect(goals.relabel()).toBe(0);
+    locale = "en";
+    expect(goals.relabel()).toBe(1);
+    expect(scheduler.routines()[0]).toMatchObject({ name: "Goal review: Meer leads", enabled: true });
+    expect(scheduler.routines()[0]?.instruction).toMatch(/^Review progress on the goal "Meer leads"/);
+    expect(goals.relabel()).toBe(0);
+  });
+
   it("schedules a quiet review routine for active goals and removes it otherwise", () => {
     const { db } = newDb();
     const scheduler = createFakeScheduler();

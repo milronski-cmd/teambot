@@ -255,6 +255,18 @@ describe("ChangeLedger.propose", () => {
 });
 
 describe("ChangeLedger.authorize", () => {
+  it("writes what the person reads in Settings.locale and what only the agent reads in the agent's language", async () => {
+    let locale: "nl" | "en" = "en";
+    const { ledger } = setup({ locale: () => locale });
+    // agt_seo is a Dutch agent; the dashboard is in English.
+    expect((await ledger.propose("agt_seo", titleChange({ evidence: [] }))).rejectionReason).toContain("no evidence");
+    locale = "nl";
+    expect((await ledger.propose("agt_ads", titleChange({ evidence: [], resource: "site:b.nl/page:/" }))).rejectionReason).toContain("geen bewijs");
+    const r = await ledger.propose("agt_seo", titleChange(), "tsk_1");
+    const refused = ledger.authorize(r.id, { agentId: "agt_ads", taskId: "tsk_1" });
+    expect(!refused.ok && refused.reason).toContain("another agent");
+  });
+
   it("authorizes only the proposing agent, any time while proposed", async () => {
     const { ledger } = setup();
     const r = await ledger.propose("agt_seo", titleChange(), "tsk_1");

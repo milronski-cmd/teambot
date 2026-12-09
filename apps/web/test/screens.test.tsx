@@ -150,6 +150,31 @@ describe("Inbox", () => {
   });
 });
 
+describe("Taal", () => {
+  function renderEngine(path: string, mock: ReturnType<typeof createMockBackend>) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: 0 } } });
+    const dashboard = createDashboard({ api: mock.api, events: mock.events, history: "memory", initialPath: path, locale: "nl", demo: false, queryClient });
+    const user = userEvent.setup();
+    render(<dashboard.App />);
+    return { user };
+  }
+
+  it("shows the dashboard in Settings.locale, the language the engine writes in", async () => {
+    const mock = createMockBackend();
+    await mock.api.call("saveSettings", { body: { ...(await mock.api.call("settings")), locale: "en" } });
+    renderEngine("/", mock);
+    expect(await screen.findByRole("button", { name: "Schakel naar Nederlands" })).toBeInTheDocument();
+  });
+
+  it("saves a language switch from the sidebar as Settings.locale", async () => {
+    const mock = createMockBackend();
+    const { user } = renderEngine("/", mock);
+    await user.click(await screen.findByRole("button", { name: "Switch to English" }));
+    expect(await screen.findByRole("button", { name: "Schakel naar Nederlands" })).toBeInTheDocument();
+    await waitFor(async () => expect((await mock.api.call("settings")).locale).toBe("en"));
+  });
+});
+
 describe("Niet gevonden", () => {
   it("shows a calm not-found page", async () => {
     renderApp("/bestaat-niet");

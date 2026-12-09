@@ -416,6 +416,18 @@ describe("host tools", () => {
     expect(calls.map((c) => c.name)).toEqual(["click", "hotkey"]);
   });
 
+  it("writes the host approval in the person's language (Settings.locale), not the agent's", async () => {
+    await svc.close();
+    svc = make({ locale: () => "en" });
+    present();
+    const op = agent("agt_op", { pc: "operate-with-approval" });
+    approvals.decision = { status: "approved", scope: "once" };
+    await tool("computer_click").handler({ x: 1, y: 2 }, ctxFor(op));
+    expect(op.language).toBe("nl");
+    expect(approvals.requested[0]!.title).toContain("wants to");
+    expect(approvals.requested[0]!.explanation).toContain("operate with approval");
+  });
+
   it("does not ask a second time when the gate already got the person's approval", async () => {
     present();
     const op = agent("agt_op", { pc: "operate-with-approval" });

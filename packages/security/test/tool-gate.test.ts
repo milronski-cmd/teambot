@@ -234,16 +234,20 @@ describe("tool gate: input schema", () => {
 });
 
 describe("tool gate: approval card texts", () => {
-  it("names every action kind in the person's language", async () => {
-    const { gate, approvals } = setup({ policy: { actions: { internal: "ask" } } });
+  it("writes the card in the person's language (Settings.locale, read per card), whatever the agent's language", async () => {
+    let locale: "nl" | "en" = "nl";
+    const { gate, approvals } = setup({ policy: { actions: { internal: "ask" } }, extra: { locale: () => locale } });
     gate.register(tool("memory_save"), ok);
-    const nl = makeAgent();
     const en = makeAgent({ id: "agt_en", slug: "en", language: "en" });
-    await gate.call(callOf(nl, "memory_save", { text: "a" }), ctxOf(nl));
+    await gate.call(callOf(en, "memory_save", { text: "a" }), ctxOf(en));
+    locale = "en";
     await gate.call(callOf(en, "memory_save", { text: "b" }), ctxOf(en));
-    const texts = approvals.pending().map((a) => a.explanation).sort();
-    expect(texts.some((x) => x.includes("(eigen gegevens van TeamBot bijwerken)"))).toBe(true);
-    expect(texts.some((x) => x.includes("(update TeamBot's own data)"))).toBe(true);
-    expect(texts.join(" ")).not.toContain("action.");
+    const first = approvals.pending().find((x) => x.payload.input && (x.payload.input as { text: string }).text === "a");
+    const second = approvals.pending().find((x) => x.payload.input && (x.payload.input as { text: string }).text === "b");
+    expect(first!.explanation).toContain("(eigen gegevens van TeamBot bijwerken)");
+    expect(first!.title).toContain(" wil ");
+    expect(second!.explanation).toContain("(update TeamBot's own data)");
+    expect(second!.title).toContain(" wants to ");
+    expect([first!.explanation, second!.explanation].join(" ")).not.toContain("action.");
   });
 });

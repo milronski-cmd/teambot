@@ -26,6 +26,8 @@ export interface Ctx {
   embed(texts: string[], kind: EmbedKind): Promise<ModelVectors | undefined>;
   agent(id: string): AgentDefinition | undefined;
   language(agents?: (AgentDefinition | undefined)[]): Locale;
+  /** The person's language (Settings.locale) for texts they read. */
+  personLanguage(): Locale;
   /** The agent's own policy for "internal" actions; learning is activated automatically only when it is "always". */
   internalPolicy(agentId: string): "always" | "ask" | "never";
   /** Reddit app-only OAuth token when the vault has Reddit app credentials (cached until shortly before expiry). */
@@ -82,6 +84,7 @@ export function createCtx(deps: KnowledgeDeps): Ctx {
       const nl = langs.filter((l) => l === "nl").length;
       return nl * 2 >= langs.length ? "nl" : "en";
     },
+    personLanguage: () => deps.locale?.() ?? deps.language ?? "en",
     internalPolicy(agentId) {
       const a = agent(agentId);
       return a?.access.policy.internal ?? DEFAULT_POLICY.internal;

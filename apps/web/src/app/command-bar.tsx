@@ -7,6 +7,7 @@ import { useI18n } from "../i18n/i18n.tsx";
 import { useTheme } from "../lib/theme.tsx";
 import { AgentAvatar } from "../components/common.tsx";
 import { toast } from "../components/toaster.tsx";
+import { useSwitchLocale } from "./locale-sync.tsx";
 import { NAV } from "./nav.ts";
 
 const itemClass =
@@ -15,7 +16,8 @@ const groupClass = "px-2 pb-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-headi
 
 /** Ctrl+K: ask the chief of staff, hand in a task, jump anywhere. */
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale } = useI18n();
+  const switchLocale = useSwitchLocale();
   const { resolved, setPref } = useTheme();
   const { replies } = useServices();
   const navigate = useNavigate();
@@ -100,7 +102,7 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
             <Moon aria-hidden="true" />
             {resolved === "dark" ? t("theme.toLight") : t("theme.toDark")}
           </Command.Item>
-          <Command.Item value={t("language.switch")} className={itemClass} onSelect={go(() => setLocale(locale === "nl" ? "en" : "nl"))}>
+          <Command.Item value={t("language.switch")} className={itemClass} onSelect={go(() => switchLocale(locale === "nl" ? "en" : "nl"))}>
             <Languages aria-hidden="true" />
             {t("language.switch")}
           </Command.Item>

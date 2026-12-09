@@ -12,6 +12,7 @@ import {
   type AgentDefinition,
   type ComputerSession,
   type HostControl,
+  type Locale,
   type Login,
   type LoginStationState,
   type RoutineResult,
@@ -112,6 +113,7 @@ function readLoginRecord(dirs: AgentDirs): LoginRecord {
  */
 export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   const cfg = resolveConfig(deps.config);
+  const personLocale = (): Locale => deps.locale?.() ?? cfg.language;
   const clock = deps.now ?? systemClock;
   const nowMs = () => clock().getTime();
   const iso = () => nowIso(clock);
@@ -451,8 +453,8 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     const label = (id: string) => findLogin(id)?.label ?? id;
     const lost = changed.filter((r) => r.status !== "ok");
     const summary = lost.length > 0
-      ? t(cfg.language, "checkLogins.needsYou", { list: lost.map((r) => label(r.loginId)).join(", ") })
-      : t(cfg.language, "checkLogins.changed", { list: changed.map((r) => `${label(r.loginId)} (${r.status})`).join(", ") });
+      ? t(personLocale(), "checkLogins.needsYou", { list: lost.map((r) => label(r.loginId)).join(", ") })
+      : t(personLocale(), "checkLogins.changed", { list: changed.map((r) => `${label(r.loginId)} (${r.status})`).join(", ") });
     return { nothing: false, important: false, needsYou: lost.length > 0, summary };
   }
 
@@ -672,6 +674,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   // ── Tools ─────────────────────────────────────────────────────────────────────────────────
   const toolkit: Toolkit = {
     cfg,
+    personLocale,
     clock,
     run,
     containers,

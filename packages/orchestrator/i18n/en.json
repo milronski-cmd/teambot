@@ -16,6 +16,7 @@
   "task.noAgent": "No agent available for this task",
   "consult.title": "Advice requested: {{title}}",
   "goalReview.title": "Goal review: {{title}}",
+  "goalReview.instruction": "Review progress on the goal \"{{title}}\": look at the KPI readings and milestones. When the goal is on track, nothing is needed. When it is behind, find the most likely cause with data and propose or start the smallest step that helps.",
   "notify.paused": "Paused: {{title}}",
   "task.untitled": "Task",
   "notify.pausedUntil": "Paused until {{at}}: {{title}}",

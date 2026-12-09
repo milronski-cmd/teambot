@@ -17,6 +17,7 @@ import {
   type ChangeRecord,
   type Clock,
   type EventBus,
+  type Locale,
   type Login,
   type RecordedCall,
   type ToolCallContext,
@@ -64,6 +65,11 @@ export interface ToolGateDeps {
   policy?: GlobalPolicy | (() => GlobalPolicy);
   /** Time limit for tools without their own ToolDescriptor.timeoutMs (default 120 s). */
   timeoutMs?: number;
+  /**
+   * Settings.locale, read when the text is written: the language of the approval cards. The person reads these, so they follow
+   * the dashboard's language, not the agent's (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: () => Locale;
   now?: Clock;
 }
 
@@ -195,6 +201,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
   let currentStop = new AbortController();
 
   const policy = (): GlobalPolicy => (typeof deps.policy === "function" ? deps.policy() : deps.policy) ?? {};
+  const personLocale = (): Locale => deps.locale?.() ?? "nl";
   const timeoutFor = (d: ToolDescriptor): number => {
     const v = d.timeoutMs ?? deps.timeoutMs;
     if (v === undefined || Number.isNaN(v) || v <= 0) return DEFAULT_TIMEOUT_MS;
@@ -454,7 +461,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     }
 
     if (q.signal.aborted) throw abortKind(q.signal);
-    const lang = agent.language;
+    const lang = personLocale();
     const whyKeys = [
       ...(state.reasons.some((r) => r.startsWith("autonomy-1")) ? ["why.autonomy"] : []),
       ...(state.reasons.some((r) => r.includes("policy")) ? ["why.policy"] : []),

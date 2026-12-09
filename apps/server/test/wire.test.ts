@@ -198,6 +198,35 @@ describe("wireServices", () => {
   });
 });
 
+describe("wireServices: Settings.locale", () => {
+  it("a new locale renames the engine's routines at once, but keeps a name the person chose", async () => {
+    fw = fakeFactories();
+    const w = wire(fw);
+    await w.start();
+    const dream = systemRoutineId(JOB_KIND.memoryDream);
+    const summary = systemRoutineId(JOB_KIND.summaryFlush);
+    expect(fw.routines.get(dream)?.name).toBe("Geheugenonderhoud");
+    fw.routines.set(summary, { ...fw.routines.get(summary)!, name: "Mijn ochtendmail" });
+    fw.calls.length = 0;
+    w.services.settings.save({ ...w.services.settings.get(), locale: "en" });
+    expect(fw.routines.get(dream)?.name).toBe("Memory maintenance");
+    expect(fw.routines.get(summary)?.name).toBe("Mijn ochtendmail");
+    expect(fw.calls).toContain("life:knowledge.syncRoutines");
+    // Saving without a language change renames nothing.
+    fw.calls.length = 0;
+    w.services.settings.save({ ...w.services.settings.get(), theme: "dark" });
+    expect(fw.calls).not.toContain("life:knowledge.syncRoutines");
+  });
+
+  it("an older install with routine names in another language gets them in Settings.locale on start", async () => {
+    fw = fakeFactories();
+    const id = systemRoutineId(JOB_KIND.memoryDream);
+    fw.routines.set(id, { id, name: "Memory maintenance", trigger: { kind: "cron", expr: "30 3 * * *", tz: "Europe/Amsterdam" }, instruction: "", job: { kind: JOB_KIND.memoryDream, payload: {} }, budget: {}, catchUp: "run-once", wakePc: false, quietWhenNothing: true, enabled: false, createdAt: "2026-01-01T00:00:00Z" });
+    await wire(fw).start();
+    expect(fw.routines.get(id)).toMatchObject({ name: "Geheugenonderhoud", enabled: false });
+  });
+});
+
 describe("loadPackageFactories", () => {
   it("names every missing factory instead of failing later at first use", async () => {
     const file = join(home, "partial.mjs");

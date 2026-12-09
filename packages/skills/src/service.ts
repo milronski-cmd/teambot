@@ -95,7 +95,15 @@ export function createSkillService(deps: SkillServiceDeps): TeamBotSkillService 
   const skillsHome = join(deps.home, "skills");
   const builtinDir = deps.builtinDir ?? DEFAULT_BUILTIN_DIR;
   const prompts = new Prompts(deps.promptsDir ?? DEFAULT_PROMPTS_DIR);
-  const msg = new Messages(deps.locale ?? "nl");
+  const tables = new Map<string, Messages>();
+  const msg = {
+    t(key: string, vars?: Record<string, string | number>): string {
+      const loc = (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
+      let m = tables.get(loc);
+      if (!m) tables.set(loc, (m = new Messages(loc)));
+      return m.t(key, vars);
+    },
+  };
   const router = new EmbeddingRouter(db, models, opts.chunkChars);
   const trustedRepos = new Set(opts.trustedRepos.map((r) => r.toLowerCase()));
   const locks = new KeyedLock();

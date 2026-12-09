@@ -8,6 +8,7 @@ import { cn } from "../lib/cn.ts";
 import { KeyHint } from "../components/common.tsx";
 import { Toaster } from "../components/toaster.tsx";
 import { HaltedBanner, KillSwitch } from "./kill-switch.tsx";
+import { useSwitchLocale } from "./locale-sync.tsx";
 import { NAV, type NavItem } from "./nav.ts";
 
 const CommandBar = lazy(() => import("./command-bar.tsx").then((m) => ({ default: m.CommandBar })));
@@ -89,7 +90,8 @@ function ConnectionIndicator() {
 }
 
 function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: () => void }) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale } = useI18n();
+  const switchLocale = useSwitchLocale();
   const { resolved, setPref } = useTheme();
   const approvals = useApiQuery("approvals");
   const waiting = approvals.data?.filter((a) => a.status === "pending").length ?? 0;
@@ -133,7 +135,7 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: 
           </button>
           <button
             type="button"
-            onClick={() => setLocale(locale === "nl" ? "en" : "nl")}
+            onClick={() => switchLocale(locale === "nl" ? "en" : "nl")}
             className="rounded-md px-1.5 py-1 text-xs font-medium text-ink-3 hover:bg-hover hover:text-ink"
             aria-label={t("language.switch")}
           >

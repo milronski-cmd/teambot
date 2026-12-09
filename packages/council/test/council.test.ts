@@ -72,6 +72,15 @@ const decided = (events: ReturnType<typeof bus>["events"]) =>
   events.since(0).flatMap((e) => (e.type === "decision.decided" ? [e.data] : []));
 
 describe("DecisionCouncil.deliberate", () => {
+  it("writes decision, critic findings and the approval card in the person's language (Settings.locale), not the agent's", async () => {
+    const models = new FakeModels({ criticRole: "google:gemini-3-pro", replies: { "openai:gpt-5.5": [agreeingCritic] } });
+    const { council, approvals } = setup({ models, locale: () => "en" });
+    const { decision } = await council.deliberate(domainProposal());
+    expect(approvals.requests[0]?.title).toMatch(/^Decision needed \(differs from your idea\): /);
+    expect(decision.final).toContain("your idea (warmtepompenradar.nl)");
+    expect(models.calls[0]?.system).toContain("English");
+  });
+
   it("contradicts the user with data on the domain-name case and offers more options", async () => {
     const models = new FakeModels({ criticRole: "google:gemini-3-pro", replies: { "openai:gpt-5.5": [agreeingCritic] } });
     const { council, approvals, events } = setup({ models });

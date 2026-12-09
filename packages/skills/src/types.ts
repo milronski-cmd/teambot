@@ -91,7 +91,11 @@ export interface SkillServiceDeps {
   fetch?: typeof fetch;
   /** Optional GitHub token (raises the API limit from 60 to 5000 calls per hour); sent only to GitHub hosts. */
   githubToken?: () => string | undefined | Promise<string | undefined>;
-  locale?: Locale;
+  /**
+   * Settings.locale: a getter, read each time a text is written (a fixed value is fine for tests). The language of
+   * notifications, system messages and errors this package writes for the person (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   now?: Clock;
   options?: Partial<SkillServiceOptions>;
 }

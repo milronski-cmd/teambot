@@ -107,11 +107,12 @@ function syncRoutine(ctx: Ctx, scheduler: Scheduler, w: Watcher): void {
   const [existing, ...duplicates] = watchRoutines(scheduler, w.id);
   for (const d of duplicates) scheduler.removeRoutine(d.id);
   const label = `${w.kind} · ${w.target || w.query || ""}`.trim();
+  const lang = ctx.personLanguage();
   const next = Routine.parse({
     id: existing?.id ?? newId("rtn"),
-    name: `knowledge · ${label}`,
+    name: t(lang, "watch.routineName", { label }),
     trigger: { kind: "cron", expr: w.cron, tz: ctx.deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone },
-    instruction: `${JOB_KIND.knowledgeWatch} ${label}`,
+    instruction: t(lang, "watch.routineInstruction", { source: `${w.kind} ${w.target || w.query || ""}`.trim() }),
     job: { kind: JOB_KIND.knowledgeWatch, payload: { watcherId: w.id } },
     catchUp: "run-once",
     quietWhenNothing: true,
@@ -119,7 +120,7 @@ function syncRoutine(ctx: Ctx, scheduler: Scheduler, w: Watcher): void {
     createdAt: existing?.createdAt ?? ctx.nowIso(),
     ...(existing?.lastRunAt ? { lastRunAt: existing.lastRunAt } : {}),
   });
-  if (existing && existing.name === next.name && existing.enabled === next.enabled && JSON.stringify(existing.trigger) === JSON.stringify(next.trigger) && !existing.agentId) return;
+  if (existing && existing.name === next.name && existing.instruction === next.instruction && existing.enabled === next.enabled && JSON.stringify(existing.trigger) === JSON.stringify(next.trigger) && !existing.agentId) return;
   scheduler.upsertRoutine(next);
 }
 
@@ -249,7 +250,7 @@ export function createKnowledgeService(deps: KnowledgeDeps): KnowledgeServiceImp
       beat.unref?.();
       try {
         const items = await runWatcher(watcherId, ctl.signal);
-        const lang = ctx.language(w.agentIds.map((id) => ctx.agent(id)));
+        const lang = ctx.personLanguage();
         const result = RoutineResult.parse(
           items.length === 0 ? { nothing: true } : { summary: t(lang, "watch.summary", { count: String(items.length), source: `${w.kind} ${w.target || w.query || ""}`.trim() }) },
         );
