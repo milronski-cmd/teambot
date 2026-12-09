@@ -1,7 +1,7 @@
 // Adapted from OpenMausBot server/container-computer.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 // Runtime preference on Windows, podman keep-id, loopback-only viewer port, private IPC/cgroup namespaces, labels.
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandRunner, RunResult } from "../util/process.ts";
 
@@ -22,9 +22,12 @@ export interface ContainerConfig {
   guestUser: string;
 }
 
+/** Official Cua XFCE 0.1.0 image (amd64 + arm64), pinned by digest so it cannot change under us. */
+export const DEFAULT_IMAGE = "docker.io/trycua/xfce-cua@sha256:274eb636f5cf3fc58f705916ee72b7a701270b3877369d08533a385c5325be9b";
+
 export const DEFAULT_CONTAINER: ContainerConfig = {
   enabled: false,
-  image: "trycua/cua-xfce:latest",
+  image: DEFAULT_IMAGE,
   memory: "4g",
   cpus: 2,
   shmSize: "1g",
@@ -53,7 +56,8 @@ export interface RunArgsInput {
   runtime: ContainerRuntime;
   agentId: string;
   workspaceDir: string;
-  vncPassword: string;
+  /** File with VNC_PW=<password>: the password never appears in the command line. */
+  envFile: string;
   timezone: string;
   locale: string;
   config: ContainerConfig;
@@ -76,7 +80,7 @@ export function containerRunArgs(i: RunArgsInput): string[] {
     "--mount", i.runtime === "podman"
       ? `type=bind,source=${engineHostPath(i.runtime, i.workspaceDir, i.platform)},target=${c.guestWorkspace},relabel=private`
       : `type=bind,source=${i.workspaceDir},target=${c.guestWorkspace}`,
-    "-e", `VNC_PW=${i.vncPassword}`,
+    "--env-file", i.envFile,
     "-e", `TZ=${i.timezone}`,
     "-e", `LANG=${i.locale.replace("-", "_")}.UTF-8`,
     "-p", `127.0.0.1::${c.viewerPort}`,
@@ -92,17 +96,6 @@ export function containerExecArgs(agentId: string, command: string, opts: { user
 export const containerStartArgs = (agentId: string): string[] => ["start", containerName(agentId)];
 export const containerStopArgs = (agentId: string): string[] => ["stop", "-t", "10", containerName(agentId)];
 export const containerStateArgs = (agentId: string): string[] => ["inspect", "--format", "{{.State.Status}}", containerName(agentId)];
-export const containerPortArgs = (agentId: string, port: number): string[] => ["port", containerName(agentId), `${port}/tcp`];
-
-/** "127.0.0.1:49153" (or several lines, IPv6 too) -> 49153 on loopback. */
-export function parsePortOutput(out: string): number | undefined {
-  for (const line of out.split(/\r?\n/)) {
-    const m = /^(?:127\.0\.0\.1|\[::1\]|0\.0\.0\.0|\[::\]):(\d+)\s*$/.exec(line.trim());
-    if (m) return Number(m[1]);
-  }
-  return undefined;
-}
-
 /** Podman first on Windows (the installer's own WSL2 runtime), then Docker. Only a runtime whose daemon answers counts. */
 export async function detectContainerRuntime(run: CommandRunner, platform: NodeJS.Platform = process.platform): Promise<ContainerRuntime | undefined> {
   const order: ContainerRuntime[] = platform === "win32" ? ["podman", "docker"] : ["docker", "podman"];
@@ -118,7 +111,10 @@ function ok(r: RunResult, what: string): RunResult {
   return r;
 }
 
-/** One Linux desktop container per agent (noVNC view, shell). Created on first use, stopped when idle. */
+/**
+ * One Linux desktop container per agent (shell; noVNC desktop on a loopback port, password in
+ * <agent>/container.json). Created on first use, stopped when idle.
+ */
 export class ContainerBackend {
   private run: CommandRunner;
   private config: ContainerConfig;
@@ -128,7 +124,7 @@ export class ContainerBackend {
   private identity: { timezone: string; locale: string };
   private idleMs: number;
   private log: (msg: string) => void;
-  private starting = new Map<string, Promise<{ viewUrl?: string }>>();
+  private starting = new Map<string, Promise<void>>();
   private busy = new Map<string, number>();
   private idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -206,8 +202,8 @@ export class ContainerBackend {
     return vncPassword;
   }
 
-  /** Starts (or creates) the agent's container; returns the loopback noVNC URL. Concurrent callers share one start. */
-  ensure(agentId: string, dirs: { root: string; workspace: string }): Promise<{ viewUrl?: string }> {
+  /** Starts (or creates) the agent's container. Concurrent callers share one start. */
+  ensure(agentId: string, dirs: { root: string; workspace: string }): Promise<void> {
     let p = this.starting.get(agentId);
     if (!p) {
       p = this.track(agentId, () => this.start(agentId, dirs)).finally(() => this.starting.delete(agentId));
@@ -216,20 +212,24 @@ export class ContainerBackend {
     return p;
   }
 
-  private async start(agentId: string, dirs: { root: string; workspace: string }): Promise<{ viewUrl?: string }> {
+  private async start(agentId: string, dirs: { root: string; workspace: string }): Promise<void> {
     const rt = await this.available();
     if (!rt) throw new Error("no container runtime available");
     mkdirSync(dirs.workspace, { recursive: true });
     const state = await this.run(rt, containerStateArgs(agentId), { timeoutMs: 15_000 });
-    const pw = this.password(dirs.root);
     if (state.code !== 0) {
-      ok(await this.run(rt, containerRunArgs({ runtime: rt, agentId, workspaceDir: dirs.workspace, vncPassword: pw, timezone: this.identity.timezone, locale: this.identity.locale, config: this.config }), { timeoutMs: 10 * 60_000 }), "container create");
+      const envFile = join(dirs.root, "container.env");
+      writeFileSync(envFile, `VNC_PW=${this.password(dirs.root)}\n`, { mode: 0o600 });
+      try {
+        ok(await this.run(rt, containerRunArgs({ runtime: rt, agentId, workspaceDir: dirs.workspace, envFile, timezone: this.identity.timezone, locale: this.identity.locale, config: this.config }), { timeoutMs: 10 * 60_000 }), "container create");
+      } finally {
+        rmSync(envFile, { force: true });
+      }
     } else if (state.stdout.trim() !== "running") {
       ok(await this.run(rt, containerStartArgs(agentId), { timeoutMs: 2 * 60_000 }), "container start");
     }
-    const port = parsePortOutput((await this.run(rt, containerPortArgs(agentId, this.config.viewerPort), { timeoutMs: 15_000 })).stdout);
-    return port ? { viewUrl: `http://127.0.0.1:${port}/vnc.html?autoconnect=1&resize=scale&password=${encodeURIComponent(pw)}` } : {};
   }
+
 
   async exec(agentId: string, command: string, opts: { timeoutMs: number; maxOutputBytes?: number; signal?: AbortSignal }): Promise<RunResult> {
     const rt = await this.available();

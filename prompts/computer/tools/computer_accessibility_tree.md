@@ -1,2 +1,2 @@
-Read the user's desktop as an accessibility tree. Without arguments you get the desktop (apps and windows); with pid and window_id from that result you get one window's elements and their element_token values.
+Read the user's desktop as an accessibility tree. Without arguments you get the desktop (apps and windows with their pid and window_id). With pid and window_id together you get that one window's elements and their element_token values; only then can you add max_depth, max_elements, query (a text filter), capture_mode ("ax" or "vision") or include_screenshot.
 Prefer this over screenshots: addressing elements is more reliable than pixels.

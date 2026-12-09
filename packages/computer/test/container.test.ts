@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ContainerBackend,
@@ -7,7 +9,6 @@ import {
   containerRunArgs,
   detectContainerRuntime,
   engineHostPath,
-  parsePortOutput,
 } from "../src/container/runtime.ts";
 import { createComputerService } from "../src/service.ts";
 import type { CommandRunner, RunResult } from "../src/util/process.ts";
@@ -31,10 +32,10 @@ describe("container commands", () => {
     expect(containerName("agt_1")).not.toBe(containerName("agt_2"));
   });
 
-  it("builds a hardened run command for podman on Windows", () => {
+  it("builds a hardened run command for podman on Windows, with a pinned image and no password in it", () => {
     const args = containerRunArgs({
       runtime: "podman", platform: "win32", agentId: "agt_1", workspaceDir: "C:\\Users\\u\\.teambot\\computers\\agt_1\\workspace",
-      vncPassword: "pw", timezone: "Europe/Amsterdam", locale: "nl-NL", config: DEFAULT_CONTAINER,
+      envFile: "C:\\Users\\u\\.teambot\\computers\\agt_1\\container.env", timezone: "Europe/Amsterdam", locale: "nl-NL", config: DEFAULT_CONTAINER,
     });
     expect(args.slice(0, 4)).toEqual(["run", "-d", "--name", containerName("agt_1")]);
     expect(args).toContain("keep-id:uid=1000,gid=1000");
@@ -44,7 +45,9 @@ describe("container commands", () => {
     expect(args).toContain("127.0.0.1::6901");
     expect(args).toContain("TZ=Europe/Amsterdam");
     expect(args).toContain("LANG=nl_NL.UTF-8");
-    expect(args[args.length - 1]).toBe("trycua/cua-xfce:latest");
+    expect(args[args.length - 1]).toMatch(/^docker\.io\/trycua\/xfce-cua@sha256:[0-9a-f]{64}$/);
+    expect(args[args.indexOf("--env-file") + 1]).toBe("C:\\Users\\u\\.teambot\\computers\\agt_1\\container.env");
+    expect(args.some((a) => a.startsWith("VNC_PW"))).toBe(false);
   });
 
   it("keeps Windows paths for docker and maps them for podman", () => {
@@ -58,11 +61,6 @@ describe("container commands", () => {
       .toEqual(["exec", "--user", "cua", "--workdir", "/home/cua/workspace", containerName("agt_1"), "bash", "-lc", "ls -la"]);
   });
 
-  it("reads the loopback port mapping", () => {
-    expect(parsePortOutput("0.0.0.0:49153\n[::]:49153\n")).toBe(49153);
-    expect(parsePortOutput("127.0.0.1:50001")).toBe(50001);
-    expect(parsePortOutput("")).toBeUndefined();
-  });
 });
 
 describe("container detection and lifecycle", () => {
@@ -85,25 +83,31 @@ describe("container detection and lifecycle", () => {
     expect(calls).toEqual([]);
   });
 
-  it("creates a missing container, starts a stopped one, and returns the noVNC view", async () => {
+  it("creates a missing container with the password only in a short-lived env file, and starts a stopped one", async () => {
     let state: "missing" | "exited" | "running" = "missing";
+    const dirs = { root: join(home.dir, "agt_1"), workspace: join(home.dir, "agt_1", "workspace") };
+    let envFileSeen = "";
     const { run, calls } = fakeRunner((_cmd, args) => {
       if (args[0] === "info") return res(0);
       if (args[0] === "inspect") return state === "missing" ? res(1) : res(0, `${state}\n`);
-      if (args[0] === "run") { state = "running"; return res(0, "id"); }
+      if (args[0] === "run") {
+        envFileSeen = readFileSync(args[args.indexOf("--env-file") + 1]!, "utf8");
+        state = "running";
+        return res(0, "id");
+      }
       if (args[0] === "start") { state = "running"; return res(0); }
-      if (args[0] === "port") return res(0, "127.0.0.1:49200\n");
       return res(0);
     });
     const b = new ContainerBackend({ run, config: { ...DEFAULT_CONTAINER, enabled: true }, home: home.dir, identity: { timezone: "UTC", locale: "en-US" } });
-    const dirs = { root: `${home.dir}/agt_1`, workspace: `${home.dir}/agt_1/workspace` };
-    const first = await b.ensure("agt_1", dirs);
-    expect(first.viewUrl).toMatch(/^http:\/\/127\.0\.0\.1:49200\/vnc\.html\?autoconnect=1&resize=scale&password=/);
+    await b.ensure("agt_1", dirs);
+    const password = (JSON.parse(readFileSync(join(dirs.root, "container.json"), "utf8")) as { vncPassword: string }).vncPassword;
+    expect(envFileSeen).toBe(`VNC_PW=${password}\n`);
+    expect(existsSync(join(dirs.root, "container.env"))).toBe(false);
+    expect(calls.flat().some((a) => a.includes(password))).toBe(false);
     expect(calls.filter((c) => c[1] === "run")).toHaveLength(1);
     state = "exited";
-    const second = await b.ensure("agt_1", dirs);
+    await b.ensure("agt_1", dirs);
     expect(calls.filter((c) => c[1] === "start")).toHaveLength(1);
-    expect(second.viewUrl).toBe(first.viewUrl);
   });
 
   it("starts a container once when asked twice at once, and stops it when idle", async () => {
@@ -112,7 +116,6 @@ describe("container detection and lifecycle", () => {
       if (args[0] === "info") return res(0);
       if (args[0] === "inspect") return created ? res(0, "running") : res(1);
       if (args[0] === "run") { created = true; return res(0, "id"); }
-      if (args[0] === "port") return res(0, "127.0.0.1:49200");
       return res(0);
     });
     const b = new ContainerBackend({ run, config: { ...DEFAULT_CONTAINER, enabled: true }, home: home.dir, identity: { timezone: "UTC", locale: "en-US" }, idleMs: 30 });
@@ -139,7 +142,6 @@ describe("container detection and lifecycle", () => {
   it("gives an agent a container computer and runs its shell inside it", async () => {
     const { run, calls } = fakeRunner((_cmd, args) => {
       if (args[0] === "inspect") return res(0, "running");
-      if (args[0] === "port") return res(0, "127.0.0.1:49300");
       if (args[0] === "exec") return res(0, "inside\n");
       return res(0);
     });
@@ -150,7 +152,7 @@ describe("container detection and lifecycle", () => {
     });
     const session = await svc.acquire("agt_1");
     expect(session.kind).toBe("container");
-    expect(session.viewUrl).toContain("127.0.0.1:49300");
+    expect(session.viewUrl).toBe("/api/v1/computers/agt_1/live");
     const shell = svc.tools().find((t) => t.descriptor.id === "shell")!;
     expect(await shell.handler({ command: "uname -a" }, ctxFor(agent("agt_1")))).toMatchObject({ exitCode: 0, stdout: "inside\n", where: "container" });
     expect(calls.some((c) => c[1] === "exec" && c.includes("uname -a"))).toBe(true);

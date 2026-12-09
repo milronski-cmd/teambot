@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { secretlessEnv } from "../util/env.ts";
 import { sleep } from "../util/sync.ts";
 import { cuaMcpCommand, cuaServeCommand, cuaSocketPath } from "./cua.ts";
 import { StdioMcpClient, type McpTool, type McpToolResult } from "./mcp-client.ts";
@@ -26,7 +27,7 @@ export function cuaHostDriverFactory(binary: string, opts: { startupMs?: number 
     const socket = cuaSocketPath();
     const serve = cuaServeCommand(binary, socket, join(runtimeDir, "driver.pid"));
     const daemon: ChildProcess = spawn(serve.command, serve.args, {
-      env: { ...process.env, ...serve.env },
+      env: secretlessEnv(serve.env),
       shell: false,
       windowsHide: true,
       stdio: ["pipe", "ignore", "pipe"],

@@ -59,6 +59,13 @@ describe("tool descriptors", () => {
     expect(tool("browser_navigate").descriptor).toMatchObject({ action: "read", capabilities: ["reads-untrusted"] });
   });
 
+  it("gives long-running tools a gate time limit that fits them, and leaves the rest on the default", () => {
+    make();
+    expect(tool("shell").descriptor.timeoutMs).toBe(31 * 60_000);
+    expect(tool("browser_navigate").descriptor.timeoutMs).toBeUndefined();
+    expect(tool("computer_screenshot").descriptor.timeoutMs).toBeGreaterThan(120_000);
+  });
+
   it("marks the host shell as a system change that needs approval, the container shell not", () => {
     make();
     expect(tool("shell").descriptor).toMatchObject({ action: "system-change", capabilities: ["system-change"] });

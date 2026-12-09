@@ -1,15 +1,15 @@
-import type { AgentDefinition, Login } from "@teambot/contracts";
+import { loginUsableBy, type AgentDefinition, type Login } from "@teambot/contracts";
 
 /**
- * Logins whose browser session may go into this agent's browser. Security invariant: both the
- * vault entry (allowedAgentIds, set by the user on the login) and the agent's own access list
- * must allow it, so an agent definition alone can never widen access to a login.
+ * Browser-session logins whose session may go into this agent's browser: the one shared rule loginUsableBy (the
+ * login lists the agent OR the agent lists the login). Without the agent definition only the login's own grant
+ * counts. A login without sites owns no cookies, so it is skipped.
  */
-export function permittedLogins(all: Login[], agentId: string, agent?: Pick<AgentDefinition, "access">): Login[] {
+export function permittedLogins(all: Login[], agentId: string, agent?: Pick<AgentDefinition, "id" | "access">): Login[] {
   return all.filter((l) =>
     l.kind === "browser-session" &&
-    l.allowedAgentIds.includes(agentId) &&
-    (agent === undefined || agent.access.logins.includes(l.id)));
+    l.sites.length > 0 &&
+    (agent ? loginUsableBy(l, agent) : l.allowedAgentIds.includes(agentId)));
 }
 
 function limitOf(l: Login): number {

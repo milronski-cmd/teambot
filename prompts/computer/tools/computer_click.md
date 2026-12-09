@@ -1,2 +1,2 @@
-Click on the user's own screen, by element (element_token, pid, window_id from computer_accessibility_tree) or by x and y.
-You take the mouse only when the user is away or has allowed it; this call waits until then. One agent at a time controls the PC.
+Click on the user's own screen: give element_token (with its pid and window_id, from computer_accessibility_tree), or both x and y. Optional: button ("left", "right", "middle"), count (1-3 for double or triple click), modifier (keys to hold, e.g. ["shift"]), action ("press", "show_menu", "open", ...).
+Mouse and keyboard need the TeamBot desktop app to be running (its indicator and stop hotkey) and the PC unlocked; otherwise this call is refused. You take the mouse only when the user is away or has allowed it, and this call waits until then. One agent at a time controls the PC; the user can stop you at any moment.

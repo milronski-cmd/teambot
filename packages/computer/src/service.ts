@@ -1,24 +1,44 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserContext, Page } from "playwright-core";
-import { newId, nowIso, type AgentAccess, type AgentDefinition, type ComputerSession, type Login, type ToolContext } from "@teambot/contracts";
-import { findBrowser } from "./browser/detect.ts";
+import type { BrowserContext, Page, Route, Request } from "playwright-core";
+import {
+  actor,
+  JOB_KIND,
+  newId,
+  nowIso,
+  ServiceError,
+  systemClock,
+  type AgentAccess,
+  type AgentDefinition,
+  type ComputerSession,
+  type HostControl,
+  type Login,
+  type LoginStationState,
+  type RoutineResult,
+  type ToolContext,
+} from "@teambot/contracts";
+import { defaultDetectEnv, findBrowser } from "./browser/detect.ts";
 import { buildIdentity, type BrowserIdentity } from "./browser/identity.ts";
 import { createPlaywrightLauncher } from "./browser/launcher.ts";
+import { freeProfile, systemProcessControl } from "./browser/orphans.ts";
 import { BrowserSlot } from "./browser/slot.ts";
 import { resolveConfig } from "./config.ts";
 import { ContainerBackend } from "./container/runtime.ts";
-import { HostControl } from "./host/control.ts";
+import { HostController } from "./host/control.ts";
 import { findCuaDriver } from "./host/cua.ts";
 import { cuaHostDriverFactory, type HostDriver, type HostDriverFactory } from "./host/driver.ts";
 import { windowsIdleProbe } from "./host/idle.ts";
+import { PresenceTracker } from "./host/presence.ts";
+import { t } from "./i18n.ts";
 import { LoginLeases, permittedLogins } from "./logins/access.ts";
 import {
   captureState,
   clearSiteCookies,
   filterState,
+  hasExplicitCheck,
   injectState,
   latestExpiry,
+  liveCheckTarget,
   looksLikeLoginWall,
   parseSessionSecret,
   sameSession,
@@ -35,6 +55,8 @@ import { runCommand } from "./util/process.ts";
 import { checkSite, hostMatches, siteUrl } from "./util/sites.ts";
 import { KeyedMutex } from "./util/sync.ts";
 
+type RouteHandler = (route: Route, request: Request) => Promise<void>;
+
 interface AgentComputer {
   agentId: string;
   sessionId: string;
@@ -45,8 +67,10 @@ interface AgentComputer {
   /** Sessions put into the running browser, per login, for write-back comparison. */
   applied: Map<string, StorageState>;
   lastApply: { applied: string[]; missing: string[] };
-  containerView?: string;
   kind: ComputerSession["kind"];
+  /** Site policy in force for the running browser; the route is only installed while there is one. */
+  siteAccess?: Pick<AgentAccess, "sitesAllowed" | "sitesBlocked">;
+  siteRoute?: RouteHandler;
 }
 
 interface Station {
@@ -56,11 +80,12 @@ interface Station {
   latest?: StorageState;
   poll?: ReturnType<typeof setInterval>;
   timeout?: ReturnType<typeof setTimeout>;
-  finishing?: Promise<{ saved: boolean; status: string }>;
+  finishing?: Promise<{ saved: boolean; status: Login["status"] }>;
 }
 
 const STATION_WRITER = "station";
 const RECHECK_DEBOUNCE_MS = 10 * 60_000;
+const ALL_REQUESTS = () => true;
 
 /** Which logins were put into an agent's profile, with their sites, so a later revocation can take them out again. */
 type LoginRecord = Record<string, string[]>;
@@ -87,21 +112,29 @@ function readLoginRecord(dirs: AgentDirs): LoginRecord {
  */
 export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   const cfg = resolveConfig(deps.config);
-  const now = deps.now ?? Date.now;
+  const clock = deps.now ?? systemClock;
+  const nowMs = () => clock().getTime();
+  const iso = () => nowIso(clock);
   const log = deps.log ?? ((m: string) => console.warn(`[computer] ${m}`));
   const launcher = deps.launcher ?? createPlaywrightLauncher();
   const run = deps.run ?? runCommand;
+  const processes = deps.processes ?? systemProcessControl(run);
   const leases = new LoginLeases();
   const writers = new KeyedMutex();
   const computers = new Map<string, AgentComputer>();
   const stations = new Map<string, Station>();
   const recheckedAt = new Map<string, number>();
 
+  /** Ends browsers a crashed engine left on this profile, so the launch does not fail on a locked profile. */
+  const freeDir = async (dir: string): Promise<void> => {
+    await freeProfile(dir, processes, { log });
+  };
+
   let browserInfo: Promise<{ executablePath: string; identity: BrowserIdentity }> | undefined;
   const browser = () => {
     browserInfo ??= (async () => {
-      const found = (deps.findBrowser ?? findBrowser)();
-      if (!found) throw new Error("no Chrome, Edge or Chromium found: install Google Chrome or Microsoft Edge, or set TEAMBOT_BROWSER_PATH");
+      const found = deps.findBrowser ? deps.findBrowser() : findBrowser({ ...defaultDetectEnv(), ...(cfg.browserPath ? { override: cfg.browserPath } : {}) });
+      if (!found) throw new Error("no Chrome, Edge or Chromium found: install Google Chrome or Microsoft Edge, or configure the browser path");
       const version = await launcher.version(found.executablePath);
       return {
         executablePath: found.executablePath,
@@ -137,18 +170,23 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     const login = findLogin(loginId);
     if (!login) return false;
     const changed = login.status !== status;
-    deps.vault.upsertLogin({ ...login, status, lastCheckedAt: nowIso() });
+    deps.vault.upsertLogin({ ...login, status, lastCheckedAt: iso() });
     if (changed) deps.events.publish({ type: "login.status", data: { loginId, status } });
     return changed;
+  }
+
+  function stationEvent(loginId: string, state: LoginStationState, extra: { viewUrl?: string; status?: string } = {}): void {
+    deps.events.publish({ type: "login.station", data: { loginId, state, ...extra } });
   }
 
   /** The only way a session reaches the vault; the caller must hold the login's writer lock. */
   async function saveSession(login: Login, state: StorageState, holder: string): Promise<void> {
     if (writers.holder(login.id) !== holder) throw new Error(`not the writer for login ${login.id}`);
     const { identity } = await browser();
-    const secret: SessionSecret = { storageState: JSON.stringify(state), savedAt: nowIso(), userAgent: identity.userAgent, source: holder };
+    const secret: SessionSecret = { storageState: JSON.stringify(state), savedAt: iso(), userAgent: identity.userAgent, source: holder };
     await deps.vault.setSecret(login.id, { ...secret });
-    deps.audit?.append(holder.startsWith("agent:") ? holder.slice(6) : "user", "login.session.saved", login.id, { source: holder.startsWith("agent:") ? "agent" : "station", cookies: state.cookies.length });
+    const byAgent = holder.startsWith("agent:");
+    deps.audit?.append(byAgent ? holder : actor.user, "login.session.saved", login.id, { source: byAgent ? "agent" : "station", cookies: state.cookies.length });
     setStatus(login.id, "ok");
   }
 
@@ -157,14 +195,14 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   }
 
   // ── Agent computers ───────────────────────────────────────────────────────────────────────
-  function agentOf(agentId: string, agent?: AgentDefinition): AgentDefinition | undefined {
-    return agent ?? deps.agents?.get(agentId);
+  /** The registry is the source of truth when there is one: an agent it does not know gets no logins at all. */
+  function agentOf(rec: AgentComputer): AgentDefinition | undefined {
+    return deps.agents ? deps.agents.get(rec.agentId) : rec.agent;
   }
 
   async function applyTo(rec: AgentComputer, context: BrowserContext): Promise<{ applied: string[]; missing: string[] }> {
     const all = deps.vault.logins().filter((l) => l.kind === "browser-session");
-    const agent = agentOf(rec.agentId, rec.agent);
-    // An agent the registry does not know gets no logins at all.
+    const agent = agentOf(rec);
     const permitted = deps.agents && !agent ? [] : permittedLogins(all, rec.agentId, agent);
     const permittedIds = new Set(permitted.map((l) => l.id));
     for (const l of all) {
@@ -209,7 +247,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   async function writeBack(rec: AgentComputer, context: BrowserContext): Promise<void> {
     if (!cfg.writeBack || rec.applied.size === 0) return;
     const current = await captureState(context);
-    const nowSec = now() / 1000;
+    const nowSec = nowMs() / 1000;
     for (const [loginId, stored] of rec.applied) {
       const login = findLogin(loginId);
       if (!login || login.status !== "ok") continue;
@@ -217,7 +255,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       if (staticVerdict(fresh, login.sites, nowSec) !== "ok") continue;
       if (sameSession(fresh, stored, login.sites)) continue;
       if (latestExpiry(fresh, login.sites, nowSec) < latestExpiry(stored, login.sites, nowSec)) continue;
-      const holder = `agent:${rec.agentId}`;
+      const holder = actor.agent(rec.agentId);
       if (!writers.tryLock(loginId, holder)) continue;
       try {
         await saveSession(login, fresh, holder);
@@ -228,14 +266,39 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     }
   }
 
-  async function installSitePolicy(rec: AgentComputer, context: BrowserContext): Promise<void> {
-    await context.route(() => true, (route, request) => {
-      const access = agentOf(rec.agentId, rec.agent)?.access;
-      if (!access || (access.sitesAllowed.length === 0 && access.sitesBlocked.length === 0) || !request.isNavigationRequest()) {
-        return route.fallback();
-      }
-      return checkSite(request.url(), access).ok ? route.fallback() : route.abort("blockedbyclient");
-    });
+  /**
+   * Agent site policy for navigations a page starts itself (clicks, redirects). Routing turns off Playwright's
+   * HTTP cache, so the route is only installed while the agent has allow or block lists.
+   */
+  async function syncSitePolicy(rec: AgentComputer, context: BrowserContext, access: Pick<AgentAccess, "sitesAllowed" | "sitesBlocked"> | undefined): Promise<void> {
+    const needed = access !== undefined && (access.sitesAllowed.length > 0 || access.sitesBlocked.length > 0);
+    rec.siteAccess = needed ? access : undefined;
+    if (needed && !rec.siteRoute) {
+      const handler: RouteHandler = (route, request) => {
+        const current = rec.siteAccess;
+        if (!current || !request.isNavigationRequest()) return route.fallback();
+        return checkSite(request.url(), current).ok ? route.fallback() : route.abort("blockedbyclient");
+      };
+      rec.siteRoute = handler;
+      await context.route(ALL_REQUESTS, handler);
+    } else if (!needed && rec.siteRoute) {
+      const handler = rec.siteRoute;
+      rec.siteRoute = undefined;
+      await context.unroute(ALL_REQUESTS, handler);
+    }
+  }
+
+  function sessionOf(rec: AgentComputer): ComputerSession {
+    const s: ComputerSession = {
+      id: rec.sessionId,
+      agentId: rec.agentId,
+      kind: rec.kind,
+      state: rec.slot.state,
+      startedAt: rec.slot.startedAt !== undefined ? new Date(rec.slot.startedAt).toISOString() : rec.createdAt,
+      viewUrl: cfg.viewUrl(rec.agentId),
+    };
+    if (rec.slot.cdpUrl) s.cdpUrl = rec.slot.cdpUrl;
+    return s;
   }
 
   function computer(agentId: string, agent?: AgentDefinition): AgentComputer {
@@ -245,7 +308,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       const created: AgentComputer = {
         agentId,
         sessionId: newId("cmp"),
-        createdAt: nowIso(),
+        createdAt: iso(),
         dirs,
         applied: new Map(),
         lastApply: { applied: [], missing: [] },
@@ -260,12 +323,14 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
         idleMs: cfg.idleMs,
         launcher,
         browser,
-        now,
+        now: nowMs,
         log,
+        beforeLaunch: () => freeDir(dirs.profile),
         onLaunched: async (context) => {
           mkdirSync(dirs.workspace, { recursive: true });
           created.applied.clear();
-          await installSitePolicy(created, context);
+          created.siteRoute = undefined;
+          await syncSitePolicy(created, context, agentOf(created)?.access);
           try {
             await applyTo(created, context);
           } catch (err) {
@@ -276,7 +341,9 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
         onClosed: () => {
           leases.releaseAll(agentId);
           created.applied.clear();
+          created.siteRoute = undefined;
         },
+        onState: () => deps.events.publish({ type: "computer.session", agentId, data: sessionOf(created) }),
       });
       rec = created;
       computers.set(agentId, rec);
@@ -285,25 +352,19 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     return rec;
   }
 
-  function sessionOf(rec: AgentComputer): ComputerSession {
-    const s: ComputerSession = {
-      id: rec.sessionId,
-      agentId: rec.agentId,
-      kind: rec.kind,
-      state: rec.slot.state,
-      startedAt: rec.slot.startedAt !== undefined ? new Date(rec.slot.startedAt).toISOString() : rec.createdAt,
-    };
-    if (rec.slot.cdpUrl) s.cdpUrl = rec.slot.cdpUrl;
-    s.viewUrl = rec.containerView ?? cfg.viewUrl(rec.agentId);
-    return s;
+  /** The record of an agent that exists; an agent the registry does not know gets no computer (404). */
+  function known(agentId: string): AgentComputer {
+    const rec = computers.get(agentId);
+    if (rec) return rec;
+    if (deps.agents && !deps.agents.get(agentId)) throw new ServiceError("unknown-agent", 404, `unknown agent ${agentId}`);
+    return computer(agentId);
   }
 
-  async function acquire(agentId: string, agent?: AgentDefinition): Promise<ComputerSession> {
-    const rec = computer(agentId, agent);
+  async function acquire(agentId: string): Promise<ComputerSession> {
+    const rec = known(agentId);
     if (cfg.container.enabled && (await containers.available())) {
-      const { viewUrl } = await containers.ensure(agentId, rec.dirs);
+      await containers.ensure(agentId, rec.dirs);
       rec.kind = "container";
-      if (viewUrl) rec.containerView = viewUrl;
     }
     await rec.slot.ensure();
     return sessionOf(rec);
@@ -322,64 +383,100 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
 
   // ── Session check ─────────────────────────────────────────────────────────────────────────
   async function liveVerdict(login: Login, state: StorageState): Promise<SessionVerdict | undefined> {
-    const site = login.sites[0];
-    if (!site) return undefined;
+    const target = liveCheckTarget(login);
+    if (!target) return undefined;
     const { executablePath, identity } = await browser();
     const dir = stationDir(cfg.home, `check_${login.id}`);
+    await freeDir(dir);
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     const b = await launcher.launch({ userDataDir: dir, executablePath, headless: true, identity, exposeCdp: false });
     try {
       await injectState(b.context, filterState(state, login.sites));
       const page = b.context.pages()[0] ?? (await b.context.newPage());
-      await page.goto(siteUrl(site), { waitUntil: "domcontentloaded", timeout: 30_000 });
+      try {
+        await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } catch {
+        return undefined;
+      }
+      if (target.selector) {
+        return await page.locator(target.selector).first().waitFor({ state: "visible", timeout: 15_000 }).then(
+          () => "ok" as const,
+          (err: unknown) => {
+            if (err instanceof Error && err.name === "TimeoutError") return "expired" as const;
+            log(`session check for ${login.id}: ${err instanceof Error ? err.message : String(err)}`);
+            return undefined;
+          },
+        );
+      }
       const password = await page.locator("input[type=password]:visible").count().catch(() => 0);
       return looksLikeLoginWall(page.url(), password > 0) ? "expired" : "ok";
-    } catch {
-      return undefined;
     } finally {
       await b.close();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     }
   }
 
+  /** One live check per login at a time: they share the login's check profile. */
+  const liveChecks = new Map<string, Promise<SessionVerdict | undefined>>();
+  function liveVerdictOnce(login: Login, state: StorageState): Promise<SessionVerdict | undefined> {
+    let p = liveChecks.get(login.id);
+    if (!p) {
+      p = liveVerdict(login, state).catch(() => undefined).finally(() => liveChecks.delete(login.id));
+      liveChecks.set(login.id, p);
+    }
+    return p;
+  }
+
   async function checkLogin(login: Login, live: boolean): Promise<LoginCheckResult> {
     const state = await storedState(login);
-    let verdict = staticVerdict(state, login.sites, now() / 1000);
-    if (verdict === "ok" && live && state) verdict = (await liveVerdict(login, state).catch(() => undefined)) ?? verdict;
+    let verdict: Login["status"] = staticVerdict(state, login.sites, nowMs() / 1000);
+    if (verdict === "ok" && live && state) verdict = (await liveVerdictOnce(login, state)) ?? verdict;
     const changed = setStatus(login.id, verdict);
     return { loginId: login.id, status: verdict, changed };
   }
 
-  async function checkLogins(opts: { live?: boolean } = {}): Promise<LoginCheckResult[]> {
+  async function checkLogins(opts: { live?: boolean; signal?: AbortSignal } = {}): Promise<LoginCheckResult[]> {
     const out: LoginCheckResult[] = [];
     for (const login of deps.vault.logins()) {
+      if (opts.signal?.aborted) break;
       if (login.kind !== "browser-session" || stations.has(login.id)) continue;
-      out.push(await checkLogin(login, opts.live ?? cfg.liveSessionCheck));
+      out.push(await checkLogin(login, opts.live ?? (cfg.liveSessionCheck || hasExplicitCheck(login))));
     }
     return out;
   }
 
+  function routineResult(results: LoginCheckResult[]): RoutineResult {
+    const changed = results.filter((r) => r.changed);
+    if (changed.length === 0) return { nothing: true, important: false, needsYou: false };
+    const label = (id: string) => findLogin(id)?.label ?? id;
+    const lost = changed.filter((r) => r.status !== "ok");
+    const summary = lost.length > 0
+      ? t(cfg.language, "checkLogins.needsYou", { list: lost.map((r) => label(r.loginId)).join(", ") })
+      : t(cfg.language, "checkLogins.changed", { list: changed.map((r) => `${label(r.loginId)} (${r.status})`).join(", ") });
+    return { nothing: false, important: false, needsYou: lost.length > 0, summary };
+  }
+
   /** An agent landed on a login page of a site it has a session for: re-check that login once in a while. */
   function suspectLogout(rec: AgentComputer, url: string): void {
-    if (!cfg.liveSessionCheck) return;
-    let host: string;
+    let pageHost: string;
     try {
-      host = new URL(url).hostname;
+      pageHost = new URL(url).hostname;
     } catch {
       return;
     }
     for (const loginId of rec.applied.keys()) {
       const login = findLogin(loginId);
-      if (!login || !login.sites.some((s) => hostMatches(host, s))) continue;
+      if (!login || !login.sites.some((s) => hostMatches(pageHost, s))) continue;
+      if (!cfg.liveSessionCheck && !hasExplicitCheck(login)) continue;
       const last = recheckedAt.get(loginId) ?? 0;
-      if (now() - last < RECHECK_DEBOUNCE_MS) continue;
-      recheckedAt.set(loginId, now());
+      if (nowMs() - last < RECHECK_DEBOUNCE_MS) continue;
+      recheckedAt.set(loginId, nowMs());
       void checkLogin(login, true).catch((err: unknown) => log(`session check for ${loginId} failed: ${String(err)}`));
     }
   }
 
   // ── Login station ─────────────────────────────────────────────────────────────────────────
-  async function finishStation(loginId: string, save: boolean): Promise<{ saved: boolean; status: string }> {
+  async function finishStation(loginId: string, save: boolean): Promise<{ saved: boolean; status: Login["status"] }> {
     const st = stations.get(loginId);
     if (!st) return { saved: false, status: findLogin(loginId)?.status ?? "needs-login" };
     st.finishing ??= (async () => {
@@ -395,7 +492,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
         if (save && state) {
           const scoped = filterState(state, login.sites);
           const changed = !st.initial || !sameSession(scoped, st.initial, login.sites);
-          if (changed && staticVerdict(scoped, login.sites, now() / 1000) === "ok") {
+          if (changed && staticVerdict(scoped, login.sites, nowMs() / 1000) === "ok") {
             await saveSession(login, scoped, STATION_WRITER);
             saved = true;
           }
@@ -409,7 +506,9 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
           log(`could not remove the login station profile for ${loginId}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      return { saved, status: findLogin(loginId)?.status ?? "needs-login" };
+      const status = findLogin(loginId)?.status ?? "needs-login";
+      stationEvent(loginId, saved ? "saved" : save ? "failed" : "cancelled", { status });
+      return { saved, status };
     })();
     return st.finishing;
   }
@@ -418,9 +517,11 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
 
   async function startLoginStation(loginId: string): Promise<{ viewUrl: string }> {
     const login = findLogin(loginId);
-    if (!login) throw new Error(`unknown login ${loginId}`);
-    if (login.kind !== "browser-session") throw new Error(`login ${loginId} is ${login.kind}: it is connected through OAuth/API, not a browser session`);
-    if (login.sites.length === 0) throw new Error(`login ${loginId} has no sites: add the site(s) the session belongs to first`);
+    if (!login) throw new ServiceError("unknown-login", 404, `unknown login ${loginId}`);
+    if (login.kind !== "browser-session") {
+      throw new ServiceError("not-a-browser-session", 400, `login ${loginId} is ${login.kind}: it is connected through OAuth/API, not a browser session`);
+    }
+    if (login.sites.length === 0) throw new ServiceError("login-without-sites", 400, `login ${loginId} has no sites: add the site(s) the session belongs to first`);
     const existing = stations.get(loginId);
     if (existing && !existing.finishing) return { viewUrl: cfg.stationViewUrl(loginId) };
     let p = opening.get(loginId);
@@ -438,9 +539,11 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     await writers.lock(loginId, STATION_WRITER, AbortSignal.timeout(30_000));
     const dir = stationDir(cfg.home, loginId);
     try {
+      await freeDir(dir);
       rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     } catch (err) {
       writers.unlock(loginId, STATION_WRITER);
+      stationEvent(loginId, "failed", { status: login.status });
       throw err;
     }
     const st: Station = { login, slot: undefined as unknown as BrowserSlot };
@@ -452,7 +555,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       idleMs: 0,
       launcher,
       browser,
-      now,
+      now: nowMs,
       log,
       onLaunched: async (context) => {
         const stored = await storedState(login);
@@ -481,6 +584,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     } catch (err) {
       stations.delete(loginId);
       writers.unlock(loginId, STATION_WRITER);
+      stationEvent(loginId, "failed", { status: login.status });
       throw err;
     }
     // The window can be closed at any moment, after which the browser is gone: keep a recent copy.
@@ -491,7 +595,9 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     st.poll.unref?.();
     st.timeout = setTimeout(() => void finishStation(loginId, true), cfg.stationTimeoutMs);
     st.timeout.unref?.();
-    return { viewUrl: cfg.stationViewUrl(loginId) };
+    const viewUrl = cfg.stationViewUrl(loginId);
+    stationEvent(loginId, "open", { viewUrl });
+    return { viewUrl };
   }
 
   // ── Host control ──────────────────────────────────────────────────────────────────────────
@@ -518,10 +624,47 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     }
     return driver;
   };
-  const host = new HostControl({
-    userIdleMs: deps.userIdleMs ?? windowsIdleProbe(run),
-    ...cfg.host,
-    now,
+
+  const presence = new PresenceTracker({ now: nowMs });
+  const idleProbe = deps.idleProbe !== undefined ? deps.idleProbe : process.platform === "win32" ? windowsIdleProbe() : null;
+
+  /** The host as a ComputerSession (kind "host") while an agent holds it; "stopped" once it no longer does. */
+  let hostSession: ComputerSession | undefined;
+  const hostSessionOf = (s: HostControl): ComputerSession | undefined =>
+    s.agentId
+      ? { id: `cmp_host_${s.agentId}`, agentId: s.agentId, kind: "host", state: s.state === "waiting-for-idle" ? "starting" : "busy", startedAt: s.since ?? iso() }
+      : undefined;
+  const publishHostSession = (s: HostControl) => {
+    const next = hostSessionOf(s);
+    if (hostSession && hostSession.agentId !== next?.agentId) {
+      deps.events.publish({ type: "computer.session", agentId: hostSession.agentId, data: { ...hostSession, state: "stopped" } });
+    }
+    if (next && JSON.stringify(next) !== JSON.stringify(hostSession)) {
+      deps.events.publish({ type: "computer.session", agentId: next.agentId, data: next });
+    }
+    hostSession = next;
+  };
+
+  const { requiredIdleMs, pollMs, holdMs, maxWaitMs } = cfg.host;
+  const host = new HostController({
+    userIdleMs: async () => {
+      // The shell's report can be up to a minute old; a local measurement (when this engine runs in the user's
+      // session) is exact, so the smaller of the two wins.
+      const shell = presence.idleMs();
+      const local = idleProbe ? await idleProbe.idleMs().catch(() => undefined) : undefined;
+      if (shell === undefined) return local;
+      return local === undefined ? shell : Math.min(shell, local);
+    },
+    inputBlocked: () => presence.blockedReason(),
+    requiredIdleMs,
+    pollMs,
+    holdMs,
+    maxWaitMs,
+    now: nowMs,
+    onChange: (s) => {
+      deps.events.publish({ type: "host.control", ...(s.agentId ? { agentId: s.agentId } : {}), data: s });
+      publishHostSession(s);
+    },
   });
   /** Approvals granted for host input at "operate-with-approval", by scope. */
   const hostApprovals = new Map<string, { scope: "task" | "always-for-agent"; taskId?: string }>();
@@ -529,12 +672,15 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   // ── Tools ─────────────────────────────────────────────────────────────────────────────────
   const toolkit: Toolkit = {
     cfg,
+    clock,
     run,
     containers,
     host,
     hostDriver,
     hostAvailable: () => driverFactory !== null,
+    hostInputBlocked: () => presence.blockedReason(),
     hostApprovals,
+    pendingHostApprovals: new Map(),
     approvals: deps.approvals,
     audit: deps.audit,
     log,
@@ -546,7 +692,10 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     dirs: (agentId) => agentDirs(cfg.home, agentId),
     withPage: <T>(ctx: ToolContext, fn: (page: Page) => Promise<T>) => {
       const rec = computer(ctx.agent.id, ctx.agent);
-      return rec.slot.run((page) => fn(page));
+      return rec.slot.run(async (page, context) => {
+        await syncSitePolicy(rec, context, ctx.agent.access);
+        return fn(page);
+      });
     },
     access: (ctx: ToolContext): AgentAccess => ctx.agent.access,
     afterNavigation: (ctx, url, page) => {
@@ -559,33 +708,25 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
   };
   const tools = buildTools(toolkit, deps.promptsDir ?? DEFAULT_PROMPTS_DIR);
 
-  deps.scheduler?.registerHandler("computer.check-logins", async () => checkLogins());
+  deps.scheduler?.registerHandler(JOB_KIND.loginsCheck, async (_job, ctl) => routineResult(await checkLogins({ signal: ctl.signal })));
 
   function stationSlot(loginId: string): BrowserSlot {
     const st = stations.get(loginId);
-    if (!st) throw new Error(`no login station open for ${loginId}`);
+    if (!st || st.finishing) throw new ServiceError("no-login-station", 404, `no login station open for ${loginId}`);
     return st.slot;
   }
 
   return {
-    acquire: (agentId) => acquire(agentId),
+    acquire,
     release,
     sessions: () => {
       const list = [...computers.values()].filter((r) => r.slot.state !== "stopped").map(sessionOf);
-      const h = host.state();
-      if (h.agentId) {
-        list.push({
-          id: `cmp_host_${h.agentId}`,
-          agentId: h.agentId,
-          kind: "host",
-          state: h.state === "waiting-for-idle" ? "starting" : "busy",
-          startedAt: h.since ?? nowIso(),
-        });
-      }
+      const h = hostSessionOf(host.state());
+      if (h) list.push(h);
       return list;
     },
     applyLogins: async (agentId) => {
-      const rec = computer(agentId);
+      const rec = known(agentId);
       const context = rec.slot.context;
       if (!context) {
         await rec.slot.ensure();
@@ -594,17 +735,18 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       return applyTo(rec, context);
     },
     startLoginStation,
-    tools: () => tools,
-    screencast: (agentId) => computer(agentId).slot.screencast(),
-    stationScreencast: (loginId) => stationSlot(loginId).screencast(),
     finishLoginStation: (loginId) => finishStation(loginId, true),
     cancelLoginStation: async (loginId) => {
       await finishStation(loginId, false);
     },
-    checkLogins,
+    screencast: (agentId, signal) => known(agentId).slot.screencast(signal),
+    stationScreencast: (loginId, signal) => stationSlot(loginId).screencast(signal),
     hostState: () => host.state(),
     allowHost: (ms) => host.allowNow(ms),
     stopHost: () => host.stop(),
+    reportPresence: (p) => presence.report(p),
+    tools: () => tools,
+    checkLogins,
     workspace: (agentId) => toolkit.workspace(agentId),
     close: async () => {
       for (const loginId of [...stations.keys()]) await finishStation(loginId, true).catch(() => undefined);
@@ -614,7 +756,8 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       }
       containers.dispose();
       computers.clear();
-      host.stop();
+      host.dispose();
+      idleProbe?.close();
       if (driver) (await driver.catch(() => undefined))?.close();
     },
   };
