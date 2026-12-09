@@ -10,5 +10,8 @@ export default defineConfig({
     include: ["test/**/*.test.{ts,tsx}"],
     setupFiles: ["./test/setup.ts"],
     css: false,
+    // The screen tests type and click through jsdom; alone they take one or two seconds, but under the full suite's
+    // parallel load a typing test can pass vitest's default 5 s. A real hang still fails, after 15 s.
+    testTimeout: 15_000,
   },
 });

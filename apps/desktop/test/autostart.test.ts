@@ -1,12 +1,13 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { claimSingleInstance, createAutostart, createDesktopPrefs, planAutostart, scheduledTaskInstalled } from "../src/index.ts";
+import { tempDirs } from "./temp-dirs.ts";
 
-const prefsFile = () => join(mkdtempSync(join(tmpdir(), "tb-desktop-prefs-")), "desktop.json");
+const prefsDir = tempDirs("tb-desktop-prefs-");
+const prefsFile = () => join(prefsDir(), "desktop.json");
 
 const fakeApp = (packaged: boolean) => {
   let on = false;

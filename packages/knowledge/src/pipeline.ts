@@ -8,6 +8,7 @@ import type { Dispute, StoredItem } from "./store.ts";
 import { clip, contentHash, cosine, hostOf, jaccard, siteOf, urlKey } from "./text.ts";
 import { applyConfirmation, applyContradiction, initialTrust, sourceTrust } from "./trust.ts";
 import type { RawEntry } from "./types.ts";
+import { t } from "./i18n.ts";
 
 const RelevanceOut = z.object({
   results: z.array(z.object({ i: z.number().int(), agentId: z.string(), score: z.number() })),
@@ -172,7 +173,7 @@ export async function runWatcherPipeline(ctx: Ctx, w: Watcher, signal?: AbortSig
     snapshot: store.snapshot,
     ...(signal ? { signal } : {}),
   });
-  for (const warning of source.warnings ?? []) ctx.warn(`knowledge watcher ${w.id} (${w.kind} ${w.target}): ${warning}`);
+  for (const warning of source.warnings ?? []) ctx.warn(t(ctx.personLanguage(), "warn.watcherNote", { id: w.id, kind: w.kind, target: w.target, warning }));
   const nowIso = ctx.nowIso();
 
   const entries = [...source.entries].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));

@@ -1,9 +1,10 @@
 // Adapted from OpenMausBot electron/cua-linux-runtime.cjs (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
 // How the private cua-driver daemon is spawned (stdin kept open for parent liveness, no shell, hidden window).
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTree } from "@teambot/store";
 import { secretlessEnv } from "../util/env.ts";
 import { sleep } from "../util/sync.ts";
 import { cuaMcpCommand, cuaServeCommand, cuaSocketPath } from "./cua.ts";
@@ -41,7 +42,7 @@ export function cuaHostDriverFactory(binary: string, opts: { startupMs?: number 
         daemon.stdin?.end();
         daemon.kill();
       } catch {}
-      rmSync(runtimeDir, { recursive: true, force: true });
+      removeTree(runtimeDir);
     };
     const mcp = cuaMcpCommand(binary, socket);
     const until = Date.now() + (opts.startupMs ?? (process.platform === "win32" ? 45_000 : 20_000));

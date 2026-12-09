@@ -71,6 +71,8 @@ export interface DesktopApp {
   setScreenLocked(locked: boolean): void;
   /** powerMonitor resume: report presence now instead of at the next tick. */
   systemResumed(): void;
+  /** nativeTheme "updated": the OS switched between light and dark. */
+  systemThemeChanged(): void;
   /** Plan applied at start (engine "own" or "service"); undefined before start(). */
   plan(): AutostartPlan | undefined;
   /** Delay before a Scheduled-Task engine is given up on (supervisor.externalWaitMs). */
@@ -210,6 +212,10 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
 
   const applySettings = async (s: Settings) => {
     if (deps.setLocale?.(s.locale)) relocalize(s.locale);
+    if (s.theme !== deps.prefs.get().theme) {
+      deps.prefs.update({ theme: s.theme });
+      mainWindow.refreshTheme();
+    }
     if (s.pcAccessHotkey && s.pcAccessHotkey !== hotkeyText) await applyHotkey(s.pcAccessHotkey);
   };
 
@@ -310,6 +316,7 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
     resumeAll,
     setScreenLocked: (locked) => presence.setLocked(locked),
     systemResumed: () => presence.nudge(),
+    systemThemeChanged: () => mainWindow.refreshTheme(),
     async start() {
       log.info(`TeamBot desktop starting (engine ${deps.config.baseUrl}, home ${deps.config.home})`);
       refreshTray();
@@ -329,13 +336,14 @@ export function createDesktopApp(deps: DesktopAppDeps): DesktopApp {
       keepAwake.dispose();
       indicator.destroy();
       pc.dispose();
+      // The window goes before the engine stops: its event streams would reconnect and fail while the engine closes.
+      mainWindow.destroy();
       try {
         await supervisor.stop();
       } catch (err) {
         log.error("engine stop failed", err);
       }
       tray.destroy();
-      mainWindow.destroy();
       deps.exit();
     },
   };

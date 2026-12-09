@@ -1,14 +1,23 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId, nowIso, type Approval, type Login, type Message, type Vault } from "@teambot/contracts";
 import { Db, EventLog } from "@teambot/store";
+import { afterAll } from "vitest";
 import type { Logger } from "../src/types.ts";
 
 export const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** A temp dir that is removed after the tests of the file that imports this module (each test file gets its own). */
 export function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), "tb-gateway-"));
+  const dir = mkdtempSync(join(tmpdir(), "tb-gateway-"));
+  made.push(dir);
+  return dir;
 }
 
 export function fakeVault(secrets: Record<string, Record<string, string>> = {}): Vault & { secrets: Map<string, Record<string, string>> } {

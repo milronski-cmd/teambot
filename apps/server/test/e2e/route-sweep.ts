@@ -3,7 +3,7 @@
 // It changes data: run it against a scratch engine (serve-scripted.ts), never against a real home.
 //
 //   node apps/server/test/e2e/route-sweep.ts <baseUrl> <sessionToken>
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Api, API_PREFIX } from "@teambot/contracts";
@@ -73,6 +73,7 @@ await waitFor("chat reply", async () => (await json<any[]>(`/threads/${chat.thre
 const assign = await json<any>("/tasks", { json: { text: "Verbeter de homepage-titel van example.nl", attachments: [] } });
 const approval = await waitFor("approval", async () => (await json<any[]>("/approvals")).find((a: any) => a.status === "pending" && a.kind === "tool-call"));
 const skillDir = mkdtempSync(join(tmpdir(), "tb5-verify-skill-"));
+process.on("exit", () => rmSync(skillDir, { recursive: true, force: true }));
 mkdirSync(join(skillDir, "meeting-notes"));
 writeFileSync(join(skillDir, "meeting-notes", "SKILL.md"), "---\nname: meeting-notes\ndescription: Write short meeting notes with decisions and owners. Use after a meeting.\n---\n\n# Meeting notes\n\n1. Decisions first.\n2. One owner per action.\n");
 
@@ -187,6 +188,7 @@ await check("deleteMcpServer", () => req(`/mcp/servers/${mcpConfig.id}`, { metho
 await check("audit", () => req("/audit?from=0"));
 await check("auditVerify", () => req("/audit/verify"));
 await check("evalsLatest", () => req("/evals/latest"));
+await check("licenses", () => req("/licenses"));
 // ── devices & channels (the iPhone path) ──
 const codeBody = await check("pairingCode", () => req("/devices/pairing-code", { json: { purpose: "device" } }));
 const code = JSON.parse(codeBody).code as string;

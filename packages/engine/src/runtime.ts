@@ -20,6 +20,7 @@ import { Prompts } from "./prompts.ts";
 import { RunStore } from "./run-store.ts";
 import { ActiveRun, EngineCtx, engineReport, inputAuthor, publishScoped } from "./state.ts";
 import { DEFAULT_LIMITS, type EngineDeps, type EngineRuntime } from "./types.ts";
+import { modelErrorText, timeoutText } from "./person-text.ts";
 import { capText, emptyUsage, errorMessage, untilAborted, withTimeout } from "./util.ts";
 
 const OUTPUT_CHARS = 20_000;
@@ -55,9 +56,9 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
   );
 
   function start(req: RunRequest): { run: Run; done: Promise<Run> } {
-    if (closed) throw new ServiceError("engine-closed", 503, "The agent runtime is shutting down");
+    if (closed) throw new ServiceError("engine-closed", 503, ctx.text("error.closing"));
     const agent = req.agent;
-    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, `Agent ${agent.slug} is disabled`);
+    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, ctx.text("error.agentDisabled", { slug: agent.slug }));
     const run: Run = {
       id: newId("run"),
       agentId: agent.id,
@@ -130,7 +131,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     try {
       ctx.persist(st);
     } catch (err) {
-      ctx.system(st, "error", `run ${st.run.id} could not be saved: ${errorMessage(err)}`);
+      ctx.system(st, "error", ctx.text("run.notSaved", { id: st.run.id, error: errorMessage(err) }));
     }
     ctx.emit(st, "run.finished", structuredClone(st.run));
     const result = structuredClone(st.run);
@@ -142,14 +143,14 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
   function closingReport(st: ActiveRun, status: RunStatus, error: string | undefined): Run["report"] {
     switch (status) {
       case "stopped":
-        return engineReport("paused", "The run was stopped before it finished.");
+        return engineReport("paused", ctx.text("run.stoppedEarly"));
       case "failed":
-        return engineReport("stuck", `The run failed: ${error ?? "unknown error"}`);
+        return engineReport("stuck", ctx.text("run.failed", { error: error ?? ctx.text("run.unknownError") }));
       case "paused":
-        return engineReport("paused", error ?? "The run was paused.");
+        return engineReport("paused", error ?? ctx.text("run.paused"));
       default: {
         const text = st.lastAssistantText();
-        return engineReport("stuck", text ? capText(text, 2000) : "The agent ended its turn without a report.", { reason: "no-report" });
+        return engineReport("stuck", text ? capText(text, 2000) : ctx.text("run.noReport"), { reason: "no-report" });
       }
     }
   }
@@ -183,14 +184,15 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       if (ref.startsWith("role:")) {
         const role = ModelRole.safeParse(ref.slice(5));
         if (!role.success) {
-          reasons.push(`Unknown model role in ${ref}`);
+          reasons.push(ctx.text("model.unknownRole", { ref }));
           continue;
         }
         try {
-          resolved = await withTimeout(deps.models.resolve(role.data), limits.driverCheckTimeoutMs, `Model routing for ${ref}`);
+          resolved = await withTimeout(deps.models.resolve(role.data), limits.driverCheckTimeoutMs, timeoutText(ctx, ctx.text("timeout.modelRouting", { ref }), limits.driverCheckTimeoutMs));
         } catch (err) {
-          reasons.push(`${ref}: ${errorMessage(err)}`);
-          if (model.pauseInsteadOfWeakerFallback) return { kind: "paused", summary: `${ref}: ${errorMessage(err)}`, reason: "paused-for-model" };
+          const why = ctx.text("model.routingFailed", { ref, error: modelErrorText(ctx, err) });
+          reasons.push(why);
+          if (model.pauseInsteadOfWeakerFallback) return { kind: "paused", summary: why, reason: "paused-for-model" };
           continue;
         }
       }
@@ -207,21 +209,23 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
         return { kind: "paused", summary: check.reason, reason: check.limited ? "usage-limit" : "paused-for-model", ...(check.retryAt ? { retryAt: check.retryAt } : {}) };
       }
     }
-    const reason = reasons.join("; ") || "No model configured";
+    const reason = reasons.join("; ") || ctx.text("model.noneConfigured");
     if (limited) return { kind: "paused", summary: reason, reason: "usage-limit", ...(limited.retryAt ? { retryAt: limited.retryAt } : {}) };
     return { kind: "unavailable", reason };
   }
 
   async function checkDriver(ref: string): Promise<{ ok: true; driver: ExternalAgentDriver } | { ok: false; reason: string; limited?: boolean; retryAt?: string }> {
     const driver = findDriver(deps.drivers, ref);
-    if (!driver) return { ok: false, reason: `No driver is installed for ${ref}` };
-    const a = await withTimeout(driver.available(), limits.driverCheckTimeoutMs, `${driver.label}`).catch((err: unknown) => ({ ok: false, detail: errorMessage(err), loggedIn: undefined }));
+    if (!driver) return { ok: false, reason: ctx.text("model.noDriver", { ref }) };
+    const a = await withTimeout(driver.available(), limits.driverCheckTimeoutMs, timeoutText(ctx, driver.label, limits.driverCheckTimeoutMs)).catch((err: unknown) => ({ ok: false, detail: errorMessage(err), loggedIn: undefined }));
     if (!a.ok || a.loggedIn === false) {
-      return { ok: false, reason: `${driver.label} is not available${a.loggedIn === false ? " (not logged in)" : ""}${a.detail ? `: ${a.detail}` : ""}` };
+      const key = `model.${a.loggedIn === false ? "driverLoggedOut" : "driverUnavailable"}${a.detail ? "Detail" : ""}`;
+      return { ok: false, reason: ctx.text(key, { label: driver.label, detail: a.detail ?? "" }) };
     }
     const full = await exhaustedWindows(ctx, driver);
     if (full) {
-      return { ok: false, limited: true, reason: `${driver.label}: usage limit reached (${full.names.join(", ")})${full.retryAt ? ` until ${full.retryAt}` : ""}`, ...(full.retryAt ? { retryAt: full.retryAt } : {}) };
+      const reason = ctx.text(full.retryAt ? "model.usageLimitUntil" : "model.usageLimit", { label: driver.label, windows: full.names.join(", "), until: full.retryAt ?? "" });
+      return { ok: false, limited: true, reason, ...(full.retryAt ? { retryAt: full.retryAt } : {}) };
     }
     return { ok: true, driver };
   }
@@ -231,15 +235,15 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     const transcript = structuredClone(st.transcript);
     const jobs: { name: string; job: () => unknown }[] = [];
     const { memory, knowledge, skills } = deps;
-    if (skills) jobs.push({ name: "skill outcome", job: () => skills.recordOutcome(run.id, run.report?.outcome ?? "stopped") });
+    if (skills) jobs.push({ name: "skillOutcome", job: () => skills.recordOutcome(run.id, run.report?.outcome ?? "stopped") });
     if (st.modelCalls > 0) {
-      if (memory) jobs.push({ name: "memory capture", job: () => memory.captureFromTurn(st.agent, transcript, run.id) });
+      if (memory) jobs.push({ name: "memoryCapture", job: () => memory.captureFromTurn(st.agent, transcript, run.id) });
       if (knowledge && st.task) jobs.push({ name: "reflection", job: () => knowledge.reflect(run, transcript) });
     }
     if (!jobs.length) return;
     const work = Promise.allSettled(jobs.map((j) => Promise.resolve().then(j.job))).then((results) => {
       results.forEach((r, i) => {
-        if (r.status === "rejected") ctx.system(st, "warn", `${jobs[i]?.name} after run failed: ${errorMessage(r.reason)}`);
+        if (r.status === "rejected") ctx.system(st, "warn", ctx.text(`warn.afterRun.${jobs[i]?.name}`, { error: errorMessage(r.reason) }));
       });
     });
     if (limits.afterRun === "await") return work;
@@ -258,7 +262,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     },
     async steer(runId: string, text: string) {
       const st = ctx.active.get(runId);
-      if (!st) throw new ServiceError("run-not-running", 409, `Run ${runId} is not running`);
+      if (!st) throw new ServiceError("run-not-running", 409, ctx.text("error.runNotRunning", { id: runId }));
       if (!text.trim()) return;
       const ext = st.external;
       if (ext?.sessionId && ext.driver.steer) {
@@ -274,7 +278,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
         st.controller.abort("stopped");
         return;
       }
-      if (!store.getRun(runId)) throw new ServiceError("run-not-found", 404, `Unknown run ${runId}`);
+      if (!store.getRun(runId)) throw new ServiceError("run-not-found", 404, ctx.text("error.runNotFound", { id: runId }));
     },
     get(runId) {
       const st = ctx.active.get(runId);
@@ -293,7 +297,7 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
     settled,
     recover() {
       const recovered: Run[] = [];
-      const summary = "Interrupted: TeamBot stopped while this run was going on.";
+      const summary = ctx.text("run.interrupted");
       while (true) {
         const stale = store.list({ status: ["running", "waiting-approval"], limit: 500 }).filter((r) => !ctx.active.has(r.id));
         if (!stale.length) break;

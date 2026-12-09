@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { afterAll } from "vitest";
 import { AgentDefinition, nowIso, type DriverEvent, type McpServerConfig } from "@teambot/contracts";
 import type { DriverRunRequest } from "../src/types.ts";
 
@@ -9,8 +10,16 @@ export const fixture = (name: string): string => fileURLToPath(new URL(`./fixtur
 
 export const nodeLaunch = (script: string) => ({ command: process.execPath, args: [fixture(script)] });
 
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** A temp dir that is removed after the tests of the file that imports this module (each test file gets its own). */
 export function tempDir(prefix = "tb-drivers-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
 }
 
 export function readLog(file: string): Record<string, any>[] {

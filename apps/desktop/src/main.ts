@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, globalShortcut, nativeImage, powerMonitor, powerSaveBlocker, screen, session, shell, utilityProcess } from "electron";
+import { app, BrowserWindow, Menu, nativeTheme, Notification, Tray, globalShortcut, nativeImage, powerMonitor, powerSaveBlocker, screen, session, shell, utilityProcess } from "electron";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,7 +21,7 @@ import { createPcControlIndicator, type IndicatorWindowLike } from "./ui/indicat
 import { encodePng, drawBadge, LEVEL_COLORS } from "./ui/icons.ts";
 import { createPermissionPolicy } from "./ui/permissions.ts";
 import { createTrayController } from "./ui/tray.ts";
-import { createMainWindowController, type MainWindowLike } from "./ui/window.ts";
+import { createMainWindowController, resolveTheme, type MainWindowLike } from "./ui/window.ts";
 
 /** Must equal appId in electron-builder.yml: Windows ties toasts and the taskbar to it. */
 const APP_ID = "app.teambot.v5";
@@ -180,6 +180,7 @@ async function main(): Promise<void> {
         lang: locale,
         isQuitting: () => desktop?.isQuitting() ?? false,
         icon: windowIcon(),
+        theme: () => resolveTheme(prefs.get().theme, nativeTheme.shouldUseDarkColors),
         ...hooks,
       }),
     createIndicator: (hooks) =>
@@ -204,6 +205,7 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => desktop?.setScreenLocked(true));
   powerMonitor.on("unlock-screen", () => desktop?.setScreenLocked(false));
   powerMonitor.on("resume", () => desktop?.systemResumed());
+  nativeTheme.on("updated", () => desktop?.systemThemeChanged());
   app.on("window-all-closed", () => {
     // the shell lives in the tray; only the tray's Quit ends it
   });

@@ -17,6 +17,7 @@ import {
 import { LoopGuard } from "./loop-guard.ts";
 import type { RunStore } from "./run-store.ts";
 import type { EngineDeps, EngineLimits } from "./types.ts";
+import { t } from "./i18n.ts";
 import { errorMessage } from "./util.ts";
 
 export type EngineReason = NonNullable<RunReport["reason"]>;
@@ -114,6 +115,11 @@ export class EngineCtx {
     return this.clock().toISOString();
   }
 
+  /** A text for the person in Settings.locale (CONTRACT-DECISIONS section 16), read when it is written. */
+  text(key: string, vars: Record<string, string | number> = {}): string {
+    return t(this.deps.locale?.() ?? "nl", key, vars);
+  }
+
   /** Publishes a run event. A rejected event (invalid payload) is reported, never allowed to break the run. */
   emit<T extends TeamBotEventType>(st: ActiveRun, type: T, data: EventOf<T>["data"]): void {
     publishScoped(this.deps, { agentId: st.agent.id, runId: st.run.id, ...(st.task ? { taskId: st.task.id } : {}) }, type, data);
@@ -143,7 +149,7 @@ export class EngineCtx {
     try {
       st.run.skillsLoaded = skills.loadsForRun(st.run.id).map((l) => ({ skillId: l.skillId, version: l.version, at: l.at }));
     } catch (err) {
-      this.system(st, "warn", `skills loaded in this run could not be read: ${errorMessage(err)}`);
+      this.system(st, "warn", this.text("warn.skillsUnreadable", { error: errorMessage(err) }));
     }
   }
 
@@ -182,7 +188,7 @@ export class EngineCtx {
 
 /** bus.publish that reports a rejected event as a system event and never throws. */
 export function publishScoped<T extends TeamBotEventType>(
-  deps: Pick<EngineDeps, "bus">,
+  deps: Pick<EngineDeps, "bus" | "locale">,
   scope: { agentId?: string; runId?: string; taskId?: string },
   type: T,
   data: EventOf<T>["data"],
@@ -191,7 +197,7 @@ export function publishScoped<T extends TeamBotEventType>(
     deps.bus.publish({ type, data, ...scope } as unknown as NewEvent<T>);
   } catch (err) {
     try {
-      deps.bus.publish({ type: "system", ...scope, data: { level: "error", message: `event ${type} rejected: ${errorMessage(err)}` } });
+      deps.bus.publish({ type: "system", ...scope, data: { level: "error", message: t(deps.locale?.() ?? "nl", "warn.eventRejected", { type, error: errorMessage(err) }) } });
     } catch {
       // The bus itself is failing; the run record still captures the outcome.
     }

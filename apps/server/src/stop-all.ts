@@ -1,4 +1,5 @@
 import type { StopAllResult, TaskStatus } from "@teambot/contracts";
+import { createTranslator, type Translate } from "./i18n.ts";
 import type { AvailableServices } from "./services.ts";
 
 const OPEN: TaskStatus[] = ["queued", "running", "waiting-approval", "waiting-user", "blocked"];
@@ -10,6 +11,7 @@ const OPEN: TaskStatus[] = ["queued", "running", "waiting-approval", "waiting-us
  * rest. The engine stays up; POST /resume-all lifts the gate and scheduler halt.
  */
 export async function stopAll(s: AvailableServices, by: string, opts: { schedulerWaitMs?: number } = {}): Promise<StopAllResult> {
+  const t = personText(s);
   const errors: StopAllResult["errors"] = [];
   const fail = (target: string, err: unknown) => errors.push({ target, error: err instanceof Error ? err.message : String(err) });
   const attempt = async (target: string, fn: () => unknown): Promise<boolean> => {
@@ -33,7 +35,7 @@ export async function stopAll(s: AvailableServices, by: string, opts: { schedule
   const gateHalted = s.toolGate ? await attempt("gate", () => s.toolGate!.stopAll({ reason: "stop-all", by })) : false;
   const hostStopped = s.computer ? await attempt("host", () => s.computer!.stopHost()) : false;
   const schedulerStopped = s.scheduler
-    ? await attempt("scheduler", () => withTimeout(s.scheduler!.stop({ abort: true }), opts.schedulerWaitMs ?? 10_000))
+    ? await attempt("scheduler", () => withTimeout(s.scheduler!.stop({ abort: true }), opts.schedulerWaitMs ?? 10_000, t("stopAll.slow", { ms: opts.schedulerWaitMs ?? 10_000 })))
     : false;
 
   const pausedTasks: string[] = [];
@@ -68,7 +70,7 @@ export async function stopAll(s: AvailableServices, by: string, opts: { schedule
   await attempt("event", () =>
     s.bus.publish({
       type: "system",
-      data: { level: "warn", message: `stop-all by ${by}: ${stoppedRuns.length} runs stopped, ${pausedTasks.length} tasks paused, ${releasedComputers.length} computers released` },
+      data: { level: "warn", message: t("stopAll.done", { runs: stoppedRuns.length, tasks: pausedTasks.length, computers: releasedComputers.length }) },
     }),
   );
   return result;
@@ -79,14 +81,25 @@ export async function resumeAll(s: AvailableServices, by: string): Promise<{ ok:
   s.toolGate?.resumeAll({ by });
   s.scheduler?.start();
   s.audit?.append(by, "resume-all");
-  s.bus.publish({ type: "system", data: { level: "info", message: `resume-all by ${by}` } });
+  s.bus.publish({ type: "system", data: { level: "info", message: personText(s)("resumeAll.done") } });
   return { ok: true };
 }
 
-function withTimeout(p: Promise<void>, ms: number): Promise<void> {
+/** Texts for the person in Settings.locale (CONTRACT-DECISIONS section 16). */
+function personText(s: AvailableServices): Translate {
+  let locale: "nl" | "en" = "nl";
+  try {
+    locale = s.settings?.get().locale ?? "nl";
+  } catch {
+    // the kill switch never fails over its own message
+  }
+  return createTranslator(locale);
+}
+
+function withTimeout(p: Promise<void>, ms: number, slow: string): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`still stopping after ${ms} ms`)), ms);
+    timer = setTimeout(() => reject(new Error(slow)), ms);
   });
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }

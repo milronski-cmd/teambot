@@ -1,5 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -9,8 +7,12 @@ import {
 } from "../src/index.ts";
 import { startEngine, type FakeEngine } from "./fixtures/fake-engine.ts";
 import { ev, nl } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
 
-const windowFake = () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), setLang: vi.fn(), destroy: vi.fn() });
+const appHome = tempDirs("tb-desktop-app-");
+const fakeHome = tempDirs("tb-desktop-fake-");
+
+const windowFake = () => ({ show: vi.fn(), open: vi.fn(), hide: vi.fn(), isFocused: () => false, setEngine: vi.fn(), setLang: vi.fn(), refreshTheme: vi.fn(), destroy: vi.fn() });
 const trayFake = () => ({ update: vi.fn(), refresh: vi.fn(), destroy: vi.fn() });
 const presenceFake = () => ({ idleSeconds: () => 3, isLocked: () => false });
 const powerSaveFake = () => {
@@ -22,7 +24,7 @@ const powerSaveFake = () => {
 /** The whole shell minus Electron: real client, supervisor, stream and models against the fake engine. */
 async function setup() {
   const engine: FakeEngine = await startEngine();
-  const home = mkdtempSync(join(tmpdir(), "tb-desktop-app-"));
+  const home = appHome();
   const config = resolveDesktopConfig({ env: { TEAMBOT_HOME: home, TEAMBOT_PORT: String(engine.port) }, argv: ["x", "--hidden"] });
   const client = createEngineClient({ baseUrl: config.baseUrl, home });
   const exitSpy = vi.fn();
@@ -36,13 +38,15 @@ async function setup() {
   let trayExtras: (() => TrayExtras) | undefined;
   let streamDeps: EventStreamDeps | undefined;
   let stream: EventStream | undefined;
+  const win = windowFake();
+  const prefs = createDesktopPrefs({ file: join(home, "desktop.json") });
   const app = createDesktopApp({
     config,
     t: nl,
     log: silentLog,
     client,
     supervisor,
-    prefs: createDesktopPrefs({ file: join(home, "desktop.json") }),
+    prefs,
     autostart: { apply: async () => ({ loginItem: false, engine: "own" }), enabled: () => undefined, set: () => {} },
     notify: (n) => notices.push(n),
     openLogs: () => {},
@@ -55,7 +59,7 @@ async function setup() {
       trayExtras = x;
       return trayFake();
     },
-    createWindow: () => windowFake(),
+    createWindow: () => win,
     createIndicator: () => ({ update: (s) => void indicatorStates.push(s), setLang: (l) => void indicatorLang.push(l), destroy: vi.fn() }),
     createHotkey: (onPress) =>
       createStopHotkey({
@@ -70,7 +74,7 @@ async function setup() {
     },
   });
   return {
-    engine, app, notices, indicatorStates, indicatorLang, hotkeyCallbacks, exitSpy, locales,
+    engine, app, notices, indicatorStates, indicatorLang, hotkeyCallbacks, exitSpy, locales, win, prefs, home,
     tray: () => trayActions!, extras: () => trayExtras!(), streamDeps: () => streamDeps, stream: () => stream,
   };
 }
@@ -98,7 +102,7 @@ function fakeShell(over: Partial<DesktopAppDeps> = {}) {
     stopAll: vi.fn(), resumeAll: vi.fn(), hostStop: vi.fn(), host: vi.fn(async () => ({ state: "free", queue: [] })), presence: vi.fn(async () => "pc"),
     settings: async () => undefined, agents: vi.fn(async () => []), approvals: async () => [], shutdown: async () => false,
   } as unknown as EngineClient & { agents: ReturnType<typeof vi.fn>; presence: ReturnType<typeof vi.fn> };
-  const home = mkdtempSync(join(tmpdir(), "tb-desktop-fake-"));
+  const home = fakeHome();
   const notices: DesktopNotice[] = [];
   const powerSave = powerSaveFake();
   let streamDeps: EventStreamDeps | undefined;
@@ -126,7 +130,7 @@ function fakeShell(over: Partial<DesktopAppDeps> = {}) {
     lastSeq = Math.max(lastSeq ?? -1, e.seq);
     streamDeps!.onEvent(e);
   };
-  return { app, client, notices, powerSave, emit, event, stream: () => streamDeps!, setLastSeq: (n: number) => (lastSeq = n) };
+  return { app, client, supervisor, notices, powerSave, emit, event, stream: () => streamDeps!, setLastSeq: (n: number) => (lastSeq = n) };
 }
 
 describe("createDesktopApp with fakes", () => {
@@ -140,6 +144,18 @@ describe("createDesktopApp with fakes", () => {
     shell.emit({ kind: "restarting", attempt: 1, delayMs: 1, detail: "crash" });
     shell.emit({ kind: "running", mode: "own" });
     expect(order).toEqual(["invalidate", "window:running", "window:restarting", "invalidate", "window:running"]);
+  });
+
+  it("quit closes the dashboard window before the engine stops, and the tray last", async () => {
+    const order: string[] = [];
+    const shell = fakeShell({
+      createWindow: () => ({ ...windowFake(), destroy: () => void order.push("window") }),
+      createTray: () => ({ ...trayFake(), destroy: () => void order.push("tray") }),
+      exit: () => void order.push("exit"),
+    });
+    (shell.supervisor.stop as ReturnType<typeof vi.fn>).mockImplementation(async () => void order.push("engine"));
+    await shell.app.quit();
+    expect(order).toEqual(["window", "engine", "tray", "exit"]);
   });
 
   it("re-registers a stop hotkey whose helper died, quietly; a second loss soon after is told to the user", async () => {
@@ -244,11 +260,17 @@ describe("createDesktopApp against the fake engine", () => {
       expect(env.engine.stopAllCalls).toBe(2);
       await vi.waitFor(() => expect(env.indicatorStates.at(-1)).toMatchObject({ active: false }));
 
-      env.engine.settings = { ...env.engine.settings, locale: "en", pcAccessHotkey: "Ctrl+Alt+F11" };
+      const themeRefreshes = env.win.refreshTheme.mock.calls.length;
+      env.engine.settings = { ...env.engine.settings, locale: "en", theme: "dark", pcAccessHotkey: "Ctrl+Alt+F11" };
       env.streamDeps()!.onConnected?.({ resumed: true });
       await vi.waitFor(() => expect(env.hotkeyCallbacks.has("Control+Alt+F11")).toBe(true));
       expect(env.locales.at(-1)).toBe("en");
       expect(env.indicatorLang).toEqual(["en"]);
+      expect(env.prefs.get().theme).toBe("dark");
+      expect(createDesktopPrefs({ file: join(env.home, "desktop.json") }).get().theme).toBe("dark");
+      expect(env.win.refreshTheme).toHaveBeenCalledTimes(themeRefreshes + 1);
+      env.app.systemThemeChanged();
+      expect(env.win.refreshTheme).toHaveBeenCalledTimes(themeRefreshes + 2);
 
       await env.app.quit();
       await vi.waitFor(() => expect(env.stream()!.connected()).toBe(false));

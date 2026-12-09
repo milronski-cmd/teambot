@@ -10,6 +10,7 @@ import { LiveReplies } from "../live/live-replies.ts";
 import { connectLive, type LiveNotice } from "../live/sync.ts";
 import { I18nProvider, formatters, translate, useI18n } from "../i18n/i18n.tsx";
 import { LocaleSync } from "./locale-sync.tsx";
+import { ThemeSync } from "./theme-sync.tsx";
 import { ThemeProvider } from "../lib/theme.tsx";
 import { toast } from "../components/toaster.tsx";
 import { createAppRouter, type HistoryKind } from "./router.tsx";
@@ -86,6 +87,7 @@ export function createDashboard(deps: DashboardDeps): Dashboard {
             <ThemeProvider>
               <LiveBridge services={services} queryClient={queryClient} />
               {services.demo ? null : <LocaleSync />}
+              {services.demo ? null : <ThemeSync />}
               <RouterProvider router={router} />
             </ThemeProvider>
           </I18nProvider>

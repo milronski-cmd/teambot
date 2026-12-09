@@ -140,7 +140,8 @@ for (const t of computer.tools()) gate.register(t.descriptor, t.handler, t);
 
 Environment: `CUA_DRIVER_PATH` (driver override), `TEAMBOT_SKIP_BROWSER_SMOKE=1` (skip the real-browser
 test). The browser override is `config.browserPath`. Without Chrome/Edge: `installChromiumCommand()` gives
-the command that downloads playwright's Chromium (run it only from an explicit setup step).
+the command that downloads playwright's Chromium (run it only from an explicit setup step); spawn it with its `env`,
+which inside Electron holds `ELECTRON_RUN_AS_NODE=1` (without it TeamBot.exe would start the app again).
 
 ## Reused
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,25 +34,31 @@ export type PromptName =
   | "tool-kpi-record";
 
 export interface Prompts {
-  get(name: PromptName): string;
-  render(name: PromptName, vars: Record<string, string | number | undefined>): string;
+  /**
+   * With a language, its own version (<name>.<language>.md) when there is one: for prompts whose text becomes what the
+   * person sees, such as a task's goal. Without one, or when there is none, <name>.md.
+   */
+  get(name: PromptName, language?: string): string;
+  render(name: PromptName, vars: Record<string, string | number | undefined>, language?: string): string;
 }
 
 /** Loads Markdown prompts lazily and caches them; {{name}} placeholders are replaced on render. */
 export function createPrompts(dir: string = defaultPromptsDir()): Prompts {
   const cache = new Map<string, string>();
-  const get = (name: PromptName): string => {
-    let text = cache.get(name);
+  const get = (name: PromptName, language?: string): string => {
+    const key = language ? `${name}.${language}` : name;
+    let text = cache.get(key);
     if (text === undefined) {
-      text = readFileSync(join(dir, `${name}.md`), "utf8").replace(/\r\n/g, "\n").trim();
-      cache.set(name, text);
+      const own = language ? join(dir, `${name}.${language}.md`) : undefined;
+      text = readFileSync(own && existsSync(own) ? own : join(dir, `${name}.md`), "utf8").replace(/\r\n/g, "\n").trim();
+      cache.set(key, text);
     }
     return text;
   };
   return {
     get,
-    render(name, vars) {
-      return get(name).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
+    render(name, vars, language) {
+      return get(name, language).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
         const v = vars[key];
         return v === undefined ? "" : String(v);
       });

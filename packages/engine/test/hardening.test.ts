@@ -1,16 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { newId, nowIso, type DriverRunRequest, type ExternalAgentDriver, type McpHub, type McpRunAccess, type MemoryService } from "@teambot/contracts";
 import { callTool, deferred, FakeGate, harness, makeAgent, makeTask, say, tool, type Harness } from "./fakes.ts";
+import { tempDirs } from "./temp-dirs.ts";
 
-let tmp: string | undefined;
-afterEach(() => {
-  if (tmp) rmSync(tmp, { recursive: true, force: true });
-  tmp = undefined;
-});
-const workdir = () => (tmp = mkdtempSync(join(tmpdir(), "tb-engine-")));
+const workdir = tempDirs("tb-engine-");
 
 function driver(run: (req: DriverRunRequest) => Promise<{ sessionId?: string; finish: "stop" | "error" | "stopped" | "limit" }>): ExternalAgentDriver & { requests: DriverRunRequest[] } {
   const requests: DriverRunRequest[] = [];
@@ -183,7 +177,7 @@ describe("external CLI hardening", () => {
       .run({ agent: { ...cliAgent(), slug: "../../evil" }, input: "x" })
       .finally(() => (previous === undefined ? delete process.env["TEAMBOT_HOME"] : (process.env["TEAMBOT_HOME"] = previous)));
     expect(run.status).toBe("failed");
-    expect(run.error).toContain("not a valid folder name");
+    expect(run.error).toContain("cannot be used as a folder name");
     expect(d.requests).toHaveLength(0);
   });
 });

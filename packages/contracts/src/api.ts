@@ -198,6 +198,15 @@ export const EvalSummary = z.object({
 });
 export type EvalSummary = z.infer<typeof EvalSummary>;
 
+/** GET /licenses: TeamBot's own licence and notice, and the licences of the third-party code the installed app carries. */
+export const Licenses = z.object({
+  /** LICENSE followed by NOTICE. */
+  teambot: z.string(),
+  /** resources/licenses/THIRD_PARTY_LICENSES.txt, written when the desktop app is packed; null in a run from the repo. */
+  thirdParty: z.string().nullable(),
+});
+export type Licenses = z.infer<typeof Licenses>;
+
 const idParam = z.object({ id: Id });
 
 export const Api = {
@@ -356,6 +365,7 @@ export const Api = {
   audit: r({ method: "GET", path: "/audit", query: z.object({ from: z.coerce.number().optional() }), response: z.array(AuditEntry) }),
   auditVerify: r({ method: "GET", path: "/audit/verify", response: z.object({ ok: z.boolean(), brokenAt: z.number().int().optional() }) }),
   evalsLatest: r({ method: "GET", path: "/evals/latest", response: EvalSummary.nullable() }),
+  licenses: r({ method: "GET", path: "/licenses", response: Licenses }),
 
   pairingCode: r({
     method: "POST", path: "/devices/pairing-code", auth: "local",

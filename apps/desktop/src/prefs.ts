@@ -11,6 +11,8 @@ export interface DesktopPrefsData {
   keepAwake?: boolean;
   /** Last position and size of the dashboard window. */
   window?: WindowBounds;
+  /** Settings.theme as last read from the engine: the window opens in it before the engine answers. */
+  theme?: "system" | "light" | "dark";
 }
 
 export interface DesktopPrefs {

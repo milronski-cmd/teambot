@@ -222,11 +222,11 @@ type TurnEnd =
   | { kind: "interrupted" }
   | { kind: "stopped" };
 
-function turnEnd(run: Run): TurnEnd {
+function turnEnd(run: Run, loc: Locale): TurnEnd {
   const report = run.report;
   switch (run.status) {
     case "failed":
-      return report?.reason === "interrupted" ? { kind: "interrupted" } : { kind: "error", reason: run.error ?? report?.summary ?? "run failed" };
+      return report?.reason === "interrupted" ? { kind: "interrupted" } : { kind: "error", reason: run.error ?? report?.summary ?? t(loc, "ladder.runFailed") };
     case "stopped":
       return report?.outcome === "stuck" ? { kind: "report", report } : { kind: "stopped" };
     case "paused":
@@ -235,7 +235,7 @@ function turnEnd(run: Run): TurnEnd {
       if (!report || (report.by === "engine" && report.reason === "no-report")) return { kind: "unstructured", summary: report?.summary || run.output || "" };
       return { kind: "report", report };
     default:
-      return { kind: "error", reason: `run ${run.id} returned while still ${run.status}` };
+      return { kind: "error", reason: t(loc, "ladder.runStillActive", { id: run.id, status: run.status }) };
   }
 }
 
@@ -314,7 +314,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     try {
       deps.notifier?.notify(n);
     } catch (err) {
-      events.publish({ type: "system", data: { level: "warn", message: `notification failed: ${errorText(err)}` } });
+      events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.notifyFailed", { error: errorText(err) }) } });
     }
   };
 
@@ -340,7 +340,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     try {
       threads.append({ threadId, ...m });
     } catch (err) {
-      events.publish({ type: "system", data: { level: "warn", message: `could not post in thread ${threadId}: ${errorText(err)}` } });
+      events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.threadPostFailed", { error: errorText(err) }) } });
     }
   };
 
@@ -517,7 +517,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         try {
           memory = await deps.memory.contextFor(owner, a.text, { maxTokens: 600 });
         } catch (err) {
-          events.publish({ type: "system", data: { level: "warn", message: `memory recall for classification failed: ${errorText(err)}` } });
+          events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.classifyRecallFailed", { error: errorText(err) }) } });
         }
       }
       try {
@@ -537,7 +537,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         const parsed = Understanding.safeParse(res.json ?? parseStructured(res.text, Understanding));
         if (parsed.success) u = withDeliverables({ ...parsed.data, type: taskType(parsed.data.type, known) });
       } catch (err) {
-        events.publish({ type: "system", data: { level: "warn", message: `task classification failed, using defaults: ${errorText(err)}` } });
+        events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.classifyFailed", { error: errorText(err) }) } });
       }
     }
     return {
@@ -823,7 +823,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       const child = store.tx(() =>
         insertTask({
           a: Assignment.parse({
-            text: p().render("follow-up", { title: f.title, previousTitle: task.title, previousId: task.id, summary: task.result?.summary ?? "" }),
+            text: p().render("follow-up", { title: f.title, previousTitle: task.title, previousId: task.id, summary: task.result?.summary ?? "" }, personLocale()),
             toAgentId: owner.id,
             ...(task.goalId ? { goalId: task.goalId } : {}),
             ...(task.threadId ? { threadId: task.threadId } : {}),
@@ -890,7 +890,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           guard(task.id, st.gen);
           const c = insertTask({
             a: Assignment.parse({
-              text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }),
+              text: p().render("ladder-consult", { title: task.title, goal: task.goal, reason, asker: owner.name }, loc),
               toAgentId: colleague.id,
               parentTaskId: task.id,
             }),
@@ -1094,12 +1094,12 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     task = store.get(task.id) ?? task;
     const block = noteTurn(task.id, run, failure);
     st = store.state(task.id);
-    if (!run) return climb(task, owner, st, failure ?? "run failed");
+    if (!run) return climb(task, owner, st, failure ?? t(personLocale(), "ladder.runFailed"));
     return afterTurn(task, owner, st, run, block);
   }
 
   function afterTurn(task: Task, owner: AgentDefinition, st: TaskState, run: Run, block: Block | undefined): Step {
-    const end = turnEnd(run);
+    const end = turnEnd(run, personLocale());
     switch (end.kind) {
       case "interrupted":
         store.recordStep(task.id, "research", { interrupted: true }, run.id);
@@ -1126,19 +1126,19 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     const loc = personLocale();
     const fingerprint = hashOf(JSON.stringify([report.outcome, report.summary, report.subtasks.map((s) => [s.agent, s.goal]), report.question?.text ?? ""]));
     // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
-    if ((report.outcome === "delegate" || report.outcome === "ask-user") && st.seen.includes(fingerprint)) return climb(task, owner, st, "repeated the same answer");
+    if ((report.outcome === "delegate" || report.outcome === "ask-user") && st.seen.includes(fingerprint)) return climb(task, owner, st, t(personLocale(), "ladder.repeated"));
     st = store.saveState({ ...st, seen: [...st.seen, fingerprint].slice(-10) });
     store.recordStep(task.id, "research", { findings: report.findings, evidence: report.evidence }, run.id);
     store.recordStep(task.id, "plan", { outcome: report.outcome, plan: report.plan, subtasks: report.subtasks, summary: report.summary }, run.id);
 
     switch (report.outcome) {
       case "stuck":
-        return climb(task, owner, st, report.summary || "stuck", report.question?.text, block);
+        return climb(task, owner, st, report.summary || t(personLocale(), "ladder.stuck"), report.question?.text, block);
       case "ask-user":
         return askUser(task, store.saveState({ ...st, feedback: [] }), report.question ?? { text: report.summary, options: [] });
       case "paused": {
         const retryAt = report.retryAt && Date.parse(report.retryAt) > now().getTime() ? new Date(Date.parse(report.retryAt)).toISOString() : undefined;
-        const body = report.summary || run.error || report.reason || task.goal;
+        const body = report.summary || run.error || (report.reason ? t(personLocale(), `runReason.${report.reason}`) : "") || task.goal;
         return retryAt
           ? pauseTask(task, st, { title: t(loc, "notify.pausedUntil", { title: task.title, at: retryAt }), body, priority: "low", reason: "summary", link: `/tasks/${task.id}` }, retryAt)
           : pauseTask(task, st, { title: t(loc, "notify.paused", { title: task.title }), body, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
@@ -1295,10 +1295,10 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         guard(task.id, st.gen);
         task = store.get(task.id) ?? task;
         const v = Verification.safeParse(res.json ?? parseStructured(res.text, Verification));
-        if (v.success && v.data.verdict === "fail") issues.push(...(v.data.missing.length ? v.data.missing : [v.data.reason || "not done"]));
+        if (v.success && v.data.verdict === "fail") issues.push(...(v.data.missing.length ? v.data.missing : [v.data.reason || t(personLocale(), "verify.notDone")]));
       } catch (err) {
         if (err instanceof StaleJob) throw err;
-        events.publish({ type: "system", data: { level: "warn", message: `verification model failed, code checks only: ${errorText(err)}` } });
+        events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.verifyModelFailed", { error: errorText(err) }) } });
         // Without the model's judgement the full code check applies: each required item needs its own matching entry.
         if (needsEvidence && task.requiredEvidence.length > 0) issues.push(...evidenceIssues(loc, task.requiredEvidence, out.evidence, false));
       }
@@ -1365,7 +1365,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       }
       if (step.kind !== "continue") return step;
     }
-    throw new Error(`task did not settle within ${maxSteps} steps`);
+    throw new Error(t(personLocale(), "task.notSettled", { steps: maxSteps }));
   }
 
   function waitSatisfied(task: Task, st: TaskState, key: string): boolean {
@@ -1408,7 +1408,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       if (err instanceof StaleJob) return { stale: true };
       if (ctl.signal.aborted) throw err;
       const task = store.get(taskId);
-      events.publish({ type: "system", data: { level: "error", message: `task ${taskId} crashed: ${errorText(err)}` } });
+      events.publish({ type: "system", data: { level: "error", message: t(personLocale(), "system.taskCrashed", { id: taskId, error: errorText(err) }) } });
       if (task && !isTerminal(task) && store.state(taskId).gen === gen) finish(task, store.state(taskId), "failed", errorText(err));
       return { error: true };
     }
@@ -1438,7 +1438,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     try {
       await runtime.stop(st.currentRunId);
     } catch (err) {
-      events.publish({ type: "system", data: { level: "warn", message: `could not stop run ${st.currentRunId}: ${errorText(err)}` } });
+      events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.stopRunFailed", { id: st.currentRunId ?? "", error: errorText(err) }) } });
     }
   }
 
@@ -1631,7 +1631,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
     if (run.status === "failed" || run.status === "stopped" || run.status === "paused") {
       const loc = personLocale();
-      appendToThread(threadId, { role: "system", agentId: agent.id, runId: run.id, text: t(loc, `chat.${run.status}`, { error: run.error ?? run.report?.reason ?? "" }), cards: [] });
+      appendToThread(threadId, { role: "system", agentId: agent.id, runId: run.id, text: t(loc, `chat.${run.status}`, { error: run.error ?? (run.report?.reason ? t(loc, `runReason.${run.report.reason}`) : "") }), cards: [] });
     }
   }
 
@@ -1664,12 +1664,12 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       .then(
         (final) => replyInThread(threadId, agent, final),
         (err) => {
-          events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
+          events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.chatRunFailed", { id: run.id, error: errorText(err) }) } });
           replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
         },
       )
       .catch((err: unknown) => {
-        events.publish({ type: "system", data: { level: "warn", message: `chat reply of run ${run.id} failed: ${errorText(err)}` } });
+        events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "system.chatReplyFailed", { id: run.id, error: errorText(err) }) } });
       });
     chatReplies.set(run.id, replied);
     void replied.then(() => chatReplies.delete(run.id));

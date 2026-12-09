@@ -7,5 +7,19 @@
   "jobs.recovered": "{count} job(s) hervat na een herstart",
   "jobs.purged": "{count} afgeronde job(s) opgeruimd (ouder dan {days} dagen)",
   "routine.broken": "Routine {id} kan niet worden ingepland en wordt overgeslagen: {error}",
-  "email.noSource": "E-mailroutines hebben een e-mailbron nodig; er is er geen ingesteld."
+  "email.noSource": "E-mailroutines hebben een e-mailbron nodig; er is er geen ingesteld.",
+  "trigger.cron": "cron \"{expr}\" ({tz})",
+  "trigger.interval": "elke {minutes} min",
+  "trigger.once": "eenmalig op {at}",
+  "trigger.webhook": "webhook /{path}",
+  "trigger.feed": "feed {url}",
+  "trigger.pageChange": "paginawijziging {url}",
+  "trigger.pageChangeSelector": "paginawijziging {url} ({selector})",
+  "trigger.folder": "map {path}",
+  "trigger.email": "e-mail die past bij \"{filter}\"",
+  "trigger.appEvent": "app-gebeurtenis {source}:{event}",
+  "trigger.goalCheck": "doelcontrole {goal}",
+  "run.taskFailed": "Taak {id} is mislukt.",
+  "run.taskGone": "Taak {id} bestaat niet meer.",
+  "run.noAgent": "Routine {id} heeft geen agent om hem uit te voeren."
 }

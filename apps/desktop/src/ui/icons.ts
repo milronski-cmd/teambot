@@ -3,7 +3,11 @@ import type { TrayLevel } from "../status.ts";
 
 export type Rgb = readonly [number, number, number];
 
-/** The dashboard's status colours (apps/web/src/styles.css): live green, accent teal for work, warning amber, danger red. */
+/**
+ * The dashboard's light tokens (apps/web/src/styles.css): off --field, needs-you --warning, pc-control --danger, error
+ * --danger-text. idle and working keep the hue of --success and --accent but are lighter on purpose: a 16 px badge
+ * needs 3:1 contrast on both the dark and the light Windows taskbar (README "Kleuren", checked in test/ui.test.ts).
+ */
 export const LEVEL_COLORS: Record<TrayLevel, Rgb> = {
   off: [141, 145, 151],
   idle: [49, 151, 81],

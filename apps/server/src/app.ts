@@ -15,6 +15,7 @@ import {
   requestHosts,
 } from "./auth.ts";
 import { dashboardLockPage } from "./dashboard-lock.ts";
+import type { Locale } from "./i18n.ts";
 import { ApiError, Router, actorOf, errorResponse, need, parseWith, type AppEnv, type Authenticate, type Principal, type ResponseValidation } from "./http.ts";
 import { mjpegResponse } from "./mjpeg.ts";
 import type { NetworkAccess } from "./network.ts";
@@ -33,6 +34,8 @@ export interface AppDeps {
   startedAt?: number;
   /** TEAMBOT_HOME (GET /evals/latest reads its reports). */
   home?: string;
+  /** prompts/, templates/, skills/ and, in the installed app, licenses/ (GET /licenses). */
+  resourcesDir?: string;
   /** Built dashboard (apps/web/dist); served at / when the folder exists. */
   webDistDir?: string;
   /** Origins allowed for CORS and cookie auth besides the engine's own (the Vite dev server). */
@@ -61,6 +64,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const now = deps.now ?? systemClock;
   const remote = deps.remoteAddress ?? defaultRemoteAddress;
+  const personLocale = (): Locale => {
+    try {
+      return s.settings?.get().locale ?? "nl";
+    } catch {
+      return "nl";
+    }
+  };
   const extraOrigins = deps.extraOrigins ?? [];
   const streamOpts: EventStreamOptions = { ...DEFAULT_STREAM_OPTIONS, ...deps.stream };
   if (deps.shutdownSignal) streamOpts.shutdownSignal = deps.shutdownSignal;
@@ -76,7 +86,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     remoteAddress: remote,
     anonLimiter: createRateLimiter({ max: 60, windowMs: 60_000, now: () => now().getTime() }),
     ...(verifyDeviceToken ? { verifyDeviceToken } : {}),
-    ...(web ? { lockedPage: dashboardLockPage } : {}),
+    ...(web ? { lockedPage: dashboardLockPage(personLocale) } : {}),
+    locale: personLocale,
   }));
 
   app.use(`${API_PREFIX}/*`, cors({
@@ -159,6 +170,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     hookLimiter: createRateLimiter({ max: 120, windowMs: 60_000, now: () => now().getTime() }),
     ...(deps.allowLoopbackBootstrap !== undefined ? { allowLoopbackBootstrap: deps.allowLoopbackBootstrap } : {}),
     ...(deps.home ? { home: deps.home } : {}),
+    ...(deps.resourcesDir ? { resourcesDir: deps.resourcesDir } : {}),
     ...(deps.onShutdownRequest ? { onShutdownRequest: deps.onShutdownRequest } : {}),
     ...(deps.network ? { network: deps.network } : {}),
   });

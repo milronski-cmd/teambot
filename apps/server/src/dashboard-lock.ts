@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Context } from "hono";
 import { API_PREFIX, Api, DEVICE_TOKEN_STORAGE_KEY } from "@teambot/contracts";
 import type { AppEnv } from "./http.ts";
-import { createTranslator, type Locale } from "./i18n.ts";
+import { createTranslator, requestedLocale, type Locale } from "./i18n.ts";
 
 const STYLE = `body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f6f7f7;color:#1c2424}
 main{max-width:22rem;margin:12vh auto;padding:1.5rem;background:#fff;border:1px solid #dde3e2;border-radius:12px}
@@ -63,10 +63,17 @@ const pages = new Map<Locale, Page>();
 
 /**
  * What another host gets instead of the dashboard while it has no device cookie (401): a sign-in page with none of
- * the dashboard's code or data. Language from the device (Accept-Language), Dutch or English.
+ * the dashboard's code or data. In the device's language (Accept-Language) when that is Dutch or English, otherwise
+ * in Settings.locale.
  */
-export function dashboardLockPage(c: Context<AppEnv>): Response {
-  const locale: Locale = (c.req.header("accept-language") ?? "").trim().toLowerCase().startsWith("nl") ? "nl" : "en";
+export const dashboardLockPage =
+  (fallback: () => Locale) =>
+  (c: Context<AppEnv>): Response => {
+    const locale = requestedLocale(c.req.header("accept-language")) ?? fallback();
+    return lockPageIn(c, locale);
+  };
+
+function lockPageIn(c: Context<AppEnv>, locale: Locale): Response {
   let page = pages.get(locale);
   if (!page) pages.set(locale, (page = render(locale)));
   c.header("Content-Security-Policy", page.csp);

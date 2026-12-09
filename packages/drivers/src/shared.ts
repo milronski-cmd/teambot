@@ -1,4 +1,5 @@
 import { callFields, ServiceError, systemClock, TEAMBOT_MCP, type Clock, type DriverEvent, type EventBus, type McpServerConfig, type Usage } from "@teambot/contracts";
+import { t } from "./i18n.ts";
 import { Prompts } from "./prompts.ts";
 import { DriverState, sha256 } from "./state.ts";
 import type { CommonDeps, DriverRunRequest, DriverRunResult } from "./types.ts";
@@ -12,6 +13,8 @@ export interface Shared {
   bus: EventBus | undefined;
   now: Clock;
   warned: Set<string>;
+  /** A text for the person in Settings.locale, read when it is written. */
+  text: (key: string, vars?: Record<string, string | number>) => string;
 }
 
 export function makeShared(deps: CommonDeps): Shared {
@@ -23,6 +26,7 @@ export function makeShared(deps: CommonDeps): Shared {
     bus: deps.bus,
     now,
     warned: new Set(),
+    text: (key, vars) => t(deps.locale?.() ?? "nl", key, vars),
   };
 }
 
@@ -183,10 +187,10 @@ export function teamBotMount(servers: McpServerConfig[], opts: { http: boolean }
 /** Warns (once per driver) about servers left out and about TeamBot's server being unreachable. */
 export function mountWarnings(shared: Shared, driverId: string, label: string, mount: McpMount): void {
   for (const id of mount.dropped) {
-    warnOnce(shared, `${driverId}:dropped:${id}`, `${label} mounts only TeamBot's own MCP server; "${id}" was left out (its tools reach agents through TeamBot)`);
+    warnOnce(shared, `${driverId}:dropped:${id}`, shared.text("warn.mcpDropped", { label, name: id }));
   }
   if (mount.httpOnly) {
-    warnOnce(shared, `${driverId}:http-only`, `${label} cannot use TeamBot's MCP server over HTTP and the run has no stdio entry for it`);
+    warnOnce(shared, `${driverId}:http-only`, shared.text("warn.mcpHttpOnly", { label }));
   }
 }
 

@@ -20,6 +20,7 @@ import { ModelName } from "../components/model-name.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
 import { toast } from "../components/toaster.tsx";
 import { ChannelsTab, McpTab } from "./settings-integrations.tsx";
+import { LicensesButton } from "./settings-about.tsx";
 import { QualityTab, SecurityTab } from "./settings-security.tsx";
 import { NetworkAccessSection, NetworkOffNote, PushSection, displayHost } from "./settings-phone.tsx";
 
@@ -125,6 +126,9 @@ function GeneralTab({ settings }: { settings: Settings }) {
         <kbd className="rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs text-ink-2">{settings.pcAccessHotkey}</kbd>
       </Row>
       <DenyTools value={settings.security.denyTools} onChange={(denyTools) => persist({ security: { ...latest.current.security, denyTools } })} />
+      <Row label={t("about.licenses")} hint={t("about.licensesHint")}>
+        <LicensesButton />
+      </Row>
     </div>
   );
 }

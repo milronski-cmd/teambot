@@ -8,6 +8,7 @@ import { useTheme } from "../lib/theme.tsx";
 import { AgentAvatar } from "../components/common.tsx";
 import { toast } from "../components/toaster.tsx";
 import { useSwitchLocale } from "./locale-sync.tsx";
+import { useSwitchTheme } from "./theme-sync.tsx";
 import { NAV } from "./nav.ts";
 
 const itemClass =
@@ -18,7 +19,8 @@ const groupClass = "px-2 pb-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-headi
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const { t, locale } = useI18n();
   const switchLocale = useSwitchLocale();
-  const { resolved, setPref } = useTheme();
+  const { resolved } = useTheme();
+  const switchTheme = useSwitchTheme();
   const { replies } = useServices();
   const navigate = useNavigate();
   const [text, setText] = useState("");
@@ -98,7 +100,7 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
             <UserPlus aria-hidden="true" />
             {t("team.newAgent")}
           </Command.Item>
-          <Command.Item value={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")} className={itemClass} onSelect={go(() => setPref(resolved === "dark" ? "light" : "dark"))}>
+          <Command.Item value={resolved === "dark" ? t("theme.toLight") : t("theme.toDark")} className={itemClass} onSelect={go(() => switchTheme(resolved === "dark" ? "light" : "dark"))}>
             <Moon aria-hidden="true" />
             {resolved === "dark" ? t("theme.toLight") : t("theme.toDark")}
           </Command.Item>

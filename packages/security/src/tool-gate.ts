@@ -841,7 +841,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
         closeAsk(ask.approval_id, "stopped");
       }
       auditSafely(opts.by ?? actor.user, "gate.stop-all", undefined, { aborted, expiredApprovals, reason: opts.reason });
-      publish(() => events.publish({ type: "system", data: { level: "warn", message: `kill switch: ${aborted} running tool call(s) stopped, ${expiredApprovals} approval request(s) withdrawn, new calls held` } }));
+      publish(() => events.publish({ type: "system", data: { level: "warn", message: t(personLocale(), "killSwitch.stopped", { calls: String(aborted), approvals: String(expiredApprovals) }) } }));
       return { aborted, expiredApprovals };
     },
 
@@ -849,7 +849,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       if (!halted()) return;
       setHalted(false);
       auditSafely(opts.by ?? actor.user, "gate.resume-all", undefined, {});
-      publish(() => events.publish({ type: "system", data: { level: "info", message: "kill switch released: tool calls allowed again" } }));
+      publish(() => events.publish({ type: "system", data: { level: "info", message: t(personLocale(), "killSwitch.released") } }));
     },
 
     halted,

@@ -18,6 +18,7 @@ All factories take one deps object and `now?: Clock`. Errors a caller can act on
 | `events` | `EventBus` | `agent.updated`, `agent.removed` |
 | `models` | `ModelGateway` | only for `draftAgent()` (503 without it) |
 | `agentsDir` | `string` | default `TEAMBOT_HOME/agents` |
+| `locale` | `() => Locale` | Settings.locale for its `system` warnings and the status detail of a switched-off agent; default `nl` |
 | `templatesDir` | `string` | default `templates/agents` at the repo root |
 | `promptsDir` | `string` | default `prompts/orchestrator` at the repo root |
 | `defaultModel` | `string` | model for templates/drafts without one; default `role:act` |
@@ -162,7 +163,8 @@ owner, chief, same team, or a task for that goal; a `callId` that `ctx.lookupCal
 the reading tool evidence dated at the call, anything else is stored as the agent's own claim).
 
 ## Files outside the package
-- `prompts/orchestrator/*.md`: every prompt, loaded at runtime (`{{var}}` placeholders).
+- `prompts/orchestrator/*.md`: every prompt, loaded at runtime (`{{var}}` placeholders). A prompt whose text becomes a
+  task's goal (`follow-up`, `ladder-consult`) is rendered in Settings.locale: `<name>.nl.md` when there is one.
 - `templates/agents/*.agent.md`: chief-of-staff, seo, leads, content, agenda, inbox, research, finance, developer.
   Generic, `language: nl`, autonomy 1–2, specialists may contact only the chief of staff and do not get `task_create`.
   MCP servers are not pre-granted per agent beyond `"*"`; narrow `access.tools` per agent in the dashboard.

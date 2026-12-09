@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createEngineClient, EngineHttpError } from "../src/index.ts";
 import { startEngine, type FakeEngine } from "./fixtures/fake-engine.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const tempHome = tempDirs("tb-desktop-client-");
 
 describe("createEngineClient", () => {
   let engine: FakeEngine | undefined;
@@ -89,7 +91,7 @@ describe("createEngineClient", () => {
   });
 
   it("falls back to <home>/session-token when /session is not available", async () => {
-    const home = mkdtempSync(join(tmpdir(), "tb-desktop-client-"));
+    const home = tempHome();
     writeFileSync(join(home, "session-token"), "file-token-abcdefgh\n");
     const client = createEngineClient({
       baseUrl: "http://127.0.0.1:9",

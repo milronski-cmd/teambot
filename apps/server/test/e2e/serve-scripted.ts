@@ -245,6 +245,8 @@ const res = await startEngineWith(
 );
 if (!res.ok) {
   console.error(`engine did not start: ${res.reason}`);
+  await model.close();
+  if (ownHome && !values.keep) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   process.exit(1);
 }
 const token = readFileSync(join(home, SESSION_TOKEN_FILE), "utf8").trim();

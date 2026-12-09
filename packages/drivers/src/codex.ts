@@ -239,7 +239,8 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ExternalAgentDr
         if (!name || !status) return;
         mcpStates.set(name, status);
         if (name === TEAMBOT_MCP.serverId && (status === "failed" || status === "cancelled")) {
-          warn(shared, `${LABEL} could not start MCP server "${name}"${asString(p.error) ? `: ${asString(p.error)}` : ""}`);
+          const why = asString(p.error);
+          warn(shared, why ? shared.text("warn.mcpNotStartedWhy", { label: LABEL, name, error: why }) : shared.text("warn.mcpNotStarted", { label: LABEL, name }));
         }
         mcpWake?.();
         return;
@@ -376,7 +377,7 @@ export function codexDriver(shared: Shared, opts: CodexOptions): ExternalAgentDr
           threadId = asString(asRecord(resumed.thread).id) ?? req.resumeSessionId;
         } catch (err) {
           if (!(err instanceof RpcError)) throw err;
-          warn(shared, `${LABEL} could not resume thread ${req.resumeSessionId} (${err.message}); starting a new one`);
+          warn(shared, shared.text("warn.threadNotResumed", { label: LABEL, session: req.resumeSessionId, error: err.message }));
           composed = composeTurn(shared, CODEX_DRIVER_ID, { ...req, resumeSessionId: undefined }, { systemChannel: true });
         }
       }

@@ -305,7 +305,7 @@ export function harness(steps: (Step | Error)[], extra: Partial<EngineDeps> = {}
   bus.subscribe((e) => events.push(e));
   const gate = (extra.tools as FakeGate | undefined) ?? new FakeGate();
   const model = (extra.models as ScriptedModel | undefined) ?? new ScriptedModel(steps);
-  const runtime = createAgentRuntime({ bus, db, models: model, tools: gate, ...extra, limits: { afterRun: "await", ...extra.limits } });
+  const runtime = createAgentRuntime({ bus, db, models: model, tools: gate, locale: () => "en", ...extra, limits: { afterRun: "await", ...extra.limits } });
   const types = (runId?: string) => events.filter((e) => !runId || e.runId === runId).map((e) => e.type);
   return { runtime, db, bus, gate, model, events, types };
 }

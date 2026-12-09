@@ -1,10 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_ENGINE_PORT, ENGINE_TASK_NAME } from "@teambot/contracts";
 import { describe, expect, it } from "vitest";
 import { createFileLog, createTranslator, DEFAULT_STOP_HOTKEY, missingResources, parsePort, pickLocale, redact, resolveDesktopConfig } from "../src/index.ts";
 import { manualClock } from "./helpers.ts";
+import { tempDirs } from "./temp-dirs.ts";
+
+const logDir = tempDirs("tb-desktop-log-");
+const packDir = tempDirs("tb-desktop-pack-");
 
 describe("config", () => {
   it("takes port, task name and hotkey default from contracts", () => {
@@ -56,7 +59,7 @@ describe("log", () => {
     expect(redact('{"token":"abcdefghijklmnop"}')).toBe('{"token":"[redacted]"}');
   });
 
-  const tempLog = () => join(mkdtempSync(join(tmpdir(), "tb-desktop-log-")), "logs", "desktop.log");
+  const tempLog = () => join(logDir(), "logs", "desktop.log");
 
   it("writes in batches: nothing per chunk, one append per flush, tokens redacted across chunks", async () => {
     const file = tempLog();
@@ -103,7 +106,7 @@ describe("log", () => {
 
 describe("packaging", () => {
   it("names what the installer would miss (web build, prompts, templates, skills)", () => {
-    const root = mkdtempSync(join(tmpdir(), "tb-desktop-pack-"));
+    const root = packDir();
     expect(missingResources(root)).toEqual(["apps/web/dist/index.html", "prompts", "templates", "skills"]);
     for (const d of ["apps/web/dist", "prompts", "templates", "skills"]) {
       const dir = join(root, ...d.split("/"));

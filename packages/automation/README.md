@@ -71,7 +71,8 @@ that same UPDATE (tested with an interleaved claim from a second connection).
 - With `Routine.job` (system routines, `systemRoutineId(kind)`): the job `job.kind` is enqueued in queue `system`
   with `{ ...job.payload, firedAt, <trigger context>, routineId }`; no agent turn.
 - Without `job`: a `routine.run` job in queue `agent:<agentId>`. The default handler renders
-  `prompts/automation/routine-run.md` and submits `{ text, toAgentId, routineId, type: taskType, budget }`
+  `prompts/automation/routine-run.md` (`routine-run.nl.md` when Settings.locale is `nl`: the text becomes the task's
+  goal, which the person reads; the trigger is described in that language too) and submits `{ text, toAgentId, routineId, type: taskType, budget }`
   (`goal-check`: `goalId` and type `goal-review`), checkpoints `submittedAt` and then the task id, waits on
   `waitKey.task(id)` and returns a `RoutineResult` (`nothing` for outcome nothing-needed or a cancelled task,
   `needsYou` for needs-decision; a failed task fails the run). On resume it reads the task from the orchestrator,

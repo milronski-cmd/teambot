@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { removeTree } from "@teambot/store";
 import type { BrowserContext, Page, Route, Request } from "playwright-core";
 import {
   actor,
@@ -390,7 +391,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     const { executablePath, identity } = await browser();
     const dir = stationDir(cfg.home, `check_${login.id}`);
     await freeDir(dir);
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    removeTree(dir, { maxRetries: 5 });
     const b = await launcher.launch({ userDataDir: dir, executablePath, headless: true, identity, exposeCdp: false });
     try {
       await injectState(b.context, filterState(state, login.sites));
@@ -414,7 +415,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
       return looksLikeLoginWall(page.url(), password > 0) ? "expired" : "ok";
     } finally {
       await b.close();
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      removeTree(dir, { maxRetries: 5 });
     }
   }
 
@@ -503,7 +504,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
         writers.unlock(loginId, STATION_WRITER);
         stations.delete(loginId);
         try {
-          rmSync(st.slot.profileDir, { recursive: true, force: true, maxRetries: 5 });
+          removeTree(st.slot.profileDir, { maxRetries: 5 });
         } catch (err) {
           log(`could not remove the login station profile for ${loginId}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -542,7 +543,7 @@ export function createComputerService(deps: ComputerDeps): ComputerServiceExt {
     const dir = stationDir(cfg.home, loginId);
     try {
       await freeDir(dir);
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      removeTree(dir, { maxRetries: 5 });
     } catch (err) {
       writers.unlock(loginId, STATION_WRITER);
       stationEvent(loginId, "failed", { status: login.status });

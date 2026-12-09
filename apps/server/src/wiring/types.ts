@@ -138,7 +138,7 @@ export interface PackageFactories {
   }): GateHandle;
   createSecuritySweep(d: { approvals: ApprovalsHandle; gate?: GateHandle; budget?: BudgetHandle; now?: Clock }): { handler: JobHandler };
   // @teambot/drivers
-  createDrivers(d?: { db?: Db; bus?: EventBus; promptsDir?: string; now?: Clock }): ExternalAgentDriver[];
+  createDrivers(d?: { db?: Db; bus?: EventBus; promptsDir?: string; now?: Clock; locale?: PersonLocale }): ExternalAgentDriver[];
   // @teambot/providers
   createModelGateway(d: {
     getRouting: () => { roles: Settings["routing"] };
@@ -151,6 +151,7 @@ export interface PackageFactories {
     modelsDir?: string;
     allowModelDownload?: () => boolean;
     imageDirs?: () => readonly string[];
+    locale?: PersonLocale;
     now?: Clock;
   }): ModelGateway & { localEmbedding?: LocalEmbeddingService };
   // @teambot/automation
@@ -166,7 +167,7 @@ export interface PackageFactories {
   } & Promptable): SchedulerHandle;
   createWindowsWakeTimer(opts?: { taskName?: string }): WakeTimerHandle;
   // @teambot/orchestrator
-  createAgentRegistry(d: { db: Db; events?: EventBus; models?: ModelGateway; agentsDir?: string; templatesDir?: string } & Promptable): RegistryHandle;
+  createAgentRegistry(d: { db: Db; events?: EventBus; models?: ModelGateway; agentsDir?: string; templatesDir?: string; locale?: () => Locale } & Promptable): RegistryHandle;
   createThreadStore(d: { db: Db; events?: EventBus; now?: Clock }): ThreadStore;
   createGoalService(
     d: { db: Db; events?: EventBus; scheduler?: Pick<Scheduler, "routines" | "upsertRoutine" | "removeRoutine">; registry?: Pick<AgentRegistry, "chiefOfStaff">; locale?: LocaleOrGetter } & Promptable,

@@ -12,4 +12,4 @@ export { windowsIdleProbe, type IdleProbe } from "./host/idle.ts";
 export { PRESENCE_MAX_AGE_MS } from "./host/presence.ts";
 export { computerLiveUrl, stationLiveUrl } from "./config.ts";
 export { detectContainerRuntime, type ContainerConfig, type ContainerRuntime } from "./container/runtime.ts";
-export { installChromiumCommand } from "./browser/install.ts";
+export { installChromiumCommand, type ChromiumInstallCommand, type NodeRuntime } from "./browser/install.ts";

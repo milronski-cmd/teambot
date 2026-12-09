@@ -17,6 +17,7 @@ import {
 } from "@teambot/contracts";
 import { allLoopback, isAllowedOrigin, isLoopbackAddress, requestHosts } from "./auth.ts";
 import { readLatestEval } from "./evals-latest.ts";
+import { readLicenses } from "./licenses.ts";
 import { ApiError, actorOf, badRequest, found, need, notFound, type Principal, type Router } from "./http.ts";
 import type { NetworkAccess } from "./network.ts";
 import type { AvailableServices } from "./services.ts";
@@ -34,6 +35,8 @@ export interface RouteDeps {
   extraOrigins: readonly string[];
   /** TEAMBOT_HOME, for GET /evals/latest; without it that route answers null. */
   home?: string;
+  /** prompts/, templates/, skills/ and (installed app) licenses/, for GET /licenses. */
+  resourcesDir?: string;
   pairLimiter: { allow(key: string): boolean };
   hookLimiter: { allow(key: string): boolean };
   onShutdownRequest?: () => void;
@@ -489,6 +492,7 @@ export function registerRoutes(r: Router, d: RouteDeps): void {
     return v.ok ? { ok: true } : { ok: false, brokenAt: v.brokenAt };
   });
   r.on("evalsLatest", () => (d.home ? readLatestEval(d.home) : null));
+  r.on("licenses", () => readLicenses(d.resourcesDir));
 
   // ── Devices & channels ─────────────────────────────────────────────────────────────────
   r.on("pairingCode", ({ body }) => {

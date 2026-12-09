@@ -163,7 +163,7 @@ describe("fallback chain", () => {
     const { gw } = gatewayWith({ [SONNET]: sonnet, [GPT]: gpt }, routing({ act: choice(SONNET, [GPT]) }), { events: bus });
     for (let i = 0; i < 3; i++) expect((await gw.generate({ messages: [user("x")] })).model).toBe(GPT);
     expect(sonnet.calls).toBe(1);
-    expect(events.filter((e) => e.type === "system" && e.data.message.includes("key was rejected")).length).toBe(1);
+    expect(events.filter((e) => e.type === "system" && e.data.message.includes("key was refused")).length).toBe(1);
     expect((await gw.status()).find((s) => s.id === "anthropic")).toMatchObject({ available: false, state: "auth-failed" });
   });
 
@@ -329,6 +329,6 @@ describe("drivers, budget, keys", () => {
     expect((await gw.generate({ role: "local", messages: [user("x")] })).usage.costUsd).toBe(0);
     await gw.generate({ messages: [user("x")] });
     await gw.generate({ messages: [user("x")] });
-    expect(events.filter((e) => e.type === "system" && e.data.message.includes("No price known")).length).toBe(1);
+    expect(events.filter((e) => e.type === "system" && e.data.message.includes("No price is known")).length).toBe(1);
   });
 });

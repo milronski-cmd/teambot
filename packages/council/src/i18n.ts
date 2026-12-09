@@ -37,6 +37,7 @@ const nl = {
   "change.decisionUnknown": "Afgewezen: besluit {decisionId} bestaat niet.",
   "change.decisionNotApproved": "Afgewezen: besluit {decisionId} is {status}; alleen een goedgekeurd besluit mag worden uitgevoerd.",
   "change.decisionExecuteFailed": "Besluit {decisionId} kon na wijziging {id} niet op uitgevoerd gezet worden ({error}).",
+  "change.lessonNotStored": "De les uit wijziging {id} kon niet in het geheugen worden bewaard ({error}).",
   "change.rollbackTask": "Draai wijziging {id} aan {resource} terug. Uitslag: {verdict} op {metric} ({baseline} -> {result}). Terugdraaiplan: {rollbackPlan}",
   "change.rollbackDone": "{resource} is terug in de toestand van voor wijziging {id}",
   "change.measureTask":
@@ -99,6 +100,7 @@ const en: Record<Key, string> = {
   "change.decisionUnknown": "Rejected: decision {decisionId} does not exist.",
   "change.decisionNotApproved": "Rejected: decision {decisionId} is {status}; only an approved decision may be carried out.",
   "change.decisionExecuteFailed": "Decision {decisionId} could not be marked executed after change {id} ({error}).",
+  "change.lessonNotStored": "The lesson from change {id} could not be stored in memory ({error}).",
   "change.rollbackTask": "Revert change {id} to {resource}. Result: {verdict} on {metric} ({baseline} -> {result}). Rollback plan: {rollbackPlan}",
   "change.rollbackDone": "{resource} is back in its state from before change {id}",
   "change.measureTask":

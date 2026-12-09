@@ -137,7 +137,7 @@ export function createKnowledgeService(deps: KnowledgeDeps): KnowledgeServiceImp
     if (!w) return Promise.reject(new ServiceError("not-found", 404, `Unknown watcher: ${id}`));
     const p = runWatcherPipeline(ctx, w, signal)
       .catch((err: unknown) => {
-        ctx.warn(`knowledge watcher ${id} (${w.kind} ${w.target}) failed: ${err instanceof Error ? err.message : String(err)}`);
+        ctx.warn(t(ctx.personLanguage(), "warn.watcherFailed", { id, kind: w.kind, target: w.target, error: err instanceof Error ? err.message : String(err) }));
         throw err;
       })
       .finally(() => inflight.delete(id));

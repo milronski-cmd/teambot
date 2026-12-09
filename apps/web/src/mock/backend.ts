@@ -959,6 +959,10 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
       return { ok: true };
     },
     evalsLatest: () => s.evals,
+    licenses: () => ({
+      teambot: "Apache License\nVersion 2.0, January 2004\n\nTeamBot\nCopyright 2026 TeamBot contributors",
+      thirdParty: "TeamBot 5.0.0 - third-party licences (demo)\n\nreact@19.3.1  MIT  [dashboard]\nzod@4.6.7  MIT  [app, dashboard]",
+    }),
 
     pairingCode: (req) => {
       const opts = body<{ purpose: "device" | "channel-sender" } | undefined>(req);

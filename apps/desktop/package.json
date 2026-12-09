@@ -11,7 +11,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "start": "electron .",
-    "pack": "pnpm run resources && node scripts/bundle.ts && electron-builder --dir --config electron-builder.yml",
+    "pack:dir": "pnpm run resources && node scripts/bundle.ts && electron-builder --dir --config electron-builder.yml",
     "dist": "pnpm run resources && node scripts/bundle.ts && electron-builder --win nsis --config electron-builder.yml",
     "smoke": "electron scripts/smoke-electron.ts",
     "bundle": "node scripts/bundle.ts",

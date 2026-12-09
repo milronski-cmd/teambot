@@ -5,6 +5,7 @@ import { systemPrompt } from "./prepare.ts";
 import type { Prompts } from "./prompts.ts";
 import { ENGINE_NOTE, engineReport, type ActiveRun, type EngineCtx } from "./state.ts";
 import { buildToolOffer, executeToolCalls, type ModelToolCall, type ToolOffer } from "./tools.ts";
+import { modelErrorText } from "./person-text.ts";
 import { addUsage, capText, errorMessage, normalizeUsage } from "./util.ts";
 
 const SUMMARY_CHARS = 2000;
@@ -43,7 +44,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
     drainSteers(st);
 
     if (st.modelCalls >= limits.maxSteps) {
-      escalate(st, "max-steps", `Stopped after ${limits.maxSteps} model steps without finishing. Needs a decision on how to continue.`);
+      escalate(st, "max-steps", ctx.text("run.maxSteps", { count: limits.maxSteps }));
       return;
     }
     if (!budgetAllows(ctx, st)) return;
@@ -54,8 +55,8 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
       step = await modelStep(ctx, st, system, offer, choice);
     } catch (err) {
       if (st.signal.aborted) throw err;
-      if (pauseForModelError(st, err)) return;
-      throw err;
+      if (pauseForModelError(ctx, st, err)) return;
+      throw new Error(modelErrorText(ctx, err), { cause: err });
     }
 
     st.modelCalls++;
@@ -78,7 +79,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
           st.transcript.push({ role: "user", parts: [{ type: "text", text: prompts.render("report-missing") }], author: ENGINE_NOTE });
           continue;
         }
-        noReport(st);
+        noReport(ctx, st);
         return;
       }
       st.end ??= { status: "succeeded" };
@@ -96,7 +97,7 @@ export async function nativeLoop(ctx: EngineCtx, st: ActiveRun, prompts: Prompts
 
     const loop = outcomes.find((o) => o.loop?.kind === "loop")?.loop;
     if (loop?.kind === "loop") {
-      escalate(st, "loop-detected", `Stopped: ${loop.toolId} was called ${loop.count} times with the same input${loop.why === "same-result" ? " and the same result" : ""}. Needs a decision on how to continue.`);
+      escalate(st, "loop-detected", ctx.text(loop.why === "same-result" ? "run.loopSameResult" : "run.loop", { tool: loop.toolId, count: loop.count }));
       return;
     }
     if (st.end) return;
@@ -144,7 +145,7 @@ async function modelStep(ctx: EngineCtx, st: ActiveRun, system: string, offer: T
         break;
     }
   }
-  if (finish?.reason === "error") throw new ModelCallError(`The model returned an error${finish.model ? ` (${finish.model})` : ""}.`);
+  if (finish?.reason === "error") throw new ModelCallError(finish.model ? ctx.text("run.modelErrorOf", { model: finish.model }) : ctx.text("run.modelError"));
   return { text, calls, usage: normalizeUsage(finish?.usage), model: finish?.model ?? st.run.model };
 }
 
@@ -156,19 +157,19 @@ function drainSteers(st: ActiveRun): void {
 }
 
 /** ModelGateway errors that pause the work instead of failing it. */
-export function pauseForModelError(st: ActiveRun, err: unknown): boolean {
+export function pauseForModelError(ctx: EngineCtx, st: ActiveRun, err: unknown): boolean {
   const code = modelErrorCode(err);
-  const message = errorMessage(err);
+  const message = modelErrorText(ctx, err);
   if (code === "paused-for-model") {
     const retryAt = (err as { retryAt?: unknown }).retryAt;
     st.finish("paused", {
-      report: engineReport("paused", `Paused: no suitable model is available right now. ${message}`, { reason: "paused-for-model", ...(typeof retryAt === "string" ? { retryAt } : {}) }),
+      report: engineReport("paused", ctx.text("run.pausedForModel", { detail: message }), { reason: "paused-for-model", ...(typeof retryAt === "string" ? { retryAt } : {}) }),
       error: message,
     });
     return true;
   }
   if (code === "budget-exceeded") {
-    st.finish("paused", { report: engineReport("paused", `Paused: the budget limit is reached. ${message}`, { reason: "budget-exceeded" }), error: message });
+    st.finish("paused", { report: engineReport("paused", ctx.text("run.pausedForBudget", { detail: message }), { reason: "budget-exceeded" }), error: message });
     return true;
   }
   return false;
@@ -178,7 +179,7 @@ export function pauseForModelError(st: ActiveRun, err: unknown): boolean {
 export function budgetAllows(ctx: EngineCtx, st: ActiveRun): boolean {
   const budget = ctx.deps.budget;
   if (budget && !budget.allow(st.agent.id)) {
-    const summary = "Budget limit reached for this agent; the run is paused.";
+    const summary = ctx.text("run.agentBudget");
     st.finish("paused", { report: engineReport("paused", summary, { reason: "budget-exceeded" }), error: summary });
     return false;
   }
@@ -186,7 +187,7 @@ export function budgetAllows(ctx: EngineCtx, st: ActiveRun): boolean {
   if (perTask !== undefined && st.task) {
     const spent = st.task.usage.costUsd + st.run.usage.costUsd;
     if (spent >= perTask) {
-      const summary = `Task budget of $${perTask} reached ($${spent.toFixed(4)} spent); the run is paused.`;
+      const summary = ctx.text("run.taskBudget", { limit: perTask, spent: spent.toFixed(4) });
       st.finish("paused", { report: engineReport("paused", summary, { reason: "budget-exceeded" }), error: summary });
       return false;
     }
@@ -196,12 +197,12 @@ export function budgetAllows(ctx: EngineCtx, st: ActiveRun): boolean {
 
 /** Loop guard and step limit: the run stops and the task goes up the stuck ladder. */
 export function escalate(st: ActiveRun, reason: "loop-detected" | "max-steps", summary: string): void {
-  st.finish("stopped", { report: engineReport("stuck", summary, { reason }), error: `${reason}: ${summary}` });
+  st.finish("stopped", { report: engineReport("stuck", summary, { reason }), error: summary });
 }
 
 /** A task run that ended without task_report, also after the nudge. */
-export function noReport(st: ActiveRun): void {
+export function noReport(ctx: EngineCtx, st: ActiveRun): void {
   const text = st.lastAssistantText();
-  const summary = text ? capText(text, SUMMARY_CHARS) : "The agent ended its turn without a report.";
+  const summary = text ? capText(text, SUMMARY_CHARS) : ctx.text("run.noReport");
   st.finish("succeeded", { report: engineReport("stuck", summary, { reason: "no-report" }) });
 }

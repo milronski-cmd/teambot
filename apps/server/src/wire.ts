@@ -158,7 +158,7 @@ export function wireServices(opts: WireOptions): Wiring {
   const budget = f.createBudgetService({ db, events: bus, agents: fwd.registry, now });
   // 5-6. drivers, models
   // Settings hold no per-driver options yet, so the drivers look their CLIs up on PATH.
-  const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now });
+  const drivers = opts.drivers ?? f.createDrivers({ db, bus, promptsDir: prompts("drivers"), now, locale });
   const models: ModelGateway & { localEmbedding?: Services["embeddings"] } =
     opts.models ??
     f.createModelGateway({
@@ -173,6 +173,7 @@ export function wireServices(opts: WireOptions): Wiring {
       allowModelDownload: () => settings.get().embeddings.allowModelDownload,
       // Images may only be read from attachments and the agents' own workspaces.
       imageDirs: () => [home.media, home.computers],
+      locale,
       now,
     });
   // 7. scheduler; the root's system handlers go in first so a package that registers its own (computer) wins.
@@ -206,7 +207,7 @@ export function wireServices(opts: WireOptions): Wiring {
 
   // 8-11. approvals, registry, threads, memory
   const approvals = f.createApprovalService({ db, events: bus, audit, scheduler, now });
-  const registry = f.createAgentRegistry({ db, events: bus, models, agentsDir: home.agents, templatesDir: res.templates, promptsDir: prompts("orchestrator"), now });
+  const registry = f.createAgentRegistry({ db, events: bus, models, agentsDir: home.agents, templatesDir: res.templates, promptsDir: prompts("orchestrator"), locale, now });
   registryRef = registry;
   const threads = f.createThreadStore({ db, events: bus, now });
   const memory = f.createMemoryService({ db, models, events: bus, agents: registry, memoryDir: home.memory, promptsDir: prompts("memory"), now });

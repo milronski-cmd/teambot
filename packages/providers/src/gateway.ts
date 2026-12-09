@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { embedMany, jsonSchema, Output, streamText, type EmbeddingModel, type LanguageModel, type LanguageModelUsage } from "ai";
 import {
+  type Locale,
   PROVIDER_KEY_FIELD,
   providerLoginId,
   ServiceError,
@@ -55,6 +56,7 @@ import {
 } from "./model-ref.ts";
 import { costUsd, estimateInputTokens, priced, priceFor, tokensForChars, type ModelPrice, type PriceList } from "./pricing.ts";
 import { embeddingPlan, planFor, planForRole, withCliSideRoles, type Plan } from "./routing.ts";
+import { t } from "./i18n.ts";
 import { compileResponseSchema, parseJsonText } from "./structured.ts";
 
 export interface ModelGatewayDeps {
@@ -95,6 +97,8 @@ export interface ModelGatewayDeps {
   /** Used by status() for key checks and local endpoint probes. */
   fetch?: typeof fetch;
   now?: Clock;
+  /** Settings.locale: the language of the system notices (CONTRACT-DECISIONS section 16). Default Dutch. */
+  locale?: () => Locale;
   /** SDK retries on the last candidate of a chain; earlier candidates fail over without retrying. Default 2. */
   maxRetries?: number;
   timeouts?: { firstChunkMs?: number; chunkMs?: number; probeMs?: number; driverMs?: number };
@@ -213,6 +217,8 @@ function dbHealthStore(db: Db, now: Clock): HealthStore {
 
 export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGateway {
   const clock = deps.now ?? systemClock;
+  const text = (key: string, vars: Record<string, string | number> = {}) => t(deps.locale?.() ?? "nl", key, vars);
+  const kindText = (kind: string) => text(`kind.${kind}`);
   const nowMs = () => clock().getTime();
   const iso = (ms: number) => new Date(ms).toISOString();
   const health = new HealthBook(nowMs, deps.db ? dbHealthStore(deps.db, clock) : undefined);
@@ -265,7 +271,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
     try {
       deps.budget.record(req.agentId, usage, req.runId, meta);
     } catch (err) {
-      notify("error", `Could not book model usage for agent ${req.agentId}: ${messageOf(err)}`, req);
+      notify("error", text("notice.bookingFailed", { agent: req.agentId, error: messageOf(err) }), req);
     }
   }
 
@@ -273,7 +279,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
     const price = priceFor(p, deps.prices, clock());
     if (!price && !warnedPrices.has(p.ref)) {
       warnedPrices.add(p.ref);
-      notify("warn", `No price known for ${p.ref}; its cost is counted as 0 and budgets cannot stop it. Add it to the price overrides.`, req);
+      notify("warn", text("notice.noPrice", { model: p.ref }), req);
     }
     return price;
   }
@@ -450,7 +456,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
       const p = i === 0 ? primary : parseModelRef(ref, providers);
       if (i > 0 && plan.pause && isWeaker(primary, p)) {
         const paused = pausedFor(plan, failures);
-        notify("warn", `${plan.primary} unavailable (${paused.reason}); paused instead of falling back to ${ref}`, req);
+        notify("warn", text("notice.pausedInsteadOfWeaker", { model: plan.primary, kind: kindText(paused.reason), fallback: ref }), req);
         throw paused;
       }
       if (p.kind === "driver") {
@@ -480,7 +486,8 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
         book(req, res.usage, cli);
         failures.push({ model: ref, kind: res.finish === "limit" ? "rate-limit" : "server", message: res.error ?? `${driver.label} failed` });
         const next = plan.candidates[i + 1];
-        notify("warn", `${ref} failed (${res.finish === "limit" ? "usage limit" : (res.error ?? "error")})${next ? `; trying ${next}` : "; no fallback left"}`, req);
+        const why = res.finish === "limit" ? text("notice.usageLimit") : (res.error ?? text("notice.error"));
+        notify("warn", next ? text("notice.cliFailed", { model: ref, why, next }) : text("notice.cliFailedLast", { model: ref, why }), req);
         continue;
       }
       if (p.kind === "embedder") throw new InvalidModelRefError(ref, "an embedding model cannot generate text");
@@ -510,8 +517,13 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
         const until = health.recordFailure(ref, p.provider, c, avail.keyHash);
         failures.push({ model: ref, kind: c.kind, message: c.message, ...(until ? { retryAt: iso(until) } : {}) });
         const next = plan.candidates[i + 1];
-        const why = c.kind === "auth" ? `the ${p.provider} key was rejected; ${p.provider} is skipped until the key changes` : `${ref} failed (${c.kind})${until ? `, benched until ${iso(until)}` : ""}`;
-        notify("warn", next ? `${why}; trying ${next}` : `${why}; no fallback left`, req);
+        const why =
+          c.kind === "auth"
+            ? text("notice.keyRefused", { provider: p.provider })
+            : until
+              ? text("notice.failedBenched", { model: ref, kind: kindText(c.kind), until: iso(until) })
+              : text("notice.failed", { model: ref, kind: kindText(c.kind) });
+        notify("warn", next ? text("notice.trying", { why, next }) : text("notice.noneLeft", { why }), req);
       }
     }
     if (plan.pause && failures.length > 0) throw pausedFor(plan, failures);
@@ -585,7 +597,7 @@ export function createModelGateway(deps: ModelGatewayDeps): ProvidersModelGatewa
         }
         failures.push({ model: ref, kind: c.kind, message: c.message });
         const next = plan.candidates[i + 1];
-        if (next) notify("warn", `Embedding model ${ref} failed (${c.kind}); using ${next}. Its vectors are not comparable with ${ref} vectors.`);
+        if (next) notify("warn", text("notice.embeddingFallback", { model: ref, kind: kindText(c.kind), next }));
       }
     }
     if (plan.pause && failures.length > 0) throw pausedFor(plan, failures);

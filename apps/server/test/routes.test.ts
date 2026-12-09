@@ -130,6 +130,7 @@ describe("contract coverage", () => {
       audit: () => t.req(`${P}/audit?from=0`),
       auditVerify: () => t.req(`${P}/audit/verify`),
       evalsLatest: () => t.req(`${P}/evals/latest`),
+      licenses: () => t.req(`${P}/licenses`),
       pairingCode: () => t.req(`${P}/devices/pairing-code`, { method: "POST", json: { purpose: "device" } }),
       pair: async () => {
         const { code } = (await (await t.req(`${P}/devices/pairing-code`, { method: "POST" })).json()) as { code: string };
@@ -516,6 +517,23 @@ describe("route behaviour", () => {
     const latest = (await (await t.req(`${P}/evals/latest`)).json()) as Record<string, unknown>;
     expect(latest).toMatchObject({ runId: "run-new", pass: true, mode: "offline" });
     expect(latest).not.toHaveProperty("scenarios");
+  });
+
+  it("licenses: the installed app's licence files, the repo's LICENSE and NOTICE in a dev run", async () => {
+    const repo = tempHome();
+    writeFileSync(join(repo, "LICENSE"), "Apache License\r\nVersion 2.0\r\n");
+    writeFileSync(join(repo, "NOTICE"), "TeamBot\nCopyright 2026 TeamBot contributors\n");
+    t = makeApp({ resourcesDir: repo });
+    expect(await (await t.req(`${P}/licenses`)).json()).toEqual({ teambot: "Apache License\nVersion 2.0\n\nTeamBot\nCopyright 2026 TeamBot contributors", thirdParty: null });
+
+    const installed = tempHome();
+    mkdirSync(join(installed, "licenses"));
+    writeFileSync(join(installed, "licenses", "TeamBot-LICENSE.txt"), "Apache License");
+    writeFileSync(join(installed, "licenses", "TeamBot-NOTICE.txt"), "TeamBot notice");
+    writeFileSync(join(installed, "licenses", "THIRD_PARTY_LICENSES.txt"), "TeamBot 5.0.0 - third-party licences\n\nzod@4.6.7  MIT  [app]\n");
+    t = makeApp({ resourcesDir: installed });
+    expect(await (await t.req(`${P}/licenses`)).json()).toEqual({ teambot: "Apache License\n\nTeamBot notice", thirdParty: "TeamBot 5.0.0 - third-party licences\n\nzod@4.6.7  MIT  [app]" });
+    expect((await t.anon(`${P}/licenses`)).status).toBe(401);
   });
 
   it("mcp: servers with their status, save, sign-in and delete", async () => {
