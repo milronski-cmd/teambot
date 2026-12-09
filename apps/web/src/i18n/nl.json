@@ -1005,7 +1005,7 @@
     "toggle": "Bereikbaar voor je iPhone",
     "toggleHint": "TeamBot luistert dan ook op het adres van je pc in je thuisnetwerk en op Tailscale. Alleen gekoppelde apparaten komen erin, en instellingen wijzigen kan alleen op deze pc zelf. Uit: alleen deze pc kan TeamBot bereiken.",
     "firewallTitle": "Windows vraagt om toestemming",
-    "firewall": "De eerste keer dat je dit aanzet, vraagt Windows Defender Firewall of TeamBot (Node.js) je netwerk mag gebruiken. Kies dan alleen Privénetwerken, niet Openbare netwerken. Klikte je op Annuleren, of kan je iPhone je pc daarna niet bereiken? Sta TeamBot toe via Windows-beveiliging › Firewall- en netwerkbeveiliging › Een app toestaan via firewall.",
+    "firewall": "De eerste keer dat je dit aanzet, vraagt Windows Defender Firewall of TeamBot (Node.js) je netwerk mag gebruiken. Kies dan alleen Privénetwerken, niet Openbare netwerken. Dat werkt alleen als Windows je thuisnetwerk als privé kent: staat het op Openbaar, zet het dan eerst op Privé via Instellingen › Netwerk en internet › Wi-Fi of Ethernet › Type netwerkprofiel. Klikte je op Annuleren, of kan je iPhone je pc daarna niet bereiken? Sta TeamBot toe via Windows-beveiliging › Firewall- en netwerkbeveiliging › Een app toestaan via firewall.",
     "addresses": "Adressen waarop TeamBot luistert",
     "kind": {
       "lan": "Thuisnetwerk",

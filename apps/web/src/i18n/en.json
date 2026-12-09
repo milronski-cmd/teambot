@@ -1005,7 +1005,7 @@
     "toggle": "Reachable for your iPhone",
     "toggleHint": "TeamBot then also listens on your PC's address in your home network and on Tailscale. Only paired devices get in, and settings can only be changed on this PC itself. Off: only this PC can reach TeamBot.",
     "firewallTitle": "Windows asks for permission",
-    "firewall": "The first time you turn this on, Windows Defender Firewall asks whether TeamBot (Node.js) may use your network. Choose Private networks only, not Public networks. Clicked Cancel, or your iPhone cannot reach your PC afterwards? Allow TeamBot in Windows Security › Firewall & network protection › Allow an app through firewall.",
+    "firewall": "The first time you turn this on, Windows Defender Firewall asks whether TeamBot (Node.js) may use your network. Choose Private networks only, not Public networks. That only works when Windows knows your home network as private: if it is set to Public, first set it to Private in Settings › Network & internet › Wi-Fi or Ethernet › Network profile type. Clicked Cancel, or your iPhone cannot reach your PC afterwards? Allow TeamBot in Windows Security › Firewall & network protection › Allow an app through firewall.",
     "addresses": "Addresses TeamBot listens on",
     "kind": {
       "lan": "Home network",
