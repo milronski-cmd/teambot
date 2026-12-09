@@ -22,9 +22,10 @@ const KNOWN_PROVIDERS: Record<string, string> = {
   ollama: "Ollama",
   "openai-compatible": "OpenAI-compatible",
   transformers: "Transformers.js",
-  cli: "CLI",
-  acp: "ACP",
 };
+
+/** Subscription CLIs run through a driver ("cli:claude-code"): the driver is the model people know. */
+const KNOWN_DRIVERS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 
 export interface ModelName {
   /** Provider label ("Anthropic", the name of the person's own endpoint). */
@@ -52,7 +53,11 @@ export function modelName(ref: string, ctx: { routing?: Partial<Record<ModelRole
   const providerId = target.slice(0, i);
   let model = target.slice(i + 1);
   if (providerId === "openai-compatible" && model.includes("#")) model = model.slice(model.indexOf("#") + 1);
-  const status = ctx.providers?.find((p) => p.id === providerId) ?? (providerId === "cli" || providerId === "acp" ? ctx.providers?.find((p) => p.id === model) : undefined);
+  if (providerId === "cli" || providerId === "acp") {
+    const driver = ctx.providers?.find((p) => p.id === target)?.label ?? KNOWN_DRIVERS[model] ?? humanize(model);
+    return { provider: driver, ref, ...(role ? { role } : {}) };
+  }
+  const status = ctx.providers?.find((p) => p.id === providerId);
   const provider = ctx.providerLabels?.[providerId] ?? status?.label ?? KNOWN_PROVIDERS[providerId] ?? humanize(providerId);
   return { provider, model, ref, ...(role ? { role } : {}) };
 }

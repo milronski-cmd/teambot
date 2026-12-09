@@ -77,11 +77,13 @@ describe("labels", () => {
   });
 
   it("resolves role refs through the routing and names the provider", () => {
-    const routing = { act: { primary: "fake:agent", fallback: [] } };
+    const routing = { act: { primary: "fake:agent", fallback: [], pauseInsteadOfWeakerFallback: false } };
     const providers = [{ id: "fake", label: "Scripted model" }] as never;
     expect(modelName("role:act", { routing, providers })).toEqual({ provider: "Scripted model", model: "agent", role: "act", ref: "role:act" });
     expect(modelName("role:critic", { routing })).toEqual({ role: "critic", ref: "role:critic" });
     expect(modelName("anthropic:claude-sonnet-5-5", {})).toMatchObject({ provider: "Anthropic", model: "claude-sonnet-5-5" });
+    expect(modelName("cli:claude-code", { providers: [{ id: "cli:claude-code", label: "Claude Code (abonnement)" }] as never })).toEqual({ provider: "Claude Code (abonnement)", ref: "cli:claude-code" });
+    expect(modelName("cli:codex", {})).toEqual({ provider: "Codex", ref: "cli:codex" });
     expect(modelName("openai-compatible:nas#qwen3", { providerLabels: { "openai-compatible": "llama.cpp op de NAS" } })).toMatchObject({ provider: "llama.cpp op de NAS", model: "qwen3" });
   });
 });

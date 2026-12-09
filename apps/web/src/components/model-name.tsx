@@ -23,7 +23,7 @@ export function ModelName({ refId, className }: { refId: string; className?: str
             {m.provider} <span className="text-ink-3">·</span> {m.model}
           </>
         ) : (
-          (m.model ?? (m.role ? t("modelName.routed") : refId))
+          (m.provider ?? m.model ?? (m.role ? t("modelName.routed") : refId))
         )}
       </span>
       {m.role ? <span className="text-xs text-ink-3">{t("modelName.viaRole", { role: t(`modelRole.${m.role}`) })}</span> : null}
