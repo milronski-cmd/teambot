@@ -18,7 +18,7 @@ import { Prompts } from "./prompts.ts";
 import { RunStore } from "./run-store.ts";
 import { ActiveRun, EngineCtx, engineReport, publishScoped } from "./state.ts";
 import { DEFAULT_LIMITS, type EngineDeps, type EngineRuntime } from "./types.ts";
-import { capText, emptyUsage, errorMessage, withTimeout } from "./util.ts";
+import { capText, emptyUsage, errorMessage, untilAborted, withTimeout } from "./util.ts";
 
 const OUTPUT_CHARS = 20_000;
 
@@ -90,22 +90,19 @@ export function createAgentRuntime(deps: EngineDeps): EngineRuntime {
       const continued = continuedRun(ctx, st);
       st.history = conversationHistory(ctx, st, continued);
       st.transcript.push({ role: "user", parts: [{ type: "text", text: req.input }] });
-      const prompt = await preparePrompt(ctx, st, prompts, req.context ?? []);
-      st.signal.throwIfAborted();
+      // The model first: without one the run ends now, not after memory recall and skill routing (embeddings,
+      // which on first use download the local model).
       const plan = await chooseExecution(st);
       st.signal.throwIfAborted();
-      switch (plan.kind) {
-        case "external":
-          await externalLoop(ctx, st, prompts, plan.driver, prompt, continued);
-          break;
-        case "native":
-          await nativeLoop(ctx, st, prompts, prompt, plan.choice);
-          break;
-        case "paused":
-          st.finish("paused", { report: engineReport("paused", plan.summary, { reason: plan.reason, ...(plan.retryAt ? { retryAt: plan.retryAt } : {}) }), error: plan.summary });
-          break;
-        case "unavailable":
-          throw new Error(plan.reason);
+      if (plan.kind === "paused") {
+        st.finish("paused", { report: engineReport("paused", plan.summary, { reason: plan.reason, ...(plan.retryAt ? { retryAt: plan.retryAt } : {}) }), error: plan.summary });
+      } else if (plan.kind === "unavailable") {
+        throw new Error(plan.reason);
+      } else {
+        const prompt = await untilAborted(preparePrompt(ctx, st, prompts, req.context ?? []), st.signal);
+        st.signal.throwIfAborted();
+        if (plan.kind === "external") await externalLoop(ctx, st, prompts, plan.driver, prompt, continued);
+        else await nativeLoop(ctx, st, prompts, prompt, plan.choice);
       }
     } catch (err) {
       if (st.signal.aborted) {

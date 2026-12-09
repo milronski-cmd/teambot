@@ -384,6 +384,39 @@ describe("steer and stop", () => {
     await expect(h.runtime.stop("run_unknown")).rejects.toMatchObject({ code: "run-not-found", status: 404 });
   });
 
+  it("fails at once when no model is configured, before skill routing and memory recall", async () => {
+    const skills = new FakeSkills();
+    let offers = 0;
+    skills.offer = () => (offers++, new Promise(() => {}));
+    let recalls = 0;
+    const memory = { contextFor: () => (recalls++, new Promise(() => {})), captureFromTurn: async () => [] } as unknown as MemoryService;
+    const h = harness([say("never")], { skills, memory });
+    const run = await h.runtime.run({ agent: makeAgent({ model: { primary: "role:act" } }), input: "Hallo", task: makeTask() });
+    expect(run.status).toBe("failed");
+    expect(run.error).toContain("role:act");
+    expect([offers, recalls, h.model.requests.length]).toEqual([0, 0, 0]);
+  });
+
+  it("a stop ends the run while the prompt is still being prepared, and the late preparation loads nothing", async () => {
+    const skills = new FakeSkills();
+    skills.add("seo-audit", "Audit steps.", ["seo"]);
+    const offered = deferred<void>();
+    const offer = deferred<{ required: string[]; fixed: string[]; suggested: [] }>();
+    skills.offer = () => (offered.resolve(), offer.promise);
+    const h = harness([say("never")], { skills });
+    const { run: started, done } = h.runtime.start({ agent: makeAgent(), input: "x", task: makeTask({ type: "seo" }) });
+    await offered.promise;
+    await h.runtime.stop(started.id);
+    const run = await done;
+    expect(run.status).toBe("stopped");
+    expect(run.report).toMatchObject({ outcome: "paused", by: "engine" });
+    offer.resolve({ required: ["seo-audit"], fixed: [], suggested: [] });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(skills.loads).toEqual([]);
+    expect(h.model.requests).toEqual([]);
+    expect(h.types(run.id).filter((t) => t === "run.skill.loaded")).toEqual([]);
+  });
+
   it("honours the caller's abort signal", async () => {
     const ac = new AbortController();
     ac.abort();

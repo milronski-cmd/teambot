@@ -67,6 +67,7 @@ export async function preparePrompt(ctx: EngineCtx, st: ActiveRun, prompts: Prom
     } catch (err) {
       throw new ServiceError("skills-offer-failed", 503, `Could not determine the skills for this run: ${errorMessage(err)}`);
     }
+    st.signal.throwIfAborted();
     for (const skillId of offer.required) {
       try {
         const loaded = await skills.load(skillId, st.run.id, agent.id);

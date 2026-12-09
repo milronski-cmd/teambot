@@ -83,6 +83,21 @@ export class TimeoutError extends Error {
   }
 }
 
+/**
+ * Settles with `work`, or rejects with the signal's reason as soon as it aborts. `work` itself keeps running (it may
+ * not take a signal, e.g. a first-time embedding model download); its later rejection is swallowed.
+ */
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  work.catch(() => {});
+  if (signal.aborted) return Promise.reject(signal.reason);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort as () => void));
+}
+
 /** Rejects with TimeoutError when `work` does not settle within `ms`; the timer never keeps the process alive. */
 export function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
