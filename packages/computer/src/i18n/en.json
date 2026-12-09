@@ -1,6 +1,7 @@
 {
-  "hostApproval.title": "{agent} wants to operate your PC ({tool})",
+  "hostApproval.title": "{agent} wants to {action}",
   "hostApproval.explanation": "{agent} has PC access 'operate with approval' and wants to run {tool} on your screen. It only takes the mouse and keyboard while you are not using them. Input: {input}",
   "checkLogins.changed": "Login status changed: {list}",
-  "checkLogins.needsYou": "Log in again through the login station: {list}"
+  "checkLogins.needsYou": "Log in again through the login station: {list}",
+  "hostApproval.generic": "operate your PC ({tool})"
 }

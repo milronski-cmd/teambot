@@ -5,12 +5,16 @@ import {
   PLATFORM_TOOLS,
   ResourceKey,
   ServiceError,
+  describeWith,
+  resourceLabel,
   systemClock,
   type ChangeRecord,
   type Clock,
   type DecisionCouncil,
   type DecisionRecord,
+  type ToolCallDescriber,
   type ToolDescriptor,
+  type ToolEntry,
   type ToolHandler,
 } from "@teambot/contracts";
 import { z } from "zod";
@@ -119,7 +123,18 @@ function decisionView({ decision, critique }: DecisionRecord): Record<string, un
  * against the gate's recorded calls (verifyEvidence); agent id and task id come from the call context, never from
  * the input.
  */
-export function createCouncilTools(deps: CouncilToolsDeps): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+/** Approval-card phrases (ToolCallDescriber): what the call will do, in the person's language. */
+const DESCRIBE: Record<CouncilToolId, ToolCallDescriber> = {
+  change_propose: (input, locale) => {
+    if (typeof input.resource !== "string" || !input.resource.trim()) return undefined;
+    const resource = resourceLabel(input.resource.trim());
+    return locale === "en" ? `propose a change to ${resource}` : `een wijziging aan ${resource} voorstellen`;
+  },
+  change_evaluate: describeWith({ nl: "het effect van wijziging {changeId} beoordelen", en: "judge the effect of change {changeId}" }),
+  council_deliberate: describeWith({ nl: "de raad laten oordelen over “{question}”", en: "have the council judge “{question}”" }),
+};
+
+export function createCouncilTools(deps: CouncilToolsDeps): ToolEntry[] {
   const clock = deps.now ?? systemClock;
   const docs = parseToolDocs(createPromptLoader(deps.promptsDir)("tools"));
   const descriptor = (id: CouncilToolId, schema: z.ZodType): ToolDescriptor => {
@@ -196,8 +211,8 @@ export function createCouncilTools(deps: CouncilToolsDeps): { descriptor: ToolDe
   };
 
   return [
-    { descriptor: descriptor("change_propose", ChangeProposeInput), handler: propose },
-    { descriptor: descriptor("change_evaluate", ChangeEvaluateInput), handler: evaluate },
-    { descriptor: descriptor("council_deliberate", DeliberateInput), handler: deliberate },
+    { descriptor: descriptor("change_propose", ChangeProposeInput), handler: propose, describeCall: DESCRIBE.change_propose },
+    { descriptor: descriptor("change_evaluate", ChangeEvaluateInput), handler: evaluate, describeCall: DESCRIBE.change_evaluate },
+    { descriptor: descriptor("council_deliberate", DeliberateInput), handler: deliberate, describeCall: DESCRIBE.council_deliberate },
   ];
 }

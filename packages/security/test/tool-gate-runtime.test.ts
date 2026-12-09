@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHANGE_PROPOSAL_FIELD, ChangeRecord, nowIso, type Login, type RecordedCall, type ToolContext } from "@teambot/contracts";
+import { CHANGE_PROPOSAL_FIELD, ChangeRecord, ToolFailure, nowIso, type Login, type RecordedCall, type ToolContext } from "@teambot/contracts";
 import { createApprovalService, createAuditLog, createBudgetService, createToolGate, createVault, fileProtector, type SecurityVault, type ToolGateDeps } from "../src/index.ts";
 import { FREE, callDecided, callOf, ctxOf, ok, setup, tool } from "./gate-fixtures.ts";
 import { makeAgent, makeBus, tempDir, tick } from "./helpers.ts";
@@ -133,6 +133,8 @@ describe("tool gate: change proposals", () => {
     const res = await gate.call(callOf(asking, "set_title", {}, { changeProposalId: "chg_1" }), ctxOf(asking));
     expect(res.gate).toBe("pending-approval");
     expect(approvals.get(res.approvalId!)?.explanation).toContain("CTR dropped 40% in 28 days");
+    // The title says which change: the kind and the resource of the proposal it carries out.
+    expect(approvals.get(res.approvalId!)?.title).toBe("SEO wil de titel of beschrijving van example.nl/kopen wijzigen");
   });
 });
 
@@ -330,6 +332,27 @@ describe("tool gate: timeouts and failures", () => {
     gate.register(tool("boom"), async () => { throw new Error("upstream 500"); });
     const agent = makeAgent();
     expect(await gate.call(callOf(agent, "boom"), ctxOf(agent))).toMatchObject({ ok: false, gate: "allowed", error: "upstream 500" });
+  });
+
+  it("a ToolFailure is a failed call with its detail as output: traced, recorded and audited as not ok", async () => {
+    const { gate, seen, audit } = setup();
+    gate.register(tool("memory_save", { action: "internal" }), async () => {
+      throw new ToolFailure("validUntil must be a date in the future", { success: false, code: "invalid" });
+    });
+    const lookups: (RecordedCall | undefined)[] = [];
+    gate.register(tool("task_report", { action: "internal" }), async (input, ctx: ToolContext) => {
+      lookups.push(ctx.lookupCall(input.ref as string));
+      return "reported";
+    });
+    const agent = makeAgent();
+    const call = callOf(agent, "memory_save", { content: "x" });
+    const res = await gate.call(call, ctxOf(agent));
+    expect(res).toMatchObject({ ok: false, gate: "allowed", error: "validUntil must be a date in the future", output: { success: false, code: "invalid" } });
+    const traced = seen.find((e) => e.type === "run.tool.result" && e.data.callId === call.id);
+    expect(traced?.data).toMatchObject({ ok: false, error: "validUntil must be a date in the future" });
+    expect(audit.list().find((e) => e.action === "tool.call" && e.data.callId === call.id)?.data).toMatchObject({ ok: false });
+    await gate.call(callOf(agent, "task_report", { ref: call.id }), ctxOf(agent));
+    expect(lookups[0]).toMatchObject({ id: call.id, ok: false });
   });
 
   it("respects the caller's abort signal", async () => {

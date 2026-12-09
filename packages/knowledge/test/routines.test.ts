@@ -107,13 +107,15 @@ describe("scheduler integration", () => {
     expect(JSON.stringify(items)).not.toContain("ghp_secret");
   });
 
-  it("writes the routine summary in the language of the watcher's agents", async () => {
+  it("writes the routine and its summary in the person's language (Settings.locale), not the watcher agents'", async () => {
     const w = watcher({ id: "w_reddit", kind: "reddit", target: "r/SEO", agentIds: ["agt_nl"] });
     const s = fakeScheduler();
-    const nl = agent("agt_nl", "SEO", "SEO", { language: "nl" });
+    const nl = agent("agt_nl", "SEO", "SEO", { language: "en" });
+    let locale: "nl" | "en" = "nl";
     const { svc } = setup({
       scheduler: s.scheduler,
       agents: fakeAgents([nl]),
+      locale: () => locale,
       routes: { [redditUrls(w).json]: { body: fixture("reddit-new.json") } },
       handler: (name, input) =>
         name === "knowledge_relevance"
@@ -123,6 +125,11 @@ describe("scheduler integration", () => {
     svc.upsertWatcher(w);
     const out = await s.handlers.get(JOB_KIND.knowledgeWatch)!(job(JOB_KIND.knowledgeWatch, { watcherId: "w_reddit" }), jobControl());
     expect(out).toMatchObject({ summary: "3 nieuw(e) kennisitem(s) uit reddit r/SEO." });
+    expect(s.scheduler.routines()[0]).toMatchObject({ name: "Kennis volgen · reddit · r/SEO", instruction: "Haalt nieuwe items op uit reddit r/SEO en bewaart wat de agents kunnen gebruiken." });
+    // The person switches the dashboard to English: the engine renames its routine (wire calls syncRoutines).
+    locale = "en";
+    svc.syncRoutines();
+    expect(s.scheduler.routines()[0]).toMatchObject({ name: "Knowledge watch · reddit · r/SEO", instruction: "Fetches new items from reddit r/SEO and keeps what the agents can use." });
   });
 });
 

@@ -68,7 +68,11 @@ export interface SchedulerDeps {
   fetch?: FetchLike;
   now?: Clock;
   logger?: Logger;
-  locale?: Locale;
+  /**
+   * Settings.locale: a getter, read each time a text is written (a fixed value is fine for tests). The language of
+   * routine notifications and the system messages this package writes for the person (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   /** IANA zone for goal-check cron and the daily folding of summary lines; defaults to the system zone. */
   timezone?: string;
   /** Directory with routine-run.md; defaults to <repo>/prompts/automation. */

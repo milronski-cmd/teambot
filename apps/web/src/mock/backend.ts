@@ -552,7 +552,15 @@ export function createMockBackend(deps: MockBackendDeps = {}): MockBackend {
     },
     goalReadings: (req) => s.readings.filter((r) => r.goalId === param(req, "id")),
 
-    approvals: () => [...s.approvals].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    approvals: (req) => {
+      const q = (req.query ?? {}) as { status?: string; since?: string; limit?: number | string };
+      if (q.status !== "decided") return s.approvals.filter((a) => a.status === "pending").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const at = (a: Approval) => a.decidedAt ?? a.createdAt;
+      return s.approvals
+        .filter((a) => a.status !== "pending" && at(a) >= (q.since ?? ""))
+        .sort((a, b) => at(b).localeCompare(at(a)))
+        .slice(0, Number(q.limit ?? 20));
+    },
     decide: (req) => {
       const a = s.approvals.find((x) => x.id === param(req, "id"));
       if (!a) throw notFound(req.key, "approval");

@@ -7,7 +7,7 @@ Knowledge from outside and learning after tasks (plan §3.5, §1.1 "kennis van b
 import { createKnowledgeService, createKnowledgeTools } from "@teambot/knowledge";
 
 const knowledge = createKnowledgeService({ db, models, events, scheduler, vault, agents, memory, skills, promptsDir });
-for (const t of createKnowledgeTools(knowledge)) gate.register(t.descriptor, t.handler);
+for (const t of createKnowledgeTools(knowledge)) gate.register(t.descriptor, t.handler, t);
 knowledge.upsertWatcher({ id: "w_seo_reddit", kind: "reddit", target: "r/SEO", agentIds: ["agt_seo"], cron: "0 */6 * * *", enabled: true });
 await knowledge.search("spam update", "agt_seo");
 await knowledge.reflect(run, transcript);            // [] is a normal answer
@@ -32,7 +32,8 @@ knowledge.close();                                   // on shutdown: stops mirro
 | `now?: Clock` | no | Clock for every timestamp, TTL and cache. |
 | `promptsDir?` | no | Default `<repo>/prompts/knowledge`. |
 | `officialHosts?` | no | Hosts whose RSS/page content counts as official, e.g. `["developers.google.com"]`. |
-| `language?: Locale` | no | Summary and routine-result language when no agent language is known (default `en`). |
+| `language?: Locale` | no | Language of item summaries (for the agents) when no agent language is known (default `en`). |
+| `locale?: () => Locale` | no | Settings.locale, read when written: watcher routine names, routine results and the verdict on a forwarded link, which the person reads. Without it `language`. |
 | `timeZone?` | no | Cron time zone for watcher routines (default the PC's). |
 | `limits?` | no | `DEFAULT_LIMITS` in `src/types.ts`: 30 entries per run, relevance threshold 0.6, 3 proposals per run, 25 open proposals per agent, 30-day proposal TTL, 180-day history, 2000 vector candidates per search, 50 re-embeds per run, 15 s fetch timeout. |
 

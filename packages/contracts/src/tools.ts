@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ActionKind } from "./agent.ts";
-import { Id, Timestamp } from "./common.ts";
-import type { ApprovalService, ToolCallContext, ToolGate } from "./services.ts";
+import { Id, Timestamp, type Locale } from "./common.ts";
+import type { ApprovalService, ToolCallContext, ToolGate, ToolHandler } from "./services.ts";
 
 /**
  * Capability labels. The policy (Rule of Two) is enforced by the tool gate in the engine,
@@ -77,6 +77,103 @@ export const ToolResult = z.object({
   costUsd: z.number().nonnegative().default(0),
 });
 export type ToolResult = z.infer<typeof ToolResult>;
+
+/**
+ * Thrown by a ToolHandler for an expected failure the model can act on (invalid input, not found, over a limit). The
+ * gate turns it into ToolResult ok false with `message` as error and `output` (structured detail such as the current
+ * entries or the closest matches) as output, so the run trace, the call record behind ToolContext.lookupCall (tool
+ * evidence) and the model all see a failed call. Never return a failure as a normal output: it would count as done.
+ */
+export class ToolFailure extends Error {
+  readonly output: unknown;
+  constructor(message: string, output?: unknown) {
+    super(message);
+    this.name = "ToolFailure";
+    this.output = output;
+  }
+}
+
+/**
+ * What one call of a tool will do, for the title of its approval card: a verb phrase in `locale` that completes
+ * "{agent} wil …" / "{agent} wants to …", built from the call's input, such as "het bestand C:/site/robots.txt
+ * schrijven" / "write the file C:/site/robots.txt". undefined when the input does not say enough; the gate then
+ * writes a generic phrase (the action and the main input fields). Passed to ToolGate.register; see describeWith.
+ */
+export type ToolCallDescriber = (input: Record<string, unknown>, locale: Locale) => string | undefined;
+
+/** Options of ToolGate.register. */
+export interface ToolRegistration {
+  /** The tool's own phrase for its approval cards (core tools, and MCP tools from their title). */
+  describeCall?: ToolCallDescriber;
+}
+
+/** A tool as its package hands it to the composition root, which registers it in the ToolGate. */
+export interface ToolEntry extends ToolRegistration {
+  descriptor: ToolDescriptor;
+  handler: ToolHandler;
+}
+
+/** A phrase per locale with {field} placeholders filled from the call's input. */
+export type CallPhrase = Record<Locale, string>;
+
+/**
+ * One input value as approval-card text: one line, at most `max` characters; arrays are joined. undefined for
+ * empty values and objects (a card is no place for JSON).
+ */
+export function callValue(value: unknown, max = 80): string | undefined {
+  if (typeof value === "string") {
+    const s = value.replace(/\s+/g, " ").trim();
+    if (!s) return undefined;
+    return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+  }
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map((v) => callValue(v, max)).filter((v): v is string => v !== undefined);
+    return parts.length ? callValue(parts.join(", "), max) : undefined;
+  }
+  return undefined;
+}
+
+/** Field names that hold a secret: never shown on a card or in a log (the audit log redacts them too). */
+export const SECRET_FIELD = /pass(word|phrase)?|secret|token(?!s)|api[-_]?key|authorization|cookie|credential|private[-_]?key/i;
+
+/** Input fields that say most about a call, in this order; the other fields follow in their own order. */
+const KEY_FIELDS = ["url", "path", "file_path", "page", "resource", "title", "name", "subject", "to", "query", "text", "content", "command", "id"];
+
+/**
+ * The main input fields of a call as "field: value" (at most `max`, values shortened by callValue), for a tool
+ * that does not describe its own calls. Fields in `skip` and secret fields (SECRET_FIELD) are left out.
+ */
+export function callFields(input: Record<string, unknown>, max = 3, skip: readonly string[] = []): string | undefined {
+  const rest = Object.keys(input).filter((k) => !KEY_FIELDS.includes(k));
+  const parts: string[] = [];
+  for (const k of [...KEY_FIELDS.filter((k) => k in input), ...rest]) {
+    if (skip.includes(k) || SECRET_FIELD.test(k)) continue;
+    const v = callValue(input[k], 60);
+    if (v !== undefined) parts.push(`${k}: ${v}`);
+    if (parts.length === max) break;
+  }
+  return parts.length ? parts.join(", ") : undefined;
+}
+
+/**
+ * A ToolCallDescriber from phrases: the first phrase whose {fields} all have a value in the input (callValue) is
+ * used, so put the most specific one first.
+ */
+export function describeWith(...phrases: CallPhrase[]): ToolCallDescriber {
+  return (input, locale) => {
+    for (const phrase of phrases) {
+      let complete = true;
+      const text = phrase[locale].replace(/\{(\w+)\}/g, (_, field: string) => {
+        const v = callValue(input[field]);
+        if (v === undefined) complete = false;
+        return v ?? "";
+      });
+      if (complete) return text;
+    }
+    return undefined;
+  };
+}
 
 export const ApprovalScope = z.enum(["once", "task", "always-for-agent"]);
 export type ApprovalScope = z.infer<typeof ApprovalScope>;

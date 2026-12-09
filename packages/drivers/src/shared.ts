@@ -1,4 +1,4 @@
-import { ServiceError, systemClock, TEAMBOT_MCP, type Clock, type DriverEvent, type EventBus, type McpServerConfig, type Usage } from "@teambot/contracts";
+import { callFields, ServiceError, systemClock, TEAMBOT_MCP, type Clock, type DriverEvent, type EventBus, type McpServerConfig, type Usage } from "@teambot/contracts";
 import { Prompts } from "./prompts.ts";
 import { DriverState, sha256 } from "./state.ts";
 import type { CommonDeps, DriverRunRequest, DriverRunResult } from "./types.ts";
@@ -195,13 +195,13 @@ export const isTeamBotTool = (toolId: string): boolean => toolId.startsWith(TEAM
 
 export const mcpToolId = (serverId: string, tool: string): string => `mcp:${serverId.replace(/^mcp:/, "")}:${tool}`;
 
-/** Text for an approval card: the command, path or the CLI's own title; data, not prose. */
+/** Text for an approval card: the command, path, URL, query or the CLI's own title; data, not prose, and never JSON. */
 export function describeCall(toolId: string, input: Record<string, unknown>, title?: string): string {
   const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   const command = Array.isArray(input.command) ? input.command.map(String).join(" ") : str(input.command);
   const text = command
-    ?? str(input.file_path) ?? str(input.path) ?? str(input.notebook_path) ?? str(input.url) ?? str(title)
-    ?? (Object.keys(input).length ? JSON.stringify(input) : toolId);
+    ?? str(input.file_path) ?? str(input.notebook_path) ?? str(input.url) ?? str(input.query) ?? str(input.pattern) ?? str(input.path) ?? str(title)
+    ?? callFields(input, 4, ["description", "reason", "justification"]) ?? toolId;
   const reason = str(input.description) ?? str(input.reason) ?? str(input.justification);
   const out = reason && reason !== text ? `${text}\n${reason}` : text;
   return out.length > 600 ? `${out.slice(0, 597)}...` : out;

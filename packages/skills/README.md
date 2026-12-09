@@ -31,7 +31,7 @@ const skills = createSkillService({
   db, bus, models, tools: gate, scheduler, agents: registry, notifier: fwd.notifier,
   home, builtinDir: join(resourcesDir, "skills"), promptsDir: join(resourcesDir, "prompts", "skills"),
 });
-for (const t of createSkillTools(skills, { locale })) gate.register(t.descriptor, t.handler); // skill_load / skill_read / skill_feedback
+for (const t of createSkillTools(skills, { locale })) gate.register(t.descriptor, t.handler, t); // skill_load / skill_read / skill_feedback
 const stopWatching = skills.watch();                // optional: pick up folders edited while TeamBot runs
 // system job JOB_KIND.skillsCurate → skills.curate()
 // shutdown → skills.close()
@@ -61,7 +61,7 @@ skills.recordOutcome(runId, report.outcome);         // or "stopped"; idempotent
 | `builtinDir`, `promptsDir` | path | default `<repo>/skills`, `<repo>/prompts/skills` (for tests and dev) | |
 | `fetch` | `typeof fetch` | install(), searchCatalog(), compareCandidate() | `globalThis.fetch` |
 | `githubToken` | `() => string \| undefined \| Promise<…>` | `Authorization: Bearer` for api.github.com and raw.githubusercontent.com only (5000 instead of 60 API calls per hour) | unauthenticated |
-| `locale` | `"nl" \| "en"` | notifications, version notes, `system` events and `ServiceError` messages (`i18n/*.json`) | `nl` |
+| `locale` | `"nl" \| "en"` or a getter | notifications, version notes, `system` events and `ServiceError` messages (`i18n/*.json`); wire passes a getter of Settings.locale | `nl` |
 | `now`, `options` | `Clock`, `Partial<SkillServiceOptions>` | clock and tuning (`DEFAULT_OPTIONS` in `src/types.ts`) | `systemClock` |
 
 Errors are `ServiceError(code, status, message)`: 400 invalid input, 404 unknown skill/version/file, 409 state

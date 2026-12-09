@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Api } from "@teambot/contracts";
 import { authenticate } from "../src/auth.ts";
 import { ORIGIN, TOKEN, makeApp, pairPhone, type TestApp } from "./helpers.ts";
 
@@ -140,6 +141,28 @@ describe("other hosts while network access is on", () => {
     }
   });
 
+  it("gives the iPhone app's routes the same answers as before: plain /approvals stays pending-only", async () => {
+    const { app, fromPhone } = twoDoors();
+    const phone = await pairPhone(app);
+    const pending = (await (await app.req(`${P}/approvals`)).json()) as { id: string }[];
+    expect(pending.length).toBeGreaterThan(1);
+    expect((await app.req(`${P}/approvals/${pending[0]!.id}`, { method: "POST", json: { approve: false } })).status).toBe(200);
+    for (const [path, schema] of [
+      ["/today", Api.today.response],
+      ["/approvals", Api.approvals.response],
+      ["/decisions", Api.decisions.response],
+      ["/providers", Api.providers.response],
+    ] as const) {
+      const res = await fromPhone(`${P}${path}`, { token: phone.token });
+      expect(res.status, path).toBe(200);
+      const body = schema.parse(await res.json());
+      if (path === "/approvals") {
+        expect((body as { status: string }[]).every((a) => a.status === "pending")).toBe(true);
+        expect((body as { id: string }[]).map((a) => a.id)).toEqual(pending.slice(1).map((a) => a.id));
+      }
+    }
+  });
+
   it("refuses a revoked device at once", async () => {
     const { app, fromPhone } = twoDoors();
     const phone = await pairPhone(app);
@@ -241,6 +264,9 @@ describe("the dashboard and other hosts", () => {
     expect(cookie).toContain("SameSite=Strict");
     expect(cookie).toContain("Path=/");
     expect(cookie).not.toMatch(/Domain=/i);
+    // It survives an app restart: a persistent cookie of 30 days, not a session cookie.
+    expect(cookie).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
+    expect(cookie).not.toMatch(/Expires=/i);
     const jar = { cookie: cookie.split(";")[0]! };
 
     const page = await fromPhone("/team", { headers: jar });

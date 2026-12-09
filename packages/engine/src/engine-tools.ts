@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { PLATFORM_TOOLS, RunReport, SubtaskSpec, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { describeWith, PLATFORM_TOOLS, RunReport, SubtaskSpec, type ToolCallDescriber, type ToolContext, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import type { ToolDoc } from "./prompts.ts";
 import { AskUserInput, jsonSchemaFor, parseInput, TaskReportInput, toEvidence } from "./schemas.ts";
 import type { ActiveRun, EngineCtx } from "./state.ts";
@@ -21,7 +21,13 @@ const RESULT_OUTCOMES = new Set(["succeeded", "partially", "nothing-needed"]);
  * task_report and ask_user end the turn of the run they are called in (native loop or, through TeamBot's MCP
  * server, a CLI agent). Registered by the engine with action "internal" (they change only TeamBot's own state).
  */
-export function engineTools(ctx: EngineCtx, docs: Map<string, ToolDoc>): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+/** Approval-card phrases (ToolCallDescriber): what the call will do, in the person's language. */
+const DESCRIBE: Record<EngineToolId, ToolCallDescriber> = {
+  task_report: describeWith({ nl: "verslag doen van de taak: “{summary}”", en: "report on the task: “{summary}”" }),
+  ask_user: describeWith({ nl: "je iets vragen: “{question}”", en: "ask you: “{question}”" }),
+};
+
+export function engineTools(ctx: EngineCtx, docs: Map<string, ToolDoc>): ToolEntry[] {
   const tools: EngineTool[] = [
     {
       id: "task_report",
@@ -96,6 +102,6 @@ export function engineTools(ctx: EngineCtx, docs: Map<string, ToolDoc>): { descr
       deferred: false,
     };
     const handler: ToolHandler = (input, tctx) => t.handler(ctx.activeRun(tctx.runId, tctx.agent.id), input, tctx);
-    return { descriptor, handler };
+    return { descriptor, handler, describeCall: DESCRIBE[t.id] };
   });
 }

@@ -32,7 +32,7 @@ export interface ComputerConfig {
   /** Same for agents and the login station. Default: the PC's locale and time zone. */
   locale?: string;
   timezoneId?: string;
-  /** Language of the texts this package writes for the person (approvals, routine summaries). */
+  /** Language of the texts this package writes for the person (approvals, routine summaries) when deps.locale is not given. */
   language: Locale;
   viewport: { width: number; height: number };
   /** Login station closes (and saves what it has) after this long. */
@@ -98,6 +98,11 @@ export interface ComputerDeps {
   /** Process table access for ending browsers a crashed engine left behind. */
   processes?: ProcessControl;
   run?: CommandRunner;
+  /**
+   * Settings.locale, read when the text is written: the language of the approval cards and routine summaries this
+   * package writes for the person (CONTRACT-DECISIONS section 16). Without it config.language is used.
+   */
+  locale?: () => Locale;
   now?: Clock;
   log?: (msg: string) => void;
 }

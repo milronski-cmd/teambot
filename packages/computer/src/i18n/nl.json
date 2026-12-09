@@ -1,6 +1,7 @@
 {
-  "hostApproval.title": "{agent} wil je pc bedienen ({tool})",
+  "hostApproval.title": "{agent} wil {action}",
   "hostApproval.explanation": "{agent} heeft pc-toegang 'bedienen met goedkeuring' en wil {tool} uitvoeren op jouw scherm. De agent neemt muis en toetsenbord pas over als je even niets doet. Invoer: {input}",
   "checkLogins.changed": "Status van logins gewijzigd: {list}",
-  "checkLogins.needsYou": "Log opnieuw in via het inlogstation: {list}"
+  "checkLogins.needsYou": "Log opnieuw in via het inlogstation: {list}",
+  "hostApproval.generic": "je pc bedienen ({tool})"
 }

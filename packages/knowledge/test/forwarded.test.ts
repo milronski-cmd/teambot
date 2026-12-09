@@ -35,7 +35,7 @@ const useful: ModelHandler = (name, input) => {
 
 describe("evaluateForwarded", () => {
   it("useful: grounded proposals only, stores the link as knowledge, treats page text as data", async () => {
-    const { svc, model } = setup({ handler: useful, agents: fakeAgents([seoNl]), routes: { [articleUrl]: { body: article, contentType: "text/html" } } });
+    const { svc, model } = setup({ handler: useful, agents: fakeAgents([seoNl]), locale: () => "nl", routes: { [articleUrl]: { body: article, contentType: "text/html" } } });
     const res = await svc.evaluateForwarded(articleUrl, "agt_seo");
     expect(res.verdict).toBe("useful");
     expect(res.proposals.map((p) => p.title)).toEqual(["Link from strong pages to pages ranking 8-15"]);
@@ -64,13 +64,16 @@ describe("evaluateForwarded", () => {
     expect(await svc.search("")).toEqual([]);
   });
 
-  it("an unreadable link is 'unsure' without a model call, in the agent's language", async () => {
-    const { svc, model } = setup({ handler: useful, agents: fakeAgents([seoNl]), routes: { "https://down.example/x": { status: 503, body: "" } } });
+  it("an unreadable link is 'unsure' without a model call, in the person's language (Settings.locale), not the agent's", async () => {
+    let locale: "nl" | "en" = "nl";
+    const { svc, model } = setup({ handler: useful, agents: fakeAgents([seoNl]), locale: () => locale, routes: { "https://down.example/x": { status: 503, body: "" } } });
     const res = await svc.evaluateForwarded("https://down.example/x", "agt_seo");
     expect(res.verdict).toBe("unsure");
     expect(res.reasoning).toContain("Ik kon https://down.example/x niet lezen");
     expect(res.proposals).toEqual([]);
     expect(model.calls).toHaveLength(0);
+    locale = "en";
+    expect((await svc.evaluateForwarded("https://down.example/x", "agt_seo")).reasoning).toContain("I could not read https://down.example/x");
   });
 
   it("reads a GitHub repository through the API (metadata + README)", async () => {

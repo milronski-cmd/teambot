@@ -33,7 +33,7 @@ import { ServerSecrets } from "./secrets.ts";
 import { TeamBotToolServer } from "./serve.ts";
 import { TreeStdioTransport } from "./stdio.ts";
 import { messages, promptLoader } from "./text.ts";
-import { definitionHash, DEFAULT_DEFER_THRESHOLD, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
+import { definitionHash, DEFAULT_DEFER_THRESHOLD, describeMcpCall, isDeferred, shapeResult, toDescriptor, toolId, usableTools } from "./tools.ts";
 import type { ImportCandidate, ImportOptions, ImportReport, McpServerState } from "./types.ts";
 
 export const STDIO_ENTRY = fileURLToPath(new URL("../bin/teambot-mcp-stdio.mjs", import.meta.url));
@@ -72,8 +72,11 @@ export interface McpHubDeps {
   /** needs-you alerts: a server waits for sign-in, or tools changed their definition and are held. */
   notifier?: Pick<Notifier, "notify">;
   now?: Clock;
-  /** Language of the OAuth callback page, notifications and held-tool notes. Default "nl". */
-  locale?: Locale;
+  /**
+   * Settings.locale: a getter, read each time a text is written (a fixed value is fine for tests). The language of the
+   * OAuth callback page, notifications and held-tool notes (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   /** When apps/server handles the OAuth redirect itself (then it calls finishAuth); default: the loopback callback. */
   oauthRedirectUrl?: string;
   options?: Partial<McpHubOptions>;
@@ -111,7 +114,13 @@ const notFound = (id: string): ServiceError => new ServiceError("not-found", 404
 export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
   const opts: McpHubOptions = { ...DEFAULTS, ...deps.options, backoff: { ...DEFAULTS.backoff, ...deps.options?.backoff } };
   const now = deps.now ?? systemClock;
-  const t = messages(deps.locale ?? "nl");
+  const tables = new Map<Locale, ReturnType<typeof messages>>();
+  const t = (key: string, vars?: Record<string, string>): string => {
+    const loc = (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
+    let m = tables.get(loc);
+    if (!m) tables.set(loc, (m = messages(loc)));
+    return m(key, vars);
+  };
   const prompt = promptLoader(opts.promptsDir);
   const labelOf = (id: string): string => store.get(id)?.label ?? id;
   const secrets = new ServerSecrets(deps.vault, (id) => `MCP: ${labelOf(id)}`, now);
@@ -330,7 +339,7 @@ export function createMcpHub(deps: McpHubDeps): TeamBotMcpHub {
       try {
         if (current.has(id)) gate.unregister(id);
         current.delete(id);
-        gate.register(descriptor, handlerFor(serverId, tool.name));
+        gate.register(descriptor, handlerFor(serverId, tool.name), { describeCall: describeMcpCall(s, tool) });
         current.set(id, { json, deferred });
       } catch {
         // One tool the gate refuses (e.g. a bad schema) must not take the server's other tools down.

@@ -8,6 +8,7 @@ import type {
   EventBus,
   ExternalAgentDriver,
   KnowledgeService,
+  Locale,
   McpHub,
   MemoryService,
   ModelGateway,
@@ -91,6 +92,11 @@ export interface EngineDeps {
   /** Working folder for external CLIs (default: <TEAMBOT_HOME>/agents/<slug>/work). */
   workdirFor?: (agent: AgentDefinition) => string;
   limits?: Partial<EngineLimits>;
+  /**
+   * Settings.locale, read when the text is written: the language of the approval cards for CLI tools (the person reads
+   * them; CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: () => Locale;
   now?: Clock;
 }
 

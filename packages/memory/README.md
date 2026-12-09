@@ -12,7 +12,7 @@ const memory = createMemoryService({ db, models, events, agents, now });       /
 const context = await memory.contextFor(agent, userMessage, { sessionId });  // string[] for RunRequest.context
 await memory.captureFromTurn(agent, transcript, runId);                      // after the turn (and before compaction)
 await memory.dream();                                                         // system job memory.dream, nightly
-for (const t of createMemoryTools(memory)) gate.register(t.descriptor, t.handler);
+for (const t of createMemoryTools(memory)) gate.register(t.descriptor, t.handler, t);
 ```
 
 ## Deps (`createMemoryService(deps)`)

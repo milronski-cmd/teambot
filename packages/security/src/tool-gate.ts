@@ -1,6 +1,7 @@
 import {
   CHANGE_PROPOSAL_FIELD,
   ToolCall,
+  ToolFailure,
   ToolDescriptor,
   actor,
   newId,
@@ -16,17 +17,20 @@ import {
   type ChangeRecord,
   type Clock,
   type EventBus,
+  type Locale,
   type Login,
   type RecordedCall,
   type ToolCallContext,
   type ToolContext,
   type ToolGate,
+  type ToolCallDescriber,
   type ToolHandler,
   type ToolResult,
   type Vault,
 } from "@teambot/contracts";
 import type { Db } from "@teambot/store";
 import type { SecurityApprovalService } from "./approvals.ts";
+import { callPhrase } from "./call-title.ts";
 import { canonicalJson, sha256 } from "./canonical.ts";
 import { t } from "./i18n.ts";
 import { compileInputSchema, type CompiledInputSchema } from "./input-schema.ts";
@@ -63,6 +67,11 @@ export interface ToolGateDeps {
   policy?: GlobalPolicy | (() => GlobalPolicy);
   /** Time limit for tools without their own ToolDescriptor.timeoutMs (default 120 s). */
   timeoutMs?: number;
+  /**
+   * Settings.locale, read when the text is written: the language of the approval cards. The person reads these, so they follow
+   * the dashboard's language, not the agent's (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: () => Locale;
   now?: Clock;
 }
 
@@ -144,6 +153,7 @@ type Outcome = { gate: Gate; ok: boolean; output?: unknown; error?: string };
 interface Registered {
   descriptor: ToolDescriptor;
   handler: ToolHandler;
+  describeCall?: ToolCallDescriber;
   schema?: CompiledInputSchema;
 }
 
@@ -194,6 +204,7 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
   let currentStop = new AbortController();
 
   const policy = (): GlobalPolicy => (typeof deps.policy === "function" ? deps.policy() : deps.policy) ?? {};
+  const personLocale = (): Locale => deps.locale?.() ?? "nl";
   const timeoutFor = (d: ToolDescriptor): number => {
     const v = d.timeoutMs ?? deps.timeoutMs;
     if (v === undefined || Number.isNaN(v) || v <= 0) return DEFAULT_TIMEOUT_MS;
@@ -453,7 +464,8 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     }
 
     if (q.signal.aborted) throw abortKind(q.signal);
-    const lang = agent.language;
+    const lang = personLocale();
+    const describer = tools.get(d.id)?.describeCall;
     const whyKeys = [
       ...(state.reasons.some((r) => r.startsWith("autonomy-1")) ? ["why.autonomy"] : []),
       ...(state.reasons.some((r) => r.includes("policy")) ? ["why.policy"] : []),
@@ -468,7 +480,10 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       runId: call.runId,
       ...(call.taskId ? { taskId: call.taskId } : {}),
       kind: "tool-call",
-      title: t(lang, "approval.title", { agent: agent.name, tool: d.name }),
+      title: t(lang, "approval.title", {
+        agent: agent.name,
+        action: callPhrase({ descriptor: d, input: q.input, locale: lang, ...(q.record ? { record: q.record } : {}), ...(describer ? { describeCall: describer } : {}) }),
+      }),
       explanation: t(lang, "approval.explanation", {
         agent: agent.name,
         tool: d.name,
@@ -692,7 +707,8 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const gate: Gate = err instanceof GateAbort && err.kind !== "timeout" ? "denied" : "allowed";
-        return { gate, ok: false, error: redactValues(message, secrets) };
+        const detail = err instanceof ToolFailure && err.output !== undefined ? { output: redactValues(err.output, secrets) } : {};
+        return { gate, ok: false, error: redactValues(message, secrets), ...detail };
       }
     } finally {
       clearTimeout(timer);
@@ -705,11 +721,11 @@ export function createToolGate(deps: ToolGateDeps): SecurityToolGate {
     safely("audit append", () => audit.append(by, action, subject, data));
 
   return {
-    register(tool, handler) {
+    register(tool, handler, opts) {
       let descriptor = ToolDescriptor.parse(tool);
       const platform = platformTool(descriptor);
       if (platform && descriptor.action !== platform.action) descriptor = { ...descriptor, action: platform.action };
-      tools.set(descriptor.id, { descriptor, handler });
+      tools.set(descriptor.id, { descriptor, handler, ...(opts?.describeCall ? { describeCall: opts.describeCall } : {}) });
     },
 
     unregister(toolId) {

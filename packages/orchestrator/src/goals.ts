@@ -1,7 +1,6 @@
 import { Goal, KpiReading, nowIso, ServiceError, systemClock, type AgentRegistry, type Clock, type EventBus, type GoalService, type Kpi, type Scheduler } from "@teambot/contracts";
 import { DocTable, fromJson, toJson, type Db } from "@teambot/store";
 import { t, type Locale } from "./i18n.ts";
-import { createPrompts, type Prompts } from "./prompts.ts";
 
 export interface GoalServiceDeps {
   db: Db;
@@ -12,7 +11,12 @@ export interface GoalServiceDeps {
   /** Picks the routine's agent when a goal has no owner (the chief of staff). */
   registry?: Pick<AgentRegistry, "chiefOfStaff">;
   promptsDir?: string;
-  locale?: Locale;
+  /**
+   * Settings.locale (a getter, read when the text is written; a fixed value for tests): the language of what the
+   * person reads, such as notifications, engine-written task results and titles, chat system messages and the
+   * goal-check routine. Prompts for the agent keep the agent's language (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   now?: Clock;
 }
 
@@ -45,6 +49,11 @@ export interface GoalServiceImpl extends GoalService {
    * row without data. A reading (or a review that finds data) resets the streak.
    */
   noteReview(goalId: string, status: KpiStatus): { noDataStreak: number; noticeDue: boolean };
+  /**
+   * Rewrites the name and instruction of every goal-check routine whose text is not in the current locale (after the
+   * person changed the language, and on start for older installs). Returns how many routines changed.
+   */
+  relabel(): number;
 }
 
 export const goalRoutineId = (goalId: string): string => `rtn_goal_${goalId}`;
@@ -68,8 +77,12 @@ export function createGoalService(deps: GoalServiceDeps): GoalServiceImpl {
     `CREATE TABLE orch_goal_reviews (goal_id TEXT PRIMARY KEY, no_data_streak INTEGER NOT NULL, notified INTEGER NOT NULL,
        reviewed_at TEXT NOT NULL);`,
   ]);
-  let prompts: Prompts | undefined;
-  const getPrompts = () => (prompts ??= createPrompts(deps.promptsDir));
+  const personLocale = (): Locale => (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
+  /** The goal-check routine as the person sees it in the routines screen: name and instruction in their language. */
+  const reviewText = (goal: Goal) => {
+    const loc = personLocale();
+    return { name: t(loc, "goalReview.title", { title: goal.title }), instruction: t(loc, "goalReview.instruction", { title: goal.title }) };
+  };
 
   const publish = (g: Goal) => deps.events?.publish({ type: "goal.updated", ...(g.ownerAgentId ? { agentId: g.ownerAgentId } : {}), data: g });
   const resetReviews = (goalId: string) => db.run("DELETE FROM orch_goal_reviews WHERE goal_id = ?", [goalId]);
@@ -93,10 +106,9 @@ export function createGoalService(deps: GoalServiceDeps): GoalServiceImpl {
     }
     s.upsertRoutine({
       id,
-      name: t(deps.locale ?? "nl", "goalReview.title", { title: goal.title }),
+      ...reviewText(goal),
       agentId,
       trigger: { kind: "goal-check", goalId: goal.id },
-      instruction: getPrompts().render("goal-review", { title: goal.title }),
       taskType: "goal-review",
       budget: prev?.budget ?? {},
       catchUp: "run-once",
@@ -202,7 +214,24 @@ export function createGoalService(deps: GoalServiceDeps): GoalServiceImpl {
     });
   }
 
+  function relabel(): number {
+    const s = deps.scheduler;
+    if (!s) return 0;
+    const routines = new Map(s.routines().map((r) => [r.id, r]));
+    let changed = 0;
+    for (const goal of goals.all()) {
+      const r = routines.get(goalRoutineId(goal.id));
+      if (!r) continue;
+      const want = reviewText(goal);
+      if (r.name === want.name && r.instruction === want.instruction) continue;
+      scheduleReview(goal);
+      changed++;
+    }
+    return changed;
+  }
+
   return {
+    relabel,
     list: () => goals.all(),
     get: (id) => goals.get(id),
     upsert,

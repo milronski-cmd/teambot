@@ -135,4 +135,14 @@ describe("dream", () => {
     expect(env.memory.get(b.id)).toMatchObject({ content: "The user prefers short answers.", confidence: 0.9 });
     expect(env.memory.get(old.id)?.validUntil).toBeUndefined();
   });
+
+  it("undoBatch of an unknown batch is a 404, an already undone batch undoes nothing", async () => {
+    env = makeEnv({ models: fakeModels() });
+    expect(() => env.memory.undoBatch("bat_none", "user")).toThrow(expect.objectContaining({ code: "not-found", status: 404 }));
+    env.memory.write(fact("De gebruiker wil korte antwoorden.", { confidence: 0.6 }), "user");
+    env.memory.write(fact("The user prefers short answers.", { confidence: 0.9 }), "user");
+    const res = await env.memory.dream();
+    expect(env.memory.undoBatch(res.batchId, "user").undone).toBeGreaterThan(0);
+    expect(env.memory.undoBatch(res.batchId, "user")).toEqual({ undone: 0, failed: [] });
+  });
 });

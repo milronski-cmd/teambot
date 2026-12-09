@@ -13,9 +13,11 @@ import {
   type Notifier,
   type ToolCall,
   type ToolCallContext,
+  type ToolCallDescriber,
   type ToolDescriptor,
   type ToolGate,
   type ToolHandler,
+  type ToolRegistration,
   type ToolResult,
   type Vault,
 } from "@teambot/contracts";
@@ -24,6 +26,7 @@ import { createMcpHub, type McpHubDeps, type TeamBotMcpHub } from "../src/index.
 
 export interface FakeTool {
   name: string;
+  title?: string;
   description?: string;
   readOnly?: boolean;
   handler?: (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>;
@@ -36,6 +39,7 @@ export function makeServer(tools: FakeTool[] | (() => FakeTool[])): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: list().map((t): Tool => ({
       name: t.name,
+      ...(t.title ? { title: t.title } : {}),
       description: t.description ?? `${t.name} tool`,
       inputSchema: { type: "object", properties: { text: { type: "string" } } },
       ...(t.readOnly !== undefined ? { annotations: { readOnlyHint: t.readOnly } } : {}),
@@ -66,13 +70,13 @@ export function inMemory(makeFor: (id: string) => Server | "fail" | "hang" | und
 
 /** Gate double: access by prefix, optional approval requirement per tool (pending-approval, then approvalId). */
 export class FakeGate implements ToolGate {
-  tools = new Map<string, { descriptor: ToolDescriptor; handler: ToolHandler }>();
+  tools = new Map<string, { descriptor: ToolDescriptor; handler: ToolHandler; describeCall?: ToolCallDescriber }>();
   calls: { call: ToolCall; ctx: ToolCallContext }[] = [];
   searches: string[] = [];
   needsApproval = new Set<string>();
-  register(descriptor: ToolDescriptor, handler: ToolHandler): void {
+  register(descriptor: ToolDescriptor, handler: ToolHandler, opts?: ToolRegistration): void {
     if (this.tools.has(descriptor.id)) throw new Error(`duplicate tool ${descriptor.id}`);
-    this.tools.set(descriptor.id, { descriptor, handler });
+    this.tools.set(descriptor.id, { descriptor, handler, ...(opts?.describeCall ? { describeCall: opts.describeCall } : {}) });
   }
   unregister(toolId: string): void {
     this.tools.delete(toolId);

@@ -116,23 +116,47 @@ Real gaps, in order of how much a user will notice them:
 1. **"Recent afgehandeld" in the inbox never shows anything.** `GET /approvals` returns only pending approvals
    (`ApprovalService.pending()`), while the inbox expects recent decided ones in the same list. Fixing it needs a
    contract addition (for example `ApprovalService.recent()` and `GET /approvals?status=decided`); not done here.
+   **Fixed** (`28c59d4`, ws/fixes): `ApprovalService.decided({ since?, limit? })` and `GET /approvals?status=decided`
+   (additive; plain `GET /approvals` stays pending-only); the inbox reads the five most recently decided.
 2. **Engine-written text follows the agent's language, not the dashboard's.** With the dashboard in English, approval
    titles and explanations ("Besluit nodig (wijkt af van jouw idee) ...", "Onderbouwing: ..."), task titles and
    routine names ("Doelcontrole: ...") stay Dutch. The other way round, the goal-check routine card shows the agent
    prompt in English ("Review progress on goal ...") on a Dutch dashboard.
+   **Fixed** (`45fbcd3`, ws/fixes): everything the engine writes for the person follows `Settings.locale`, read when
+   the text is written; agent-only text keeps the agent's language; engine-given routine names are relabelled when the
+   locale changes; the dashboard follows and saves Settings.locale (CONTRACT-DECISIONS section 16). Still in English
+   or the agent's language: engine diagnostics (run errors, paused and stop-all messages, system warnings), the agent
+   templates that become a task goal (routine run, follow-up, ladder consult), knowledge item summaries, the lock page
+   before pairing (Accept-Language), and texts stored before the switch.
 3. **The run step log shows raw step output** as `key: value` lines (`title: ...`, `doneWhen: ...`), and the agent
    sheet shows the model as `role:act`. Readable for a developer, not for the user.
 4. **Tool approvals have a generic title**: "Chef-staf wil site_publish gebruiken" uses the tool id. The input is now
    shown below it (fix 3), but the title itself does not say what happens.
+   **Fixed** (`42c32b1`, ws/fixes): the title says what the call will do ("SEO wil de titel of beschrijving van
+   example.nl/kopen wijzigen", "Chef-staf wil op het web zoeken naar “…”"): the change it carries out, else the tool's
+   own describer (every core tool, MCP tools from their title and server label), else its action with the main input
+   fields. CLI-tool cards (Claude Code, Codex, ACP) get the same kind of title and a readable explanation instead of
+   JSON, and `web-search`/`web-fetch` now count as reads, not system changes.
 5. **Chat order with fast models**: the chief's "I made a task of it" reply is saved when the chat run ends, so a
    task that finishes sooner puts its result card above that reply. With real models the task is usually slower.
+   **Fixed** (`5ef381e`, ws/fixes): a task created in a chat turn holds its result and question cards until that
+   turn's reply is saved (at most 10 minutes), so the reply always comes first.
 6. **Memory tool failures look successful in the timeline**: memory tools return `{ success: false, error }` as a
    normal result, so the run timeline marks the call ok (the model does see the error).
+   **Fixed** (`722d179`, ws/fixes): an expected failure throws `ToolFailure`; the gate answers `ok: false` with the
+   error and the output, so the timeline marks it failed and the model still sees the details.
 7. `POST /memory/journal/batch/:id/undo` with an unknown batch answers 200 `{ undone: 0 }` instead of 404.
+   **Fixed** (`f66dca3`, ws/fixes): 404 `not-found`.
 8. Today's "Vraag je chief of staff" button shows a Ctrl K hint but opens the chat; Ctrl K opens the command bar.
 9. The task header shows the task type as its raw id ("decision", "seo") next to Dutch badges.
 10. The demo backend (`VITE_MOCK=1`, used for the website screenshots) shows chat cards the engine never sends
    (proposal, approval, goal, change cards) and a full team; a new install looks emptier than the website.
+
+Also on ws/fixes: the device dashboard cookie `tb_device` now has `Max-Age` 30 days (`b80bb90`), so the iPhone
+app's web view no longer shows the sign-in page after a restart; it stays HttpOnly, SameSite=Strict, host-bound and
+GET/HEAD-only, and is checked against the live device record on every request (revoking still ends it at once). The
+iPhone app's routes (`/today`, `/approvals`, `/decisions`, `/providers`) answer as before with a device token
+(`df4ccbb`; only additive changes).
 
 Not verified here: the Electron shell, the iPhone app itself (only its API), a visible browser sign-in, Telegram and
 e-mail channels, real MCP servers, real model providers, the Windows service and the NSIS installer, and the CI and

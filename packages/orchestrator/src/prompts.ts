@@ -14,7 +14,6 @@ export type PromptName =
   | "specialist"
   | "verify"
   | "draft-agent"
-  | "goal-review"
   | "ladder-retry"
   | "ladder-other-approach"
   | "ladder-consult"

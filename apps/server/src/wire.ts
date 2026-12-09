@@ -113,15 +113,26 @@ export function wireServices(opts: WireOptions): Wiring {
 
   // 1. db, bus, settings
   const bus = opts.bus ?? new EventLog(db, { now });
-  const settings = opts.settings ?? createSettingsStore({ db, now });
+  const stored = opts.settings ?? createSettingsStore({ db, now });
+  // A new Settings.locale also renames what the engine named for the person (system, goal-check and watcher routines).
+  const settings: SettingsStore = {
+    get: () => stored.get(),
+    save(next) {
+      const before = stored.get().locale;
+      const saved = stored.save(next);
+      if (saved.locale !== before) relabel();
+      return saved;
+    },
+  };
+  /** Settings.locale: the language of everything the engine writes for the person (CONTRACT-DECISIONS section 16). */
   const locale = () => settings.get().locale;
   const translators = new Map<Locale, Translate>();
-  const t: Translate = (key, vars) => {
-    const l = locale();
+  const translatorFor = (l: Locale): Translate => {
     let tr = translators.get(l);
     if (!tr) translators.set(l, (tr = createTranslator(l)));
-    return tr(key, vars);
+    return tr;
   };
+  const t: Translate = (key, vars) => translatorFor(locale())(key, vars);
 
   // Forwarding objects (cycles): nothing calls them before start().
   let registryRef: RegistryHandle | undefined;
@@ -172,7 +183,7 @@ export function wireServices(opts: WireOptions): Wiring {
     notifier: fwd.notifier,
     orchestrator: fwd.orchestrator,
     goals: fwd.goals,
-    locale: locale(),
+    locale,
     timezone: timeZone,
     promptsDir: prompts("automation"),
     now,
@@ -200,7 +211,7 @@ export function wireServices(opts: WireOptions): Wiring {
   const threads = f.createThreadStore({ db, events: bus, now });
   const memory = f.createMemoryService({ db, models, events: bus, agents: registry, memoryDir: home.memory, promptsDir: prompts("memory"), now });
   // 12-13. council before the ledger (the ledger marks decisions executed)
-  const council = f.createDecisionCouncil({ db, events: bus, models, agents: registry, approvals, memory, promptsDir: prompts("council"), now });
+  const council = f.createDecisionCouncil({ db, events: bus, models, agents: registry, approvals, memory, promptsDir: prompts("council"), locale, now });
   const ledger = f.createChangeLedger({
     db,
     events: bus,
@@ -212,6 +223,7 @@ export function wireServices(opts: WireOptions): Wiring {
     decisions: council,
     models,
     promptsDir: prompts("council"),
+    locale,
     now,
   });
   // 14. gate; the person's never-list is read on every call
@@ -225,6 +237,7 @@ export function wireServices(opts: WireOptions): Wiring {
     changes: ledger,
     agents: registry,
     policy: () => ({ denyTools: settings.get().security.denyTools }),
+    locale,
     now,
   });
   // 15-18. skills, knowledge, computer, mcp
@@ -239,7 +252,7 @@ export function wireServices(opts: WireOptions): Wiring {
     notifier: fwd.notifier,
     builtinDir: opts.builtinSkillsDir ?? res.skills,
     promptsDir: prompts("skills"),
-    locale: locale(),
+    locale,
     now,
   });
   const knowledge = f.createKnowledgeService({
@@ -253,6 +266,7 @@ export function wireServices(opts: WireOptions): Wiring {
     skills,
     promptsDir: prompts("knowledge"),
     language: locale(),
+    locale,
     timeZone,
     now,
   });
@@ -264,10 +278,11 @@ export function wireServices(opts: WireOptions): Wiring {
     audit,
     scheduler,
     config: { home: home.computers, language: locale() },
+    locale,
     promptsDir: prompts("computer"),
     now,
   });
-  const mcp = f.createMcpHub({ db, vault, events: bus, agents: registry, approvals, notifier: fwd.notifier, now, locale: locale() });
+  const mcp = f.createMcpHub({ db, vault, events: bus, agents: registry, approvals, notifier: fwd.notifier, now, locale });
   // 19. runtime
   const runtime = f.createAgentRuntime({
     bus,
@@ -284,10 +299,11 @@ export function wireServices(opts: WireOptions): Wiring {
     mcp,
     promptsDir: prompts("engine"),
     workdirFor: (agent) => computer.workspace(agent.id),
+    locale,
     now,
   });
   // 20-21. goals, orchestrator; chat history comes from the thread store, not the orchestrator
-  const goals = f.createGoalService({ db, events: bus, scheduler, registry, promptsDir: prompts("orchestrator"), locale: locale(), now });
+  const goals = f.createGoalService({ db, events: bus, scheduler, registry, promptsDir: prompts("orchestrator"), locale, now });
   goalsRef = goals;
   const orchestrator = f.createOrchestrator({
     db,
@@ -302,7 +318,7 @@ export function wireServices(opts: WireOptions): Wiring {
     notifier: fwd.notifier,
     budget,
     promptsDir: prompts("orchestrator"),
-    locale: locale(),
+    locale,
     limits: { chatHistory: 0 },
     now,
   });
@@ -354,7 +370,7 @@ export function wireServices(opts: WireOptions): Wiring {
   ];
   for (const t of tools) {
     try {
-      toolGate.register(t.descriptor, t.handler);
+      toolGate.register(t.descriptor, t.handler, t.describeCall ? { describeCall: t.describeCall } : {});
     } catch (err) {
       log(`[wire] tool ${t.descriptor.id} not registered: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -403,11 +419,19 @@ export function wireServices(opts: WireOptions): Wiring {
     ...(models.localEmbedding ? { embeddings: models.localEmbedding } : {}),
   };
 
+  /** The engine's own name for a system routine in every language: a name not among these was chosen by the person. */
+  const engineNames = (key: string) => (["nl", "en"] as const).map((l) => translatorFor(l)(key));
+  /** Creates missing system routines; an existing one keeps the person's own name but follows Settings.locale otherwise. */
   const ensureSystemRoutines = () => {
-    const existing = new Set(scheduler.routines().map((r) => r.id));
+    const existing = new Map(scheduler.routines().map((r) => [r.id, r]));
     for (const sys of SYSTEM_ROUTINES) {
       const id = systemRoutineId(sys.kind);
-      if (existing.has(id)) continue;
+      const prev = existing.get(id);
+      if (prev) {
+        const name = t(sys.nameKey);
+        if (prev.name !== name && engineNames(sys.nameKey).includes(prev.name)) scheduler.upsertRoutine({ ...prev, name });
+        continue;
+      }
       const routine: Routine = {
         id,
         name: t(sys.nameKey),
@@ -436,6 +460,21 @@ export function wireServices(opts: WireOptions): Wiring {
   };
 
   let started = false;
+  function relabel(): void {
+    if (!started) return;
+    for (const [name, fn] of [
+      ["system routines", ensureSystemRoutines],
+      ["goal routines", () => goals.relabel?.()],
+      ["knowledge routines", () => knowledge.syncRoutines?.()],
+    ] as const) {
+      try {
+        fn();
+      } catch (err) {
+        log(`[wire] relabel ${name} failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   return {
     services,
     async start() {
@@ -460,6 +499,7 @@ export function wireServices(opts: WireOptions): Wiring {
       await step("embeddings.apply", () => services.embeddings?.apply());
       await step("orchestrator.start", () => orchestrator.start(), true);
       await step("system routines", ensureSystemRoutines);
+      await step("goal routines", () => goals.relabel?.());
       await step("scheduler.start", () => scheduler.start(), true);
     },
     async stop() {

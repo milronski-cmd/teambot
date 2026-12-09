@@ -26,7 +26,7 @@ driver.run({ ..., mcpServers: [access.http] });   // or access.stdio for stdio-o
 | `approvals` | `Pick<ApprovalService, "waitFor">` | for `serveTeamBotTools` | `callWithApproval`: a call that needs approval waits for the decision |
 | `notifier` | `Pick<Notifier, "notify">` | no | `needs-you`: a server waits for sign-in, or a server changed its tool definitions |
 | `now` | `Clock` | no | timestamps (status, cache, pins, token TTL) |
-| `locale` | `"nl" \| "en"` | no | OAuth callback page, notifications, held-tool note (`i18n/*.json`), default `nl` |
+| `locale` | `"nl" \| "en"` or a getter | no | OAuth callback page, notifications, held-tool note (`i18n/*.json`), default `nl`; wire passes a getter of Settings.locale |
 | `oauthRedirectUrl` | `string` | no | when apps/server handles the OAuth redirect and calls `finishAuth`; default the hub's loopback `/oauth/callback` |
 | `options` | `Partial<McpHubOptions>` | no | `startupTimeoutMs` 15 s, `callTimeoutMs` 120 s, `deferThreshold` 20, `maxConcurrentStarts` 4, `backoff` 1 s → 5 min, `host` 127.0.0.1, `port` 0 (free port), `nodePath`, `promptsDir` |
 | `transportFactory`, `fetch` | test hooks | no | in-memory transports / custom fetch |
@@ -50,6 +50,8 @@ driver.run({ ..., mcpServers: [access.http] });   // or access.stdio for stdio-o
   (bounded), each with its own startup timeout; `connectAll` returns after at most `startupTimeoutMs`. A failed server
   retries with exponential backoff + jitter; a crashed stdio process or dropped connection is restarted the same way.
   `tools/list_changed` re-registers. The last tool list is cached, so after a restart the tools are in the gate at once.
+- Approval cards: each tool registers a `describeCall` built from its title (or name), the server's label and the
+  main input fields (`describeMcpCall`), so a card reads "SEO wil “Update page” van Mijn site gebruiken (url: /kosten/)".
 - Results: text joined (capped at 100k chars), `structuredContent` kept, images/audio/blobs kept up to 2 MB each and
   8 MB per result; an MCP `isError` result becomes a failed call.
 - **Rug-pull guard.** The first tool list of a server is trusted and its definitions (description, title, schema,

@@ -529,9 +529,11 @@ export class MemoryCore {
   }
 
   undoBatch(batch: string, actor: string): { undone: number; failed: { id: string; error: string }[] } {
+    const entries = this.repo.journalBatch(batch);
+    if (entries.length === 0) throw new MemoryError("not-found", `No maintenance batch ${batch}.`);
     let undone = 0;
     const failed: { id: string; error: string }[] = [];
-    for (const e of this.repo.journalBatch(batch)) {
+    for (const e of entries) {
       if (e.op === "forget" || this.repo.journalEntry(e.id)?.undone) continue;
       try {
         this.undo(e.id, actor);

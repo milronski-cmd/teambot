@@ -35,13 +35,14 @@ export interface SecurityApprovalService extends ApprovalService {
   decide(id: string, approve: boolean, scope: Approval["scope"], via: NonNullable<Approval["decidedVia"]>, by?: string): Approval;
   /** Ends a pending approval now as "expired" (counts as a denial; waiters and parked jobs resume). Idempotent. */
   expire(id: string): Approval | undefined;
-  /** Marks overdue approvals expired; returns how many. Also runs lazily on get(), pending() and waitFor(). */
+  /** Marks overdue approvals expired; returns how many. Also runs lazily on get(), pending(), decided() and waitFor(). */
   sweep(): number;
   /** Deletes approvals decided or expired before `beforeIso`; pending ones are never deleted. Returns how many. */
   prune(beforeIso: string): number;
 }
 
 export const DEFAULT_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_DECIDED_LIMIT = 20;
 const SYSTEM = actor.system("security");
 
 const MIGRATIONS = [
@@ -70,11 +71,14 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
     return t !== undefined && t > 0 ? t : DEFAULT_APPROVAL_TTL_MS;
   };
 
-  const load = (id: string): Approval | undefined => {
-    const row = db.get<{ json: string; expires_at: string }>("SELECT json, expires_at FROM security_approvals WHERE id = ?", [id]);
-    if (!row) return undefined;
+  const fromRow = (row: { json: string; expires_at: string }): Approval => {
     const a = Approval.parse(JSON.parse(row.json));
     return a.expiresAt ? a : { ...a, expiresAt: row.expires_at };
+  };
+
+  const load = (id: string): Approval | undefined => {
+    const row = db.get<{ json: string; expires_at: string }>("SELECT json, expires_at FROM security_approvals WHERE id = ?", [id]);
+    return row ? fromRow(row) : undefined;
   };
 
   const save = (a: Approval): void => {
@@ -166,10 +170,20 @@ export function createApprovalService(deps: ApprovalServiceDeps): SecurityApprov
       sweep();
       return db
         .all<{ json: string; expires_at: string }>("SELECT json, expires_at FROM security_approvals WHERE status = 'pending' ORDER BY created_at, id")
-        .map((r) => {
-          const a = Approval.parse(JSON.parse(r.json));
-          return a.expiresAt ? a : { ...a, expiresAt: r.expires_at };
-        });
+        .map(fromRow);
+    },
+
+    decided(opts = {}) {
+      sweep();
+      const limit = opts.limit !== undefined && opts.limit > 0 ? Math.floor(opts.limit) : DEFAULT_DECIDED_LIMIT;
+      return db
+        .all<{ json: string; expires_at: string }>(
+          `SELECT json, expires_at FROM security_approvals
+           WHERE status != 'pending' AND COALESCE(decided_at, expires_at) >= ?
+           ORDER BY COALESCE(decided_at, expires_at) DESC, id DESC LIMIT ?`,
+          [opts.since ?? "", limit],
+        )
+        .map(fromRow);
     },
 
     waitFor(id, signal) {

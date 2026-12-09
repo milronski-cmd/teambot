@@ -1,8 +1,8 @@
 /*
- * The "memory" tool contract (one target + an operations batch, errors returned as data the model can act on) is
+ * The "memory" tool contract (one target + an operations batch, errors carried as data the model can act on) is
  * ported from Hermes Agent tools/memory_tool.py (MIT License, Copyright (c) 2025 Nous Research).
  */
-import { actor, PLATFORM_TOOLS, type MemoryScope, type ToolContext, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { actor, callValue, describeWith, PLATFORM_TOOLS, ToolFailure, type MemoryScope, type ToolCallDescriber, type ToolContext, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import type { CoreTarget } from "./core.ts";
 import { MemoryError } from "./errors.ts";
@@ -39,9 +39,15 @@ const SaveInput = z.object({
 
 const SourceInput = z.object({ id: z.string().min(3) });
 
-function failure(err: unknown): Record<string, unknown> {
-  if (err instanceof MemoryError) return { success: false, code: err.code, error: err.message, ...err.detail };
-  if (err instanceof z.ZodError) return { success: false, code: "invalid", error: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+/** An expected failure as a ToolFailure: a failed call for the gate, with the detail the model can act on. */
+function fail(code: string, error: string, detail: Record<string, unknown> = {}): ToolFailure {
+  return new ToolFailure(error, { success: false, code, error, ...detail });
+}
+
+function failure(err: unknown): never {
+  if (err instanceof ToolFailure) throw err;
+  if (err instanceof MemoryError) throw fail(err.code, err.message, err.detail);
+  if (err instanceof z.ZodError) throw fail("invalid", err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   throw err;
 }
 
@@ -61,7 +67,24 @@ function scopeFor(level: "private" | "team" | "global", ctx: ToolContext): Memor
  * web pages come back fenced as untrusted and injection-flagged memories are never returned. Descriptions come from
  * prompts/memory/tools.md.
  */
-export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+/** Approval-card phrases (ToolCallDescriber): what the call will do, in the person's language. */
+const CORE_TARGET = { user: { nl: "jouw profiel", en: "your profile" }, memory: { nl: "zijn eigen kerngeheugen", en: "its own core memory" }, team: { nl: "het teamgeheugen", en: "the team memory" } } as const;
+const describeCore: ToolCallDescriber = (input, locale) => {
+  const target = CORE_TARGET[input.target as keyof typeof CORE_TARGET];
+  if (!target) return undefined;
+  const ops = Array.isArray(input.operations) ? (input.operations as Record<string, unknown>[]) : [];
+  const first = callValue(ops.map((o) => o.content ?? o.new_text ?? o.old_text));
+  const head = locale === "en" ? `update ${target.en}` : `${target.nl} bijwerken`;
+  return first ? `${head}: “${first}”` : head;
+};
+const DESCRIBE: Record<MemoryToolId, ToolCallDescriber> = {
+  memory: describeCore,
+  memory_save: describeWith({ nl: "onthouden: “{content}”", en: "remember: “{content}”" }),
+  memory_search: describeWith({ nl: "in het geheugen zoeken naar “{query}”", en: "search memory for “{query}”" }),
+  memory_source: describeWith({ nl: "de bron van herinnering {id} bekijken", en: "look up the source of memory {id}" }),
+};
+
+export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: string } = {}): ToolEntry[] {
   const text = createPrompts(opts.promptsDir).sections("tools");
   const describe = (id: string) => text[id] ?? id;
   const descriptor = (id: MemoryToolId, name: string, schema: z.ZodType): ToolDescriptor => ({
@@ -82,14 +105,14 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       let target: CoreTarget;
       if (args.target === "user") target = { kind: "profile" };
       else if (args.target === "team") {
-        if (!ctx.agent.teamId) return { success: false, code: "invalid", error: "You are not in a team; use target 'memory'." };
+        if (!ctx.agent.teamId) throw fail("invalid", "You are not in a team; use target 'memory'.");
         target = { kind: "core", scope: { level: "team", teamId: ctx.agent.teamId } };
       } else target = { kind: "core", scope: { level: "private", agentId: ctx.agent.id } };
       const ops = args.operations.map((o) => ({ action: o.action, content: o.content ?? o.new_text, old_text: o.old_text }));
       const res = memory.editCore(target, ops, actor.agent(ctx.agent.id));
       return { success: true, done: true, usage: res.usage, entry_count: res.entryCount, note: describe("memory.saved") };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -122,7 +145,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         ...(fenced ? { note: describe("memory_search.untrusted") } : {}),
       };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -132,7 +155,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       const now = memory.clock();
       const at = now.toISOString();
       const until = args.validUntil ? Date.parse(args.validUntil) : Number.NaN;
-      if (args.validUntil && !(until > now.getTime())) return { success: false, code: "invalid", error: "validUntil must be a date in the future (ISO 8601)." };
+      if (args.validUntil && !(until > now.getTime())) throw fail("invalid", "validUntil must be a date in the future (ISO 8601).");
       const item = memory.write(
         {
           kind: args.kind,
@@ -149,7 +172,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
       );
       return { success: true, id: item.id };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
@@ -162,7 +185,7 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         (item.scope.level === "global" ||
           (item.scope.level === "private" && item.scope.agentId === ctx.agent.id) ||
           (item.scope.level === "team" && !!ctx.agent.teamId && item.scope.teamId === ctx.agent.teamId));
-      if (!item || !visible || memory.flagged(id)) return { success: false, code: "not-found", error: `No memory ${id} visible to you.` };
+      if (!item || !visible || memory.flagged(id)) throw fail("not-found", `No memory ${id} visible to you.`);
       const history = memory.history(id);
       const web = isWebSourced(item);
       return {
@@ -174,14 +197,14 @@ export function createMemoryTools(memory: TeamBotMemory, opts: { promptsDir?: st
         replaced: history.filter((e) => e.op === "supersede").length,
       };
     } catch (err) {
-      return failure(err);
+      failure(err);
     }
   };
 
   return [
-    { descriptor: descriptor("memory", "Memory (core)", CoreOps), handler: editCore },
-    { descriptor: descriptor("memory_search", "Search memory", SearchInput), handler: search },
-    { descriptor: descriptor("memory_save", "Save memory", SaveInput), handler: save },
-    { descriptor: descriptor("memory_source", "Memory source", SourceInput), handler: source },
+    { descriptor: descriptor("memory", "Memory (core)", CoreOps), handler: editCore, describeCall: DESCRIBE.memory },
+    { descriptor: descriptor("memory_search", "Search memory", SearchInput), handler: search, describeCall: DESCRIBE.memory_search },
+    { descriptor: descriptor("memory_save", "Save memory", SaveInput), handler: save, describeCall: DESCRIBE.memory_save },
+    { descriptor: descriptor("memory_source", "Memory source", SourceInput), handler: source, describeCall: DESCRIBE.memory_source },
   ];
 }

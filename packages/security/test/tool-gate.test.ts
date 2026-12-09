@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nowIso, type AgentDefinition } from "@teambot/contracts";
+import { describeWith, nowIso, type AgentDefinition } from "@teambot/contracts";
 import { createApprovalService, createAuditLog, createToolGate, createVault, fileProtector } from "../src/index.ts";
 import { FREE, callOf, ctxOf, ok, setup, tool } from "./gate-fixtures.ts";
 import { makeAgent, makeBus, tempDir } from "./helpers.ts";
@@ -234,16 +234,46 @@ describe("tool gate: input schema", () => {
 });
 
 describe("tool gate: approval card texts", () => {
-  it("names every action kind in the person's language", async () => {
-    const { gate, approvals } = setup({ policy: { actions: { internal: "ask" } } });
+  it("titles the card with what the call will do: the tool's own phrase, else its action and main input", async () => {
+    let locale: "nl" | "en" = "nl";
+    const { gate, approvals } = setup({ policy: { actions: { write: "ask", publish: "ask" } }, extra: { locale: () => locale } });
+    gate.register(tool("file_write", { action: "write" }), ok, { describeCall: describeWith({ nl: "het bestand {path} schrijven", en: "write the file {path}" }) });
+    gate.register(tool("site_update_page", { action: "publish" }), ok);
+    gate.register(tool("broken_phrase", { action: "write" }), ok, {
+      describeCall: () => {
+        throw new Error("bug in a describer");
+      },
+    });
+    const a = makeAgent();
+    const titleOf = async (toolId: string, input: Record<string, unknown>) => {
+      const res = await gate.call(callOf(a, toolId, input), ctxOf(a));
+      return approvals.get(res.approvalId!)!.title;
+    };
+    expect(await titleOf("file_write", { path: "site/robots.txt", content: "User-agent: *" })).toBe("SEO wil het bestand site/robots.txt schrijven");
+    expect(await titleOf("site_update_page", { url: "/warmtepomp-kosten/", title: "Warmtepomp kosten 2026", description: "Wat kost een warmtepomp?" })).toBe(
+      "SEO wil via site_update_page iets publiceren (url: /warmtepomp-kosten/, title: Warmtepomp kosten 2026, description: Wat kost een warmtepomp?)",
+    );
+    expect(await titleOf("broken_phrase", { name: "x" })).toBe("SEO wil via broken_phrase iets schrijven of wijzigen (name: x)");
+    locale = "en";
+    expect(await titleOf("file_write", { path: "site/sitemap.xml", content: "" })).toBe("SEO wants to write the file site/sitemap.xml");
+    // A describer without the fields it needs gives way to the generic phrase.
+    expect(await titleOf("file_write", { content: "x" })).toBe("SEO wants to write or change something with file_write (content: x)");
+  });
+
+  it("writes the card in the person's language (Settings.locale, read per card), whatever the agent's language", async () => {
+    let locale: "nl" | "en" = "nl";
+    const { gate, approvals } = setup({ policy: { actions: { internal: "ask" } }, extra: { locale: () => locale } });
     gate.register(tool("memory_save"), ok);
-    const nl = makeAgent();
     const en = makeAgent({ id: "agt_en", slug: "en", language: "en" });
-    await gate.call(callOf(nl, "memory_save", { text: "a" }), ctxOf(nl));
+    await gate.call(callOf(en, "memory_save", { text: "a" }), ctxOf(en));
+    locale = "en";
     await gate.call(callOf(en, "memory_save", { text: "b" }), ctxOf(en));
-    const texts = approvals.pending().map((a) => a.explanation).sort();
-    expect(texts.some((x) => x.includes("(eigen gegevens van TeamBot bijwerken)"))).toBe(true);
-    expect(texts.some((x) => x.includes("(update TeamBot's own data)"))).toBe(true);
-    expect(texts.join(" ")).not.toContain("action.");
+    const first = approvals.pending().find((x) => x.payload.input && (x.payload.input as { text: string }).text === "a");
+    const second = approvals.pending().find((x) => x.payload.input && (x.payload.input as { text: string }).text === "b");
+    expect(first!.explanation).toContain("(eigen gegevens van TeamBot bijwerken)");
+    expect(first!.title).toContain(" wil ");
+    expect(second!.explanation).toContain("(update TeamBot's own data)");
+    expect(second!.title).toContain(" wants to ");
+    expect([first!.explanation, second!.explanation].join(" ")).not.toContain("action.");
   });
 });

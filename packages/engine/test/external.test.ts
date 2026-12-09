@@ -289,11 +289,44 @@ describe("external agent CLIs", () => {
     expect(statuses).toEqual(["waiting-approval", "waiting-approval", "running"]);
   });
 
-  it("classifies CLI tool names", () => {
+  it("classifies CLI tool names, also as the drivers spell them (web-search, web-fetch)", () => {
     expect(cliToolAction("Read")).toBe("read");
     expect(cliToolAction("MultiEdit")).toBe("write");
     expect(cliToolAction("Bash")).toBe("system-change");
     expect(cliToolAction("SomethingNew")).toBe("system-change");
+    for (const id of ["web-search", "web-fetch", "WebSearch", "web_fetch", "claude:WebSearch"]) expect(cliToolAction(id)).toBe("read");
+    expect(cliToolAction("shell")).toBe("system-change");
+    expect(cliToolAction("edit")).toBe("write");
+  });
+
+  it("titles a CLI tool's approval card with what the call will do, in Settings.locale, with readable details", async () => {
+    const requested: { title: string; explanation: string }[] = [];
+    const approvals = {
+      request: (a: { title: string; explanation: string }) => (requested.push(a), { ...a, id: newId("apr") }) as unknown as Approval,
+      waitFor: async (id: string) => ({ id, status: "denied" }) as Approval,
+    } as unknown as ApprovalService;
+    let locale: "nl" | "en" = "nl";
+    const driver = new FakeDriver(async (req) => {
+      await req.onPermission({ toolId: "shell", input: { command: "npm run build", description: "Build the site" }, description: "npm run build\nBuild the site" });
+      await req.onPermission({ toolId: "edit", input: { file_path: "C:/site/index.html", old_string: "a", new_string: "b" }, description: "C:/site/index.html" });
+      locale = "en";
+      await req.onPermission({ toolId: "web-search", input: { query: "isde subsidie warmtepomp 2027" }, description: "query: isde subsidie warmtepomp 2027" });
+      await req.onPermission({ toolId: "mcp:wp:update_post", input: { id: 12, title: "Nieuw" }, description: "id: 12, title: Nieuw" });
+      return { finish: "stop" };
+    });
+    const agent = cliAgent({ autonomy: 2, access: { tools: ["*"], policy: { read: "ask", write: "ask", "system-change": "ask" } } });
+    const h = harness([], { drivers: [driver], approvals, workdirFor: () => workdir(), locale: () => locale });
+    await h.runtime.run({ agent, input: "x" });
+    expect(requested.map((r) => r.title)).toEqual([
+      `${agent.name} wil de opdracht “npm run build” uitvoeren op je pc`,
+      `${agent.name} wil C:/site/index.html wijzigen`,
+      `${agent.name} wants to search the web for “isde subsidie warmtepomp 2027”`,
+      `${agent.name} wants to use update_post from wp (title: Nieuw, id: 12)`,
+    ]);
+    expect(requested[0]!.explanation).toContain("(systeem wijzigen)");
+    expect(requested[0]!.explanation).toContain("npm run build");
+    expect(requested[2]!.explanation).toContain("(read). The program says: query: isde subsidie warmtepomp 2027");
+    expect(requested.map((r) => r.explanation).join(" ")).not.toContain("{");
   });
 
   it("falls back to a native model when the CLI is unavailable", async () => {

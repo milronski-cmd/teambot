@@ -338,6 +338,25 @@ describe("routines: quiet results", () => {
   });
 });
 
+describe("routines: language", () => {
+  it("writes its notifications in Settings.locale as it is when the notification is written", async () => {
+    let locale: "nl" | "en" = "en";
+    const { scheduler, notifications, clock } = makeEnv({ deps: { locale: () => locale } });
+    scheduler.upsertRoutine(routine({}));
+    scheduler.registerHandler(ROUTINE_JOB_KIND, async () => {
+      throw new Error(`provider unavailable (${locale})`);
+    });
+    for (const l of ["en", "nl"] as const) {
+      locale = l;
+      scheduler.runRoutineNow("rtn_daily");
+      await scheduler.tick();
+      clock.advance(1000);
+      await scheduler.tick();
+    }
+    expect(notifications.map((n) => n.title)).toEqual(["Routine failed: Daily check", "Routine mislukt: Daily check"]);
+  });
+});
+
 describe("routines: a broken routine is isolated", () => {
   it("a goal whose review cron stops parsing is reported once and does not block other work", async () => {
     let reviewCron = "0 9 * * 2";

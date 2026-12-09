@@ -64,6 +64,13 @@ export class RefApprovals implements ApprovalService {
     return this.all().filter((a) => a.status === "pending");
   }
 
+  decided(opts: { since?: string; limit?: number } = {}): Approval[] {
+    return this.all()
+      .filter((a) => a.status !== "pending" && (a.decidedAt ?? "") >= (opts.since ?? ""))
+      .sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))
+      .slice(0, opts.limit ?? 20);
+  }
+
   waitFor(id: string, signal?: AbortSignal): Promise<Approval> {
     const a = this.map.get(id);
     if (!a) return Promise.reject(new Error(`unknown approval ${id}`));

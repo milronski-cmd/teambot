@@ -33,6 +33,7 @@ import {
   type TaskStepRecord,
   type ThreadStore,
   type ToolDescriptor,
+  type ToolEntry,
   type ToolHandler,
   type Usage,
 } from "@teambot/contracts";
@@ -65,6 +66,11 @@ export interface OrchestratorLimits {
   heartbeatMs: number;
   /** How long chat() waits for the turn that a chat answer to a waiting task starts. */
   answerTurnWaitMs: number;
+  /**
+   * How long a task created in a chat turn holds its own thread posts back for that turn's reply. The reply normally
+   * comes first anyway; this only bounds the wait when the turn hangs.
+   */
+  replyWaitMs: number;
   /** Generations of scheduled follow-ups (a follow-up of a follow-up is 2). */
   maxFollowUpDepth: number;
   /** Scheduled follow-ups per finished task. */
@@ -84,6 +90,7 @@ const DEFAULT_LIMITS: OrchestratorLimits = {
   staleMs: 30 * 60_000,
   heartbeatMs: 20_000,
   answerTurnWaitMs: 30_000,
+  replyWaitMs: 10 * 60_000,
   maxFollowUpDepth: 3,
   maxFollowUps: 3,
   maxRestarts: 5,
@@ -107,7 +114,12 @@ export interface OrchestratorDeps {
   /** allow(): over budget pauses the task; spent(): AgentStatus.spentTodayUsd. */
   budget?: Pick<BudgetService, "allow" | "spent">;
   promptsDir?: string;
-  locale?: Locale;
+  /**
+   * Settings.locale (a getter, read when the text is written; a fixed value for tests): the language of what the
+   * person reads, such as notifications, engine-written task results and titles, chat system messages and the
+   * goal-check routine. Prompts for the agent keep the agent's language (CONTRACT-DECISIONS section 16). Default "nl".
+   */
+  locale?: Locale | (() => Locale);
   limits?: Partial<OrchestratorLimits>;
   now?: Clock;
 }
@@ -115,6 +127,11 @@ export interface OrchestratorDeps {
 export interface SubmitOptions {
   /** Skip the cheap classification (subtasks the chief already specified). */
   understanding?: Understanding;
+  /**
+   * The run that creates the task (task_create passes its own). When that run is a chat turn still running, the task's
+   * own posts in the thread wait for the turn's reply, so the thread reads in created order with fast models too.
+   */
+  createdInRun?: string;
 }
 
 export interface OrchestratorImpl extends Orchestrator {
@@ -133,7 +150,7 @@ export interface OrchestratorImpl extends Orchestrator {
   subtasks(taskId: string): Task[];
   state(taskId: string): TaskState;
   /** Platform tools this package owns (register them in the ToolGate): task_create, task_status, resource_claim, kpi_record. */
-  tools(): { descriptor: ToolDescriptor; handler: ToolHandler }[];
+  tools(): ToolEntry[];
 }
 
 export type { ClaimResult };
@@ -205,14 +222,15 @@ function turnEnd(run: Run): TurnEnd {
 
 export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   const limits: OrchestratorLimits = { ...DEFAULT_LIMITS, ...deps.limits };
-  const locale: Locale = deps.locale ?? "nl";
+  /** Text the person reads (Settings.locale, read when written). */
+  const personLocale = (): Locale => (typeof deps.locale === "function" ? deps.locale() : deps.locale) ?? "nl";
   const now = deps.now ?? systemClock;
   const iso = () => nowIso(now);
   const store = createTaskStore(deps.db, now);
   const threads = deps.threads ?? createThreadStore({ db: deps.db, events: deps.events, now });
   const goals =
     deps.goals ??
-    createGoalService({ db: deps.db, events: deps.events, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale, now });
+    createGoalService({ db: deps.db, events: deps.events, scheduler: deps.scheduler, registry: deps.registry, ...(deps.promptsDir ? { promptsDir: deps.promptsDir } : {}), locale: personLocale, now });
   let prompts: Prompts | undefined;
   const p = () => (prompts ??= createPrompts(deps.promptsDir));
   const { registry, events, scheduler, runtime } = deps;
@@ -281,7 +299,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
   };
 
-  const localeOf = (agentId: string): Locale => (registry.get(agentId)?.language as Locale | undefined) ?? locale;
+  /** Text only the agent reads (its own prompts and feedback). */
+  const agentLocale = (agentId: string): Locale => (registry.get(agentId)?.language as Locale | undefined) ?? personLocale();
 
   const updateTask = (task: Task, patch: Partial<Task>): Task => {
     const cur = store.get(task.id) ?? task;
@@ -304,6 +323,39 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     } catch (err) {
       events.publish({ type: "system", data: { level: "warn", message: `could not post in thread ${threadId}: ${errorText(err)}` } });
     }
+  };
+
+  /** Chat turns still running, by run id: settles once the turn's reply (or failure message) is in its thread. */
+  const chatReplies = new Map<string, Promise<void>>();
+  /** Thread posts of a task created in a running chat turn, chained behind that turn's reply (in memory only). */
+  const postsAfterReply = new Map<string, Promise<void>>();
+
+  const holdPostsBehindReply = (taskId: string, runId: string | undefined) => {
+    const turn = runId ? chatReplies.get(runId) : undefined;
+    if (!turn) return;
+    const reply = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, limits.replyWaitMs);
+      timer.unref?.();
+      void turn.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    postsAfterReply.set(taskId, reply);
+    void reply.then(() => {
+      if (postsAfterReply.get(taskId) === reply) postsAfterReply.delete(taskId);
+    });
+  };
+
+  /** A task's own message in its thread, in created order: after the reply of the chat turn that created the task. */
+  const postForTask = (task: Task, m: Omit<Parameters<ThreadStore["append"]>[0], "threadId">) => {
+    const before = postsAfterReply.get(task.id);
+    if (!before) return appendToThread(task.threadId, m);
+    const posted = before.then(() => appendToThread(task.threadId, m));
+    postsAfterReply.set(task.id, posted);
+    void posted.then(() => {
+      if (postsAfterReply.get(task.id) === posted) postsAfterReply.delete(task.id);
+    });
   };
 
   /** Writes from inside a job only while the job is still the task's current one. */
@@ -402,7 +454,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   // ── understand ───────────────────────────────────────────────────────────────────────
   async function understand(a: Assignment, owner: AgentDefinition): Promise<{ u: Understanding; usage?: Usage }> {
     let u = Understanding.parse({
-      title: firstLine(a.text) || t(owner.language as Locale, "task.untitled"),
+      title: firstLine(a.text) || t(personLocale(), "task.untitled"),
       type: a.type ?? "general",
       doneWhen: a.doneWhen ?? [],
       workAlone: asksToWorkAlone(a.text),
@@ -443,7 +495,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   function goalReviewUnderstanding(goalId: string, owner: AgentDefinition): Understanding | undefined {
     const goal = goals.get(goalId);
     if (!goal) return undefined;
-    return Understanding.parse({ title: t(owner.language as Locale, "goalReview.title", { title: goal.title }).slice(0, 120), type: "goal-review" });
+    return Understanding.parse({ title: t(personLocale(), "goalReview.title", { title: goal.title }).slice(0, 120), type: "goal-review" });
   }
 
   // ── creating tasks ───────────────────────────────────────────────────────────────────
@@ -504,11 +556,12 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     }
     if (a.threadId && !threads.get(a.threadId)) throw new ServiceError("thread-not-found", 404, `unknown thread ${a.threadId}`);
     const owner = a.toAgentId ? registry.get(a.toAgentId) : registry.chiefOfStaff();
-    if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
-    if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    if (!owner) throw new ServiceError(a.toAgentId ? "agent-not-found" : "no-chief-of-staff", 404, t(personLocale(), "task.noAgent"));
+    if (!owner.enabled) throw new ServiceError("agent-disabled", 409, t(personLocale(), "task.noAgent"));
     const review = a.type === "goal-review" && a.goalId ? goalReviewUnderstanding(a.goalId, owner) : undefined;
     const { u, usage } = opts.understanding ? { u: opts.understanding, usage: undefined } : review ? { u: review, usage: undefined } : await understand(a, owner);
     const task = store.tx(() => insertTask({ a, owner, from, u, usage }));
+    if (a.threadId) holdPostsBehindReply(task.id, opts.createdInRun);
     announce(task);
     return task;
   }
@@ -684,7 +737,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     releaseClaims(task.id);
     signalEnded(done);
     // Subtasks report to their parent, not to the person; routines report their own results (quiet when nothing).
-    if (!task.parentTaskId) appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
+    if (!task.parentTaskId) postForTask(task, { role: "agent", agentId: task.ownerAgentId, text: summary, cards: [{ type: "task-result", data: { taskId: task.id, outcome } }] });
     if (!task.parentTaskId && !task.routineId) {
       const map = {
         "needs-decision": { key: "notify.needsDecision", reason: "needs-you", priority: "high" },
@@ -694,7 +747,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         "nothing-needed": { key: "notify.taskNothingNeeded", reason: "summary", priority: "low" },
       } as const;
       const n = map[outcome];
-      notify({ title: t(localeOf(task.ownerAgentId), n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
+      notify({ title: t(personLocale(), n.key, { title: task.title }), body: summary, priority: n.priority, reason: n.reason, link: `/tasks/${task.id}` });
     }
     scheduleFollowUps(done, st);
     return EXIT;
@@ -721,7 +774,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
           }),
           owner,
           from: owner.id,
-          u: Understanding.parse({ title: f.title.slice(0, 120) || t(owner.language as Locale, "task.untitled"), type: task.type, workAlone: st.understanding?.workAlone ?? false, resources: task.claims }),
+          u: Understanding.parse({ title: f.title.slice(0, 120) || t(personLocale(), "task.untitled"), type: task.type, workAlone: st.understanding?.workAlone ?? false, resources: task.claims }),
           state: { startAt, followUpDepth: st.followUpDepth + 1 },
         }),
       );
@@ -733,7 +786,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   function askUser(task: Task, st: TaskState, question: { text: string; options: string[] }): Step {
     guard(task.id, st.gen);
     const owner = registry.get(task.ownerAgentId);
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (owner && !owner.access.mayContact.user) return finish(task, st, "failed", t(loc, "task.noUserContact", { reason: st.lastFailure ?? question.text }));
     const seq = st.questionSeq + 1;
     const next: TaskState = { ...st, question, questionSeq: seq };
@@ -742,7 +795,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     updateTask(task, { status: "waiting-user" });
     releaseClaims(task.id);
     const options = question.options.length ? `\n${question.options.map((o) => `- ${o}`).join("\n")}` : "";
-    appendToThread(task.threadId, { role: "agent", agentId: task.ownerAgentId, text: `${question.text}${options}`, cards: [{ type: "task-question", data: { taskId: task.id, options: question.options } }] });
+    postForTask(task, { role: "agent", agentId: task.ownerAgentId, text: `${question.text}${options}`, cards: [{ type: "task-question", data: { taskId: task.id, options: question.options } }] });
     notify({ title: t(loc, "notify.question", { title: task.title }), body: question.text, priority: "high", reason: "needs-you", link: `/tasks/${task.id}` });
     return wait(answerKey(task.id, seq));
   }
@@ -750,7 +803,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   /** Stuck ladder: retry -> other approach -> ask a colleague -> ask the user -> fail. */
   function climb(task: Task, owner: AgentDefinition, st: TaskState, reason: string, question?: string): Step {
     guard(task.id, st.gen);
-    const loc = localeOf(owner.id);
+    const loc = personLocale();
     let rung = LADDER[st.ladder];
     let next: TaskState = { ...st, ladder: st.ladder + 1, lastFailure: reason };
     const lightweight = task.type === "consult";
@@ -806,7 +859,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   // ── steps ────────────────────────────────────────────────────────────────────────────
   function goalReviewStep(task: Task, st: TaskState): { step: Step } | { review: GoalReview } {
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     const goal = task.goalId ? goals.get(task.goalId) : undefined;
     const review = goal ? goals.review(goal.id) : undefined;
     if (!goal || !review || goal.status !== "active") return { step: finish(task, st, "nothing-needed", t(loc, "goalReview.inactive")) };
@@ -831,7 +884,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   async function workStep(task: Task, st: TaskState, ctl: JobControl): Promise<Step> {
     const owner = registry.get(task.ownerAgentId);
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (!owner || !owner.enabled) return finish(task, st, "failed", t(loc, "task.noAgent"));
 
     if (task.status === "waiting-user") {
@@ -952,7 +1005,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
   }
 
   function afterReport(task: Task, owner: AgentDefinition, st: TaskState, run: Run, report: RunReport): Step {
-    const loc = localeOf(owner.id);
+    const loc = personLocale();
     const fingerprint = hashOf(JSON.stringify([report.outcome, report.summary, report.subtasks.map((s) => [s.agent, s.goal]), report.question?.text ?? ""]));
     // A repeated final answer goes to verify (which grades it); a repeated delegation or question is a loop.
     if ((report.outcome === "delegate" || report.outcome === "ask-user") && st.seen.includes(fingerprint)) return climb(task, owner, st, "repeated the same answer");
@@ -1017,7 +1070,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       updateTask(task, { step: "plan" });
       return CONTINUE;
     }
-    const loc = localeOf(task.ownerAgentId);
+    const loc = agentLocale(task.ownerAgentId);
     const lines = children
       .map((c) => {
         const r = c.result;
@@ -1087,7 +1140,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
 
   async function verifyStep(task: Task, st: TaskState): Promise<Step> {
     const out = st.output;
-    const loc = localeOf(task.ownerAgentId);
+    const loc = personLocale();
     if (!out) {
       updateTask(task, { step: "research" });
       return CONTINUE;
@@ -1385,7 +1438,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       if (!job || !ALIVE.has(job.status)) {
         if (st.restarts >= limits.maxRestarts) {
           try {
-            finish(task, st, "failed", t(localeOf(task.ownerAgentId), "task.jobLost", { count: st.restarts }));
+            finish(task, st, "failed", t(personLocale(), "task.jobLost", { count: st.restarts }));
           } catch (err) {
             if (!(err instanceof StaleJob)) throw err;
           }
@@ -1459,7 +1512,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return;
     }
     if (run.status === "failed" || run.status === "stopped" || run.status === "paused") {
-      const loc = (agent.language as Locale | undefined) ?? locale;
+      const loc = personLocale();
       appendToThread(threadId, { role: "system", agentId: agent.id, runId: run.id, text: t(loc, `chat.${run.status}`, { error: run.error ?? run.report?.reason ?? "" }), cards: [] });
     }
   }
@@ -1468,8 +1521,8 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     const thread = input.threadId ? threads.get(input.threadId) : undefined;
     if (input.threadId && !thread) throw new ServiceError("thread-not-found", 404, `unknown thread ${input.threadId}`);
     const agent = input.agentId ? registry.get(input.agentId) : thread ? registry.get(thread.agentId) : registry.chiefOfStaff();
-    if (!agent) throw new ServiceError(input.agentId ? "agent-not-found" : "no-chief-of-staff", 404, t(locale, "task.noAgent"));
-    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, t(locale, "task.noAgent"));
+    if (!agent) throw new ServiceError(input.agentId ? "agent-not-found" : "no-chief-of-staff", 404, t(personLocale(), "task.noAgent"));
+    if (!agent.enabled) throw new ServiceError("agent-disabled", 409, t(personLocale(), "task.noAgent"));
     const files = input.attachments ?? [];
     const fileCards = files.length ? [{ type: "attachments", data: { files } }] : [];
     const fileList = files.map((f) => `- ${f.name}${f.mime ? ` (${f.mime})` : ""}: ${f.path}`).join("\n");
@@ -1481,7 +1534,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
       return { run, threadId: thread.id };
     }
 
-    const threadId = thread?.id ?? threads.create(agent.id, firstLine(input.text, 60) || t(agent.language as Locale, "task.untitled"), input.channel ?? "app").id;
+    const threadId = thread?.id ?? threads.create(agent.id, firstLine(input.text, 60) || t(personLocale(), "task.untitled"), input.channel ?? "app").id;
     const history = limits.chatHistory > 0 ? threads.messages(threadId, limits.chatHistory) : [];
     threads.append({ threadId, role: "user", text: input.text, cards: fileCards });
     const roster = contactable(agent).map((a) => `- ${a.slug} (${a.name}): ${a.role}`).join("\n") || "-";
@@ -1489,13 +1542,19 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
     if (files.length) context.push(p().render("attachments", { files: fileList }));
     if (history.length) context.push(p().render("chat-history", { history: history.map((m) => `${m.role}: ${m.text}`).join("\n") }));
     const { run, done } = runtime.start({ agent, input: input.text, threadId, context });
-    done.then(
-      (final) => replyInThread(threadId, agent, final),
-      (err) => {
-        events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
-        replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
-      },
-    );
+    const replied = done
+      .then(
+        (final) => replyInThread(threadId, agent, final),
+        (err) => {
+          events.publish({ type: "system", data: { level: "warn", message: `chat run ${run.id} failed: ${errorText(err)}` } });
+          replyInThread(threadId, agent, { ...run, status: "failed", error: errorText(err) });
+        },
+      )
+      .catch((err: unknown) => {
+        events.publish({ type: "system", data: { level: "warn", message: `chat reply of run ${run.id} failed: ${errorText(err)}` } });
+      });
+    chatReplies.set(run.id, replied);
+    void replied.then(() => chatReplies.delete(run.id));
     return { run, threadId };
   }
 
@@ -1511,7 +1570,7 @@ export function createOrchestrator(deps: OrchestratorDeps): OrchestratorImpl {
         store,
         prompts: p,
         now,
-        submit: (a, from) => submit(a, from),
+        submit: (a, from, opts) => submit(a, from, opts),
         claim,
         mayHandWork,
         isAncestor,

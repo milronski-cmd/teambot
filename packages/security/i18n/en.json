@@ -1,5 +1,5 @@
 {
-  "approval.title": "{agent} wants to use {tool}",
+  "approval.title": "{agent} wants to {action}",
   "approval.explanation": "{agent} wants to run the tool \"{tool}\" ({actions}). {why}",
   "why.policy": "The policy says you approve this first.",
   "why.autonomy": "At this agent's autonomy level you execute: nothing happens without your approval.",
@@ -11,5 +11,22 @@
   "action.publish": "publish",
   "action.spend-money": "spend money",
   "action.message-people": "message people",
-  "action.system-change": "change the system"
+  "action.system-change": "change the system",
+  "phrase.withInput": "{phrase} ({input})",
+  "phrase.read": "read data with {tool}",
+  "phrase.internal": "update TeamBot's own data with {tool}",
+  "phrase.write": "write or change something with {tool}",
+  "phrase.publish": "publish something with {tool}",
+  "phrase.spend-money": "spend money with {tool}",
+  "phrase.message-people": "send people a message with {tool}",
+  "phrase.system-change": "change the system with {tool}",
+  "change.page-content": "change the content of {resource}",
+  "change.page-meta": "change the title or description of {resource}",
+  "change.site-structure": "change the structure of {resource}",
+  "change.ads": "change the ads of {resource}",
+  "change.pricing": "change the pricing of {resource}",
+  "change.email-campaign": "change the e-mail campaign {resource}",
+  "change.settings": "change the settings of {resource}",
+  "change.code": "change the code of {resource}",
+  "change.other": "change {resource}"
 }

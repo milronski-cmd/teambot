@@ -61,6 +61,10 @@ settings.security.denyTools }))`. Register `createSecuritySweep({ approvals, gat
     `ApprovalService.waitFor` and submits the same call again with `ToolCall.approvalId` (`callWithApproval`); it
     runs when that approval is approved, not expired, recent, and belongs to the same agent, tool and input. A
     "once" approval runs exactly one call; task/always decisions become grants once (a revoked grant stays revoked).
+    The card's title says what the call will do, in Settings.locale ("SEO wil de titel of beschrijving van
+    example.nl/kopen wijzigen"): the change it carries out when it comes with a change proposal, else the phrase of
+    the tool's `describeCall` (`register(descriptor, handler, { describeCall })`; every core tool and each MCP
+    tool has one), else the tool's action with its main input fields (`callFields`, secret fields left out).
 11. login slot: `Login.concurrency` (`exclusive` = 1, `{ max: N }`, `parallel`) and at most one writing call (any
     action but read/internal) per login at a time. Calls queue first come first served, try another usable login of
     the same service first, and give up as `denied` ("busy") after the tool's time limit.

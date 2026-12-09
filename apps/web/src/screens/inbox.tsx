@@ -103,10 +103,11 @@ export function LearningItem({ p, actions = true }: { p: LearningProposal; actio
 export function InboxScreen() {
   const { t } = useI18n();
   const approvals = useApiQuery("approvals");
+  const recent = useApiQuery("approvals", { query: { status: "decided", limit: 5 } });
   const today = useApiQuery("today");
   const learning = useApiQuery("learning");
   const pending = approvals.data?.filter((a) => a.status === "pending") ?? [];
-  const decided = approvals.data?.filter((a) => a.status !== "pending").slice(0, 5) ?? [];
+  const decided = recent.data ?? [];
   const questions = today.data?.questions ?? [];
   const proposals = learning.data?.filter((p) => p.status === "proposed") ?? [];
   const settled = approvals.isSuccess && learning.isSuccess && today.isSuccess;

@@ -16,6 +16,7 @@
   "task.noAgent": "Geen agent beschikbaar voor deze taak",
   "consult.title": "Advies gevraagd: {{title}}",
   "goalReview.title": "Doelcontrole: {{title}}",
+  "goalReview.instruction": "Controleer de voortgang van het doel \"{{title}}\": bekijk de KPI-metingen en mijlpalen. Ligt het doel op schema, dan is er niets nodig. Loopt het achter, zoek dan met data de meest waarschijnlijke oorzaak en stel de kleinste stap voor die helpt, of zet die in gang.",
   "notify.paused": "Gepauzeerd: {{title}}",
   "task.untitled": "Taak",
   "notify.pausedUntil": "Gepauzeerd tot {{at}}: {{title}}",

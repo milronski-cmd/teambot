@@ -2,5 +2,7 @@
   "forwarded.fetchFailed": "I could not read {url} ({error}), so I cannot judge whether it adds anything.",
   "forwarded.empty": "{url} has (almost) no readable text, so I cannot judge whether it adds anything.",
   "forwarded.blocked": "{url} points to this computer or the local network. I do not open such links, so I cannot judge it.",
-  "watch.summary": "{count} new knowledge item(s) from {source}."
+  "watch.summary": "{count} new knowledge item(s) from {source}.",
+  "watch.routineName": "Knowledge watch · {label}",
+  "watch.routineInstruction": "Fetches new items from {source} and keeps what the agents can use."
 }

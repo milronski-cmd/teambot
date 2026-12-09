@@ -1,4 +1,4 @@
-import { PLATFORM_TOOLS, type ToolDescriptor, type ToolHandler } from "@teambot/contracts";
+import { describeWith, PLATFORM_TOOLS, ToolFailure, type ToolDescriptor, type ToolEntry, type ToolHandler } from "@teambot/contracts";
 import { z } from "zod";
 import { promptSections } from "./prompts.ts";
 import type { TeamBotNotifier } from "./types.ts";
@@ -16,7 +16,7 @@ const NotifyInput = z.object({
  * approvals through the gate, so neither reason is offered here; urgent is not offered either (agents never break
  * through quiet hours). Limits per agent are enforced in the Notifier, not by the description.
  */
-export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAgent">, opts: { promptsDir?: string } = {}): { descriptor: ToolDescriptor; handler: ToolHandler }[] {
+export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAgent">, opts: { promptsDir?: string } = {}): ToolEntry[] {
   const text = promptSections("tools", opts.promptsDir);
   const say = (key: string) => text[key] ?? key;
   const descriptor: ToolDescriptor = {
@@ -33,7 +33,8 @@ export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAg
   const handler: ToolHandler = async (input, ctx) => {
     const parsed = NotifyInput.safeParse(input);
     if (!parsed.success) {
-      return { success: false, code: "invalid", error: parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") };
+      const error = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ");
+      throw new ToolFailure(error, { success: false, code: "invalid", error });
     }
     const notice = parsed.data;
     const status = notifier.notifyFromAgent(
@@ -41,9 +42,11 @@ export function createGatewayTools(notifier: Pick<TeamBotNotifier, "notifyFromAg
       { title: notice.title, reason: notice.reason, ...(notice.body ? { body: notice.body } : {}), ...(notice.priority ? { priority: notice.priority } : {}) },
       { runId: ctx.runId, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) },
     );
-    if (status === "rate-limited") return { success: false, code: "rate-limited", error: say("notify.rate-limited") };
+    if (status === "rate-limited") throw new ToolFailure(say("notify.rate-limited"), { success: false, code: "rate-limited", error: say("notify.rate-limited") });
     const capped = status === "summary" && notice.reason === "important-change";
     return { success: true, status, note: say(capped ? "notify.summary-capped" : `notify.${status}`) };
   };
-  return [{ descriptor, handler }];
+  // Approval-card phrase (ToolCallDescriber): what the call will do, in the person's language.
+  const describeCall = describeWith({ nl: "je een melding sturen: “{title}”", en: "send you a notification: “{title}”" });
+  return [{ descriptor, handler, describeCall }];
 }

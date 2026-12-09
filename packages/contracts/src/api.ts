@@ -260,7 +260,16 @@ export const Api = {
   deleteGoal: r({ method: "DELETE", path: "/goals/:id", params: idParam, response: ok }),
   goalReadings: r({ method: "GET", path: "/goals/:id/readings", params: idParam, response: z.array(KpiReading) }),
 
-  approvals: r({ method: "GET", path: "/approvals", response: z.array(Approval) }),
+  /**
+   * Without status (or "pending"): what waits for the person, oldest first (what the iPhone app reads). status
+   * "decided": approved, denied and expired ones, the most recently decided first (ApprovalService.decided); since and
+   * limit (default 20) apply to those only.
+   */
+  approvals: r({
+    method: "GET", path: "/approvals",
+    query: z.object({ status: z.enum(["pending", "decided"]).optional(), since: z.string().optional(), limit: z.coerce.number().int().positive().max(200).optional() }),
+    response: z.array(Approval),
+  }),
   /** Also decides council decisions: their approval has kind "decision" and payload { decisionId }. */
   decide: r({ method: "POST", path: "/approvals/:id", params: idParam, body: z.object({ approve: z.boolean(), scope: z.enum(["once", "task", "always-for-agent"]).default("once") }), response: Approval }),
   decisions: r({ method: "GET", path: "/decisions", query: z.object({ status: Decision.shape.status.optional() }), response: z.array(DecisionRecord) }),
@@ -276,7 +285,7 @@ export const Api = {
   memoryForget: r({ method: "DELETE", path: "/memory/items/:id", params: idParam, response: ok }),
   memoryJournal: r({ method: "GET", path: "/memory/journal", response: z.array(MemoryJournalEntry) }),
   memoryUndo: r({ method: "POST", path: "/memory/journal/:id/undo", params: idParam, response: ok }),
-  /** Undo one whole maintenance batch (a night of dreaming). */
+  /** Undo one whole maintenance batch (a night of dreaming). 404 "not-found" when no journal entry has this batch id. */
   memoryUndoBatch: r({
     method: "POST", path: "/memory/batches/:id/undo", params: idParam,
     response: z.object({ undone: z.number().int(), failed: z.array(z.object({ id: z.string(), error: z.string() })) }),

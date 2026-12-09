@@ -489,9 +489,11 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
       log("update", e.itemId, actor, e.after, e.before);
     },
     undoBatch(batchId, actor) {
+      const batch = journal.filter((j) => j.batchId === batchId);
+      if (batch.length === 0) throw notFound(`batch ${batchId}`);
       const failed: { id: string; error: string }[] = [];
       let undone = 0;
-      for (const e of journal.filter((j) => j.batchId === batchId && !j.undone)) {
+      for (const e of batch.filter((j) => !j.undone)) {
         try {
           memory.undo(e.id, actor);
           undone++;
@@ -689,6 +691,11 @@ export function createDevFakes(deps: DevFakesDeps = {}): DevFakes {
     },
     get: (id) => approvalMap.get(id),
     pending: () => [...approvalMap.values()].filter((a) => a.status === "pending").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    decided: (opts = {}) =>
+      [...approvalMap.values()]
+        .filter((a) => a.status !== "pending" && (a.decidedAt ?? a.createdAt) >= (opts.since ?? ""))
+        .sort((a, b) => (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt))
+        .slice(0, opts.limit ?? 20),
     waitFor(id, signal) {
       const a = approvalMap.get(id);
       if (!a) return Promise.reject(notFound("approval"));

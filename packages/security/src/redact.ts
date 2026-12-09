@@ -1,8 +1,9 @@
 // Adapted from OpenMausBot server/secret-vault.ts and server/vault-store.ts (Apache-2.0, Copyright Milind Soni and OpenMausBot contributors)
+import { SECRET_FIELD as SECRET_KEY } from "@teambot/contracts";
+
 export const REDACTED = "[redacted]";
 
 const MIN_SECRET = 4;
-const SECRET_KEY = /pass(word|phrase)?|secret|token(?!s)|api[-_]?key|authorization|cookie|credential|private[-_]?key/i;
 
 const htmlEscaped = (value: string): string =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");

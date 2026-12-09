@@ -21,7 +21,7 @@ const HOUR = 3_600_000;
 
 function setup(
   script: Script,
-  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock> } = {},
+  opts: { models?: (req: GenerateRequest) => unknown; limits?: Partial<OrchestratorLimits>; db?: ReturnType<typeof newDb>; home?: string; budget?: Budget; clock?: ReturnType<typeof createClock>; locale?: () => "nl" | "en" } = {},
 ) {
   const home = opts.home ?? tempHome();
   const { db, events } = opts.db ?? newDb();
@@ -49,6 +49,7 @@ function setup(
     ...(models ? { models } : {}),
     ...(opts.limits ? { limits: opts.limits } : {}),
     ...(opts.budget ? { budget: opts.budget } : {}),
+    ...(opts.locale ? { locale: opts.locale } : {}),
   });
   return { db, events, seen, clock, home, registry, chief, seo, content, scheduler, runtime, notes, models, threads, orch };
 }
@@ -873,6 +874,21 @@ describe("goal review", () => {
   });
 });
 
+describe("language", () => {
+  it("writes what the person reads in Settings.locale, read when written, whatever the agent's language", async () => {
+    let locale: "nl" | "en" = "en";
+    const s = setup(() => done("Klaar."), { locale: () => locale });
+    expect(s.seo.language).toBe("nl");
+    await s.orch.submit({ text: "Controleer de homepage", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.notes.at(-1)?.title).toBe("Done: Controleer de homepage");
+    locale = "nl";
+    await s.orch.submit({ text: "Controleer de contactpagina", toAgentId: s.seo.id, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.notes.at(-1)?.title).toBe("Klaar: Controleer de contactpagina");
+  });
+});
+
 describe("chat", () => {
   it("returns at once and appends the agent's reply to the thread when the run ends", async () => {
     let release!: () => void;
@@ -944,6 +960,75 @@ describe("agent tools", () => {
     expect(texts.at(-1)).toBe("Audit klaar: 3 problemen.");
   });
 
+  it("a task that finishes before the chat turn that created it still reports below that turn's reply", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let created: { taskId: string } | undefined;
+    const s = setup(async (req, _n, run) => {
+      if (!req.task && req.agent.isChiefOfStaff) {
+        const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+        created = (await tool.handler({ text: "Audit van de homepage", toAgent: "seo" }, toolCtx(req.agent, run.id))) as { taskId: string };
+        await hold;
+        return { text: "Ik heb er een taak van gemaakt." };
+      }
+      return done("Audit klaar: 3 problemen.");
+    });
+    const { threadId } = await s.orch.chat({ text: "Kun je de homepage laten checken?" });
+    await tick(10);
+    await s.scheduler.idle();
+    expect(s.orch.getTask(created!.taskId)?.status).toBe("done");
+    expect(s.threads.messages(threadId).map((m) => m.text)).toEqual(["Kun je de homepage laten checken?"]);
+    release();
+    await tick(10);
+    const order = [["user", "Kun je de homepage laten checken?"], ["agent", "Ik heb er een taak van gemaakt."], ["agent", "Audit klaar: 3 problemen."]];
+    expect(s.threads.messages(threadId).map((m) => [m.role, m.text])).toEqual(order);
+    const live = s.seen.filter((e) => e.type === "message.created").map((e) => [(e.data as { role: string }).role, (e.data as { text: string }).text]);
+    expect(live).toEqual(order);
+    expect(s.threads.messages(threadId).at(-1)?.cards[0]).toMatchObject({ type: "task-result", data: { taskId: created!.taskId } });
+  });
+
+  it("a chat turn that hangs holds the task's result back for replyWaitMs at most", async () => {
+    let created: { taskId: string } | undefined;
+    const s = setup(
+      async (req, _n, run) => {
+        if (!req.task) {
+          const tool = s.orch.tools().find((x) => x.descriptor.id === "task_create")!;
+          created = (await tool.handler({ text: "Audit", toAgent: "seo" }, toolCtx(req.agent, run.id))) as { taskId: string };
+          return never();
+        }
+        return done("Audit klaar.");
+      },
+      { limits: { replyWaitMs: 30 } },
+    );
+    const { threadId } = await s.orch.chat({ text: "Hoi" });
+    await tick(10);
+    await s.scheduler.idle();
+    expect(s.orch.getTask(created!.taskId)?.status).toBe("done");
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.threads.messages(threadId).map((m) => m.text)).toEqual(["Hoi", "Audit klaar."]);
+  });
+
+  it("a task created outside a running chat turn reports at once", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const s = setup(async (req) => {
+      if (!req.task) {
+        await hold;
+        return { text: "Later antwoord." };
+      }
+      return done("Klaar.");
+    });
+    const { threadId } = await s.orch.chat({ text: "Hoi" });
+    await tick(10);
+    const task = await s.orch.submit({ text: "Iets anders", toAgentId: s.seo.id, threadId, attachments: [] }, "user");
+    await s.scheduler.idle();
+    expect(s.orch.getTask(task.id)?.status).toBe("done");
+    expect(s.threads.messages(threadId).map((m) => m.text)).toEqual(["Hoi", "Klaar."]);
+    release();
+    await tick(10);
+    expect(s.threads.messages(threadId).map((m) => m.text)).toEqual(["Hoi", "Klaar.", "Later antwoord."]);
+  });
+
   it("task_create reports back in the thread of the chat turn that called it", async () => {
     const s = setup((req, _n, run) => (req.task ? done("Klaar.") : { text: run.threadId ?? "" }));
     const a = s.threads.create(s.chief.id, "A");
@@ -987,7 +1072,7 @@ describe("agent tools", () => {
     const b = await s.orch.submit({ text: "B", toAgentId: s.content.id, attachments: [] }, "user");
     const tool = s.orch.tools().find((x) => x.descriptor.id === "resource_claim")!;
     expect(await tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.seo, "r", { taskId: a.id }))).toMatchObject({ ok: true });
-    expect(await tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.content, "r", { taskId: b.id }))).toMatchObject({ ok: false, heldBy: "seo" });
+    await expect(tool.handler({ resources: ["site:q/page:/"] }, toolCtx(s.content, "r", { taskId: b.id }))).rejects.toMatchObject({ name: "ToolFailure", output: { ok: false, heldBy: "seo" } });
     expect(s.orch.getTask(a.id)?.claims).toEqual(["site:q/page:/"]);
   });
 

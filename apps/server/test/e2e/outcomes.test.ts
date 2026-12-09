@@ -7,6 +7,14 @@ const CHECK_TEXT = "Controleer of de titel van de pagina /prijzen aangepast moet
 const AUDIT_TEXT = "Doe een SEO-audit van example.nl.";
 const REMEMBER_TEXT = "Onthoud: onze nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.";
 const RECALL_TEXT = "Wanneer gaat de nieuwsbrief de deur uit?";
+const EXPIRED_TEXT = "Onthoud tot vorig jaar: de actie loopt nog.";
+const QUICK_TEXT = "Laat de robots.txt van example.nl even nakijken.";
+const QUICK_TASK = "Kijk de robots.txt van example.nl na.";
+
+/** The chief's reply to QUICK_TEXT is sent only once the task it created is done: a fast model, a slow chat turn. */
+async function quickTaskDone(): Promise<void> {
+  await waitFor("the quick task", async () => (await engine.api<Task[]>("/tasks")).find((t) => t.goal === QUICK_TASK && t.status === "done"));
+}
 
 const report = (args: Record<string, unknown>): Reply => ({ toolCalls: [{ name: "task_report", args }] });
 const lastError = (req: ModelRequest) => req.results.at(-1)?.content ?? "";
@@ -62,6 +70,18 @@ const brain: Brain = (req) => {
       return { toolCalls: [{ name: "memory_save", args: { kind: "fact", content: "De nieuwsbrief gaat altijd op dinsdag om 9 uur de deur uit.", scope: "global" } }] };
     }
     return { text: "Genoteerd." };
+  }
+  if (req.agent === "Chef-staf" && req.userText === QUICK_TEXT && !req.taskTitle) {
+    if (!req.results.some((r) => r.name === "task_create")) return { toolCalls: [{ name: "task_create", args: { text: QUICK_TASK, toAgent: "seo" } }] };
+    return { text: "Ik heb er een taak van gemaakt.", hold: quickTaskDone() };
+  }
+  if (req.agent === "SEO-specialist" && req.userText === QUICK_TASK) {
+    return report({ outcome: "succeeded", summary: "robots.txt is in orde.", evidence: [{ claim: "robots.txt opgehaald", source: "https://example.nl/robots.txt" }] });
+  }
+  if (req.agent === "Chef-staf" && req.userText === EXPIRED_TEXT) {
+    const saved = req.results.find((r) => r.name === "memory_save");
+    if (!saved) return { toolCalls: [{ name: "memory_save", args: { kind: "fact", content: "De actie loopt nog.", validUntil: "2001-01-01" } }] };
+    return { text: saved.content.includes("validUntil must be a date in the future") ? "Dat kon ik niet onthouden: de datum ligt in het verleden." : "Genoteerd." };
   }
   if (req.agent === "Chef-staf" && req.userText === RECALL_TEXT) {
     return { text: req.system.includes("dinsdag om 9 uur") ? "Op dinsdag om 9 uur." : "Dat weet ik niet." };
@@ -156,6 +176,30 @@ describe("anti-busy rules, enforced by the real engine and change ledger", () =>
       return (s.stats?.runsSucceeded ?? 0) > 0 ? s : undefined;
     });
     expect(skill.stats).toMatchObject({ loads: 1, runsSucceeded: 1 });
+  }, 60_000);
+
+  test("a task that finishes before the chat turn that created it reports below the chief's reply", async () => {
+    const chat = await engine.api<{ run: Run; threadId: string }>("/chat", { json: { text: QUICK_TEXT } });
+    const thread = await waitFor("reply and result", async () => {
+      const m = await engine.api<Message[]>(`/threads/${chat.threadId}/messages`);
+      return m.filter((x) => x.role === "agent").length >= 2 ? m : undefined;
+    });
+    expect(thread.map((m) => [m.role, m.text])).toEqual([
+      ["user", QUICK_TEXT],
+      ["agent", "Ik heb er een taak van gemaakt."],
+      ["agent", "robots.txt is in orde."],
+    ]);
+    expect(thread[2]!.cards[0]).toMatchObject({ type: "task-result", data: { outcome: "succeeded" } });
+  }, 60_000);
+
+  test("a failed memory call is a failed step in the run timeline, and the model gets the reason", async () => {
+    const chat = await engine.api<{ run: Run; threadId: string }>("/chat", { json: { text: EXPIRED_TEXT } });
+    const reply = await waitFor("the reply", async () => (await engine.api<Message[]>(`/threads/${chat.threadId}/messages`)).find((m) => m.role === "agent"));
+    expect(reply.text).toBe("Dat kon ik niet onthouden: de datum ligt in het verleden.");
+    const { events } = await engine.api<{ run: Run; events: TeamBotEvent[] }>(`/runs/${chat.run.id}`);
+    const call = events.find((e) => e.type === "run.tool.call" && e.data.toolId === "memory_save");
+    const result = events.find((e) => e.type === "run.tool.result" && e.data.callId === (call?.data as { id: string } | undefined)?.id);
+    expect(result?.data).toMatchObject({ ok: false, gate: "allowed", error: "validUntil must be a date in the future (ISO 8601).", output: { code: "invalid" } });
   }, 60_000);
 
   test("memory written in a chat is found again by search and recalled in a later run", async () => {

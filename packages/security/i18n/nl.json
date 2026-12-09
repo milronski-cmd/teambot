@@ -1,5 +1,5 @@
 {
-  "approval.title": "{agent} wil {tool} gebruiken",
+  "approval.title": "{agent} wil {action}",
   "approval.explanation": "{agent} wil de tool \"{tool}\" uitvoeren ({actions}). {why}",
   "why.policy": "Volgens het beleid moet je dit eerst goedkeuren.",
   "why.autonomy": "Op het autonomieniveau van deze agent voer jij uit: zonder jouw akkoord gebeurt er niets.",
@@ -11,5 +11,22 @@
   "action.publish": "publiceren",
   "action.spend-money": "geld uitgeven",
   "action.message-people": "berichten naar mensen",
-  "action.system-change": "systeem wijzigen"
+  "action.system-change": "systeem wijzigen",
+  "phrase.withInput": "{phrase} ({input})",
+  "phrase.read": "via {tool} gegevens lezen",
+  "phrase.internal": "via {tool} eigen gegevens van TeamBot bijwerken",
+  "phrase.write": "via {tool} iets schrijven of wijzigen",
+  "phrase.publish": "via {tool} iets publiceren",
+  "phrase.spend-money": "via {tool} geld uitgeven",
+  "phrase.message-people": "via {tool} mensen een bericht sturen",
+  "phrase.system-change": "via {tool} het systeem wijzigen",
+  "change.page-content": "de inhoud van {resource} wijzigen",
+  "change.page-meta": "de titel of beschrijving van {resource} wijzigen",
+  "change.site-structure": "de structuur van {resource} wijzigen",
+  "change.ads": "de advertenties van {resource} wijzigen",
+  "change.pricing": "de prijzen van {resource} wijzigen",
+  "change.email-campaign": "de e-mailcampagne {resource} wijzigen",
+  "change.settings": "de instellingen van {resource} wijzigen",
+  "change.code": "de code van {resource} wijzigen",
+  "change.other": "{resource} wijzigen"
 }
